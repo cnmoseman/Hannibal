@@ -1,0 +1,32 @@
+name: komiser
+purpose: Komiser — cloud environment visibility tool that maps all resources, analyzes costs, and surfaces security misconfigurations across AWS, Azure, GCP, and others via a web dashboard.
+binary: komiser
+platform: cross-platform
+invocations:
+  - description: Start Komiser with Azure credentials
+    template: "komiser start --config {config_file}"
+    example: "komiser start --config config.toml"
+  - description: Start with environment variables (Azure)
+    template: "AZURE_SUBSCRIPTION_ID={sub_id} AZURE_CLIENT_ID={app_id} AZURE_CLIENT_SECRET={secret} AZURE_TENANT_ID={tenant} komiser start"
+    example: "AZURE_SUBSCRIPTION_ID=xxx AZURE_CLIENT_ID=yyy AZURE_CLIENT_SECRET=zzz AZURE_TENANT_ID=aaa komiser start"
+  - description: Show version / verify install (Komiser has no config-generator subcommand — hand-author a config.toml)
+    template: "komiser version"
+    example: "komiser version"
+output_parsing: |
+  Web UI at http://localhost:3000 after start.
+  Dashboard shows: total resources by type, costs by service, security findings.
+  Security section highlights: public S3/blob buckets, open security groups/NSGs, unencrypted volumes,
+  resources without tags (governance), IAM/RBAC anomalies.
+  Use for attack surface mapping — shows all resources in one view.
+attack_technique_ids:
+  - T1580  # Cloud Infrastructure Discovery
+  - T1538  # Cloud Service Dashboard
+  - T1526  # Cloud Service Discovery
+notes: |
+  Install: Download binary from https://github.com/tailwarden/komiser/releases (cross-platform Go binary)
+  OR: brew install komiser  /  go install github.com/tailwarden/komiser@latest
+  PASSIVE — read-only API calls to cloud provider.
+  GitHub: https://github.com/tailwarden/komiser
+  Requires read-only role on Azure subscription (Reader role sufficient).
+  Useful for: building an asset inventory at the start of an engagement.
+  Web dashboard at localhost:3000 — do not expose to untrusted networks during engagement.

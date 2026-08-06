@@ -1,0 +1,13 @@
+name: binwalk
+purpose: Firmware analysis and extraction tool
+binary: binwalk
+invocations:
+  - description: Analyze firmware
+    template: "binwalk {firmware}"
+    example: "binwalk firmware.bin"
+  - description: Extract contents
+    template: "binwalk -e {firmware}"
+  - description: Signature scan
+    template: "binwalk -B {firmware}"
+attack_technique_ids:
+  - T1027

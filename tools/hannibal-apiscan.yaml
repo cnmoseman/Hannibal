@@ -1,0 +1,24 @@
+name: hannibal-apiscan
+purpose: API + GraphQL security scan — discover Swagger/OpenAPI docs, detect GraphQL introspection, test CORS misconfiguration, and enumerate advertised HTTP methods (read-only).
+binary: hannibal-apiscan
+invocations:
+  - description: Scan a base URL for API exposure and misconfigurations
+    template: "hannibal-apiscan {url}"
+    example: "hannibal-apiscan http://target.local/"
+output_parsing: |
+  Multi-line. Headline: "[API] <host> — N finding(s):" then per-finding lines:
+    "doc: openapi-spec @ <url>", "graphql: introspection ENABLED @ <url>",
+    "cors: reflects arbitrary Origin WITH credentials (high) @ <url>",
+    "methods: risky verbs advertised — PUT, DELETE".
+  Or "[API] <host> — no API exposure or issues found".
+attack_technique_ids:
+  - T1595.002 # Active Scanning: Vulnerability Scanning
+  - T1190     # Exploit Public-Facing Application (surface mapping)
+notes: >
+  Native reimplementation of leebaird/discover dev-api-scanner (MIT). Read-only only:
+  GET doc probes, a read-only GraphQL introspection POST, an Origin-reflection CORS check,
+  and OPTIONS for method discovery — never sends a destructive PUT/DELETE/PATCH body.
+  Safe to run unattended (Tier 1). Pairs with nuclei/nikto in the vuln_scan stage.
+platform: cross-platform
+stage: vuln_scan
+tier: 1

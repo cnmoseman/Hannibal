@@ -1,0 +1,11 @@
+name: jadx
+purpose: DEX to Java decompiler for Android analysis
+binary: jadx
+invocations:
+  - description: Decompile to Java
+    template: "jadx {dexfile} -d {outdir}"
+    example: "jadx classes.dex -d output/"
+  - description: GUI mode
+    template: "jadx-gui {apkfile}"
+attack_technique_ids:
+  - T1027.001

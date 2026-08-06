@@ -1,0 +1,11 @@
+name: ddrescue
+purpose: Data recovery tool for failing drives
+binary: ddrescue
+invocations:
+  - description: Clone drive
+    template: "ddrescue {source} {dest} {logfile}"
+    example: "ddrescue /dev/sda image.img rescue.log"
+  - description: Retry bad sectors
+    template: "ddrescue -d -r3 {source} {dest} {logfile}"
+attack_technique_ids:
+  - T1005

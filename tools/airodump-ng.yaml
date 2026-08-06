@@ -1,0 +1,12 @@
+name: airodump-ng
+purpose: 802.11 packet capture and AP/client discovery
+binary: airodump-ng
+invocations:
+  - description: Capture all networks
+    template: "airodump-ng {interface}"
+    example: "airodump-ng wlan0mon"
+  - description: Target specific AP
+    template: "airodump-ng -c {channel} --bssid {bssid} -w {outfile} {interface}"
+attack_technique_ids:
+  - T1040
+  - T1133

@@ -1,0 +1,209 @@
+{
+  "version": "14.1",
+  "description": "MITRE ATT&CK Enterprise - Tactics and key techniques for penetration testing reference",
+  "tactics": [
+    {"id": "TA0043", "name": "Reconnaissance", "description": "Gathering information to plan future adversary operations."},
+    {"id": "TA0042", "name": "Resource Development", "description": "Establishing resources to support operations."},
+    {"id": "TA0001", "name": "Initial Access", "description": "Gaining an initial foothold within a network."},
+    {"id": "TA0002", "name": "Execution", "description": "Running adversary-controlled code on a local or remote system."},
+    {"id": "TA0003", "name": "Persistence", "description": "Maintaining foothold across restarts, credential changes, and other interruptions."},
+    {"id": "TA0004", "name": "Privilege Escalation", "description": "Gaining higher-level permissions on a system or network."},
+    {"id": "TA0005", "name": "Defense Evasion", "description": "Avoiding detection throughout the compromise."},
+    {"id": "TA0006", "name": "Credential Access", "description": "Stealing credentials like account names and passwords."},
+    {"id": "TA0007", "name": "Discovery", "description": "Figuring out the environment after gaining access."},
+    {"id": "TA0008", "name": "Lateral Movement", "description": "Moving through the environment to reach objectives."},
+    {"id": "TA0009", "name": "Collection", "description": "Gathering data of interest to adversary goals."},
+    {"id": "TA0011", "name": "Command and Control", "description": "Communicating with compromised systems to control them."},
+    {"id": "TA0010", "name": "Exfiltration", "description": "Stealing data from the network."},
+    {"id": "TA0040", "name": "Impact", "description": "Manipulating, interrupting, or destroying systems and data."}
+  ],
+  "techniques": [
+    {
+      "id": "T1595", "name": "Active Scanning", "tactic_ids": ["TA0043"],
+      "description": "Adversaries may execute active reconnaissance scans to gather information that can be used during targeting.",
+      "platforms": ["PRE"],
+      "sub_techniques": [
+        {"id": "T1595.001", "name": "Scanning IP Blocks", "description": "Scanning ranges of IP addresses to identify active hosts."},
+        {"id": "T1595.002", "name": "Vulnerability Scanning", "description": "Scanning for vulnerabilities in services and software."},
+        {"id": "T1595.003", "name": "Wordlist Scanning", "description": "Brute-forcing directories, files, and parameters using wordlists."}
+      ],
+      "tool_refs": ["nmap", "masscan", "gobuster", "ffuf", "nikto"]
+    },
+    {
+      "id": "T1590", "name": "Gather Victim Network Information", "tactic_ids": ["TA0043"],
+      "description": "Adversaries may gather information about the victim's networks that can be used during targeting.",
+      "platforms": ["PRE"],
+      "sub_techniques": [
+        {"id": "T1590.001", "name": "Domain Properties", "description": "Information about DNS domain registrations."},
+        {"id": "T1590.002", "name": "DNS", "description": "DNS information including records, zone transfers."},
+        {"id": "T1590.004", "name": "Network Topology", "description": "Details about the victim's network structure."},
+        {"id": "T1590.005", "name": "IP Addresses", "description": "IP address ranges and allocation."}
+      ],
+      "tool_refs": ["dnsenum", "nmap"]
+    },
+    {
+      "id": "T1592", "name": "Gather Victim Host Information", "tactic_ids": ["TA0043"],
+      "description": "Adversaries may gather information about the victim's hosts.",
+      "platforms": ["PRE"],
+      "sub_techniques": [
+        {"id": "T1592.001", "name": "Hardware", "description": "Hardware details of victim infrastructure."},
+        {"id": "T1592.002", "name": "Software", "description": "Software on victim hosts including OS and applications."}
+      ],
+      "tool_refs": ["whatweb", "nmap"]
+    },
+    {
+      "id": "T1596", "name": "Search Open Technical Databases", "tactic_ids": ["TA0043"],
+      "description": "Adversaries may search freely available technical databases for information about victims.",
+      "platforms": ["PRE"],
+      "sub_techniques": [
+        {"id": "T1596.001", "name": "DNS/Passive DNS", "description": "Querying DNS and passive DNS databases."},
+        {"id": "T1596.005", "name": "Scan Databases", "description": "Querying scan databases like Shodan/Censys."}
+      ],
+      "tool_refs": ["dnsenum"]
+    },
+    {
+      "id": "T1190", "name": "Exploit Public-Facing Application", "tactic_ids": ["TA0001"],
+      "description": "Adversaries may attempt to take advantage of a weakness in an Internet-facing computer or program.",
+      "platforms": ["Linux", "Windows", "macOS", "Network"],
+      "sub_techniques": [],
+      "tool_refs": ["nikto", "sqlmap", "ffuf"]
+    },
+    {
+      "id": "T1133", "name": "External Remote Services", "tactic_ids": ["TA0001", "TA0003"],
+      "description": "Adversaries may leverage external-facing remote services as an initial access vector.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [],
+      "tool_refs": ["hydra"]
+    },
+    {
+      "id": "T1110", "name": "Brute Force", "tactic_ids": ["TA0006"],
+      "description": "Adversaries may use brute force techniques to gain access to accounts.",
+      "platforms": ["Linux", "Windows", "macOS", "SaaS", "IaaS", "Azure AD", "Office 365"],
+      "sub_techniques": [
+        {"id": "T1110.001", "name": "Password Guessing", "description": "Guessing passwords without prior knowledge."},
+        {"id": "T1110.002", "name": "Password Cracking", "description": "Cracking password hashes offline."},
+        {"id": "T1110.003", "name": "Password Spraying", "description": "Using a single password against many accounts."},
+        {"id": "T1110.004", "name": "Credential Stuffing", "description": "Using previously stolen credential pairs."}
+      ],
+      "tool_refs": ["hydra"]
+    },
+    {
+      "id": "T1059", "name": "Command and Scripting Interpreter", "tactic_ids": ["TA0002"],
+      "description": "Adversaries may abuse command and script interpreters to execute commands.",
+      "platforms": ["Linux", "Windows", "macOS", "Network"],
+      "sub_techniques": [
+        {"id": "T1059.001", "name": "PowerShell", "description": "Abuse of PowerShell."},
+        {"id": "T1059.003", "name": "Windows Command Shell", "description": "Abuse of cmd.exe."},
+        {"id": "T1059.004", "name": "Unix Shell", "description": "Abuse of Unix shell (bash, sh, etc.)."},
+        {"id": "T1059.006", "name": "Python", "description": "Abuse of Python interpreter."},
+        {"id": "T1059.007", "name": "JavaScript", "description": "Abuse of JavaScript/JScript."}
+      ],
+      "tool_refs": ["netcat"]
+    },
+    {
+      "id": "T1046", "name": "Network Service Discovery", "tactic_ids": ["TA0007"],
+      "description": "Adversaries may attempt to get a listing of services running on remote hosts.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [],
+      "tool_refs": ["nmap", "masscan", "netcat"]
+    },
+    {
+      "id": "T1083", "name": "File and Directory Discovery", "tactic_ids": ["TA0007"],
+      "description": "Adversaries may enumerate files and directories or search in specific locations.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [],
+      "tool_refs": ["gobuster", "ffuf"]
+    },
+    {
+      "id": "T1018", "name": "Remote System Discovery", "tactic_ids": ["TA0007"],
+      "description": "Adversaries may attempt to get a listing of other systems by IP address, hostname, or other logical identifier.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [],
+      "tool_refs": ["nmap", "enum4linux"]
+    },
+    {
+      "id": "T1069", "name": "Permission Groups Discovery", "tactic_ids": ["TA0007"],
+      "description": "Adversaries may attempt to find group and permission settings.",
+      "platforms": ["Linux", "Windows", "macOS", "Azure AD", "Office 365", "SaaS"],
+      "sub_techniques": [
+        {"id": "T1069.001", "name": "Local Groups", "description": "Local system group enumeration."},
+        {"id": "T1069.002", "name": "Domain Groups", "description": "Domain-level group enumeration."}
+      ],
+      "tool_refs": ["enum4linux"]
+    },
+    {
+      "id": "T1087", "name": "Account Discovery", "tactic_ids": ["TA0007"],
+      "description": "Adversaries may attempt to get a listing of valid accounts.",
+      "platforms": ["Linux", "Windows", "macOS", "Azure AD", "Office 365", "SaaS"],
+      "sub_techniques": [
+        {"id": "T1087.001", "name": "Local Account", "description": "Enumerate local accounts."},
+        {"id": "T1087.002", "name": "Domain Account", "description": "Enumerate domain accounts."}
+      ],
+      "tool_refs": ["enum4linux"]
+    },
+    {
+      "id": "T1082", "name": "System Information Discovery", "tactic_ids": ["TA0007"],
+      "description": "Adversaries may attempt to get detailed information about the operating system and hardware.",
+      "platforms": ["Linux", "Windows", "macOS", "IaaS"],
+      "sub_techniques": [],
+      "tool_refs": ["nmap"]
+    },
+    {
+      "id": "T1105", "name": "Ingress Tool Transfer", "tactic_ids": ["TA0011"],
+      "description": "Adversaries may transfer tools from an external system into a compromised environment.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [],
+      "tool_refs": ["netcat"]
+    },
+    {
+      "id": "T1071", "name": "Application Layer Protocol", "tactic_ids": ["TA0011"],
+      "description": "Adversaries may communicate using OSI application layer protocols.",
+      "platforms": ["Linux", "Windows", "macOS", "Network"],
+      "sub_techniques": [
+        {"id": "T1071.001", "name": "Web Protocols", "description": "HTTP/HTTPS based C2."},
+        {"id": "T1071.002", "name": "File Transfer Protocols", "description": "FTP/FTPS/TFTP based C2."},
+        {"id": "T1071.004", "name": "DNS", "description": "DNS based C2."}
+      ],
+      "tool_refs": ["netcat"]
+    },
+    {
+      "id": "T1078", "name": "Valid Accounts", "tactic_ids": ["TA0001", "TA0003", "TA0004", "TA0005"],
+      "description": "Adversaries may obtain and abuse credentials of existing accounts.",
+      "platforms": ["Linux", "Windows", "macOS", "SaaS", "IaaS", "Azure AD", "Office 365"],
+      "sub_techniques": [
+        {"id": "T1078.001", "name": "Default Accounts", "description": "Use of default credentials."},
+        {"id": "T1078.002", "name": "Domain Accounts", "description": "Use of valid domain accounts."},
+        {"id": "T1078.003", "name": "Local Accounts", "description": "Use of valid local accounts."}
+      ],
+      "tool_refs": ["hydra"]
+    },
+    {
+      "id": "T1210", "name": "Exploitation of Remote Services", "tactic_ids": ["TA0008"],
+      "description": "Adversaries may exploit remote services to gain unauthorized access to internal systems.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [],
+      "tool_refs": ["nmap", "sqlmap"]
+    },
+    {
+      "id": "T1021", "name": "Remote Services", "tactic_ids": ["TA0008"],
+      "description": "Adversaries may use Valid Accounts to log into a service specifically designed to accept remote connections.",
+      "platforms": ["Linux", "Windows", "macOS"],
+      "sub_techniques": [
+        {"id": "T1021.001", "name": "Remote Desktop Protocol", "description": "RDP-based lateral movement."},
+        {"id": "T1021.002", "name": "SMB/Windows Admin Shares", "description": "SMB-based lateral movement."},
+        {"id": "T1021.004", "name": "SSH", "description": "SSH-based lateral movement."},
+        {"id": "T1021.006", "name": "Windows Remote Management", "description": "WinRM-based lateral movement."}
+      ],
+      "tool_refs": ["hydra", "netcat"]
+    },
+    {
+      "id": "T1505", "name": "Server Software Component", "tactic_ids": ["TA0003"],
+      "description": "Adversaries may abuse legitimate extensible development features of servers to establish persistent access.",
+      "platforms": ["Linux", "Windows", "macOS", "Network"],
+      "sub_techniques": [
+        {"id": "T1505.003", "name": "Web Shell", "description": "Web shell implanted on a web server."}
+      ],
+      "tool_refs": ["gobuster", "nikto"]
+    }
+  ]
+}

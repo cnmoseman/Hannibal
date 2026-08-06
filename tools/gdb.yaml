@@ -1,0 +1,13 @@
+name: gdb
+purpose: GNU Debugger for binary analysis and exploitation
+binary: gdb
+invocations:
+  - description: Debug binary
+    template: "gdb {binary}"
+    example: "gdb ./target"
+  - description: Attach to process
+    template: "gdb -p {pid}"
+  - description: Run with args
+    template: "gdb --args {binary} {args}"
+attack_technique_ids:
+  - T1027

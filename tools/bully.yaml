@@ -1,0 +1,8 @@
+name: bully
+purpose: WPS brute force alternative to reaver
+binary: bully
+invocations:
+  - description: Basic WPS attack
+    template: "bully {interface} -b {bssid} -e {essid} -c {channel}"
+attack_technique_ids:
+  - T1110.003

@@ -1,0 +1,218 @@
+"""Engagement CRUD endpoints."""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, HTTPException
+
+from src.api.models import (
+    CreateEngagementRequest,
+    EngagementResponse,
+    UpdateEngagementRequest,
+)
+from src.database import get_conn
+from src.safeguards import phishing_gate
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/engagements", tags=["engagements"])
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _row_to_response(row: dict) -> EngagementResponse:
+    scope = json.loads(row["scope_json"]) if isinstance(row["scope_json"], str) else row["scope_json"]
+    return EngagementResponse(
+        id=row["id"],
+        name=row["name"],
+        description=row.get("description"),
+        scope=scope,
+        status=row["status"],
+        current_phase=scope.get("current_phase", "recon"),
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+@router.get("/", response_model=list[EngagementResponse])
+def list_engagements():
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM engagements ORDER BY created_at DESC"
+        ).fetchall()
+    return [_row_to_response(dict(r)) for r in rows]
+
+
+@router.post("/", response_model=EngagementResponse, status_code=201)
+def create_engagement(req: CreateEngagementRequest):
+    eid = str(uuid.uuid4())
+    ts = _now()
+    scope_data = req.scope.model_dump()
+    scope_data["current_phase"] = req.current_phase
+    scope_data["engagement_type"] = req.engagement_type
+    scope_data["engagement_brief"] = req.engagement_brief
+
+    phishing_errors = phishing_gate.validate_phishing(scope_data)
+    if phishing_errors:
+        raise HTTPException(status_code=400, detail="; ".join(phishing_errors))
+
+    scope_json = json.dumps(scope_data)
+
+    with get_conn() as conn:
+        conn.execute(
+            """INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'active', ?, ?)""",
+            (eid, req.name, req.description, scope_json, ts, ts),
+        )
+
+    return EngagementResponse(
+        id=eid, name=req.name, description=req.description,
+        scope=scope_data, status="active", current_phase=req.current_phase,
+        created_at=ts, updated_at=ts,
+    )
+
+
+@router.get("/{engagement_id}", response_model=EngagementResponse)
+def get_engagement(engagement_id: str):
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM engagements WHERE id=?", (engagement_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Engagement not found")
+    return _row_to_response(dict(row))
+
+
+@router.patch("/{engagement_id}", response_model=EngagementResponse)
+def update_engagement(engagement_id: str, req: UpdateEngagementRequest):
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM engagements WHERE id=?", (engagement_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Engagement not found")
+
+        row_dict = dict(row)
+        scope_data = json.loads(row_dict["scope_json"])
+
+        if req.name is not None:
+            row_dict["name"] = req.name
+        if req.description is not None:
+            row_dict["description"] = req.description
+        if req.status is not None:
+            row_dict["status"] = req.status
+        if req.scope is not None:
+            scope_data.update(req.scope.model_dump(exclude_none=True))
+        if req.current_phase is not None:
+            scope_data["current_phase"] = req.current_phase
+
+        phishing_errors = phishing_gate.validate_phishing(scope_data)
+        if phishing_errors:
+            raise HTTPException(status_code=400, detail="; ".join(phishing_errors))
+
+        ts = _now()
+        conn.execute(
+            """UPDATE engagements SET name=?, description=?, scope_json=?, status=?, updated_at=?
+               WHERE id=?""",
+            (row_dict["name"], row_dict.get("description"), json.dumps(scope_data),
+             row_dict["status"], ts, engagement_id),
+        )
+        row_dict["scope_json"] = json.dumps(scope_data)
+        row_dict["updated_at"] = ts
+
+    return _row_to_response(row_dict)
+
+
+@router.delete("/{engagement_id}", status_code=204)
+def delete_engagement(engagement_id: str):
+    """Delete an engagement and everything tied to it.
+
+    SQLite foreign keys aren't cascading by default, so dependent rows are removed
+    explicitly to avoid orphans. The per-engagement data directory (chat memory,
+    etc.) is removed best-effort.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id FROM engagements WHERE id=?", (engagement_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Engagement not found")
+        # FKs are enforced (PRAGMA foreign_keys=ON) but NOT cascading, so every
+        # table that references engagements must be cleared first or the final
+        # DELETE raises FOREIGN KEY constraint failed. Discover those child tables
+        # from the schema rather than hardcoding them — a hardcoded list silently
+        # went stale before (report_overrides was missed, which made data-rich
+        # engagements impossible to delete). Table/column names come from the
+        # schema, never user input, so the f-strings are safe.
+        tables = [r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+        for table in tables:
+            for fk in conn.execute(f"PRAGMA foreign_key_list({table})").fetchall():
+                if str(fk[2]).lower() == "engagements":   # fk[2]=referenced table, fk[3]=local column
+                    conn.execute(f"DELETE FROM {table} WHERE {fk[3]}=?", (engagement_id,))
+        conn.execute("DELETE FROM engagements WHERE id=?", (engagement_id,))
+
+    # Remove the engagement's data dir (data/engagements/<id>/memory.md, etc.).
+    import shutil
+    from pathlib import Path
+    eng_dir = Path(f"./data/engagements/{engagement_id}")
+    if eng_dir.exists():
+        shutil.rmtree(eng_dir, ignore_errors=True)
+
+    # On-disk + in-memory artifacts that live outside the DB and the data dir.
+    # Each best-effort so one failure can't leave the others orphaned.
+    try:
+        from src.osint import screenshots as screenshot_svc
+        screenshot_svc.delete_screenshots(engagement_id)   # data/screenshots/<id>/*.png
+    except Exception:
+        log.warning("could not delete screenshots for %s", engagement_id, exc_info=True)
+    try:
+        from src.api.websocket import clear_conversation
+        clear_conversation(engagement_id)                  # in-memory chat history
+    except Exception:
+        log.warning("could not clear chat history for %s", engagement_id, exc_info=True)
+
+
+@router.post("/{engagement_id}/purge-data")
+def purge_engagement_data(engagement_id: str):
+    """Remove uploaded/parsed intelligence and chat history for one engagement.
+
+    Returns a verification report confirming each item was cleared.
+    """
+    from pathlib import Path
+
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id FROM engagements WHERE id=?", (engagement_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Engagement not found")
+
+    report: list[dict] = []
+    eng_dir = Path(f"./data/engagements/{engagement_id}")
+
+    for name in ("parser_context.md", "memory.md"):
+        f = eng_dir / name
+        existed = f.exists()
+        if existed:
+            f.unlink(missing_ok=True)
+        cleared = not f.exists()
+        report.append({"item": name, "existed": existed, "cleared": cleared})
+
+    chat_cleared = False
+    try:
+        from src.api.websocket import clear_conversation
+        clear_conversation(engagement_id)
+        chat_cleared = True
+    except Exception:
+        pass
+    report.append({"item": "chat_history", "existed": True, "cleared": chat_cleared})
+
+    all_clear = all(r["cleared"] for r in report)
+    log.info("Purge %s for %s: %s", "OK" if all_clear else "PARTIAL", engagement_id, report)
+    return {"verified": all_clear, "items": report}

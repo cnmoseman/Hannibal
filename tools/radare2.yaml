@@ -1,0 +1,13 @@
+name: radare2
+purpose: Advanced open-source reverse engineering framework
+binary: radare2
+invocations:
+  - description: Analyze binary
+    template: "r2 -A {binary}"
+    example: "r2 -A ./target_binary"
+  - description: Debug binary
+    template: "r2 -d {binary}"
+  - description: Disassemble function
+    template: "r2 -A -q -c 'pdf @ main' {binary}"
+attack_technique_ids:
+  - T1027

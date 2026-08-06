@@ -1,0 +1,9 @@
+name: ghidra
+purpose: NSA reverse engineering framework
+binary: ghidra
+gui: true
+invocations:
+  - description: Open Ghidra
+    template: "ghidra &"
+attack_technique_ids:
+  - T1027

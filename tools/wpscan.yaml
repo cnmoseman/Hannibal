@@ -1,0 +1,16 @@
+name: wpscan
+purpose: WordPress vulnerability scanner
+binary: wpscan
+invocations:
+  - description: Full scan
+    template: "wpscan --url {target} --enumerate ap,at,cb,dbe"
+    example: "wpscan --url http://example.com --enumerate ap,at,cb,dbe"
+  - description: User enum
+    template: "wpscan --url {target} --enumerate u"
+  - description: Password attack
+    template: "wpscan --url {target} -U {userlist} -P {passlist}"
+attack_technique_ids:
+  - T1190
+  - T1078
+stage: cms_enum
+tier: 1

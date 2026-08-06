@@ -1,0 +1,14 @@
+name: dirb
+purpose: Web content scanner using wordlists
+binary: dirb
+invocations:
+  - description: Basic scan
+    template: "dirb {target} {wordlist}"
+    example: "dirb http://example.com /usr/share/dirb/wordlists/common.txt"
+  - description: Non-recursive scan (dirb recurses by default; -r disables it)
+    template: "dirb {target} {wordlist} -r"
+attack_technique_ids:
+  - T1083
+  - T1595.002
+stage: content_discovery
+tier: 1

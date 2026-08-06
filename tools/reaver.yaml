@@ -1,0 +1,11 @@
+name: reaver
+purpose: WPS brute-force attack tool
+binary: reaver
+invocations:
+  - description: WPS PIN attack
+    template: "reaver -i {interface} -b {bssid} -vv"
+    example: "reaver -i wlan0mon -b AA:BB:CC:DD:EE:FF -vv"
+  - description: With delay
+    template: "reaver -i {interface} -b {bssid} -d {delay}"
+attack_technique_ids:
+  - T1110.003

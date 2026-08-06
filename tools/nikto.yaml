@@ -1,0 +1,30 @@
+name: nikto
+purpose: Web server vulnerability scanner — detects outdated software, dangerous files, misconfigurations, and known CVEs.
+binary: nikto
+invocations:
+  - description: Basic web server scan
+    template: "nikto -h {target} -port {port} -o {output_file} -Format txt"
+    example: "nikto -h target.local -port 80 -o nikto_results.txt -Format txt"
+  - description: HTTPS scan
+    template: "nikto -h {target} -ssl -port 443"
+    example: "nikto -h target.local -ssl -port 443"
+  - description: Scan with authentication
+    template: "nikto -h {target} -id {username}:{password}"
+    example: "nikto -h target.local -id admin:password"
+  - description: Save XML output
+    template: "nikto -h {target} -o {output_file} -Format xml"
+    example: "nikto -h target.local -o nikto_results.xml -Format xml"
+output_parsing: |
+  Output lines prefixed with "+ " indicate findings. OSVDB references indicate known vulnerabilities.
+  Look for lines containing "OSVDB", "CVE", "dangerous", "outdated" for high-priority findings.
+attack_technique_ids:
+  - T1595.002  # Active Scanning: Vulnerability Scanning
+  - T1190     # Exploit Public-Facing Application
+notes: |
+  Scan can be noisy and detectable. Use -Tuning to limit scan types. nikto's default UA
+  ("Mozilla/5.00 (Nikto/x.xx)") trivially fingerprints the traffic as a scanner, so a real browser
+  User-Agent is required — but you do NOT need to hard-code one: Hannibal's executor auto-injects a
+  rotating, current browser UA (via -useragent) into any run that doesn't already set one, so the
+  template omits it. Pass -useragent "<UA>" explicitly only to override it.
+stage: vuln_scan
+tier: 1

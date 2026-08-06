@@ -1,0 +1,33 @@
+name: azurehound
+purpose: AzureHound — BloodHound data collector for Azure / Entra ID. Maps attack paths including privilege escalation routes through RBAC, app roles, and group memberships.
+binary: azurehound
+platform: cross-platform
+invocations:
+  - description: Collect all Azure data with service principal
+    template: "azurehound list -a {app_id} -s {secret} --tenant {tenant_id} -o azurehound_output.json"
+    example: "azurehound list -a appid -s secret --tenant tenant.onmicrosoft.com -o output.json"
+  - description: Collect using bearer/JWT access token
+    template: "azurehound list --jwt {token} --tenant {tenant_id} -o azurehound_output.json"
+    example: "azurehound list --jwt eyJ... --tenant target.onmicrosoft.com -o output.json"
+  - description: Collect with device code auth (username-only, prompts)
+    template: "azurehound list -u {username} --tenant {tenant_id} -o azurehound_output.json"
+    example: "azurehound list -u user@target.onmicrosoft.com --tenant target.onmicrosoft.com -o output.json"
+  - description: Collect a single object type (repeat command for others; comma-list is NOT supported)
+    template: "azurehound list users --tenant {tenant_id} -o azurehound_output.json"
+    example: "azurehound list users --tenant target.onmicrosoft.com -o output.json"
+output_parsing: |
+  Outputs JSON file for import into BloodHound (Community Edition or Enterprise).
+  In BloodHound: use pre-built Azure attack path queries.
+  Key paths to look for: shortest path to Global Administrator, users with Azure VM contributor on sensitive VMs,
+  service principals with high-privilege app roles (RoleManagement.ReadWrite.Directory etc.).
+attack_technique_ids:
+  - T1087.004  # Account Discovery: Cloud Account
+  - T1526      # Cloud Service Discovery
+  - T1069.003  # Permission Groups Discovery: Cloud Groups
+  - T1580      # Cloud Infrastructure Discovery
+notes: |
+  Install: Download from https://github.com/BloodHoundAD/AzureHound/releases (cross-platform binary)
+  Pairs with BloodHound CE (free) or BloodHound Enterprise.
+  PASSIVE — read-only Graph API queries, minimal log footprint vs. active tools.
+  Requires: Directory.Read.All or equivalent permissions.
+  After collection, import JSON into BloodHound and run: "Shortest Path to Global Administrator".

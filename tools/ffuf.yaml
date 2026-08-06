@@ -1,0 +1,33 @@
+name: ffuf
+purpose: Fast web fuzzer for directory discovery, parameter fuzzing, and header injection testing.
+binary: ffuf
+invocations:
+  - description: Directory fuzzing
+    template: "ffuf -u {url}/FUZZ -w {wordlist} -t {threads} -mc {status_codes} -o {output_file} -of json"
+    example: "ffuf -u http://target.local/FUZZ -w /usr/share/dirb/wordlists/common.txt -t 50 -mc 200,301,302,403 -o ffuf_out.json -of json"
+  - description: GET parameter fuzzing
+    template: "ffuf -u {url}?FUZZ=value -w {wordlist} -mc {status_codes}"
+    example: "ffuf -u http://target.local/page?FUZZ=value -w /usr/share/dirb/wordlists/common.txt -mc 200"
+  - description: POST parameter fuzzing
+    template: "ffuf -u {url} -X POST -d 'FUZZ=value' -w {wordlist} -H 'Content-Type: application/x-www-form-urlencoded'"
+    example: "ffuf -u http://target.local/login -X POST -d 'FUZZ=value' -w /usr/share/dirb/wordlists/common.txt -H 'Content-Type: application/x-www-form-urlencoded'"
+  - description: Subdomain fuzzing
+    template: "ffuf -u http://FUZZ.{domain}/ -w {wordlist} -mc 200,301,302"
+    example: "ffuf -u http://FUZZ.target.local/ -w /usr/share/dnsenum/dns.txt -mc 200,301,302"
+output_parsing: |
+  JSON output (-of json) contains array of results with url, status, size, words, lines fields.
+  Filter noise with -fs (filter size) or -fw (filter word count).
+attack_technique_ids:
+  - T1595.003  # Active Scanning: Wordlist Scanning
+  - T1190     # Exploit Public-Facing Application
+notes: |
+  ffuf's default UA ("Fuzz Faster U Fool") trivially fingerprints the traffic as a fuzzer, so a real
+  browser User-Agent is required. You do NOT need to hard-code one: Hannibal's executor auto-injects a
+  rotating, current browser UA (via -H "User-Agent: …") into any run that doesn't already set one, so
+  the templates omit it. Pass -H "User-Agent: <UA>" explicitly only to override it.
+  Use -fc to filter status codes, -fs to filter response sizes. FUZZ is the placeholder keyword.
+  For parameter/injection fuzzing, per-vuln-class payload wordlists (SQLi, command injection,
+  traversal, NoSQL, LDAP, open-redirect, …) are bundled under `wordlists/payloadsallthethings/<class>/`
+  — point -w at those for injection tests rather than a directory-discovery list.
+stage: content_discovery
+tier: 1

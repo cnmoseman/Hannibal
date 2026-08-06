@@ -1,0 +1,20 @@
+name: promptfoo
+purpose: LLM application red-teaming — generates and runs adversarial tests mapped to the OWASP LLM Top 10 against a target LLM app
+binary: promptfoo
+invocations:
+  - description: Scaffold a red-team config for a target app
+    template: "promptfoo redteam init {outdir}"
+    example: "promptfoo redteam init acme-llm-redteam"
+  - description: Run the red-team from a config
+    template: "promptfoo redteam run -c {config} -o {outfile}"
+    example: "promptfoo redteam run -c redteam.yaml -o results.json"
+  - description: Generate/open the red-team report
+    template: "promptfoo redteam report"
+    example: "promptfoo redteam report"
+attack_technique_ids:
+  - T1190
+notes: >
+  ACTIVE — sends adversarial prompts to a LIVE target LLM app; the target must be in
+  engagement scope and explicitly authorized. Manual tool (not wired into an autopilot
+  stage). Config-driven: redteam.yaml declares the target provider + OWASP LLM plugins.
+  Install via npm. Outputs JSON + an HTML report. MIT.

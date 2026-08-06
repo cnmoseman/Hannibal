@@ -1,0 +1,9 @@
+name: gophish
+purpose: Open-source phishing framework
+binary: gophish
+invocations:
+  - description: Start Gophish
+    template: "cd /opt/gophish && ./gophish &"
+attack_technique_ids:
+  - T1566.001
+  - T1566.002

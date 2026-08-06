@@ -1,0 +1,8 @@
+name: hash-identifier
+purpose: Identify hash types from sample hashes
+binary: hash-identifier
+invocations:
+  - description: Identify hash
+    template: "hash-identifier"
+attack_technique_ids:
+  - T1110.002

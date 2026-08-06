@@ -1,0 +1,13 @@
+name: cewl
+purpose: Custom wordlist generator from website content
+binary: cewl
+invocations:
+  - description: Generate wordlist
+    template: "cewl {target} -w {outfile}"
+    example: "cewl http://example.com -w wordlist.txt"
+  - description: With min word length
+    template: "cewl {target} -m {minlength} -w {outfile}"
+  - description: With depth
+    template: "cewl {target} -d {depth} -w {outfile}"
+attack_technique_ids:
+  - T1589

@@ -1,0 +1,25 @@
+name: volatility
+purpose: Memory forensics framework (Volatility 3). Analyzes RAM captures for processes, network connections, injected code, and artifacts.
+binary: vol
+platform: cross-platform
+invocations:
+  - description: Image / OS info (v3 auto-detects the profile — no --profile needed)
+    template: "vol -f {imagefile} windows.info"
+    example: "vol -f memory.dmp windows.info"
+  - description: List processes
+    template: "vol -f {imagefile} windows.pslist"
+    example: "vol -f memory.dmp windows.pslist"
+  - description: Network connections
+    template: "vol -f {imagefile} windows.netscan"
+    example: "vol -f memory.dmp windows.netscan"
+  - description: Dump a process's files by PID
+    template: "vol -f {imagefile} -o {outdir} windows.dumpfiles --pid {pid}"
+    example: "vol -f memory.dmp -o ./out windows.dumpfiles --pid 1234"
+attack_technique_ids:
+  - T1005
+  - T1057
+notes: |
+  Volatility 3 (the `vol` binary), installed via pipx (`pipx install volatility3`) —
+  modern Kali has no apt package. v3 auto-detects the OS/profile, so the old v2
+  `imageinfo` + `--profile=` workflow is gone. For Linux/Mac captures use the
+  linux.* / mac.* plugin families instead of windows.* (e.g. `linux.pslist`).

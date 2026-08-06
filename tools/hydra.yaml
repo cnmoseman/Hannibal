@@ -1,0 +1,23 @@
+name: hydra
+purpose: Network login cracker supporting many protocols including SSH, FTP, HTTP, SMB, RDP.
+binary: hydra
+invocations:
+  - description: SSH brute force
+    template: "hydra -l {username} -P {wordlist} {target} ssh -t {threads}"
+    example: "hydra -l admin -P /usr/share/wordlists/rockyou.txt 192.168.1.10 ssh -t 4"
+  - description: HTTP POST form brute force
+    template: "hydra -l {username} -P {wordlist} {target} http-post-form '{path}:{post_params}:{failure_string}'"
+    example: "hydra -l admin -P /usr/share/wordlists/rockyou.txt 192.168.1.10 http-post-form '/login:username=^USER^&password=^PASS^:Invalid credentials'"
+  - description: FTP brute force
+    template: "hydra -L {userlist} -P {wordlist} {target} ftp"
+    example: "hydra -L users.txt -P /usr/share/wordlists/rockyou.txt 192.168.1.10 ftp"
+  - description: SMB brute force
+    template: "hydra -L {userlist} -P {wordlist} {target} smb"
+    example: "hydra -L users.txt -P /usr/share/wordlists/rockyou.txt 192.168.1.10 smb"
+output_parsing: |
+  Successful credentials printed as: "[port][protocol] host: IP   login: USER   password: PASS".
+  Use -o to write results to file.
+attack_technique_ids:
+  - T1110.001 # Brute Force: Password Guessing
+  - T1110.003 # Brute Force: Password Spraying
+notes: Limit threads (-t) to avoid account lockouts. Check lockout policy before running.

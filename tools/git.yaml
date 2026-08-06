@@ -1,0 +1,34 @@
+name: git
+purpose: Git — version control CLI used in engagements to clone tool repos, search commit history for leaked credentials, and manage engagement scripts.
+binary: git
+platform: cross-platform
+invocations:
+  - description: Clone a repository
+    template: "git clone {url}"
+    example: "git clone https://github.com/NetSPI/MicroBurst"
+  - description: Search entire git history for secrets/credentials
+    template: "git log -p --all | grep -iE '(password|secret|key|token|api_key|aws_access)'"
+    example: "git log -p --all | grep -iE '(password|secret|key|token)'"
+  - description: Search commit history for a pattern
+    template: "git log -S '{pattern}' --source --all"
+    example: "git log -S 'password' --source --all"
+  - description: List all branches (including remote)
+    template: "git branch -a"
+    example: "git branch -a"
+  - description: Show git config (may contain credentials)
+    template: "git config --list"
+    example: "git config --list"
+  - description: Pull updates for tool repositories
+    template: "git -C {repo_path} pull"
+    example: "git -C /opt/MicroBurst pull"
+output_parsing: |
+  git log -p output: look for +password=, +secret=, +api_key=, +token= in diffs.
+  Credential leaks in git history are a critical finding even if the values have been rotated.
+attack_technique_ids:
+  - T1552.001  # Unsecured Credentials: Credentials In Files
+  - T1213      # Data from Information Repositories
+notes: |
+  Install Windows: https://git-scm.com/install/windows
+  Install Linux: sudo apt install git
+  For large repos, use truffleHog or gitleaks instead of manual grep for secret scanning.
+  Secrets found in git history are still valid findings even after removal — rotation is required.

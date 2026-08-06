@@ -1,0 +1,14 @@
+name: dsniff
+purpose: Network password sniffer suite
+binary: dsniff
+invocations:
+  - description: Sniff passwords
+    template: "dsniff -i {interface}"
+    example: "dsniff -i eth0"
+  - description: URL sniffer
+    template: "urlsnarf -i {interface}"
+  - description: File sniffer
+    template: "filesnarf -i {interface}"
+attack_technique_ids:
+  - T1040
+  - T1557

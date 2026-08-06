@@ -1,0 +1,24 @@
+name: hannibal-redirectscan
+purpose: Open-redirect scanner — fuzz redirect-prone query parameters with bypass payloads and confirm the app sends the browser off-site (3xx Location, meta-refresh, or JS redirect). Read-only.
+binary: hannibal-redirectscan
+invocations:
+  - description: Test a URL's redirect parameters for open-redirect
+    template: "hannibal-redirectscan {url}"
+    example: "hannibal-redirectscan 'http://target.local/login?next=/home'"
+output_parsing: |
+  Multi-line. Headline: "[REDIRECT] <host> — N open-redirect finding(s):" then per hit:
+    "param '<name>' via <payload> → Location → https://evil.example.com".
+  Or "[REDIRECT] <host> — no open redirect found".
+attack_technique_ids:
+  - T1595.002 # Active Scanning: Vulnerability Scanning
+  - T1190     # Exploit Public-Facing Application
+notes: >
+  Native reimplementation of leebaird/discover openredirect-scanner.py (MIT). Probes
+  existing + ~24 common redirect params with ~14 bypass payloads (protocol-relative,
+  backslash, single-slash, userinfo @, pre-encoded) aimed at a reserved canary host
+  (evil.example.com), confirming via a non-followed 3xx Location or a client-side
+  redirect in the body. Only GETs with crafted query strings are sent — safe, Tier 1.
+  If you know the redirect parameter, include it in the URL for a focused test.
+platform: cross-platform
+stage: vuln_scan
+tier: 1

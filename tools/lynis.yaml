@@ -1,0 +1,13 @@
+name: lynis
+purpose: Security auditing and hardening tool for Unix/Linux
+binary: lynis
+invocations:
+  - description: Full system audit
+    template: "lynis audit system"
+  - description: Quick scan
+    template: "lynis audit system --quick"
+  - description: Remote audit
+    template: "lynis audit system remote {host}"
+attack_technique_ids:
+  - T1082
+  - T1518

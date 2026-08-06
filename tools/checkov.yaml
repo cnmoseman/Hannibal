@@ -1,0 +1,42 @@
+name: checkov
+purpose: Checkov — static analysis of Terraform, CloudFormation, ARM, Bicep, Kubernetes, and Dockerfile templates to find cloud misconfigurations before deployment.
+binary: checkov
+platform: cross-platform
+invocations:
+  - description: Scan Terraform directory for misconfigurations
+    template: "checkov -d {directory}"
+    example: "checkov -d ./terraform"
+  - description: Scan a single Terraform plan file
+    template: "checkov -f {file}"
+    example: "checkov -f main.tf"
+  - description: Scan and output JSON (for reporting)
+    template: "checkov -d {directory} -o json"
+    example: "checkov -d ./infra -o json"
+  - description: Scan ARM/Bicep templates (Azure)
+    template: "checkov -d {directory} --framework arm"
+    example: "checkov -d ./arm-templates --framework arm"
+  - description: Scan with specific check IDs only
+    template: "checkov -d {directory} --check {check_ids}"
+    example: "checkov -d ./terraform --check CKV_AZURE_1,CKV_AZURE_2"
+  - description: List all available Azure checks
+    template: "checkov --list --framework terraform_plan | grep AZURE"
+    example: "checkov --list --framework terraform_plan | grep AZURE"
+  - description: Scan Kubernetes manifests
+    template: "checkov -d {directory} --framework kubernetes"
+    example: "checkov -d ./k8s-manifests --framework kubernetes"
+output_parsing: |
+  Output: passed/failed checks per resource. Key fields: CHECK_ID, RESOURCE, FILE/LINE.
+  JSON output suitable for ingestion into reporting tools.
+  Common Azure failures: CKV_AZURE_1 (storage HTTPS), CKV_AZURE_3 (storage public access),
+  CKV_AZURE_8 (AKS RBAC), CKV_AZURE_13 (VM public IP), CKV_AZURE_35 (key vault logging).
+attack_technique_ids:
+  - T1580      # Cloud Infrastructure Discovery (identifying misconfigurations)
+  - T1562.008  # Impair Defenses: Disable Cloud Logs (detects missing audit logging)
+  - T1530      # Data from Cloud Storage Object (detects public storage misconfig)
+notes: |
+  Install: pip3 install checkov
+  Cross-platform: Windows, Linux, macOS.
+  PASSIVE — static file analysis only, no API calls made.
+  GitHub: https://github.com/bridgecrewio/checkov
+  Useful in engagements: request IaC templates from client and scan pre-deployment configs.
+  Best paired with Prowler/ScoutSuite for deployed-vs-configured comparison.

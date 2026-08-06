@@ -1,0 +1,11 @@
+name: aircrack-ng
+purpose: WEP/WPA/WPA2 key cracker
+binary: aircrack-ng
+invocations:
+  - description: Crack WPA handshake
+    template: "aircrack-ng -w {wordlist} {capfile}"
+    example: "aircrack-ng -w rockyou.txt capture.cap"
+  - description: Crack WEP
+    template: "aircrack-ng {capfile}"
+attack_technique_ids:
+  - T1110.002

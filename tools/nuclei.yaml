@@ -1,0 +1,16 @@
+name: nuclei
+purpose: Fast template-based vulnerability scanner
+binary: nuclei
+invocations:
+  - description: Scan with all templates
+    template: "nuclei -u {target} -o {outfile}"
+    example: "nuclei -u https://example.com -o results.txt"
+  - description: Specific severity
+    template: "nuclei -u {target} -severity {severity}"
+  - description: Scan from list
+    template: "nuclei -l {targets_file} -t {template_dir}"
+attack_technique_ids:
+  - T1595
+  - T1190
+stage: vuln_scan
+tier: 1

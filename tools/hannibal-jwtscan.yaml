@@ -1,0 +1,26 @@
+name: hannibal-jwtscan
+purpose: JWT + OAuth auditor — decode and audit a JWT (alg=none, weak alg, kid injection, claim hygiene, sensitive/privilege data; forges alg=none attack tokens) or discover a target's OAuth/OIDC metadata.
+binary: hannibal-jwtscan
+invocations:
+  - description: Audit a JWT (local, no signature verification)
+    template: "hannibal-jwtscan {jwt}"
+    example: "hannibal-jwtscan eyJhbGciOiJub25lIn0.eyJzdWIiOiIxIn0."
+  - description: Discover OAuth/OIDC metadata for a target
+    template: "hannibal-jwtscan {url}"
+    example: "hannibal-jwtscan https://accounts.target.local/"
+output_parsing: |
+  JWT mode: "[JWT] alg=<alg> — N issue(s):" then "  - <issue>" lines and a forged alg=none
+  token to try; or "[JWT] alg=<alg> — no issues found".
+  OAuth mode: "[OAUTH] <host> — N metadata endpoint(s):" then endpoint URLs/claims, or
+  "[OAUTH] <host> — no OAuth/OIDC metadata found".
+attack_technique_ids:
+  - T1606.002 # Forge Web Credentials: SAML/JWT
+  - T1552     # Unsecured Credentials (sensitive data in token)
+notes: >
+  Native reimplementation of leebaird/discover dev-oauth-jwt-scanner (MIT). JWT analysis is
+  fully local (decode only — never verifies/forwards). OAuth mode does read-only GETs of
+  .well-known metadata. Tier 1; the actual replay of a forged token against the server is a
+  separate, operator-driven active step.
+platform: cross-platform
+stage: vuln_scan
+tier: 1

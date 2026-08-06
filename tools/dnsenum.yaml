@@ -1,0 +1,20 @@
+name: dnsenum
+purpose: DNS enumeration — zone transfers, subdomain brute-forcing, Google scraping, reverse lookups.
+binary: dnsenum
+invocations:
+  - description: Full DNS enumeration
+    template: "dnsenum {domain}"
+    example: "dnsenum target.local"
+  - description: Subdomain brute force with wordlist
+    template: "dnsenum --dnsserver {dns_server} -f {wordlist} {domain}"
+    example: "dnsenum --dnsserver 192.168.1.1 -f /usr/share/wordlists/dns/subdomains-top1million-5000.txt target.local"
+  - description: Zone transfer attempt
+    template: "dnsenum --enum {domain} -p 0 -s 0"
+    example: "dnsenum --enum target.local -p 0 -s 0"
+output_parsing: |
+  NS/MX records listed at start. Subdomains found listed with IPs. Zone transfer output shows all zone records.
+  "zone transfer was successful" indicates misconfigured DNS server.
+attack_technique_ids:
+  - T1590.002 # Gather Victim Network Information: DNS
+  - T1596.001 # Search Open Technical Databases: DNS/Passive DNS
+notes: Zone transfer success (AXFR) is a critical finding — reveals full internal DNS structure.

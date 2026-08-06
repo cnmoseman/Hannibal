@@ -1,0 +1,45 @@
+name: scoutsuite
+purpose: ScoutSuite — NCC Group multi-cloud security auditing tool for AWS, Azure, GCP, Alibaba, and Oracle. Produces interactive HTML reports of security posture.
+binary: scout
+platform: cross-platform
+invocations:
+  - description: Scan Azure with az CLI credentials
+    template: "scout azure --cli"
+    example: "scout azure --cli"
+  - description: Scan Azure with service principal
+    template: "scout azure --service-principal --tenant {tenant_id} --subscriptions {sub_id} --client-id {app_id} --client-secret {secret}"
+    example: "scout azure --service-principal --tenant abc.onmicrosoft.com --subscriptions xxx --client-id yyy --client-secret zzz"
+  - description: Scan specific Azure services only (faster)
+    template: "scout azure --cli --services {services}"
+    example: "scout azure --cli --services storageaccounts keyvaults virtualmachines aad"
+  - description: Generate report in custom output directory
+    template: "scout azure --cli --report-dir {dir}"
+    example: "scout azure --cli --report-dir ./reports/client_azure"
+  - description: Exclude a service from scan
+    template: "scout azure --cli --exclude {services}"
+    example: "scout azure --cli --exclude cosmosdb"
+  - description: Scan Azure Active Directory only
+    template: "scout azure --cli --services aad"
+    example: "scout azure --cli --services aad"
+output_parsing: |
+  Generates interactive HTML report at scoutsuite-report/scoutsuite_report.html.
+  Dashboard: summary with danger/warning/good counts per service.
+  Per-service drill-down: individual findings with affected resources and remediation.
+  Export findings as JSON: scoutsuite-report/scoutsuite-results/scoutsuite_results_azure-*.json
+  Key Azure services: aad (Entra ID), storageaccounts, keyvaults, virtualmachines,
+  sqldatabases, appservices, networksecuritygroups, loadbalancers, securitycenter.
+attack_technique_ids:
+  - T1580      # Cloud Infrastructure Discovery
+  - T1562.008  # Impair Defenses: Disable Cloud Logs
+  - T1530      # Data from Cloud Storage Object
+  - T1087.004  # Account Discovery: Cloud Account
+  - T1526      # Cloud Service Discovery
+notes: |
+  Install: pip3 install scoutsuite
+  Cross-platform: Windows, Linux, macOS.
+  PASSIVE — read-only API calls.
+  GitHub: https://github.com/nccgroup/ScoutSuite
+  Requires: az login (--cli) or service principal credentials.
+  The HTML report is client-deliverable quality — good for reporting phase.
+  Pairs well with Prowler: ScoutSuite for visual/HTML output, Prowler for compliance mapping.
+  Scanning all services takes 15-60 min on large Azure tenants — use --services to speed up.

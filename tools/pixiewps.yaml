@@ -1,0 +1,8 @@
+name: pixiewps
+purpose: Offline WPS PIN brute-force (pixie dust attack)
+binary: pixiewps
+invocations:
+  - description: Pixie dust attack
+    template: "pixiewps -e {pke} -r {pkr} -s {e-hash1} -z {e-hash2} -a {authkey} -n {e-nonce}"
+attack_technique_ids:
+  - T1110

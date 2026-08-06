@@ -1,0 +1,10 @@
+name: ettercap
+purpose: Comprehensive network MITM attack suite
+binary: ettercap
+invocations:
+  - description: ARP poison MITM
+    template: "ettercap -T -M arp:remote /{target1}// /{target2}//"
+  - description: Launch GUI
+    template: "ettercap -G &"
+attack_technique_ids:
+  - T1557.002

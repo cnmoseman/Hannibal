@@ -1,0 +1,20 @@
+name: hannibal-wafdetect
+purpose: WAF detection — fingerprint known WAFs via response signatures plus a behavioral block probe (benign vs. attack request).
+binary: hannibal-wafdetect
+invocations:
+  - description: Detect a WAF on a URL
+    template: "hannibal-wafdetect {url}"
+    example: "hannibal-wafdetect http://target.local/"
+output_parsing: |
+  Single line on stdout:
+    "[WAF] <host> — DETECTED: <names> (signature: ...; behavioral block (200 -> 403))"
+  or "[WAF] <host> — none detected (baseline 200, attack 200)".
+attack_technique_ids:
+  - T1595.002 # Active Scanning: Vulnerability Scanning
+notes: >
+  Native reimplementation of leebaird/discover dev-waf-detect (MIT). Sends ~2 requests
+  (a benign baseline and one obvious-attack request) — non-intrusive, safe to run
+  unattended. Pairs with whatweb in the fingerprint stage.
+platform: cross-platform
+stage: fingerprint
+tier: 1

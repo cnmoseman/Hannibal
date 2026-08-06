@@ -1,0 +1,7 @@
+name: dradis
+purpose: Collaboration and reporting framework for pentesters
+binary: dradis
+install: "sudo apt install dradis"
+invocations:
+  - description: Start Dradis server
+    template: "dradis start"

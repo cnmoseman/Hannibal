@@ -1,0 +1,14 @@
+name: msfconsole
+purpose: Metasploit Framework interactive console
+binary: msfconsole
+invocations:
+  - description: Launch console
+    template: "msfconsole"
+  - description: Execute resource script
+    template: "msfconsole -r {scriptfile}"
+  - description: Run module directly
+    template: "msfconsole -q -x 'use {module}; set RHOSTS {target}; run; exit'"
+attack_technique_ids:
+  - T1203
+  - T1059
+  - T1190

@@ -1,0 +1,16 @@
+name: faraday
+purpose: Integrated multiuser pentest environment (terminal client for a Faraday server)
+binary: faraday-cli
+install: "sudo apt install faraday-cli   # web server (optional): sudo apt install faraday"
+invocations:
+  - description: Show Faraday server connection status
+    template: "faraday-cli status"
+    example: "faraday-cli status"
+  - description: Import a tool's scan output into a workspace
+    template: "faraday-cli tool report {report_file}"
+    example: "faraday-cli tool report nmap_scan.xml"
+notes: |
+  The legacy GTK `faraday-client` is retired; the terminal client is `faraday-cli`
+  (Kali package `faraday-cli`). The full web platform/server is the separate `faraday`
+  package (`faraday-server`, web UI on :5985) — install it only if you want to self-host
+  the server rather than point faraday-cli at an existing one.

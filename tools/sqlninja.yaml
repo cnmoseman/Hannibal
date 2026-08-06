@@ -1,0 +1,11 @@
+name: sqlninja
+purpose: SQL Server injection and takeover tool
+binary: sqlninja
+invocations:
+  - description: "Mode: test"
+    template: "sqlninja -m t -f {configfile}"
+  - description: "Mode: fingerprint"
+    template: "sqlninja -m f -f {configfile}"
+attack_technique_ids:
+  - T1190
+  - T1059.003

@@ -1,0 +1,12 @@
+name: bulk-extractor
+purpose: High-speed digital forensics scanner
+binary: bulk_extractor
+invocations:
+  - description: Full scan
+    template: "bulk_extractor -o {outdir} {image}"
+    example: "bulk_extractor -o output/ disk.img"
+  - description: Scan for emails
+    template: "bulk_extractor -E email -o {outdir} {image}"
+attack_technique_ids:
+  - T1005
+  - T1552

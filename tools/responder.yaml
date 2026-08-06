@@ -1,0 +1,12 @@
+name: responder
+purpose: LLMNR/NBT-NS/MDNS poisoner and credential catcher
+binary: responder
+invocations:
+  - description: Start on interface
+    template: "responder -I {interface} -wrf"
+    example: "responder -I eth0 -wrf"
+  - description: Analyze mode only
+    template: "responder -I {interface} -A"
+attack_technique_ids:
+  - T1557.001
+  - T1040

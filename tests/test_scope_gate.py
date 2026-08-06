@@ -1,0 +1,202 @@
+"""Tests for scope gating logic."""
+import pytest
+from src.safeguards.scope_gate import check_scope, extract_targets, parse_scope
+
+
+SCOPE_SINGLE_NET = {
+    "cidrs": ["192.168.1.0/24"],
+    "domains": ["target.local", "*.lab.internal"],
+    "ips": [],
+}
+
+SCOPE_WITH_WINDOW = {
+    "cidrs": ["10.10.0.0/16"],
+    "domains": [],
+    "ips": [],
+    "time_window": {
+        "start": "2020-01-01T00:00:00+00:00",
+        "end": "2099-12-31T23:59:59+00:00",
+    },
+}
+
+SCOPE_EXPIRED_WINDOW = {
+    "cidrs": ["10.0.0.0/8"],
+    "domains": [],
+    "ips": [],
+    "time_window": {
+        "start": "2020-01-01T00:00:00+00:00",
+        "end": "2020-01-02T00:00:00+00:00",
+    },
+}
+
+
+class TestExtractTargets:
+    def test_extracts_ipv4(self):
+        targets = extract_targets("nmap -sV 192.168.1.10")
+        assert "192.168.1.10" in targets
+
+    def test_extracts_multiple_ips(self):
+        targets = extract_targets("nmap 10.0.0.1 10.0.0.2")
+        assert "10.0.0.1" in targets
+        assert "10.0.0.2" in targets
+
+    def test_extracts_domain(self):
+        targets = extract_targets("gobuster dir -u http://target.local/")
+        assert "target.local" in targets
+
+    def test_ignores_yaml_extension(self):
+        targets = extract_targets("cat tools/nmap.yaml")
+        assert not any(t.endswith(".yaml") for t in targets)
+
+    def test_empty_command(self):
+        assert extract_targets("ls -la") == []
+
+    def test_ignores_url_path_filenames(self):
+        # Path segments like '/Login.asp' must not be mistaken for hostnames.
+        cmd = ("whatweb http://testasp.vulnweb.com/Login.asp "
+               "http://testasp.vulnweb.com/Register.asp "
+               "http://testasp.vulnweb.com/showforum.asp?id=0")
+        targets = extract_targets(cmd)
+        assert targets == ["testasp.vulnweb.com"]
+
+    def test_url_path_command_stays_in_scope(self):
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        cmd = "whatweb http://testasp.vulnweb.com/Login.asp http://testasp.vulnweb.com/Search.asp"
+        assert check_scope(cmd, scope).allowed is True
+
+    def test_ignores_nmap_script_arg_keys(self):
+        # NSE script-args like 'http-sql-injection.maxpages=20' look like a hostname
+        # but are tool parameters — they must not be treated as targets.
+        cmd = ("nmap --script http-sql-injection "
+               "--script-args http-sql-injection.maxpages=20 testasp.vulnweb.com")
+        targets = extract_targets(cmd)
+        assert "testasp.vulnweb.com" in targets
+        assert "http-sql-injection.maxpages" not in targets
+
+    def test_script_arg_command_stays_in_scope(self):
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        cmd = ("nmap --script-args http-sql-injection.maxpages=20,smtp-open-relay.domain=x "
+               "testasp.vulnweb.com")
+        assert check_scope(cmd, scope).allowed is True
+
+    def test_ignores_user_agent_version_as_ip(self):
+        # The 4-octet "Chrome/150.0.0.0" in a browser User-Agent is a version string,
+        # not a target — it must not be extracted as an IP (it was leaking into the
+        # audit-log spreadsheet copy and could falsely trip the scope gate).
+        cmd = ('whatweb --user-agent "Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+               'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36" '
+               "https://real-target.example")
+        targets = extract_targets(cmd)
+        assert "150.0.0.0" not in targets
+        assert "real-target.example" in targets
+
+    def test_user_agent_command_stays_in_scope(self):
+        # A command whose only IP-shaped token is the UA version must not be blocked.
+        scope = {"domains": ["real-target.example"], "ips": [], "cidrs": []}
+        cmd = ('curl -A "Mozilla/5.0 ... Chrome/150.0.0.0 Safari/537.36" '
+               "https://real-target.example")
+        assert check_scope(cmd, scope).allowed is True
+
+    def test_real_ip_after_slash_free_context_still_extracted(self):
+        # Guard against over-stripping: a genuine bare-IP target is still captured.
+        assert extract_targets("nmap -sV 203.0.113.7") == ["203.0.113.7"]
+
+
+class TestScopeFacets:
+    """Discovered facets of an authorized domain (subdomains + resolved IP) are in-scope."""
+
+    def test_subdomain_of_authorized_domain_in_scope(self):
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        assert check_scope("whatweb http://www.testasp.vulnweb.com/", scope).allowed is True
+
+    def test_resolved_ip_of_authorized_domain_in_scope(self, monkeypatch):
+        import src.safeguards.scope_gate as sg
+        monkeypatch.setattr(sg, "_resolve_domain_ips",
+                            lambda d: frozenset({"44.238.29.244"}))
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        assert check_scope("nmap -sV 44.238.29.244", scope).allowed is True
+
+    def test_unrelated_ip_still_blocked(self, monkeypatch):
+        import src.safeguards.scope_gate as sg
+        monkeypatch.setattr(sg, "_resolve_domain_ips",
+                            lambda d: frozenset({"44.238.29.244"}))
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        # A different IP (not what the domain resolves to) is still out of scope.
+        assert check_scope("nmap -sV 8.8.8.8", scope).allowed is False
+
+    def test_no_targets_in_local_command(self):
+        targets = extract_targets("python3 generate_report.py")
+        assert targets == []
+
+
+class TestScopeGate:
+    def test_in_scope_ip(self):
+        result = check_scope("nmap -sV 192.168.1.50", SCOPE_SINGLE_NET)
+        assert result.allowed is True
+
+    def test_out_of_scope_ip(self):
+        result = check_scope("nmap -sV 10.0.0.1", SCOPE_SINGLE_NET)
+        assert result.allowed is False
+        assert "10.0.0.1" in result.reason
+        assert "10.0.0.1" in result.blocked_targets
+
+    def test_in_scope_domain(self):
+        result = check_scope("gobuster dir -u http://target.local/", SCOPE_SINGLE_NET)
+        assert result.allowed is True
+
+    def test_wildcard_domain_match(self):
+        result = check_scope("ffuf -u http://api.lab.internal/", SCOPE_SINGLE_NET)
+        assert result.allowed is True
+
+    def test_out_of_scope_domain(self):
+        result = check_scope("nikto -h evil.example.com", SCOPE_SINGLE_NET)
+        assert result.allowed is False
+        assert "evil.example.com" in result.blocked_targets
+
+    def test_no_target_command_allowed(self):
+        result = check_scope("python3 script.py", SCOPE_SINGLE_NET)
+        assert result.allowed is True
+
+    def test_active_time_window_allows(self):
+        result = check_scope("nmap 10.10.1.1", SCOPE_WITH_WINDOW)
+        assert result.allowed is True
+
+    def test_expired_time_window_blocks(self):
+        result = check_scope("nmap 10.0.0.1", SCOPE_EXPIRED_WINDOW)
+        assert result.allowed is False
+        assert "window" in result.reason.lower()
+
+    def test_mixed_in_and_out_blocks(self):
+        """One in-scope, one out-of-scope → blocked."""
+        result = check_scope("nmap 192.168.1.1 8.8.8.8", SCOPE_SINGLE_NET)
+        assert result.allowed is False
+        assert "8.8.8.8" in result.blocked_targets
+        assert "192.168.1.1" not in result.blocked_targets
+
+    def test_individual_ip_in_scope(self):
+        scope = {"cidrs": [], "ips": ["172.16.0.5"], "domains": []}
+        result = check_scope("nmap 172.16.0.5", scope)
+        assert result.allowed is True
+
+    def test_individual_ip_not_in_cidr_blocked(self):
+        scope = {"cidrs": ["192.168.0.0/24"], "ips": [], "domains": []}
+        result = check_scope("nmap 192.168.1.1", scope)
+        assert result.allowed is False
+
+    def test_cidr_boundary_last_host(self):
+        scope = {"cidrs": ["192.168.1.0/24"], "ips": [], "domains": []}
+        result = check_scope("nmap 192.168.1.254", scope)
+        assert result.allowed is True
+
+    def test_cidr_broadcast_address(self):
+        scope = {"cidrs": ["192.168.1.0/24"], "ips": [], "domains": []}
+        result = check_scope("nmap 192.168.1.255", scope)
+        assert result.allowed is True
+
+    def test_external_ip_blocked(self):
+        result = check_scope("ping 8.8.8.8", SCOPE_SINGLE_NET)
+        assert result.allowed is False
+
+    def test_block_reason_mentions_scope(self):
+        result = check_scope("nmap 1.2.3.4", SCOPE_SINGLE_NET)
+        assert "authorized scope" in result.reason.lower() or "BLOCKED" in result.reason

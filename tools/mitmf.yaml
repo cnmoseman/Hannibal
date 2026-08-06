@@ -1,0 +1,17 @@
+name: mitmf
+purpose: Man-in-the-Middle Framework with plugin support
+binary: mitmf
+runnable: false
+notes: |
+  REFERENCE-ONLY — MITMf is Python-2 only and unmaintained; it was dropped from the
+  Kali repos, so there is no working install on a current box. Kept for discussion of
+  MITM/injection technique; use bettercap or ettercap (both installed by setup.sh) for
+  live man-in-the-middle work instead.
+invocations:
+  - description: ARP spoof with spoof plugin
+    template: "mitmf --arp --spoof --gateway {gateway} --target {target} -i {interface}"
+  - description: Inject JS
+    template: "mitmf --arp --spoof --gateway {gateway} --target {target} -i {interface} --jskeylogger"
+attack_technique_ids:
+  - T1557
+  - T1040

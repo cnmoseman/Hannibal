@@ -1,0 +1,20 @@
+name: masscan
+purpose: Extremely fast TCP port scanner — scan entire internet-scale ranges at 10M packets/second.
+binary: masscan
+invocations:
+  - description: Fast port scan of range
+    template: "sudo masscan {target} -p{ports} --rate={rate} -oL {output_file}"
+    example: "sudo masscan 192.168.1.0/24 -p22,80,443,8080 --rate=1000 -oL masscan_results.txt"
+  - description: Top port scan
+    template: "sudo masscan {target} --top-ports 100 --rate={rate}"
+    example: "sudo masscan 10.0.0.0/16 --top-ports 100 --rate=5000"
+  - description: Full port range
+    template: "sudo masscan {target} -p0-65535 --rate={rate} -oX {output_file}"
+    example: "sudo masscan 192.168.1.10 -p0-65535 --rate=1000 -oX masscan_full.xml"
+output_parsing: |
+  List format: "open tcp PORT IP TIMESTAMP". XML format compatible with nmap tools.
+  Feed open ports into nmap for service detection.
+attack_technique_ids:
+  - T1595.001  # Active Scanning: Scanning IP Blocks
+  - T1046     # Network Service Discovery
+notes: Requires root. Keep --rate low (≤1000) on lab networks to avoid disruption. Complement with nmap -sV.

@@ -1,0 +1,67 @@
+name: az
+purpose: Azure CLI — authenticate, enumerate, and interact with all Azure resources and Entra ID.
+binary: az
+platform: cross-platform
+invocations:
+  - description: Login to Azure (device code flow — works headless)
+    template: "az login --use-device-code"
+    example: "az login --use-device-code"
+  - description: List all subscriptions accessible to the authenticated principal
+    template: "az account list -o table"
+    example: "az account list -o table"
+  - description: Set active subscription
+    template: "az account set --subscription {subscription_id}"
+    example: "az account set --subscription 00000000-0000-0000-0000-000000000000"
+  - description: Enumerate all resource groups in current subscription
+    template: "az group list -o table"
+    example: "az group list -o table"
+  - description: List all VMs in subscription
+    template: "az vm list -o table"
+    example: "az vm list -o table"
+  - description: List storage accounts
+    template: "az storage account list -o table"
+    example: "az storage account list -o table"
+  - description: List storage blobs (check for public containers)
+    template: "az storage blob list --account-name {account} --container-name {container} -o table"
+    example: "az storage blob list --account-name mystorage --container-name public -o table"
+  - description: List Key Vaults
+    template: "az keyvault list -o table"
+    example: "az keyvault list -o table"
+  - description: List Key Vault secrets
+    template: "az keyvault secret list --vault-name {vault_name} -o table"
+    example: "az keyvault secret list --vault-name myvault -o table"
+  - description: List all users in Entra ID
+    template: "az ad user list -o table"
+    example: "az ad user list -o table"
+  - description: List all service principals
+    template: "az ad sp list --all -o table"
+    example: "az ad sp list --all -o table"
+  - description: List role assignments for current user
+    template: "az role assignment list --assignee {upn} -o table"
+    example: "az role assignment list --assignee user@corp.com -o table"
+  - description: List all role assignments in subscription
+    template: "az role assignment list --all -o table"
+    example: "az role assignment list --all -o table"
+  - description: Get current signed-in identity
+    template: "az account show"
+    example: "az account show"
+  - description: List App Registrations
+    template: "az ad app list -o table"
+    example: "az ad app list -o table"
+  - description: Run arbitrary REST API call (useful for undocumented endpoints)
+    template: "az rest --method GET --url '{url}'"
+    example: "az rest --method GET --url 'https://management.azure.com/subscriptions?api-version=2020-01-01'"
+output_parsing: |
+  Default output: JSON. Use -o table for human-readable, -o tsv for scripting.
+  Pipe to jq for filtering: az resource list | jq '.[] | .name'
+attack_technique_ids:
+  - T1526    # Cloud Service Discovery
+  - T1538    # Cloud Service Dashboard
+  - T1580    # Cloud Infrastructure Discovery
+  - T1087.004  # Account Discovery: Cloud Account
+  - T1530    # Data from Cloud Storage Object
+notes: |
+  Install: https://learn.microsoft.com/en-us/cli/azure/install-azure-cli
+  Cross-platform: Windows (winget/MSI), Linux (apt/curl), macOS (brew).
+  For non-interactive use: az login --service-principal -u {app_id} -p {secret} --tenant {tenant_id}
+  Always check: az account show (confirm you're in the right tenant/subscription before running commands).

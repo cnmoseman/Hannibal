@@ -1,0 +1,11 @@
+name: foremost
+purpose: File carving and data recovery tool
+binary: foremost
+invocations:
+  - description: Carve files from image
+    template: "foremost -i {image} -o {outdir}"
+    example: "foremost -i disk.img -o recovered/"
+  - description: Specific file types
+    template: "foremost -t {types} -i {image} -o {outdir}"
+attack_technique_ids:
+  - T1005

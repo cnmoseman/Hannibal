@@ -1,0 +1,159 @@
+"""Load and expose application config from config.yaml."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Optional
+
+import yaml
+from pydantic import BaseModel, Field, model_validator
+
+
+class LLMConfig(BaseModel):
+    provider: str = "openai"
+    model: str = "gpt-4o"
+    api_key_env: str = "OPENAI_API_KEY"
+    base_url: Optional[str] = None
+    # Skip TLS certificate verification (openai_compatible only). Opt-in, for
+    # self-signed LOCAL endpoints such as an Ollama box behind a self-signed proxy.
+    # Disables MITM protection — never enable for internet-facing keyed APIs.
+    verify_ssl: bool = True
+    # AWS Bedrock (provider: bedrock). Auth uses the standard AWS credential chain
+    # (env vars, ~/.aws, or an instance role) — there is no api_key_env for Bedrock.
+    # Region falls back to AWS_REGION / AWS_DEFAULT_REGION when left unset.
+    aws_region: Optional[str] = None
+    aws_profile: Optional[str] = None
+    temperature: float = 0.1
+    max_tokens: int = 4096
+    # Compact-context mode: trim the chat prompt for small/local models (skip the ATT&CK
+    # taxonomy on command turns, cap history) so a 7-14B isn't drowned in context it can't
+    # use. Off by default; turn on for a small/local model, off for frontier cloud models.
+    compact_context: bool = False
+
+
+class ExecutionConfig(BaseModel):
+    require_approval: bool = True
+    timeout_seconds: int = 300
+    workspace_dir: str = "./workspaces"
+    # Scope gating for OPERATOR-typed commands (the command tab). Defaults on. When set
+    # false (via Settings), operator commands run against any target — the audit trail and
+    # the command-tab warning banner remain. The autonomous engine (unattended runs) is
+    # ALWAYS scope-gated regardless of this flag; it can never be disabled from here.
+    enforce_scope: bool = True
+
+
+class OperatorConfig(BaseModel):
+    # The human operator's name/handle, set at install (scripts/setup.sh) and editable in
+    # Settings. Shown as the Operator on hand-run commands in the audit log's spreadsheet
+    # export. Defaults to "operator" when left blank.
+    name: str = "operator"
+
+
+class DatabaseConfig(BaseModel):
+    path: str = "./hannibal.db"
+
+
+class AuditConfig(BaseModel):
+    log_file: str = "./audit.log"
+
+
+class ToolsConfig(BaseModel):
+    definitions_dir: str = "./tools"
+
+
+class AttackConfig(BaseModel):
+    data_file: str = "./data/attack_enterprise.json"
+
+
+class ServerConfig(BaseModel):
+    host: str = "0.0.0.0"
+    port: int = 8000
+    static_dir: str = "./frontend/dist"
+
+
+class EgressConfig(BaseModel):
+    # Distributed egress for ACTIVE target recon: a pool of proxy URLs the funnel rotates
+    # over so no single source IP shows the whole-cohort fan-out. Empty = disabled (every
+    # request leaves direct, exactly as before). Blend quality = pool quality (FireProx /
+    # residential best; datacenter/VPS moderate; Tor exits are blocklisted — avoid).
+    proxies: list[str] = []          # e.g. ["socks5://1.2.3.4:1080", "http://user:pass@h:port"]
+    policy: str = "per-host"         # per-host (stable host→proxy) | round-robin
+
+
+class OSINTConfig(BaseModel):
+    dehashed_email_env: str = "DEHASHED_EMAIL"
+    dehashed_api_key_env: str = "DEHASHED_API_KEY"
+    hibp_api_key_env: str = "HIBP_API_KEY"
+    shodan_api_key_env: str = "SHODAN_API_KEY"
+    censys_api_id_env: str = "CENSYS_API_ID"
+    censys_api_secret_env: str = "CENSYS_API_SECRET"
+    numverify_api_key_env: str = "NUMVERIFY_API_KEY"
+    abuseipdb_api_key_env: str = "ABUSEIPDB_API_KEY"
+    # Opt-in high-stealth mode: route browser-like fetches through curl_cffi so the TLS
+    # ClientHello (JA3/JA4) matches a real Chrome — defeats JA3-fingerprinting WAFs that
+    # block Python's httpx regardless of headers. No effect unless curl_cffi is installed.
+    tls_impersonate: bool = False
+    egress: EgressConfig = Field(default_factory=EgressConfig)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_null_sections(cls, data):
+        # Same guard as AppConfig, one level down: a commented-out sub-block (e.g.
+        # `egress:` with only comments under it) parses as YAML null. Treat a null
+        # nested section as absent so its model default applies instead of failing
+        # validation on None-vs-model.
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if v is not None}
+        return data
+
+
+class AppConfig(BaseModel):
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
+    operator: OperatorConfig = Field(default_factory=OperatorConfig)
+    database: DatabaseConfig = Field(default_factory=DatabaseConfig)
+    audit: AuditConfig = Field(default_factory=AuditConfig)
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    attack: AttackConfig = Field(default_factory=AttackConfig)
+    server: ServerConfig = Field(default_factory=ServerConfig)
+    osint: OSINTConfig = Field(default_factory=OSINTConfig)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_null_sections(cls, data):
+        # A section header with only commented-out children (e.g. `osint:` with every
+        # line a comment) parses as YAML null. Treat a null section as absent so its
+        # model default applies, instead of failing validation on None-vs-dict.
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if v is not None}
+        return data
+
+
+_config: Optional[AppConfig] = None
+
+
+def load_config(path: str = "config.yaml") -> AppConfig:
+    global _config
+    config_path = Path(path)
+    if not config_path.exists():
+        example = Path("config.yaml.example")
+        if example.exists():
+            raise FileNotFoundError(
+                f"config.yaml not found. Copy config.yaml.example to config.yaml and fill in your values."
+            )
+        _config = AppConfig()
+        return _config
+
+    with open(config_path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+
+    _config = AppConfig.model_validate(raw)
+    return _config
+
+
+def get_config() -> AppConfig:
+    return load_config()
+
+
+def get_api_key(cfg: LLMConfig) -> Optional[str]:
+    return os.environ.get(cfg.api_key_env)

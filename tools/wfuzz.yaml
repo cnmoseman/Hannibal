@@ -1,0 +1,14 @@
+name: wfuzz
+purpose: Web application fuzzer
+binary: wfuzz
+invocations:
+  - description: Directory fuzz
+    template: "wfuzz -c -w {wordlist} --hc 404 {target}/FUZZ"
+    example: "wfuzz -c -w /usr/share/wordlists/dirb/common.txt --hc 404 http://target/FUZZ"
+  - description: Parameter fuzz
+    template: "wfuzz -c -w {wordlist} --hc 404 '{target}?FUZZ=value'"
+  - description: POST body fuzz
+    template: "wfuzz -c -w {wordlist} -d 'user=FUZZ&pass=test' {target}"
+attack_technique_ids:
+  - T1190
+  - T1595.002

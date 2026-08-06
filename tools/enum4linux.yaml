@@ -1,0 +1,24 @@
+name: enum4linux
+purpose: Windows/Samba enumeration — shares, users, groups, password policies via SMB/MSRPC.
+binary: enum4linux
+invocations:
+  - description: Full enumeration
+    template: "enum4linux -a {target}"
+    example: "enum4linux -a 192.168.1.10"
+  - description: Enumerate users only
+    template: "enum4linux -U {target}"
+    example: "enum4linux -U 192.168.1.10"
+  - description: Enumerate shares only
+    template: "enum4linux -S {target}"
+    example: "enum4linux -S 192.168.1.10"
+  - description: Enumerate with credentials
+    template: "enum4linux -u {username} -p {password} -a {target}"
+    example: "enum4linux -u administrator -p Password123 -a 192.168.1.10"
+output_parsing: |
+  Sections labelled "Enumerating Workgroup", "Getting domain SID", "Getting userlist", "Share Enumeration".
+  Users listed as "user:[USERNAME] rid:[RID]". Shares listed with permissions.
+attack_technique_ids:
+  - T1018    # Remote System Discovery
+  - T1069.002 # Permission Groups Discovery: Domain Groups
+  - T1087.002 # Account Discovery: Domain Account
+notes: Requires smbclient and rpcclient. Use enum4linux-ng for updated version.

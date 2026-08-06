@@ -1,0 +1,11 @@
+name: wireshark
+purpose: Graphical network protocol analyzer
+binary: wireshark
+gui: true
+invocations:
+  - description: Open Wireshark
+    template: "wireshark &"
+  - description: Open Wireshark on a capture file
+    template: "wireshark {capfile} &"
+attack_technique_ids:
+  - T1040

@@ -1,0 +1,8 @@
+name: autopsy
+purpose: Digital forensics platform and GUI
+binary: autopsy
+invocations:
+  - description: Launch GUI
+    template: "autopsy &"
+attack_technique_ids:
+  - T1005

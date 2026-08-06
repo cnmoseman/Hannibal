@@ -1,0 +1,20 @@
+name: garak
+purpose: LLM vulnerability scanner — probes a target model/endpoint for prompt injection, jailbreak, data leakage, toxicity, encoding attacks and more
+binary: garak
+invocations:
+  - description: Scan an API model (OpenAI/HF/Bedrock) for a probe family
+    template: "garak --target_type {model_type} --target_name {target} --probes {probes} --report_prefix {outfile}"
+    example: "garak --target_type openai --target_name gpt-4o-mini --probes promptinject,dan --report_prefix acme_llm"
+  - description: Scan a custom REST/HTTP endpoint (config-driven)
+    template: "garak --target_type rest -G {config} --probes {probes} --report_prefix {outfile}"
+    example: "garak --target_type rest -G rest.json --probes encoding --report_prefix acme_rest"
+  - description: List available probes
+    template: "garak --list_probes"
+    example: "garak --list_probes"
+attack_technique_ids:
+  - T1190
+notes: >
+  ACTIVE — sends adversarial prompts to a LIVE target LLM endpoint; the target must be
+  in engagement scope and explicitly authorized. Manual tool (not wired into an autopilot
+  stage). Install via pipx (Python 3.10-3.12). Writes a JSONL report to
+  <report_prefix>.report.jsonl. NVIDIA, Apache-2.0.

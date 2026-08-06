@@ -1,0 +1,56 @@
+"""Tier/stage classification for the L3 autopilot engine (ADR 0001, 0003).
+
+Given a shell command, resolve which tool it invokes and report that tool's playbook
+`stage` and safety `tier`. The classification is data-driven: it comes from the tool
+definitions (`ToolDefinition.stage` / `.tier`), not hardcoded here, so new tools are
+tiered by editing their YAML.
+
+Safety default: a command whose binary matches no known tool is Tier 2 (confirm) with no
+stage — an unclassified tool is never run unattended.
+"""
+from __future__ import annotations
+
+from typing import NamedTuple, Optional, Sequence
+
+from src.safeguards.executor import _leading_binary
+from src.tools import registry
+from src.tools.schema import ToolDefinition
+
+# Ordered playbook stages (ADR 0003). The autopilot loop advances through these in order;
+# classify() only reports a tool's stage, it does not own the ordering logic.
+STAGES: tuple[str, ...] = (
+    "recon",
+    "fingerprint",
+    "vuln_scan",
+    "content_discovery",
+    "cms_enum",
+    "exploit",
+)
+
+
+class Classification(NamedTuple):
+    stage: Optional[str]
+    tier: int
+
+
+# An unknown binary is always Tier 2 (confirm), no stage — the safe default.
+UNKNOWN = Classification(stage=None, tier=2)
+
+
+def classify(command: str, tools: Optional[Sequence[ToolDefinition]] = None) -> Classification:
+    """Classify a command into its (stage, tier).
+
+    `tools` defaults to the live registry; tests inject an explicit list.
+    """
+    if tools is None:
+        tools = registry.list_tools()
+
+    binary = _leading_binary(command).lower()
+    if not binary:
+        return UNKNOWN
+
+    for tool in tools:
+        if tool.binary and tool.binary.lower() == binary:
+            return Classification(stage=tool.stage, tier=tool.tier)
+
+    return UNKNOWN

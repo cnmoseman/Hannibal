@@ -1,0 +1,13 @@
+name: macchanger
+purpose: MAC address spoofing utility
+binary: macchanger
+invocations:
+  - description: Set random MAC
+    template: "macchanger -r {interface}"
+    example: "macchanger -r eth0"
+  - description: Set specific MAC
+    template: "macchanger -m {mac} {interface}"
+  - description: Show current MAC
+    template: "macchanger -s {interface}"
+attack_technique_ids:
+  - T1036

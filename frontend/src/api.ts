@@ -1,0 +1,1961 @@
+import type { Engagement, AuditEntry, PhishingConfig, PhishingCampaign } from './types';
+import { resolvedZone, getHourFormat } from './time';
+
+const BASE = '/api';
+
+export interface AutoConfigPayload {
+  credentials: { username: string; password: string }[];
+  username_wordlist: string;
+  password_wordlist: string;
+  login_url: string;
+  ad_domain: string;
+  ports: string;
+  authenticated: boolean;
+}
+
+// ── File parser (BloodHound / AzureHound → ranked target list) ────────────────
+export interface ParseReason { text: string; weight: number; severity: string; }
+export interface ParseTarget {
+  name: string; id: string; type: string; domain: string; enabled: boolean;
+  score: number; severity: string; tags: string[]; reasons: ParseReason[]; attack?: string[];
+}
+export interface BreachSummary {
+  checked: boolean; available: boolean; service: string; domains: string[];
+  matched: number; plaintext: number; error: string | null;
+}
+export interface PostureCaPolicy { name: string; state: string; scope: string; exclusions: number; excluded_sample: string[]; }
+export interface PostureExcludedUser { upn: string; count: number; policies?: string[]; }
+export interface PostureOAuthGrant { app: string; resource: string; scopes: string[]; }
+export interface PostureDevices { total: number; managed: number; compliant: number; trust_types: Record<string, number>; }
+export interface PosturePimEligible { principal: string; role: string; }
+export interface PostureGroupMember { name: string; type: 'user' | 'sp' | 'group'; }
+export interface PosturePrivGroup { name: string; members: number; member_list?: PostureGroupMember[]; }
+export interface PostureData {
+  ca_policies?: {
+    enforced_mfa: PostureCaPolicy[];
+    reporting_mfa: PostureCaPolicy[];
+    has_universal_mfa: boolean;
+    top_excluded: PostureExcludedUser[];
+  };
+  oauth_grants?: PostureOAuthGrant[];
+  devices?: PostureDevices | null;
+  tenant?: Record<string, unknown>;
+  pim_eligible?: PosturePimEligible[];
+  privileged_groups?: PosturePrivGroup[];
+}
+export interface ParseResult {
+  sources: string[]; stats: Record<string, number>; severity_counts: Record<string, number>;
+  target_count: number; targets: ParseTarget[]; warnings: string[]; breach?: BreachSummary | null;
+  posture?: PostureData | null;
+}
+
+// Render the current parse result as a themed HTML report and open it in a new tab.
+// The parser is in-memory, so we POST the result the panel already holds and open
+// the returned HTML as a blob (same Save-as-PDF flow as the OSINT report).
+export async function openParserReport(result: ParseResult, title: string): Promise<void> {
+  const r = await fetch(`${BASE}/parser/report`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ result, title, theme: currentReportTheme() }),
+  });
+  if (!r.ok) {
+    let detail = `Report failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  const html = await r.text();
+  const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+  window.open(url, '_blank');
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function analyzeFiles(files: File[], checkBreaches = false): Promise<ParseResult> {
+  const form = new FormData();
+  for (const f of files) form.append('files', f);
+  form.append('check_breaches', String(checkBreaches));
+  const r = await fetch(`${BASE}/parser/analyze`, { method: 'POST', body: form });
+  if (!r.ok) {
+    let detail = `Analyze failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  return r.json();
+}
+
+export interface PentestToolsImportResult {
+  parsed: number;
+  stored: number;
+  severity_counts: Record<string, number>;
+}
+
+export interface OsintPeopleImportResult {
+  emails: number;                                    // unique emails seen across the lists
+  stored: number;                                    // NEW osint_findings rows written
+}
+
+export interface AutoParseResult {
+  detected: Record<string, number>;                 // bucket → count
+  parse: ParseResult | null;
+  pentest_tools: PentestToolsImportResult | null;
+  osint_people: OsintPeopleImportResult | null;      // Discover emails → OSINT store
+  gowitness_files: string[];                         // detected capture zips → run the streamed ranking
+  warnings: string[];
+}
+
+// One drop box: content-sniff each file and route it to the right parser server-side.
+export async function parseAuto(files: File[], engagementId: string, checkBreaches = false): Promise<AutoParseResult> {
+  const form = new FormData();
+  for (const f of files) form.append('files', f);
+  if (engagementId) form.append('engagement_id', engagementId);
+  form.append('check_breaches', String(checkBreaches));
+  const r = await fetch(`${BASE}/parser/auto`, { method: 'POST', body: form });
+  if (!r.ok) {
+    let detail = `Parse failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  return r.json();
+}
+
+// Import a Pentest-Tools.com export (JSON/CSV) into the engagement's OSINT findings.
+export async function importPentestTools(engagementId: string, file: File): Promise<PentestToolsImportResult> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('engagement_id', engagementId);
+  const r = await fetch(`${BASE}/parser/import/pentest-tools`, { method: 'POST', body: form });
+  if (!r.ok) {
+    let detail = `Import failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  return r.json();
+}
+
+export async function linkParserToEngagement(engagementId: string, result: ParseResult): Promise<void> {
+  const r = await fetch(`${BASE}/parser/link`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, result }),
+  });
+  if (!r.ok) {
+    let detail = `Link failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+}
+
+export async function uploadWordlist(file: File): Promise<{ path: string; name: string; lines: number }> {
+  const form = new FormData();
+  form.append('file', file);
+  const r = await fetch(`${BASE}/auto/wordlist`, { method: 'POST', body: form });
+  if (!r.ok) {
+    let detail = `Upload failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  return r.json();
+}
+
+// ─── Methodology review gate ──────────────────────────────────────────────
+export type MethodologyStatus = 'none' | 'draft' | 'changes_requested' | 'ai_approved' | 'approved';
+export interface MethodologyRecord {
+  engagement_id: string;
+  content: string;
+  status: MethodologyStatus;
+  review: { approved?: boolean; issues?: string[]; at?: string };
+  stale: boolean;
+}
+
+async function _methErr(r: Response, fallback: string): Promise<never> {
+  let detail = `${fallback}: ${r.status}`;
+  try { const j = await r.json(); if (j?.detail) detail = j.detail; } catch { /* keep fallback */ }
+  throw new Error(detail);
+}
+
+export async function generateMethodology(config: { engagement_id: string } & Record<string, unknown>): Promise<MethodologyRecord> {
+  const r = await fetch(`${BASE}/auto/methodology/generate`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(config),
+  });
+  if (!r.ok) return _methErr(r, 'Methodology generation failed');
+  return r.json();
+}
+
+export async function getMethodology(engagementId: string): Promise<MethodologyRecord> {
+  const r = await fetch(`${BASE}/auto/methodology/${encodeURIComponent(engagementId)}`);
+  if (!r.ok) return _methErr(r, 'Could not load methodology');
+  return r.json();
+}
+
+export async function submitMethodology(
+  engagementId: string, config: Record<string, unknown>, content: string,
+): Promise<MethodologyRecord> {
+  const r = await fetch(`${BASE}/auto/methodology/${encodeURIComponent(engagementId)}/submit`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...config, engagement_id: engagementId, content }),
+  });
+  if (!r.ok) return _methErr(r, 'Review failed');
+  return r.json();
+}
+
+export async function approveMethodology(engagementId: string): Promise<MethodologyRecord> {
+  const r = await fetch(`${BASE}/auto/methodology/${encodeURIComponent(engagementId)}/approve`, { method: 'POST' });
+  if (!r.ok) return _methErr(r, 'Approval failed');
+  return r.json();
+}
+
+// ─── Attack-surface score (Frogy/Orbis) ──────────────────────────────────
+export interface SurfaceAsset {
+  host: string; score: number; band: 'critical' | 'high' | 'medium' | 'low';
+  is_apex: boolean; sensitivity: number; exposure: number; hygiene: number;
+  breakdown: Array<{ key: string; bucket: string; points: number; desc: string }>;
+}
+export interface AttackSurface { report_score: number; assets: SurfaceAsset[] }
+
+export async function getAttackSurface(engagementId: string): Promise<AttackSurface> {
+  const r = await fetch(`${BASE}/osint/score/${encodeURIComponent(engagementId)}`);
+  if (!r.ok) throw new Error(`Score fetch failed: ${r.status}`);
+  return r.json();
+}
+
+// ─── L3 autopilot ─────────────────────────────────────────────────────────
+export interface AutopilotPreview {
+  target: string;
+  in_scope: boolean;
+  scope_reason: string;
+  engagement_type: string;
+  tier_ceiling: number;
+  stages: string[];
+  tools_to_run: string[];
+  step_cap: number;
+  time_cap_secs: number;
+  auth_phrase: string;
+}
+
+export async function autopilotPreview(
+  engagementId: string, stepCap = 20, timeCapSecs = 1800,
+): Promise<AutopilotPreview> {
+  const r = await fetch(`${BASE}/auto/run/preview`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, step_cap: stepCap, time_cap_secs: timeCapSecs }),
+  });
+  if (!r.ok) throw new Error(`Preview failed: ${r.status}`);
+  return r.json();
+}
+
+export async function autopilotStart(
+  engagementId: string, authorizationPhrase: string, stepCap = 20, timeCapSecs = 1800,
+): Promise<{ run_id: string; status: string; target: string }> {
+  const r = await fetch(`${BASE}/auto/run/start`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      engagement_id: engagementId, authorization_phrase: authorizationPhrase,
+      step_cap: stepCap, time_cap_secs: timeCapSecs,
+    }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new Error(detail.detail || `Start failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export function autopilotReportUrl(runId: string): string {
+  return `${BASE}/autopilot/report/${runId}`;
+}
+
+// Start an AI-driven Surus run — the loud pass is driven by the L3 engine with a methodology
+// skill. Returns a run_id; the caller drives + confirms it over the same /ws/autopilot socket.
+export async function surusRunStart(
+  engagementId: string, target: string, mode: 'webapp' | 'vuln', authorizationPhrase: string,
+): Promise<{ run_id: string; status: string; target: string; mode: string }> {
+  const r = await fetch(`${BASE}/surus/run/start`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      engagement_id: engagementId, target, mode, authorization_phrase: authorizationPhrase,
+    }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => ({}));
+    throw new Error(detail.detail || `Surus start failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export async function fetchEngagements(): Promise<Engagement[]> {
+  const r = await fetch(`${BASE}/engagements/`);
+  if (!r.ok) throw new Error(`Failed to load engagements: ${r.status}`);
+  return r.json();
+}
+
+export async function createEngagement(payload: {
+  name: string;
+  description?: string;
+  scope: { cidrs: string[]; ips: string[]; domains: string[]; tools?: string[]; auto_config?: AutoConfigPayload; phishing?: PhishingConfig };
+  current_phase?: string;
+  engagement_type?: string;
+  engagement_brief?: string;
+}): Promise<Engagement> {
+  const r = await fetch(`${BASE}/engagements/`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(await _detail(r, 'Create failed'));
+  return r.json();
+}
+
+export async function updateEngagement(
+  id: string,
+  payload: Partial<{
+    name: string;
+    description: string;
+    current_phase: string;
+    scope: {
+      cidrs?: string[]; ips?: string[]; domains?: string[];
+      tools?: string[]; engagement_type?: string; engagement_brief?: string;
+      auto_config?: AutoConfigPayload; phishing?: PhishingConfig;
+    };
+  }>
+): Promise<Engagement> {
+  const r = await fetch(`${BASE}/engagements/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(await _detail(r, 'Update failed'));
+  return r.json();
+}
+
+// Pull a FastAPI error `detail` (the phishing gate returns a human-readable 400)
+// so the UI can surface why a save was rejected, not just the status code.
+async function _detail(r: Response, fallback: string): Promise<string> {
+  try {
+    const body = await r.json();
+    if (body && typeof body.detail === 'string') return body.detail;
+  } catch { /* non-JSON body */ }
+  return `${fallback}: ${r.status}`;
+}
+
+// ── Phishing campaigns (authorized engagements only) ──────────────────────────
+export async function launchPhishingCampaign(
+  engagementId: string, name: string, spec: Record<string, unknown> = {},
+): Promise<PhishingCampaign> {
+  const r = await fetch(`${BASE}/phishing/${engagementId}/campaign`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, spec }),
+  });
+  if (!r.ok) throw new Error(await _detail(r, 'Launch failed'));
+  return r.json();
+}
+
+export async function syncPhishingResults(
+  engagementId: string,
+): Promise<{ synced: number; campaigns: PhishingCampaign[] }> {
+  const r = await fetch(`${BASE}/phishing/${engagementId}/sync`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  });
+  if (!r.ok) throw new Error(await _detail(r, 'Sync failed'));
+  return r.json();
+}
+
+export async function deleteEngagement(id: string): Promise<void> {
+  const r = await fetch(`${BASE}/engagements/${id}`, { method: 'DELETE' });
+  if (!r.ok) throw new Error(`Delete failed: ${r.status}`);
+}
+
+export interface PurgeItem { item: string; existed: boolean; cleared: boolean; }
+export interface PurgeResult { verified: boolean; items: PurgeItem[]; }
+
+export async function purgeEngagementData(id: string): Promise<PurgeResult> {
+  const r = await fetch(`${BASE}/engagements/${id}/purge-data`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Purge failed: ${r.status}`);
+  return r.json();
+}
+
+
+// The audit log is paginated: the UI loads one page at a time (size is an operator setting) and
+// "Load more" pages through the full history. Search (`q`) is applied SERVER-side across the
+// whole log, so it is never limited to the rows already loaded. `eventTypes` scopes the query to
+// a view's kinds (list → executed; timeline → proposed+executed). Rows stay durable in SQLite
+// regardless of what any page fetches.
+export interface AuditQuery {
+  limit?: number;
+  offset?: number;
+  q?: string;
+  eventTypes?: string[];
+}
+export async function fetchAuditLog(engagementId: string, opts: AuditQuery = {}): Promise<AuditEntry[]> {
+  const p = new URLSearchParams();
+  p.set('limit', String(opts.limit ?? 30));
+  p.set('offset', String(opts.offset ?? 0));
+  if (opts.q && opts.q.trim()) p.set('q', opts.q.trim());
+  if (opts.eventTypes && opts.eventTypes.length) p.set('event_types', opts.eventTypes.join(','));
+  const r = await fetch(`${BASE}/audit/${engagementId}?${p.toString()}`);
+  if (!r.ok) throw new Error(`Audit log error: ${r.status}`);
+  return r.json();
+}
+
+
+export async function runCommandStream(
+  engagementId: string,
+  command: string,
+  agentName = 'operator',
+  rationale = '',
+  signal?: AbortSignal,
+  sudoPassword?: string
+): Promise<Response> {
+  return fetch(`${BASE}/commands/run`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      engagement_id: engagementId, command, agent_name: agentName, rationale,
+      ...(sudoPassword ? { sudo_password: sudoPassword } : {}),
+    }),
+    signal,
+  });
+}
+
+export async function sudoStatus(): Promise<{ active: boolean; remaining: number }> {
+  const r = await fetch(`${BASE}/commands/sudo-status`);
+  if (!r.ok) return { active: false, remaining: 0 };
+  return r.json();
+}
+
+export async function sudoClear(): Promise<void> {
+  await fetch(`${BASE}/commands/sudo-clear`, { method: 'POST' });
+}
+
+
+export async function checkBinaries(
+  binaries: string[]
+): Promise<Record<string, boolean>> {
+  const r = await fetch(`${BASE}/commands/has-binaries`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ binaries }),
+  });
+  if (!r.ok) return {};
+  const data = await r.json();
+  return data.available || {};
+}
+
+
+export interface ToolStatus {
+  name: string;
+  purpose: string;
+  binary: string;
+  invocation_count: number;
+  attack_technique_ids: string[];
+  notes: string | null;
+  enabled: boolean;
+  category: string;
+  engagement_type: string; // "passive" | "active"
+  platform: string;        // "linux" | "kali" | "windows" | "cross-platform"
+  runnable: boolean;       // false = reference-only (no Run button)
+  gui: boolean;            // true = graphical app; its command just opens it ("Open" button)
+}
+
+export async function fetchTools(): Promise<ToolStatus[]> {
+  const r = await fetch(`${BASE}/tools/`);
+  if (!r.ok) throw new Error(`Tools fetch failed: ${r.status}`);
+  return r.json();
+}
+
+// Per-tool install health (reuses the Doctor's probe). status: ok=installed,
+// warn=GUI/optional, fail=missing, skip=reference-only/windows.
+export interface ToolHealth {
+  name: string;
+  status: string;
+  detail: string;
+  resolved: string;
+}
+
+export async function fetchToolsHealth(): Promise<ToolHealth[]> {
+  const r = await fetch(`${BASE}/tools/health`);
+  if (!r.ok) throw new Error(`Tools health fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function setToolEnabled(name: string, enabled: boolean): Promise<ToolStatus> {
+  const r = await fetch(`${BASE}/tools/${encodeURIComponent(name)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!r.ok) throw new Error(`Tool update failed: ${r.status}`);
+  return r.json();
+}
+
+export function streamOsint(
+  engagementId: string,
+  target: string,
+  mode: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  opts?: { darkweb?: boolean; thSources?: string[] | null; aiRecon?: boolean; useSerpapi?: boolean; companyName?: string; amass?: boolean },
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/osint/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        engagement_id: engagementId, target, mode,
+        darkweb: opts?.darkweb ?? false,
+        th_sources: opts?.thSources ?? null,
+        ai_recon: opts?.aiRecon ?? true,
+        use_serpapi: opts?.useSerpapi ?? true,
+        company_name: opts?.companyName ?? '',
+        amass: opts?.amass ?? false,
+      }),
+      signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+// ── Hannibal Doctor (self-check + guarded git-pull / uv-sync / test upkeep) ───
+export type DoctorStatus = 'ok' | 'warn' | 'fail' | 'skip';
+export interface DoctorCheck {
+  id: string; group: string; label: string; status: DoctorStatus;
+  detail: string; fix?: string | null; meta?: Record<string, unknown>;
+}
+export interface DoctorReport {
+  hannibal_version: string; generated_at: string; profile: string;
+  summary: Record<string, number>; results: DoctorCheck[];
+}
+export interface DoctorPreflight {
+  is_git: boolean; branch: string; head: string; dirty: boolean;
+  dirty_files: string[]; can_update: boolean; reason?: string;
+}
+
+// Fast, offline, read-only self-check (tools presence + local runtime).
+export async function fetchDoctorReport(): Promise<DoctorReport> {
+  const r = await fetch(`${BASE}/doctor`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+// Read-only git guard the UI calls before enabling the destructive Update button.
+export async function fetchDoctorPreflight(): Promise<DoctorPreflight> {
+  const r = await fetch(`${BASE}/doctor/preflight`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+// Streams the guarded update cycle as SSE frames (start / step / error / done).
+// Mirrors runOsintStream: POST + ReadableStream reader, returns an abort handle.
+export function runDoctorStream(
+  opts: { skipPull?: boolean; skipTests?: boolean },
+  onEvent: (event: Record<string, unknown>) => void,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/doctor/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ skip_pull: opts.skipPull ?? false, skip_tests: opts.skipTests ?? false }),
+      signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+// ── Active-recon funnel ─────────────────────────────────────────────────────
+export interface FunnelNode {
+  value: string; ntype: 'host' | 'ip'; stage: string; selected: boolean; alive: boolean;
+  eliminated_stage: string | null; eliminated_reason: string;
+  ip?: string; ptr?: string; http_status?: number; scheme?: string; port?: number; title?: string; server?: string;
+  screenshot?: string; score?: number; os?: string; notes?: string;
+  // Responding web ports beyond the primary (host-node + port-children); each renders as a sub-row.
+  ports?: { port: number; scheme: string; http_status?: number; title?: string; server?: string; screenshot?: string }[];
+  score_breakdown?: { key: string; bucket: string; points: number; desc: string }[];  // EASM signals behind the score
+  technologies?: string[];                                 // gowitness browser-detected stack
+  operator_type?: string;                                  // operator's manual site-type label (always wins)
+  net_org?: string;                                        // AS org announcing the route (Team Cymru)
+  net_asn?: string;                                        // AS number
+  hosting?: 'on-prem' | 'cloud' | 'unknown';               // on-prem (org routes its own space) vs cloud/CDN
+  cdn?: boolean;                                           // behind a CDN (httpx -cdn)
+  cdn_name?: string;                                       // CDN provider (cloudflare / fastly / akamai …)
+  ai_type?: { type: string; confidence: number; applied?: boolean };  // AI auto site-type guess (applied = confident, scored)
+  fingerprints?: { product: string; role: string | null; source: string }[];  // product/service ID from banner/favicon/header/cookie
+
+  edited_fields?: string[];                                // fields the operator manually overrode (survive re-probes)
+  scanned_tools?: string[];                                // Scan-panel tools run on this host (row tags + Select counters)
+  fuzz?: FuzzHit[];                                         // ffuf discovered paths {path,status}
+  ferox?: FuzzHit[];                                        // feroxbuster discovered paths {path,status}
+  fuzz_shots?: FuzzShot[];                                  // screenshots of ffuf/feroxbuster discovered pages
+  shodan?: ShodanData;                                     // opt-in Shodan enrichment (ports / CVEs / services)
+  findings?: number;                                       // Deep-stage discoveries (nuclei + paths)
+  findings_list?: string[];                                // readable detail of each finding
+  cluster_size?: number;                                   // representative of N same-app hosts
+  duplicate_of?: string;                                   // this host is a duplicate of <value>
+}
+// Shodan host intel from the opt-in enrichment step (passive — Shodan's DB by IP).
+// Merged from two tiers: free InternetDB (ports/CVEs/CPEs/tags) + keyed depth (services,
+// versions, HTTP components, TLS/JARM, CVSS). `sources` records which tiers contributed.
+export interface ShodanData {
+  ip?: string; org?: string; isp?: string; os?: string | null;
+  ports?: number[]; vulns?: string[]; hostnames?: string[];
+  cpes?: string[]; tags?: string[]; sources?: string[];
+  services?: { port?: number; transport?: string; product?: string; version?: string; cpe?: string[] }[];
+  http?: { title?: string; server?: string; waf?: string; components?: string[] };
+  tls?: { jarm?: string; issuer?: string; expires?: string };
+  cvss?: Record<string, number>;
+  error?: string;
+}
+export interface FunnelState {
+  engagement_id: string; stealth_profile: string;
+  total_requests: number; total_blocks: number; loud_stages: string[];
+  stages: string[]; counts: Record<string, number>;
+  eliminated_summary: Record<string, number>; nodes: FunnelNode[];
+  // Lets the UI estimate a stage's wall-time (hosts × per-host requests ÷ rate budget)
+  // and re-estimate live when the stealth profile changes.
+  pacing?: {
+    rpm: number; per_host_gap: number; req_per_host: Record<string, number>;
+    visual_threads?: number; visual_sec_per_host?: number;   // Visual is concurrency-bound
+  };
+}
+export interface FunnelEstimate {
+  stage: string; hosts: number; requests: number; est_seconds: number; profile: string;
+}
+
+export async function getFunnelEstimate(engagementId: string, stage: string): Promise<FunnelEstimate> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/estimate?stage=${stage}`);
+  if (!r.ok) throw new Error(`estimate failed: ${r.status}`);
+  return r.json();
+}
+
+// ── unified findings store (the findings-bridge) ──────────────────────────────
+export interface Finding {
+  id: number; source: string; title: string; severity: string; category?: string;
+  asset?: string; endpoint?: string; description?: string; remediation?: string;
+  cvss?: number | null; cve_ids?: string[]; promoted?: boolean; verified?: boolean;
+  false_positive?: boolean; risk_accepted?: boolean; mitigated?: boolean;
+}
+export interface FindingsRollup { counts: Record<string, number>; worst: string | null; total: number }
+export interface FindingsDelta { new: number; updated: number; reactivated: number; candidates: number; total: number }
+
+export async function collectFindings(eid: string): Promise<FindingsDelta> {
+  const r = await fetch(`${BASE}/findings/${eid}/collect`, { method: 'POST' });
+  if (!r.ok) throw new Error(`collect failed: ${r.status}`);
+  return r.json();
+}
+export async function listFindings(eid: string, promotedOnly = false): Promise<{ findings: Finding[]; rollup: FindingsRollup }> {
+  const r = await fetch(`${BASE}/findings/${eid}?promoted_only=${promotedOnly}`);
+  if (!r.ok) throw new Error(`findings fetch failed: ${r.status}`);
+  return r.json();
+}
+export interface ManualFinding {
+  title: string; severity?: string; asset?: string; endpoint?: string;
+  description?: string; remediation?: string; category?: string; cvss?: number | null; promoted?: boolean;
+}
+export async function addManualFinding(eid: string, f: ManualFinding): Promise<Finding> {
+  const r = await fetch(`${BASE}/findings/${eid}/manual`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(f),
+  });
+  if (!r.ok) throw new Error(`add finding failed: ${r.status}`);
+  return r.json();
+}
+export async function promoteFindings(eid: string, ids: number[], promoted: boolean): Promise<{ changed: number }> {
+  const r = await fetch(`${BASE}/findings/${eid}/promote`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, promoted }),
+  });
+  if (!r.ok) throw new Error(`promote failed: ${r.status}`);
+  return r.json();
+}
+export async function flagFinding(eid: string, id: number, flag: string, value: boolean): Promise<void> {
+  const r = await fetch(`${BASE}/findings/${eid}/flag`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, flag, value }),
+  });
+  if (!r.ok) throw new Error(`flag failed: ${r.status}`);
+}
+
+export interface FunnelStageCommand { stage: string; label: string; passive: boolean; lines: string[] }
+export interface FunnelCommands { profile: string; profiles: string[]; stages: FunnelStageCommand[] }
+
+// The exact command each funnel stage runs under a stealth profile — rendered by the backend
+// from the real runner flag constants, so the Codex reference can't drift from what executes.
+export async function getFunnelCommands(profile: string): Promise<FunnelCommands> {
+  const r = await fetch(`${BASE}/active-funnel/commands?profile=${encodeURIComponent(profile)}`);
+  if (!r.ok) throw new Error(`commands fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function getFunnel(engagementId: string): Promise<FunnelState> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}`);
+  if (!r.ok) throw new Error(`funnel fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function seedFunnel(
+  engagementId: string,
+): Promise<FunnelState & { added: number; out_of_scope: number; scope_enforced: boolean; private_ips: number }> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/seed`, { method: 'POST' });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `seed failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Direct-download URL for the host/subdomain CSV export (opens in Excel or Google Sheets).
+export function funnelCsvUrl(
+  engagementId: string,
+  scope: 'selected' | 'live' | 'eliminated' | 'all' = 'all',
+): string {
+  const q = new URLSearchParams({ scope });
+  return `${BASE}/active-funnel/${engagementId}/export.csv?${q.toString()}`;
+}
+
+// Excel export with the gowitness screenshots embedded in each row (self-contained,
+// emailable). `scope` picks which hosts: selected | live | eliminated | all.
+export function funnelXlsxUrl(
+  engagementId: string,
+  scope: 'selected' | 'live' | 'eliminated' | 'all' = 'all',
+  shotsOnly = false,
+): string {
+  const q = new URLSearchParams({ scope });
+  if (shotsOnly) q.set('shots_only', 'true');
+  return `${BASE}/active-funnel/${engagementId}/export.xlsx?${q.toString()}`;
+}
+
+// Self-contained interactive HTML export (data + screenshots embedded; sorts/filters/
+// expands offline). Same scope options as the Excel export.
+export function funnelHtmlUrl(
+  engagementId: string,
+  scope: 'selected' | 'live' | 'eliminated' | 'all' = 'all',
+  shotsOnly = false,
+  accent = '',
+): string {
+  const q = new URLSearchParams({ scope });
+  if (shotsOnly) q.set('shots_only', 'true');
+  if (accent) q.set('accent', accent);
+  return `${BASE}/active-funnel/${engagementId}/export.html?${q.toString()}`;
+}
+
+export async function getFunnelEgress(engagementId: string): Promise<{ ip: string }> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/egress`);
+  if (!r.ok) return { ip: '' };
+  return r.json();
+}
+
+export async function funnelNodeAction(
+  engagementId: string, value: string,
+  action: 'eliminate' | 'reinstate' | 'select' | 'deselect',
+): Promise<FunnelNode> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(value)}/${action}`, { method: 'POST' });
+  if (!r.ok) throw new Error(`node ${action} failed: ${r.status}`);
+  return r.json();
+}
+
+/** Set (or clear, with '') the operator's manual site-type label on a host. The
+ *  backend re-scores the node, so the returned FunnelNode carries a fresh score. */
+export async function setFunnelNodeType(
+  engagementId: string, value: string, siteType: string,
+): Promise<FunnelNode> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(value)}/site-type`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ site_type: siteType }),
+  });
+  if (!r.ok) throw new Error(`set site-type failed: ${r.status}`);
+  return r.json();
+}
+
+export interface ClassifyResult { classified: number; applied: number; hosts: number }
+
+/** AI auto-classify site types over the alive cohort (one LLM pass, text signals).
+ *  Confident labels auto-apply + re-score; the operator's manual type wins. Returns the
+ *  summary merged with fresh funnel state. */
+export async function classifyFunnelTypes(
+  engagementId: string, only?: string[],
+): Promise<ClassifyResult & FunnelState> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/classify-types`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ only }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `classify failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Operator inline-edits of a host's probed fields; send only the field(s) being changed.
+export interface NodeFields {
+  scheme?: 'http' | 'https';
+  http_status?: number | null;
+  title?: string;
+  server?: string;
+  technologies?: string[];
+}
+
+/** Inline-edit a host's probed fields (scheme/status/title/server/tech). Only the keys
+ *  present are applied; the backend re-scores, so the returned node carries a fresh score. */
+export async function setFunnelNodeFields(
+  engagementId: string, value: string, fields: NodeFields,
+): Promise<FunnelNode> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(value)}/fields`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+  });
+  if (!r.ok) throw new Error(`set fields failed: ${r.status}`);
+  return r.json();
+}
+
+// Operator-authored host intel the probes didn't surface: a manual CVE (folded into the same
+// shodan.vulns/cve_meta) or a freeform note. Persisted on the node.
+export interface NodeEnrich {
+  kind: 'cve' | 'note';
+  cve_id?: string; cvss?: number | null; severity?: string; kev?: boolean; category?: string;
+  text?: string;
+}
+export async function enrichFunnelNode(
+  engagementId: string, value: string, payload: NodeEnrich,
+): Promise<FunnelNode> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(value)}/enrich`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(`enrich failed: ${r.status}`);
+  return r.json();
+}
+
+// ── Per-host scan panel (Active tab) ──────────────────────────────────────────
+// Template-filled (and AI-tailored) scan command lines for a single host, each
+// editable + runnable inline via runCommandStream. `warnings` carries any AI-noted
+// caveats (loud, needs auth, may be blocked…) surfaced under the command.
+export interface HostScanCommand { id: string; tool: string; command: string; note?: string; warnings?: string[]; }
+export interface HostScanCommands { host: string; commands: HostScanCommand[]; }
+
+/** The generic + tech-based scan commands for one host, filled from templates. */
+export async function getHostScanCommands(engagementId: string, host: string): Promise<HostScanCommands> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(host)}/scan-commands`);
+  if (!r.ok) throw new Error(`scan commands fetch failed: ${r.status}`);
+  return r.json();
+}
+
+/** Ask the backend to AI-tailor scan commands for this host (same shape). Pass `id` to
+ *  regenerate a single command slot (nuclei|ffuf|feroxbuster|nikto|nmap|tech) — the panel's
+ *  per-row ✦ button — with `current` as the operator's current text to improve; omit `id`
+ *  to regenerate the whole set. */
+export async function regenerateHostScanCommands(
+  engagementId: string, host: string, id?: string, current?: string,
+): Promise<HostScanCommands> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(host)}/regenerate-commands`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(id ? { id, current: current ?? '' } : {}),
+  });
+  if (!r.ok) throw new Error(`regenerate commands failed: ${r.status}`);
+  return r.json();
+}
+
+export interface ScanRecord {
+  host: string; tool: string; command: string; output: string;
+  exit_code: number | null; ran_at: string;
+}
+
+/** Record a finished Scan-panel run on a host — drives the row's tool tags + the Select-box
+ *  per-tool counters. Latest run per tool wins. Returns the updated node. */
+export async function recordScanResult(
+  engagementId: string, host: string,
+  rec: { tool: string; command: string; output: string; exit_code?: number | null },
+): Promise<FunnelNode> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(host)}/scan-result`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec),
+  });
+  if (!r.ok) throw new Error(`record scan failed: ${r.status}`);
+  return r.json();
+}
+
+/** The stored output of a tool's last run on a host (tag / Select-box drill-in). */
+export async function getScanResult(engagementId: string, host: string, tool: string): Promise<ScanRecord> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(host)}/scan-result/${encodeURIComponent(tool)}`);
+  if (!r.ok) throw new Error(`scan result fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export interface FuzzHit { path: string; status: number | null; }
+export interface FuzzShot { file: string; url: string; tool: string; status?: number | null; }
+
+/** Screenshot the ffuf/feroxbuster discovered pages whose status is in `statuses` (gowitness).
+ *  Returns the updated node (with fuzz_shots) plus how many were requested vs captured. */
+export async function screenshotHits(
+  engagementId: string, host: string, tool: 'ffuf' | 'feroxbuster', statuses: number[],
+): Promise<FunnelNode & { installed: boolean; error?: string | null; requested: number; captured: number; message?: string }> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(host)}/screenshot-hits`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool, statuses }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `screenshot failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+/** The per-host nmap: the SAME two-phase privileged scan the retired Ports stage used. Streams
+ *  start → output → done(node); a sudo_required event pops the sudo modal. Returns an abort fn. */
+export function nmapScanHost(
+  engagementId: string, host: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  opts?: { protocols?: string; sudoPassword?: string },
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/active-funnel/${engagementId}/node/${encodeURIComponent(host)}/nmap-scan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocols: opts?.protocols ?? 'tcp', sudo_password: opts?.sudoPassword }),
+      signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) { try { onEvent(JSON.parse(line.slice(6))); } catch { /* ignore */ } }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+export interface AddTargetsResult {
+  added: number; hosts: number; ips: number; invalid: string[];
+  out_of_scope: number; scope_enforced: boolean; total: number; private_ips: number;
+}
+
+/** Manually inject a pasted/dropped list of hosts + IPs into the engagement:
+ *  records them in the OSINT inventory (report) AND seeds the Active funnel. */
+export async function addTargetsToEngagement(
+  engagementId: string, text: string,
+): Promise<AddTargetsResult & FunnelState> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/add-targets`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `add targets failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+/** Set the operator 'selected' (picked) flag on many hosts at once — backs the row checkbox's
+ *  shift-click range + select-all so a wide selection is one request. Returns fresh state. */
+export async function bulkSelectFunnel(
+  engagementId: string, values: string[], selected: boolean,
+): Promise<FunnelState> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/select`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values, selected }),
+  });
+  if (!r.ok) throw new Error(`select failed: ${r.status}`);
+  return r.json();
+}
+
+export async function setFunnelConfig(
+  engagementId: string, cfg: { stealth_profile?: string },
+): Promise<FunnelState> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/config`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cfg),
+  });
+  if (!r.ok) throw new Error(`config failed: ${r.status}`);
+  return r.json();
+}
+
+/** Advance one funnel stage; streams per-node events then a final 'done' with fresh state.
+ *  Loud stages (deep, ports) require confirm=true. Pass rerun=true to re-run the stage over
+ *  hosts already past it (refresh in place — never advances or eliminates). Pass opts.only to
+ *  scope the run to a hand-picked subset of hosts (the "Run step on N selected" toolbar action). */
+export function advanceFunnelStage(
+  engagementId: string, stage: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  confirm = false, rerun = false,
+  opts?: { protocols?: string; sudoPassword?: string; only?: string[] },
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/active-funnel/${engagementId}/advance`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stage, confirm, rerun,
+        protocols: opts?.protocols, sudo_password: opts?.sudoPassword, only: opts?.only }),
+      signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+// ── Owner attribution + verification ─────────────────────────────────────────
+export interface AttrSignal {
+  source: string;
+  evidence: string;
+  weight: number;
+  source_server: string;
+}
+export interface AttrAi {
+  // Agentic web judge (skill vocabulary). When present it is the PRIMARY verdict.
+  verdict: 'owned' | 'operated' | 'affiliated' | 'unrelated' | 'unregistered';
+  confidence: number;
+  reason: string;
+  sources?: string[];             // passive URLs the judge consulted
+  panel?: 'verified' | 'needs_review' | 'no_match';
+  rule_verdict?: string;          // what the deterministic engine said (kept for comparison)
+}
+export interface AttrCandidate {
+  domain: string;
+  verdict: 'verified' | 'needs_review' | 'no_match';
+  score: number;
+  signals: AttrSignal[];
+  ai?: AttrAi | null;             // agentic web judge — PRIMARY verdict when the AI judge is on
+}
+// Display-only cross-candidate grouping: candidates that share infrastructure signals look
+// like one estate. Emitted as a `cluster` SSE event AFTER `ranking`. Never implies scoping.
+export interface ClusterSignal {
+  family: 'ns' | 'asn' | 'cert'; // nameserver / autonomous system / shared certificate
+  value: string;
+}
+export interface Cluster {
+  members: string[];             // domains that group together
+  shared: ClusterSignal[];       // the signals they have in common
+  confidence: number;            // 0..1
+}
+
+/** Discover + verify candidate owned-domains from an owner name and/or seed domains.
+ *  Streams SSE events {type: start|info|candidate|ranking|cluster|error|done}. Returns a cancel fn.
+ *  Never modifies engagement scope — output is candidates for review. */
+export function runAttribution(
+  payload: { owner?: string; seeds?: string[]; engagement_id?: string; ai?: boolean },
+  onEvent: (event: Record<string, unknown>) => void,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/attribution`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+/** Verify a LIST of domains (pasted or uploaded from a .txt) against the target identity.
+ *  Streams SSE events {type: start|info|candidate|ranking|cluster|error|done}. Returns a cancel fn. */
+export function verifyManyOwnership(
+  payload: { candidates: string[]; owner?: string; owned_domains?: string[]; engagement_id?: string; ai?: boolean },
+  onEvent: (event: Record<string, unknown>) => void,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/attribution/verify-batch`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch { /* ignore */ }
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+/** Standalone 'is this one domain theirs?' verification. */
+export async function verifyDomainOwnership(
+  payload: { domain: string; owner?: string; owned_domains?: string[]; engagement_id?: string; ai?: boolean },
+): Promise<AttrCandidate> {
+  const r = await fetch(`${BASE}/attribution/verify`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(`Verify failed: ${r.status}`);
+  return r.json();
+}
+
+/** Opt-in Shodan enrichment over the alive cohort: streams a per-node event (ports/vulns
+ *  counts) then a final 'done' with fresh state. PASSIVE — queries Shodan by IP, never the
+ *  target. Returns a cancel fn. A 400 (no API key) arrives as a single 'error' event. */
+export function enrichFunnelShodan(
+  engagementId: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  only?: string[],
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/active-funnel/${engagementId}/shodan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ only }), signal: controller.signal,
+    });
+    if (!r.ok || !r.body) {
+      const e = await r.json().catch(() => ({}));
+      onEvent({ type: 'error', error: e.detail ?? `HTTP ${r.status}` });
+      return;
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+export interface CveDbStatus { built: boolean; count: number; built_at: string; years: string }
+
+/** Is the local CVE grading mirror built, and how big? */
+export async function cveDbStatus(): Promise<CveDbStatus> {
+  const r = await fetch(`${BASE}/active-funnel/cve-db/status`);
+  if (!r.ok) return { built: false, count: 0, built_at: '', years: '' };
+  return r.json();
+}
+
+/** Build/refresh the local CVE mirror (fkie-cad GitHub feeds). Streams per-feed progress then
+ *  a final 'done' with fresh status. Returns a cancel fn. */
+export function buildCveDb(
+  onEvent: (event: Record<string, unknown>) => void,
+  incremental = false,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/active-funnel/cve-db/build?incremental=${incremental}`, {
+      method: 'POST', signal: controller.signal,
+    });
+    if (!r.ok || !r.body) {
+      const e = await r.json().catch(() => ({}));
+      onEvent({ type: 'error', error: e.detail ?? `HTTP ${r.status}` });
+      return;
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+/** Opt-in CVE severity enrichment: grades every CVE the funnel surfaced (CVSS + exploit
+ *  category + CISA-KEV) so the report colour-codes them. OFFLINE — reads the local CVE mirror
+ *  (build it first via buildCveDb), instant + deterministic. Streams a per-CVE event then a
+ *  final 'done' with fresh state. Returns a cancel fn. */
+export function enrichFunnelCveSeverity(
+  engagementId: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  only?: string[],
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/active-funnel/${engagementId}/cve-severity`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ only }), signal: controller.signal,
+    });
+    if (!r.ok || !r.body) {
+      const e = await r.json().catch(() => ({}));
+      onEvent({ type: 'error', error: e.detail ?? `HTTP ${r.status}` });
+      return;
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+/** Correlate each host's FINGERPRINTED product versions (server banners, nmap versions, Shodan
+ *  CPEs — already gathered) to real CVEs via the CVE source (NVD → Shodan CVEDB → offline
+ *  searchsploit) and fold them into the host's Shodan CVE store, so the row chips + CVE grader +
+ *  reports pick them up. Covers every fingerprinted host, not just Shodan-indexed IPs. Streams a
+ *  per-host event then a final 'done' with fresh state. Returns a cancel fn. */
+export function correlateFunnelVersionCves(
+  engagementId: string,
+  onEvent: (event: Record<string, unknown>) => void,
+  only?: string[],
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/active-funnel/${engagementId}/version-cves`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ only }), signal: controller.signal,
+    });
+    if (!r.ok || !r.body) {
+      const e = await r.json().catch(() => ({}));
+      onEvent({ type: 'error', error: e.detail ?? `HTTP ${r.status}` });
+      return;
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch {}
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+// Import a gowitness capture .zip and rank it (same SSE events as rankInitialAccess).
+export function rankInitialAccessFromZip(
+  engagementId: string,
+  file: File,
+  onEvent: (event: Record<string, unknown>) => void,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('engagement_id', engagementId);
+    const r = await fetch(`${BASE}/osint/initial-access/import`, {
+      method: 'POST', body: form, signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch { /* partial */ }
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+// Dorks
+export async function fetchDorks(target: string, categories: string[]): Promise<{
+  dorks: Array<{ category: string; query: string; description: string; search_url: string }>;
+  categories: Record<string, string>;
+}> {
+  const params = new URLSearchParams({ target, categories: categories.join(',') });
+  const r = await fetch(`${BASE}/osint/dorks?${params}`);
+  if (!r.ok) throw new Error(`Dorks failed: ${r.status}`);
+  return r.json();
+}
+
+// Automated dork execution (SerpAPI + relevance judge). Opt-in.
+export interface DorkHit { title: string; link: string; snippet: string; reason?: string; confidence?: number | null; confident?: boolean; category?: string; severity?: string; }
+export interface DorkRun { category: string; query: string; description: string; intent: string; results: DorkHit[]; error?: string; }
+export type DorkEngine = 'serpapi' | 'claude_code';
+export async function runDorks(target: string, categories: string[], engine: DorkEngine = 'serpapi', queries: string[] = [], maxPerDork = 25): Promise<{
+  dorks: DorkRun[]; query_count: number; engine?: string;
+}> {
+  const r = await fetch(`${BASE}/osint/dorks/run`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target, categories, queries, max_per_dork: maxPerDork, engine }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => null);
+    throw new Error(detail?.detail || `Dork run failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export interface VerifiedFinding {
+  link: string; title: string; query: string; intent: string;
+  category?: string; severity: string; what_it_is: string; evidence: string; recommend: string; fetched: boolean;
+}
+export interface DorkVerifyResult {
+  findings: VerifiedFinding[]; verified_at: string; active: boolean;
+  counts: { input: number; fetchable: number; high_value: number };
+}
+export async function verifyDorks(target: string, runs: DorkRun[], active = false): Promise<DorkVerifyResult> {
+  const r = await fetch(`${BASE}/osint/dorks/verify`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ target, runs, active }),
+  });
+  if (!r.ok) {
+    const detail = await r.json().catch(() => null);
+    throw new Error(detail?.detail || `Dork verify failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Scan diff — what changed vs the previous scan of the same target
+export interface OsintDiff {
+  has_previous: boolean;
+  target: string;
+  current_at?: string;
+  previous_at?: string;
+  subdomains?: { added: string[]; removed: string[] };
+  ports?: { added: string[]; removed: string[] };
+  web?: { added: string[]; removed: string[] };
+  lookalikes?: { added: string[]; removed: string[] };
+  emails?: { added: string[]; removed: string[] };
+}
+export async function fetchOsintDiff(engagementId: string, target: string): Promise<OsintDiff> {
+  const params = new URLSearchParams({ target });
+  const r = await fetch(`${BASE}/osint/diff/${engagementId}?${params}`);
+  if (!r.ok) throw new Error(`Diff failed: ${r.status}`);
+  return r.json();
+}
+
+// Web-service screenshots (gowitness)
+export interface Screenshot { url: string; file: string; category?: string; }
+export function screenshotUrl(engagementId: string, file: string): string {
+  return `${BASE}/osint/screenshot/${engagementId}/${encodeURIComponent(file)}`;
+}
+export async function captureScreenshots(engagementId: string, target: string): Promise<{ installed: boolean; shots: Screenshot[]; count: number; error?: string }> {
+  const r = await fetch(`${BASE}/osint/screenshot`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, target }),
+  });
+  if (!r.ok) throw new Error(`Screenshot failed: ${r.status}`);
+  return r.json();
+}
+export async function fetchScreenshots(engagementId: string): Promise<{ shots: Screenshot[] }> {
+  const r = await fetch(`${BASE}/osint/screenshots/${engagementId}`);
+  if (!r.ok) throw new Error(`Screenshots failed: ${r.status}`);
+  return r.json();
+}
+
+// Initial-access target ranking (LLM red-team triage)
+export interface InitialAccessTarget {
+  host: string; url: string; is_web: boolean; screenshot_file: string;
+  tier: 'critical' | 'high' | 'medium' | 'low'; priority: number;
+  reason: string; angle: string; ports: number[]; surface_score: number;
+}
+export interface InitialAccessResult {
+  analysis_mode: 'vision' | 'metadata_only' | null; warning: string | null;
+  targets: InitialAccessTarget[]; count: number; ranked_at?: string;
+}
+export async function getInitialAccess(engagementId: string): Promise<InitialAccessResult> {
+  const r = await fetch(`${BASE}/osint/initial-access/${encodeURIComponent(engagementId)}`);
+  if (!r.ok) throw new Error(`Initial-access load failed: ${r.status}`);
+  return r.json();
+}
+// Streams SSE progress: {type:'phase',...} | {type:'progress',done,total,entry} |
+// {type:'done',result} | {type:'error',error}. Returns an abort function.
+export function rankInitialAccess(
+  engagementId: string,
+  onEvent: (event: Record<string, unknown>) => void,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const r = await fetch(`${BASE}/osint/initial-access`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engagement_id: engagementId }),
+      signal: controller.signal,
+    });
+    if (!r.ok || !r.body) { onEvent({ type: 'error', error: `HTTP ${r.status}` }); return; }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6))); } catch { /* skip partial */ }
+        }
+      }
+    }
+  })().catch(() => {});
+  return () => controller.abort();
+}
+
+// Breach lookup
+export async function breachLookup(engagementId: string, query: string, queryType: string, sources: string[]): Promise<{
+  dehashed: { results: unknown[]; error: string | null; configured: boolean; manual_link: string; total?: number };
+  hibp: { breaches: unknown[]; error: string | null; configured: boolean; manual_link: string };
+  manual_links: Array<{ label: string; url: string }>;
+}> {
+  const r = await fetch(`${BASE}/osint/breach`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, query, query_type: queryType, sources }),
+  });
+  if (!r.ok) throw new Error(`Breach lookup failed: ${r.status}`);
+  return r.json();
+}
+
+// Findings
+export interface OsintFinding {
+  id: number;
+  engagement_id: string;
+  source: string;
+  finding_type: string;
+  title: string;
+  data_json: string;
+  created_at: string;
+}
+
+export async function fetchOsintFindings(engagementId: string): Promise<OsintFinding[]> {
+  const r = await fetch(`${BASE}/osint/findings/${engagementId}`);
+  if (!r.ok) throw new Error(`Findings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function saveOsintFinding(engagementId: string, payload: {
+  source: string; finding_type: string; title: string; data: Record<string, unknown>;
+}): Promise<void> {
+  const r = await fetch(`${BASE}/osint/findings/${engagementId}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(`Save finding failed: ${r.status}`);
+}
+
+export async function deleteOsintFinding(engagementId: string, findingId: number): Promise<void> {
+  const r = await fetch(`${BASE}/osint/findings/${engagementId}/${findingId}`, { method: 'DELETE' });
+  if (!r.ok) throw new Error(`Delete finding failed: ${r.status}`);
+}
+
+// Read the current live theme colors so the generated report matches the
+// system color at the time of generation.
+// MITRE ATT&CK technique page URL: "T1558.003" / "T1558.003 — Kerberoasting" → …/techniques/T1558/003/
+export function mitreUrl(id: string): string {
+  const t = (id || '').trim().toUpperCase().split(' ')[0].split('—')[0].trim();
+  return t.startsWith('T') ? `https://attack.mitre.org/techniques/${t.replace('.', '/')}/` : 'https://attack.mitre.org/techniques/';
+}
+
+export interface BreachCheckResult {
+  sources: string[]; match: string; queried: number; matched: number; plaintext: number;
+  results: Array<{
+    email: string; has_password: boolean; databases: string[]; years: string[];
+    dehashed: Array<{ email: string; username: string; password: string; hash: string; database: string; year: string }>;
+    hibp: Array<{ name: string; year: string }>;
+  }>;
+  errors: string[];
+}
+
+// Run a breach lookup on operator-selected emails (post-scan). match = 'exact' | 'name'.
+export async function runBreachCheck(
+  engagementId: string, runId: number | null, emails: string[], sources: string[], match: string,
+): Promise<BreachCheckResult> {
+  const r = await fetch(`${BASE}/osint/breach-check`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, run_id: runId, emails, sources, match }),
+  });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail ?? `Breach check failed: ${r.status}`); }
+  return r.json();
+}
+
+function currentReportTheme(): Record<string, string> {
+  const cs = getComputedStyle(document.documentElement);
+  const g = (v: string) => cs.getPropertyValue(v).trim();
+  return {
+    bg: g('--bg-black'), panel: g('--bg-panel'), surface: g('--bg-surface'),
+    border: g('--border'), purple: g('--purple'), purple_bright: g('--purple-bright'),
+    text: g('--text-primary'), muted: g('--text-muted'), green: g('--green'),
+    red: g('--red'), yellow: g('--yellow'), blue: g('--blue'),
+  };
+}
+
+// Timezone (resolved to a concrete IANA zone) + hour format so the server-rendered
+// report timestamps match the operator's time setting.
+function reportTimeParams(): Record<string, string> {
+  return { tz: resolvedZone(), hour: getHourFormat() };
+}
+
+// Technical-report section picker. The catalogue is static (data-independent); sections with
+// no data for a given engagement simply don't render. `sel` is the set of section ids to
+// include — omit (or pass undefined) for the full report.
+export interface ReportSection { id: string; label: string; }
+export interface ReportSectionGroup { group: string; sections: ReportSection[]; }
+export async function getReportSections(): Promise<ReportSectionGroup[]> {
+  const r = await fetch(`${BASE}/osint/report/sections`);
+  if (!r.ok) throw new Error(`report sections fetch failed: ${r.status}`);
+  return (await r.json()).groups as ReportSectionGroup[];
+}
+
+// The Findings Report (client) section list — drives the picker on that report.
+export async function getFindingsSections(): Promise<ReportSection[]> {
+  const r = await fetch(`${BASE}/osint/report/sections`);
+  if (!r.ok) throw new Error(`report sections fetch failed: ${r.status}`);
+  return (await r.json()).findings as ReportSection[];
+}
+
+function osintReportUrl(engagementId: string, sel?: string[]): string {
+  const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  if (sel && sel.length) params.set('sections', sel.join(','));
+  return `${BASE}/osint/report/${engagementId}?${params.toString()}`;
+}
+
+export function downloadOsintReport(engagementId: string, sel?: string[]): void {
+  window.open(osintReportUrl(engagementId, sel), '_blank');
+}
+
+// Download a self-contained .zip (index.html + screenshots/) of the full OSINT report
+// that opens and works offline. Uses an anchor click so no blank tab is left behind.
+export function downloadOsintReportBundle(engagementId: string): void {
+  const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  const a = document.createElement('a');
+  a.href = `${BASE}/osint/report/bundle/${engagementId}?${params.toString()}`;
+  a.rel = 'noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
+// Open the Findings Report (client-facing) OSINT report — paginated deliverable with a
+// title page, TOC, synthesised Executive Summary and methodology. The classification
+// (chosen in the UI) is stamped on the title page and the running page footer.
+export function openOsintExecReport(
+  engagementId: string,
+  opts: { classification?: string; preparedFor?: string; title?: string; sections?: string[] } = {},
+): void {
+  const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  params.set('style', 'exec');
+  params.set('classification', (opts.classification || 'CONFIDENTIAL').trim());
+  if (opts.preparedFor && opts.preparedFor.trim()) params.set('prepared_for', opts.preparedFor.trim());
+  if (opts.title && opts.title.trim()) params.set('title', opts.title.trim());
+  if (opts.sections && opts.sections.length) params.set('sections', opts.sections.join(','));
+  window.open(`${BASE}/osint/report/${engagementId}?${params.toString()}`, '_blank');
+}
+
+// ── AI report editor (Findings Report) ───────────────────────────────────────
+export interface ExecChatMsg { role: 'user' | 'assistant'; content: string; }
+export type ExecOverrides = Record<string, unknown>;
+export interface ExecChatResult { reply: string; overrides: ExecOverrides; need: boolean; }
+
+// One editing turn: the backend asks the LLM to update the report-scoped overrides and
+// returns its reply + the (validated, persisted) overrides. `need` = it asked a question.
+export interface ExecChatEvent {
+  type: 'reply' | 'done' | 'error';
+  delta?: string; reply?: string; need?: boolean; changed?: boolean; error?: string;
+}
+
+/** One scribe editing turn, STREAMED. Calls `onEvent` with {type:'reply',delta} as the
+ *  reply types, then {type:'done', reply, need, changed} (changed ⇒ reload the preview),
+ *  or {type:'error'}. Resolves when the stream ends. */
+export async function execReportChat(
+  engagementId: string, message: string, history: ExecChatMsg[],
+  onEvent: (ev: ExecChatEvent) => void, sections?: string[],
+): Promise<void> {
+  const r = await fetch(`${BASE}/osint/exec-report/chat`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, message, history,
+      sections: sections && sections.length ? sections : null }),
+  });
+  if (!r.ok || !r.body) {
+    const e = await r.json().catch(() => ({} as { detail?: string }));
+    throw new Error(e.detail ?? `Chat failed: ${r.status}`);
+  }
+  const reader = r.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() ?? '';
+    for (const line of lines) {
+      if (line.startsWith('data: ')) {
+        try { onEvent(JSON.parse(line.slice(6)) as ExecChatEvent); } catch { /* skip */ }
+      }
+    }
+  }
+}
+
+export async function fetchExecOverrides(
+  engagementId: string,
+): Promise<{ overrides: ExecOverrides; history: ExecChatMsg[] }> {
+  const r = await fetch(`${BASE}/osint/exec-report/overrides/${engagementId}`);
+  if (!r.ok) throw new Error(`Failed to load overrides: ${r.status}`);
+  return r.json();
+}
+
+export async function resetExecOverrides(engagementId: string): Promise<void> {
+  const r = await fetch(`${BASE}/osint/exec-report/reset/${engagementId}`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Reset failed: ${r.status}`);
+}
+
+export async function getExecInstructions(): Promise<string> {
+  const r = await fetch(`${BASE}/osint/exec-report/instructions`);
+  if (!r.ok) throw new Error(`Failed to load instructions: ${r.status}`);
+  return (await r.json()).content;
+}
+
+export async function setExecInstructions(content: string): Promise<void> {
+  const r = await fetch(`${BASE}/osint/exec-report/instructions`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  if (!r.ok) throw new Error(`Save failed: ${r.status}`);
+}
+
+// Live-preview URL for the editor's iframe — same builder/URL as the real Findings
+// Report, plus a `_bust` cache-buster so the iframe reloads after each edit.
+export function execReportPreviewUrl(
+  engagementId: string,
+  opts: { classification?: string; preparedFor?: string; title?: string } = {},
+  bust?: number,
+  sections?: string[],
+): string {
+  const params = new URLSearchParams(currentReportTheme());
+  params.set('style', 'exec');
+  params.set('classification', (opts.classification || 'CONFIDENTIAL').trim());
+  if (opts.preparedFor && opts.preparedFor.trim()) params.set('prepared_for', opts.preparedFor.trim());
+  if (opts.title && opts.title.trim()) params.set('title', opts.title.trim());
+  // Scope the live preview to the operator's chosen sections so the Scribe edits what's shown.
+  if (sections && sections.length) params.set('sections', sections.join(','));
+  if (bust) params.set('_bust', String(bust));
+  return `${BASE}/osint/report/${engagementId}?${params.toString()}`;
+}
+
+// ── Per-scan OSINT report history ──────────────────────────────────────────────
+export interface OsintRun {
+  id: number; engagement_id: string; target: string; mode: string;
+  status: string; started_at: string; finished_at: string | null;
+}
+
+export async function fetchOsintHistory(engagementId: string): Promise<OsintRun[]> {
+  const r = await fetch(`${BASE}/osint/history/${engagementId}`);
+  if (!r.ok) throw new Error(`Failed to load scan history: ${r.status}`);
+  return r.json();
+}
+
+// Open the report for a single scan run (just that scan's findings) in a new tab.
+export function openOsintRunReport(runId: number): void {
+  const params = new URLSearchParams(currentReportTheme());
+  window.open(`${BASE}/osint/report/run/${runId}?${params.toString()}`, '_blank');
+}
+
+// Open the standalone Surus report — only the loud offensive pass's findings (nuclei
+// vulns, correlated CVEs, exposed paths). Server refreshes the findings store first.
+export function openSurusReport(engagementId: string): void {
+  const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  window.open(`${BASE}/surus/report/${engagementId}?${params.toString()}`, '_blank');
+}
+
+// Whether a Surus pass has ever run for this engagement — gates the "Generate Surus Report"
+// action (greyed out until Surus has produced something to report on).
+export async function fetchSurusStatus(engagementId: string): Promise<{ has_run: boolean }> {
+  const r = await fetch(`${BASE}/surus/status/${engagementId}`);
+  if (!r.ok) throw new Error(`Surus status fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function deleteOsintRun(runId: number): Promise<void> {
+  const r = await fetch(`${BASE}/osint/run/${runId}`, { method: 'DELETE' });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail ?? `Delete failed: ${r.status}`); }
+}
+
+
+export async function fetchOsintApiStatus(): Promise<Record<string, boolean>> {
+  const r = await fetch(`${BASE}/osint/api-status`);
+  if (!r.ok) throw new Error(`API status fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export interface ApiServiceField { key: string; label: string; secret: boolean; }
+export interface ApiService {
+  id: string; label: string; category: string; note: string; signup: string;
+  fields: ApiServiceField[]; configured: boolean; theharvester: boolean;
+}
+export async function fetchOsintApiServices(): Promise<{ services: ApiService[]; categories: string[] }> {
+  const r = await fetch(`${BASE}/osint/api-services`);
+  if (!r.ok) throw new Error(`API services fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export interface TheHarvesterSource {
+  id: string; label: string; category: string;
+  section?: 'theharvester' | 'other';
+  key_required: boolean; configured: boolean; recommended: boolean; signup?: string;
+}
+export async function fetchTheHarvesterSources(): Promise<{
+  sources: TheHarvesterSource[]; default_selected: string[]; categories: string[];
+}> {
+  const r = await fetch(`${BASE}/osint/theharvester-sources`);
+  if (!r.ok) throw new Error(`theHarvester sources fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function saveOsintCredentials(fields: Record<string, string>): Promise<void> {
+  const r = await fetch(`${BASE}/osint/credentials`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields }),
+  });
+  if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail ?? `Save failed: ${r.status}`); }
+}
+
+// Engagement memory file
+export async function generateEngagementMemory(engagementId: string): Promise<{ status: string; size: number }> {
+  const r = await fetch(`${BASE}/memory/${encodeURIComponent(engagementId)}/generate-memory`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Memory generation failed: ${r.status}`);
+  return r.json();
+}
+
+// LLM provider settings
+export interface LLMSettings {
+  provider: string;        // "anthropic" | "openai" | "openai_compatible" | "bedrock" | "claude_code"
+  model: string;
+  api_key_env: string;
+  base_url: string | null;
+  verify_ssl: boolean;     // false = skip TLS cert check (self-signed local endpoints)
+  aws_region: string | null;   // bedrock only — AWS region (falls back to AWS_REGION)
+  aws_profile: string | null;  // bedrock only — shared-credentials profile name
+  temperature: number;
+  max_tokens: number;
+  compact_context: boolean;  // trim the prompt for small/local models
+  api_key_set: boolean;
+}
+
+export async function fetchLLMSettings(): Promise<LLMSettings> {
+  const r = await fetch(`${BASE}/settings/llm`);
+  if (!r.ok) throw new Error(`LLM settings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function updateLLMSettings(payload: Partial<LLMSettings> & { api_key?: string }): Promise<LLMSettings> {
+  const r = await fetch(`${BASE}/settings/llm`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `LLM settings update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export interface LLMTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latency_ms: number | null;
+  reply: string | null;
+  error: string | null;
+}
+
+// Probe the currently-saved model with a tiny prompt. Never throws for a model-side
+// failure — the backend returns ok:false with an error message instead.
+export async function testLLMConnection(): Promise<LLMTestResult> {
+  const r = await fetch(`${BASE}/settings/llm/test`, { method: 'POST' });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `LLM test failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Distributed egress: the proxy pool the active-recon funnel rotates over so no single
+// source IP shows the whole-cohort fan-out. Empty pool = disabled (every request direct).
+export interface EgressSettings {
+  proxies: string[];
+  policy: string;          // "per-host" (stable host→proxy) | "round-robin"
+}
+
+export async function fetchEgressSettings(): Promise<EgressSettings> {
+  const r = await fetch(`${BASE}/settings/egress`);
+  if (!r.ok) throw new Error(`Egress settings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function updateEgressSettings(payload: Partial<EgressSettings>): Promise<EgressSettings> {
+  const r = await fetch(`${BASE}/settings/egress`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Egress settings update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Browser User-Agent rotation — the pool of realistic UAs OSINT/scan traffic rotates
+// through. Refreshable from an upstream that tracks current browser versions.
+export interface UserAgentStatus {
+  count: number;
+  using_refreshed_file: boolean;
+  updated: string | null;
+  source: string | null;
+  sample: string[];
+  agents?: string[];   // full rotation (added alongside sample); falls back to sample if absent
+}
+
+export async function fetchUserAgentStatus(): Promise<UserAgentStatus> {
+  const r = await fetch(`${BASE}/settings/user-agents`);
+  if (!r.ok) throw new Error(`User-Agent status fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function refreshUserAgents(): Promise<{ ok: boolean; count: number; updated: string | null; source: string | null; sample: string[] }> {
+  const r = await fetch(`${BASE}/settings/user-agents/refresh`, { method: 'POST' });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `User-Agent refresh failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Operator scope enforcement for the command tab. When false, operator-typed commands run
+// against any target (audit trail + warning banner stay). The autonomous engine is always
+// scope-gated regardless of this flag.
+export interface ExecutionSettings {
+  enforce_scope: boolean;
+}
+
+export async function fetchExecutionSettings(): Promise<ExecutionSettings> {
+  const r = await fetch(`${BASE}/settings/execution`);
+  if (!r.ok) throw new Error(`Execution settings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function updateExecutionSettings(payload: Partial<ExecutionSettings>): Promise<ExecutionSettings> {
+  const r = await fetch(`${BASE}/settings/execution`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Execution settings update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Operator identity — the human's name (set at install, editable in Settings), shown as
+// the Operator on hand-run commands in the audit log's spreadsheet export.
+export interface OperatorSettings {
+  name: string;
+}
+
+export async function fetchOperatorSettings(): Promise<OperatorSettings> {
+  const r = await fetch(`${BASE}/settings/operator`);
+  if (!r.ok) throw new Error(`Operator settings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function updateOperatorSettings(name: string): Promise<OperatorSettings> {
+  const r = await fetch(`${BASE}/settings/operator`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Operator settings update failed: ${r.status}`);
+  }
+  return r.json();
+}

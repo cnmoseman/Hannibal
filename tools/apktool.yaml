@@ -1,0 +1,11 @@
+name: apktool
+purpose: Android APK decompilation and repackaging
+binary: apktool
+invocations:
+  - description: Decompile APK
+    template: "apktool d {apkfile} -o {outdir}"
+    example: "apktool d app.apk -o app_decoded"
+  - description: Repackage APK
+    template: "apktool b {dir} -o {outapk}"
+attack_technique_ids:
+  - T1027.001

@@ -1,0 +1,23 @@
+name: uncover
+purpose: Quickly discover exposed hosts across internet-scan engines (Shodan, Censys, Fofa, Quake, ZoomEye, Netlas, CriminalIP) from one query — inbound lookups only, nothing is uploaded
+binary: uncover
+invocations:
+  - description: Keyless quick lookup (Shodan InternetDB — no API key required)
+    template: "uncover -q {query} -e shodan-internetdb -silent"
+    example: "uncover -q example.com -e shodan-internetdb -silent"
+  - description: Query every engine that has credentials configured (skips those without)
+    template: "uncover -q {query} -silent"
+    example: 'uncover -q ssl:"example.com" -silent'
+  - description: Shodan search syntax
+    template: "uncover -shodan {query} -silent"
+    example: 'uncover -shodan org:"Example Inc" -silent'
+  - description: Censys search syntax
+    template: "uncover -censys {query} -silent"
+    example: 'uncover -censys services.tls.certificates.leaf_data.subject.common_name:example.com -silent'
+  - description: JSON output for parsing (host, ip, port, source)
+    template: "uncover -q {query} -json -o {outfile}"
+    example: "uncover -q example.com -json -o uncover.json"
+attack_technique_ids:
+  - T1596.005
+  - T1595.002
+  - T1590.005

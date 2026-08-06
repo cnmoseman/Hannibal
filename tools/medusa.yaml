@@ -1,0 +1,11 @@
+name: medusa
+purpose: Speedy parallel network login brute-forcer
+binary: medusa
+invocations:
+  - description: SSH brute force
+    template: "medusa -h {target} -u {user} -P {passlist} -M ssh"
+    example: "medusa -h 192.168.1.1 -u root -P rockyou.txt -M ssh"
+  - description: HTTP form
+    template: "medusa -h {target} -u {user} -P {passlist} -M http"
+attack_technique_ids:
+  - T1110.003

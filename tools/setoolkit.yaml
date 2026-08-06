@@ -1,0 +1,9 @@
+name: setoolkit
+purpose: Social Engineering Toolkit
+binary: setoolkit
+invocations:
+  - description: Launch SET
+    template: "setoolkit"
+attack_technique_ids:
+  - T1566
+  - T1598

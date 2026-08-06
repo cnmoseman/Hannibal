@@ -1,0 +1,14 @@
+name: empire
+purpose: PowerShell/Python post-exploitation framework
+binary: powershell-empire
+install: "sudo apt install powershell-empire"
+invocations:
+  - description: Start Empire server (Empire 5.x — BC-Security fork)
+    template: "powershell-empire server"
+    example: "powershell-empire server"
+  - description: Launch client and connect to server
+    template: "powershell-empire client"
+    example: "powershell-empire client"
+attack_technique_ids:
+  - T1059.001
+  - T1059.006

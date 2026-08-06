@@ -1,0 +1,13 @@
+name: wifite
+purpose: Automated wireless auditing tool
+binary: wifite
+invocations:
+  - description: Attack all nearby WPA
+    template: "wifite --wpa"
+  - description: Target specific BSSID
+    template: "wifite --bssid {bssid}"
+  - description: Automated WPS attack
+    template: "wifite --wps"
+attack_technique_ids:
+  - T1110
+  - T1040

@@ -1,0 +1,22 @@
+name: gobuster
+purpose: Directory/file brute-forcing, DNS subdomain enumeration, and vhost discovery.
+binary: gobuster
+invocations:
+  - description: Directory brute-force
+    template: "gobuster dir -u {url} -w {wordlist} -t {threads} -o {output_file}"
+    example: "gobuster dir -u http://target.local/ -w /usr/share/dirb/wordlists/common.txt -t 50 -o gobuster_dir.txt"
+  - description: DNS subdomain enumeration
+    template: "gobuster dns --domain {domain} -w {wordlist} -t {threads}"
+    example: "gobuster dns --domain target.local -w /usr/share/dnsenum/dns.txt -t 30"
+  - description: Virtual host discovery
+    template: "gobuster vhost -u {url} -w {wordlist} --append-domain"
+    example: "gobuster vhost -u http://target.local/ -w /usr/share/dnsenum/dns.txt --append-domain"
+output_parsing: |
+  Each found path printed as: "Found: /path (Status: 200) [Size: 1234]".
+  Filter by status with -s flag. Use -o to write to file.
+attack_technique_ids:
+  - T1595.003  # Active Scanning: Wordlist Scanning
+  - T1083     # File and Directory Discovery
+notes: Pair with ffuf for parameter fuzzing after directory discovery.
+stage: content_discovery
+tier: 1

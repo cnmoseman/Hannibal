@@ -1,0 +1,36 @@
+name: s3scanner
+purpose: "Discover open/exposed cloud-storage buckets (AWS S3 + S3-compatible: GCP, DigitalOcean, Linode, Scaleway, DreamHost) by probing bucket existence and ACL grants (public read/write, full-control, any-AWS-account access)"
+binary: s3scanner
+invocations:
+  - description: Scan a single bucket for existence and permissions
+    template: "s3scanner -bucket {bucket}"
+    example: "s3scanner -bucket flaws.cloud"
+  - description: Scan many candidate bucket names from a file (JSON output for parsing)
+    template: "s3scanner -bucket-file {infile} -json -threads 8"
+    example: "s3scanner -bucket-file candidates.txt -json -threads 8"
+  - description: Enumerate objects in discovered open buckets
+    template: "s3scanner -bucket {bucket} -enumerate"
+    example: "s3scanner -bucket open-bucket -enumerate"
+  - description: Target a non-AWS S3-compatible provider
+    template: "s3scanner -bucket-file {infile} -provider {provider} -json"
+    example: "s3scanner -bucket-file candidates.txt -provider digitalocean -json"
+output_parsing: >
+  JSONL, one object per line. Each line wraps a `bucket` object:
+  {"bucket": {"name", "region", "exists" (1/0), "perm_all_users_read",
+  "perm_all_users_write", "perm_all_users_full_control", "perm_auth_users_read", ...}}.
+  Permission values are uint8: 1=allowed, 0=denied, 2=unknown. Filter on
+  `.bucket.exists==1`; any `perm_all_users_*==1` is a public-exposure finding.
+attack_technique_ids:
+  - T1530          # Data from Cloud Storage
+  - T1619          # Cloud Storage Object Discovery
+  - T1580          # Cloud Infrastructure Discovery
+notes: >
+  Passive/recon: only reads bucket metadata + ACLs, never connects to the
+  target's own web infrastructure. Keyless — needs no AWS credentials for public
+  ACL checks. In Hannibal's passive OSINT scan it auto-generates candidate bucket
+  names from the target domain (acme.com -> acme, acme-backup, acme-assets, ...).
+  Install: `go install github.com/sa7mon/s3scanner@latest` or `brew install s3scanner`.
+platform: cross-platform
+runnable: true
+stage: recon
+tier: 1

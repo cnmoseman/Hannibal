@@ -1,0 +1,10 @@
+name: armitage
+purpose: Metasploit GUI for team-based red teaming
+binary: armitage
+gui: true
+invocations:
+  - description: Open Armitage
+    template: "armitage &"
+attack_technique_ids:
+  - T1203
+  - T1059

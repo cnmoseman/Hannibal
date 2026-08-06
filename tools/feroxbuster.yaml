@@ -1,0 +1,33 @@
+name: feroxbuster
+purpose: Fast, recursive web content discovery (directories and files) written in Rust.
+binary: feroxbuster
+invocations:
+  - description: Recursive directory discovery
+    template: "feroxbuster -u {url} -w {wordlist} -t {threads} -d {depth} --time-limit {time_limit} -o {output_file} --json"
+    example: "feroxbuster -u http://target.local -w /usr/share/seclists/Discovery/Web-Content/raft-medium-directories.txt -t 50 -d 4 --time-limit 10m -o ferox_out.json --json"
+  - description: Discovery with file extensions
+    template: "feroxbuster -u {url} -w {wordlist} -x {extensions} -d {depth}"
+    example: "feroxbuster -u http://target.local -w /usr/share/seclists/Discovery/Web-Content/common.txt -x php,txt,html,bak -d 3"
+  - description: Non-recursive single-level scan with status filtering
+    template: "feroxbuster -u {url} -w {wordlist} --no-recursion -C {filter_codes}"
+    example: "feroxbuster -u http://target.local -w /usr/share/dirb/wordlists/common.txt --no-recursion -C 404,403"
+  - description: Polite, rate-limited scan
+    template: "feroxbuster -u {url} -w {wordlist} --rate-limit {rps} --scan-limit {concurrent} -r"
+    example: "feroxbuster -u http://target.local -w /usr/share/seclists/Discovery/Web-Content/common.txt --rate-limit 50 --scan-limit 2 -r"
+output_parsing: |
+  JSON output (--json) emits one JSON object per line (NDJSON). Each result line has type "response"
+  with url, status, content_length, line_count, word_count fields; a final "statistics" line summarizes the run.
+  Filter noise with -C (filter status codes), -S (filter size), or -N (filter line count).
+attack_technique_ids:
+  - T1595.003  # Active Scanning: Wordlist Scanning
+  - T1190     # Exploit Public-Facing Application
+notes: |
+  feroxbuster's default UA fingerprints the traffic as a scanner, so a real browser User-Agent is
+  required. You do NOT need to hard-code one: Hannibal's executor auto-injects a rotating, current
+  browser UA (via -a) into any run that doesn't already set one, so the templates omit it. Pass
+  -a "<UA>" explicitly only to override the auto-injected value.
+  feroxbuster recurses by default (control with -d <depth>, 0 = infinite; --no-recursion to disable).
+  Bound every run with --time-limit (e.g. 10m) so it cannot run unbounded. Use -C/-S/-N to filter
+  soft-404 / catch-all noise, and --scan-limit to cap concurrent recursive scans against fragile apps.
+stage: content_discovery
+tier: 1

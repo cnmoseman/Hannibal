@@ -1,0 +1,35 @@
+name: httpx-toolkit
+purpose: Fast multi-host HTTP prober/fingerprinter (ProjectDiscovery httpx) — probes a host/subdomain list over http+https and reports status, title, tech stack, CDN/WAF, TLS, favicon hash and resolved IPs in one concurrent pass. Entry point of the httpx -> gowitness -> nuclei pipeline.
+binary: httpx-toolkit
+platform: kali
+stage: fingerprint
+tier: 2
+invocations:
+  - description: Probe a subdomain list (JSONL out) with the common fields
+    template: "httpx-toolkit -l {infile} -json -silent -title -tech-detect -status-code -web-server -rl {rate}"
+    example: "httpx-toolkit -l subs.txt -json -silent -title -tech-detect -status-code -web-server -rl 50"
+  - description: Probe a single target
+    template: "httpx-toolkit -u {target} -json -silent -title -tech-detect -status-code"
+    example: "httpx-toolkit -u https://example.com -json -silent -title -tech-detect -status-code"
+  - description: Fan out from stdin (pipe a discovered-subdomain list)
+    template: "cat {infile} | httpx-toolkit -json -silent -rl {rate}"
+    example: "cat subs.txt | httpx-toolkit -json -silent -rl 50"
+attack_technique_ids:
+  - T1595.002   # Active Scanning: Vulnerability Scanning (HTTP probing)
+  - T1590.005   # Gather Victim Network Information: IP Addresses
+  - T1592.002   # Gather Victim Host Information: Software
+output_parsing: |
+  -json emits JSONL, one object per LIVE host — parse line-by-line and guard missing keys
+  (field presence varies with the probe flags requested). Key fields (snake_case): url,
+  input, host, port, scheme, status_code, content_length, title, webserver, tech[],
+  cdn (bool) + cdn_name, cname, a[] (resolved IPs), tls{}, favicon/hash, jarm.
+  `-ldv` lists every available field key.
+notes: |
+  ProjectDiscovery httpx (Go toolkit) — NOT the Python `httpx` library. MIT licensed.
+  Install on Kali: `sudo apt install httpx-toolkit` (binary: httpx-toolkit, named to avoid
+  colliding with python3-httpx). Via Go: `go install github.com/projectdiscovery/httpx/cmd/httpx@latest`
+  (binary: httpx — adjust the templates accordingly).
+  ACTIVE recon — contacts every host in the list. SCOPE-GATE the input to in-scope hosts
+  before probing (fan-out multiplies request volume) and pace with -rl/-rlm/-t/-delay.
+  It is a superset of Hannibal's built-in active-scan http_probe (status/title/tech/CDN/TLS/
+  favicon in one pass) and adds native http/https subdomain fan-out.

@@ -1,0 +1,32 @@
+name: gowitness
+purpose: Web screenshot & triage — capture screenshots of web hosts using headless Chrome, then group and browse results. A single Go binary (no Selenium/Firefox/xvfb). Ingests URL/host lists; can write a SQLite/JSONL/CSV report and serve an interactive gallery.
+binary: gowitness
+invocations:
+  - description: Screenshot a single URL
+    template: "gowitness scan single -u {url} --screenshot-path {output_dir}"
+    example: "gowitness scan single -u https://target.local/ --screenshot-path ./shots"
+  - description: Screenshot a list of URLs/hosts from a file
+    template: "gowitness scan file -f {targets_file} --screenshot-path {output_dir} --threads {threads}"
+    example: "gowitness scan file -f live_hosts.txt --screenshot-path ./shots --threads 6"
+  - description: Scan a file and also write a results database for later reporting
+    template: "gowitness scan file -f {targets_file} --screenshot-path {output_dir} --write-db"
+    example: "gowitness scan file -f hosts.txt --screenshot-path ./shots --write-db"
+  - description: Serve the interactive report/gallery from a results database
+    template: "gowitness report server --db-uri {db_uri}"
+    example: "gowitness report server --db-uri sqlite://gowitness.sqlite3"
+output_parsing: |
+  PNGs land directly in --screenshot-path (default ./screenshots), one per reachable
+  URL, named from a slugified URL (e.g. https---example.com.png). No metadata is written
+  unless you pass a --write-* flag: --write-db (SQLite), --write-jsonl, or --write-csv,
+  each record carrying url, final_url, response code, title, and the screenshot filename.
+  Unreachable hosts simply produce no PNG. `gowitness report server` renders a browsable
+  gallery with perceptual-hash grouping of visually-similar pages.
+attack_technique_ids:
+  - T1595.002 # Active Scanning: Vulnerability Scanning
+  - T1592.002 # Gather Victim Host Information: Software
+notes: >
+  Uses headless Chrome/Chromium (pulled in by the Kali package). Running as root often
+  requires Chrome's no-sandbox mode. Screenshots are real HTTP requests to every target —
+  authorized scope only. Faster than EyeWitness and self-cleans its Chrome processes, but
+  has no built-in default-credential detection. GPLv3: invoked as an external binary,
+  never vendored into the codebase.

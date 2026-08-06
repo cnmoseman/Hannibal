@@ -1,0 +1,12 @@
+name: theharvester
+purpose: Passive email, subdomain, IP, and name enumeration from public sources
+binary: theHarvester
+invocations:
+  - description: Harvest emails and subdomains
+    template: "theHarvester -d {domain} -b all"
+    example: "theHarvester -d example.com -b all"
+  - description: Single source only (e.g. duckduckgo)
+    template: "theHarvester -d {domain} -b duckduckgo -l 200"
+attack_technique_ids:
+  - T1596
+  - T1589

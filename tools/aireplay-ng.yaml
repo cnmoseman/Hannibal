@@ -1,0 +1,11 @@
+name: aireplay-ng
+purpose: Packet injection for de-auth and replay attacks
+binary: aireplay-ng
+invocations:
+  - description: Deauth clients
+    template: "aireplay-ng -0 {count} -a {bssid} {interface}"
+    example: "aireplay-ng -0 10 -a AA:BB:CC:DD:EE:FF wlan0mon"
+  - description: Fake auth
+    template: "aireplay-ng -1 0 -a {bssid} {interface}"
+attack_technique_ids:
+  - T1498

@@ -1,0 +1,26 @@
+# This is a Linux/WSL repo — canonical line ending is LF, in the repo AND on checkout.
+# Stops the core.autocrlf=true churn that showed hundreds of files as "modified" on the
+# Windows/WSL boundary. (Also run: git config core.autocrlf false)
+* text=auto eol=lf
+
+# Shell scripts must stay LF (they break with CRLF).
+*.sh text eol=lf
+
+# Binary files — never normalize.
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.svg  text eol=lf
+*.pdf  binary
+*.woff  binary
+*.woff2 binary
+*.ttf  binary
+*.eot  binary
+*.db   binary
+*.sqlite binary
+*.sqlite3 binary
+*.zip  binary
+*.gz   binary
+*.ipynb binary

@@ -1,0 +1,10 @@
+name: zaproxy
+purpose: OWASP Zed Attack Proxy for web app testing
+binary: zaproxy
+gui: true
+invocations:
+  - description: Open OWASP ZAP
+    template: "zaproxy &"
+attack_technique_ids:
+  - T1190
+  - T1595.002

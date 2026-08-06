@@ -1,0 +1,72 @@
+# Secrets & config
+config.yaml
+.env
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.uv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Database & logs
+*.db
+*.db-shm
+*.db-wal
+audit.log
+*.log
+shodan_results.json
+# Runtime-generated CVE-grading cache (built on demand by src/osint/cve_db.py).
+data/cve_grades.sqlite
+# Refreshable User-Agent repository (pulled from upstream by the Settings button,
+# setup.sh, or scripts/refresh_user_agents.py). The built-in list in
+# src/osint/user_agents.py is the committed baseline; this file is a local override.
+data/user_agents.json
+
+# Credentials (plaintext legacy AND encrypted-at-rest) + per-engagement runtime data.
+# Checked-in app data such as data/attack_enterprise.json and wordlists stays tracked.
+data/credentials.json
+data/credentials.json.enc
+data/engagements/
+data/screenshots/
+data/wordlists/
+
+# Uploaded report templates (client-branded deliverables) — keep only the index.
+templates/*
+!templates/index.json
+
+# Operator engagements land here; ship ONLY the synthetic sample.
+engagements/*
+!engagements/sample/
+!engagements/sample/**
+
+# Engagement-generated workspaces
+workspaces/
+
+# Backups
+*.bak
+*.orig
+
+# Node / frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Stray shell-redirect artifacts (anchored to repo root so a legitimately-named
+# nested file or directory is never accidentally ignored).
+/$null
+/str
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/

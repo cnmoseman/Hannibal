@@ -1,0 +1,13 @@
+name: airmon-ng
+purpose: Enable/disable monitor mode on wireless interfaces
+binary: airmon-ng
+invocations:
+  - description: Enable monitor mode
+    template: "airmon-ng start {interface}"
+    example: "airmon-ng start wlan0"
+  - description: Stop monitor mode
+    template: "airmon-ng stop {interface}"
+  - description: Kill interfering procs
+    template: "airmon-ng check kill"
+attack_technique_ids:
+  - T1040

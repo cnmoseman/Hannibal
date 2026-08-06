@@ -1,0 +1,57 @@
+name: Bug report
+description: Something in Hannibal isn't working as expected
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please **do not** include real engagement data,
+        credentials, or client information — redact targets and hostnames.
+        Security vulnerabilities go through [private reporting](https://github.com/cnmoseman/Hannibal/security/advisories/new), not here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what actually happened?
+      placeholder: I ran a scan and… / I clicked Run on a command and…
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open engagement …
+        2. In Chat, ask …
+        3. See error …
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / output
+      description: Backend console output or the command result. Redact anything sensitive.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+      description: Output of `git rev-parse --short HEAD`
+    validations:
+      required: true
+  - type: dropdown
+    id: env
+    attributes:
+      label: Where are you running it?
+      options:
+        - Kali Linux (bare metal / VM)
+        - Kali on WSL
+        - Other Linux
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: llm
+    attributes:
+      label: LLM provider / model
+      description: e.g. openai gpt-4o, anthropic claude, ollama qwen2.5-coder

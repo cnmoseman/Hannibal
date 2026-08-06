@@ -1,0 +1,14 @@
+name: hping3
+purpose: TCP/IP packet assembler and network testing tool
+binary: hping3
+invocations:
+  - description: SYN scan
+    template: "hping3 -S -p {port} {target}"
+    example: "hping3 -S -p 80 192.168.1.1"
+  - description: Flood test
+    template: "hping3 --flood -S -p {port} {target}"
+  - description: Traceroute
+    template: "hping3 --traceroute -V -1 {target}"
+attack_technique_ids:
+  - T1046
+  - T1498

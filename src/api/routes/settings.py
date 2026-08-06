@@ -1,0 +1,371 @@
+"""LLM settings: read and update the `llm` section of config.yaml.
+
+The api_key itself is never written to disk by this route. If supplied, it
+is set on the running process's environment so subsequent agent calls pick
+it up. Persist it across restarts via the user's shell / .env.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import Optional
+
+import yaml
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from src.config import get_config
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/settings", tags=["settings"])
+
+_CONFIG_PATH = Path("config.yaml")
+
+ALLOWED_PROVIDERS = {"anthropic", "openai", "openai_compatible", "bedrock", "claude_code",
+                     "grok", "gemini", "openrouter"}
+
+
+class LLMSettings(BaseModel):
+    provider: str
+    model: str
+    api_key_env: str
+    base_url: Optional[str] = None
+    verify_ssl: bool = True
+    aws_region: Optional[str] = None
+    aws_profile: Optional[str] = None
+    temperature: float = 0.1
+    max_tokens: int = 4096
+    # Trim the chat prompt for small/local models. Off by default.
+    compact_context: bool = False
+    api_key_set: bool = False
+
+
+class LLMTestResult(BaseModel):
+    ok: bool
+    provider: str
+    model: str
+    latency_ms: Optional[int] = None
+    reply: Optional[str] = None
+    error: Optional[str] = None
+
+
+class LLMSettingsUpdate(BaseModel):
+    provider: Optional[str] = None
+    model: Optional[str] = None
+    api_key_env: Optional[str] = None
+    base_url: Optional[str] = Field(default=None)
+    verify_ssl: Optional[bool] = None
+    aws_region: Optional[str] = Field(default=None)
+    aws_profile: Optional[str] = Field(default=None)
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
+    compact_context: Optional[bool] = None
+    # Secret. Never written to disk; sets os.environ for the running process.
+    api_key: Optional[str] = None
+
+
+@router.get("/llm", response_model=LLMSettings)
+async def get_llm_settings() -> LLMSettings:
+    cfg = get_config().llm
+    return LLMSettings(
+        provider=cfg.provider,
+        model=cfg.model,
+        api_key_env=cfg.api_key_env,
+        base_url=cfg.base_url,
+        verify_ssl=cfg.verify_ssl,
+        aws_region=cfg.aws_region,
+        aws_profile=cfg.aws_profile,
+        temperature=cfg.temperature,
+        max_tokens=cfg.max_tokens,
+        compact_context=cfg.compact_context,
+        api_key_set=bool(os.environ.get(cfg.api_key_env)),
+    )
+
+
+def _clean_llm_error(e: Exception) -> str:
+    """Compact, human-readable one-liner from a provider/transport exception."""
+    msg = " ".join(str(e).split()).strip() or e.__class__.__name__
+    return msg[:300]
+
+
+@router.post("/llm/test", response_model=LLMTestResult)
+async def test_llm_connection() -> LLMTestResult:
+    """Send a tiny prompt to the currently-saved model and report whether it answers.
+
+    Reflects config.yaml as saved (test after Save). Never raises — every failure is
+    returned as ok=false with a readable error so the UI can show it inline.
+    """
+    import asyncio
+    import time
+
+    from langchain_core.messages import HumanMessage
+
+    from src.llm.provider import get_chat_model
+
+    cfg = get_config()
+    provider = cfg.llm.provider
+    model_name = cfg.llm.model
+
+    try:
+        model = get_chat_model(cfg)
+    except Exception as e:  # config/build error (bad provider, missing dep, etc.)
+        return LLMTestResult(ok=False, provider=provider, model=model_name,
+                             error=_clean_llm_error(e))
+
+    start = time.perf_counter()
+    try:
+        resp = await asyncio.wait_for(
+            model.ainvoke([HumanMessage(content="Reply with exactly: OK")]),
+            timeout=90.0,
+        )
+    except asyncio.TimeoutError:
+        return LLMTestResult(ok=False, provider=provider, model=model_name,
+                             error="Timed out after 90s — endpoint unreachable or model too slow to respond.")
+    except Exception as e:
+        return LLMTestResult(ok=False, provider=provider, model=model_name,
+                             error=_clean_llm_error(e))
+
+    latency_ms = int((time.perf_counter() - start) * 1000)
+    content = getattr(resp, "content", resp)
+    reply = content if isinstance(content, str) else str(content)
+    return LLMTestResult(ok=True, provider=provider, model=model_name,
+                         latency_ms=latency_ms, reply=reply.strip()[:200])
+
+
+@router.patch("/llm", response_model=LLMSettings)
+async def update_llm_settings(payload: LLMSettingsUpdate) -> LLMSettings:
+    if payload.provider is not None and payload.provider not in ALLOWED_PROVIDERS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"provider must be one of {sorted(ALLOWED_PROVIDERS)}",
+        )
+
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(status_code=500, detail="config.yaml not found")
+
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+
+    llm = dict(raw.get("llm") or {})
+
+    for field in ("provider", "model", "api_key_env", "verify_ssl", "temperature", "max_tokens",
+                  "compact_context"):
+        val = getattr(payload, field)
+        if val is not None:
+            llm[field] = val
+
+    # base_url / aws_region / aws_profile are optional — an explicit empty string removes them.
+    for opt in ("base_url", "aws_region", "aws_profile"):
+        val = getattr(payload, opt)
+        if val is not None:
+            if val.strip():
+                llm[opt] = val.strip()
+            else:
+                llm.pop(opt, None)
+
+    raw["llm"] = llm
+
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+
+    # Set the secret in-process so the next chat turn can authenticate.
+    if payload.api_key is not None and payload.api_key.strip():
+        env_name = llm.get("api_key_env") or "ANTHROPIC_API_KEY"
+        os.environ[env_name] = payload.api_key.strip()
+        log.info("LLM API key set in-process for env var %s", env_name)
+
+    return await get_llm_settings()
+
+
+# ── Distributed egress (osint.egress) ────────────────────────────────────────
+# Read/write the proxy pool the active-recon funnel rotates over so no single
+# source IP shows the whole-cohort fan-out. Empty pool = disabled (direct).
+ALLOWED_EGRESS_POLICIES = {"per-host", "round-robin"}
+_ALLOWED_PROXY_SCHEMES = ("socks5://", "socks5h://", "socks4://", "http://", "https://")
+
+
+class EgressSettings(BaseModel):
+    proxies: list[str] = []
+    policy: str = "per-host"
+
+
+class EgressSettingsUpdate(BaseModel):
+    proxies: Optional[list[str]] = None
+    policy: Optional[str] = None
+
+
+def _clean_proxies(raw: list[str]) -> list[str]:
+    """Trim, drop blanks, de-dupe (order-preserving), and validate each proxy URL's
+    scheme. Raises HTTPException(400) on an entry with an unsupported scheme so a typo
+    can't silently disable egress at scan time."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for entry in raw:
+        p = (entry or "").strip()
+        if not p:
+            continue
+        if not p.lower().startswith(_ALLOWED_PROXY_SCHEMES):
+            raise HTTPException(
+                status_code=400,
+                detail=f"proxy '{p}' must start with one of {', '.join(_ALLOWED_PROXY_SCHEMES)}",
+            )
+        if p not in seen:
+            seen.add(p)
+            out.append(p)
+    return out
+
+
+# ── Execution / scope enforcement (execution.enforce_scope) ──────────────────
+# Read/write the operator-command scope gate. Off = the command tab runs against any
+# target (audit trail + warning banner stay). The autonomous engine is always gated.
+
+class ExecutionSettings(BaseModel):
+    enforce_scope: bool = True
+
+
+class ExecutionSettingsUpdate(BaseModel):
+    enforce_scope: Optional[bool] = None
+
+
+@router.get("/execution", response_model=ExecutionSettings)
+async def get_execution_settings() -> ExecutionSettings:
+    return ExecutionSettings(enforce_scope=get_config().execution.enforce_scope)
+
+
+@router.patch("/execution", response_model=ExecutionSettings)
+async def update_execution_settings(payload: ExecutionSettingsUpdate) -> ExecutionSettings:
+    if payload.enforce_scope is None:
+        return await get_execution_settings()
+
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(status_code=500, detail="config.yaml not found")
+
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+
+    execution = dict(raw.get("execution") or {})
+    execution["enforce_scope"] = bool(payload.enforce_scope)
+    raw["execution"] = execution
+
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+
+    if not payload.enforce_scope:
+        log.warning("Scope enforcement DISABLED for operator commands via Settings")
+    return await get_execution_settings()
+
+
+# ── Operator identity (operator.name) ────────────────────────────────────────
+# The human operator's name — set at install, editable here, shown as the Operator on
+# hand-run commands in the audit log's spreadsheet export. Blank falls back to "operator".
+
+class OperatorSettings(BaseModel):
+    name: str = "operator"
+
+
+class OperatorSettingsUpdate(BaseModel):
+    name: Optional[str] = None
+
+
+@router.get("/operator", response_model=OperatorSettings)
+async def get_operator_settings() -> OperatorSettings:
+    return OperatorSettings(name=get_config().operator.name or "operator")
+
+
+@router.patch("/operator", response_model=OperatorSettings)
+async def update_operator_settings(payload: OperatorSettingsUpdate) -> OperatorSettings:
+    if payload.name is None:
+        return await get_operator_settings()
+
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(status_code=500, detail="config.yaml not found")
+
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+
+    operator = dict(raw.get("operator") or {})
+    operator["name"] = payload.name.strip() or "operator"   # blank resets to the default
+    raw["operator"] = operator
+
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+
+    return await get_operator_settings()
+
+
+@router.get("/egress", response_model=EgressSettings)
+async def get_egress_settings() -> EgressSettings:
+    eg = get_config().osint.egress
+    return EgressSettings(proxies=list(eg.proxies), policy=eg.policy)
+
+
+@router.patch("/egress", response_model=EgressSettings)
+async def update_egress_settings(payload: EgressSettingsUpdate) -> EgressSettings:
+    if payload.policy is not None and payload.policy not in ALLOWED_EGRESS_POLICIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"policy must be one of {sorted(ALLOWED_EGRESS_POLICIES)}",
+        )
+
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(status_code=500, detail="config.yaml not found")
+
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+
+    osint = dict(raw.get("osint") or {})
+    egress = dict(osint.get("egress") or {})
+
+    if payload.proxies is not None:
+        egress["proxies"] = _clean_proxies(payload.proxies)
+    if payload.policy is not None:
+        egress["policy"] = payload.policy
+
+    osint["egress"] = egress
+    raw["osint"] = osint
+
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+
+    return await get_egress_settings()
+
+
+@router.get("/wordlists")
+async def get_wordlists() -> dict:
+    """Content-discovery wordlists available on this host (seclists Web-Content)."""
+    from src.osint.wordlists import list_wordlists, wordlist_summary
+    return {"summary": wordlist_summary(), "wordlists": list_wordlists()}
+
+
+@router.get("/user-agents")
+async def get_user_agents() -> dict:
+    """Current state of the browser User-Agent rotation (count, freshness, source, sample)."""
+    from src.osint import user_agents
+    return user_agents.repository_status()
+
+
+@router.post("/user-agents/refresh")
+async def refresh_user_agents() -> dict:
+    """Pull current-browser-version User-Agents from the upstream feed, persist them, and
+    reload the live rotation (no restart). Network fetch runs off the event loop."""
+    from starlette.concurrency import run_in_threadpool
+    from src.osint import user_agents
+    from src.osint import http_client
+    try:
+        payload = await run_in_threadpool(user_agents.refresh_repository)
+    except Exception as exc:  # network/upstream failure — leave the existing repository as-is
+        raise HTTPException(status_code=503,
+                            detail=f"User-Agent refresh failed: {str(exc)[:160]}")
+    count = http_client.reload_personas()
+    return {"ok": True, "count": count, "updated": payload.get("updated"),
+            "source": payload.get("source"), "sample": payload.get("user_agents", [])[:4]}

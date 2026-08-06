@@ -1,0 +1,12 @@
+name: openvas
+purpose: Open Vulnerability Assessment Scanner (GVM) management CLI
+binary: gvm-cli
+install: "sudo apt install gvm-tools   # full scanner + feeds: sudo apt install gvm && sudo gvm-setup (heavy, long feed sync)"
+invocations:
+  - description: Start GVM services
+    template: "gvm-start"
+  - description: List targets
+    template: "gvm-cli socket --xml '<get_targets/>'"
+attack_technique_ids:
+  - T1595
+  - T1190

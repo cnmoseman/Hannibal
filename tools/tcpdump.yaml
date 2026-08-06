@@ -1,0 +1,13 @@
+name: tcpdump
+purpose: Command-line packet capture and analysis
+binary: tcpdump
+invocations:
+  - description: Capture on interface
+    template: "tcpdump -i {interface} -w {outfile}"
+    example: "tcpdump -i eth0 -w capture.pcap"
+  - description: Filter by host
+    template: "tcpdump -i {interface} host {target} -w {outfile}"
+  - description: Read capture file
+    template: "tcpdump -r {capfile}"
+attack_technique_ids:
+  - T1040

@@ -1,0 +1,24 @@
+name: hannibal-ptimport
+purpose: Import a Pentest-Tools.com exported scan report (JSON or CSV) into Hannibal findings, normalized and tagged source=pentest-tools.
+binary: hannibal-ptimport
+invocations:
+  - description: Preview findings from an export (no DB write)
+    template: "hannibal-ptimport {file}"
+    example: "hannibal-ptimport pentest-tools-export.json"
+  - description: Import into an engagement's findings
+    template: "hannibal-ptimport {file} --engagement {engagement_id}"
+    example: "hannibal-ptimport export.csv --engagement 7f3a..."
+output_parsing: |
+  "[PT-IMPORT] parsed N finding(s): critical=.. high=.. ..." then per-finding lines
+  "  <SEV>  <name> — <target> [CVE-...]"; with --engagement also
+  "[PT-IMPORT] stored N finding(s) under engagement <id>".
+attack_technique_ids:
+  - T1595.002 # Active Scanning: Vulnerability Scanning (results ingested)
+notes: >
+  Discover-style report import (no API key needed). Tolerant of several export shapes
+  (bare list / {findings:[]} / {scans:[{findings:[]}]} JSON, or CSV with aliased headers).
+  A user WITH a Pentest-Tools.com API key can instead pull results live via the optional
+  PentestToolsClient (set env PENTESTTOOLS_API_KEY) — inert without a key. Not part of the
+  autonomous playbook (no stage).
+platform: cross-platform
+tier: 1

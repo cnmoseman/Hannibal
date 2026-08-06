@@ -1,0 +1,46 @@
+name: microburst
+purpose: MicroBurst — NetSPI's Azure pentesting PowerShell toolkit for storage, networking, Entra ID, and subscription enumeration.
+binary: pwsh
+platform: windows
+invocations:
+  - description: Import all MicroBurst functions
+    template: "Get-ChildItem -Recurse MicroBurst/ -Filter *.ps1 | Import-Module"
+    example: "Get-ChildItem -Recurse MicroBurst/ -Filter *.ps1 | Import-Module"
+  - description: Unauthenticated external recon of an Azure domain
+    template: "Invoke-EnumerateAzureSubDomains -Base {keyword} -Verbose"
+    example: "Invoke-EnumerateAzureSubDomains -Base targetcorp -Verbose"
+  - description: Enumerate blobs in storage account (check for public access)
+    template: "Invoke-EnumerateAzureBlobs -Base {keyword}"
+    example: "Invoke-EnumerateAzureBlobs -Base targetcorp"
+  - description: Get all Azure resources visible to authenticated user
+    template: "Get-AzDomainInfo -Verbose"
+    example: "Get-AzDomainInfo -Verbose"
+  - description: Find storage accounts with public blobs (authenticated)
+    template: "Get-AzStorageKeysREST -StorageAccount {account}"
+    example: "Get-AzStorageKeysREST -StorageAccount targetcorpstorage"
+  - description: Enumerate Automation Account runbooks (priv esc vector)
+    template: "Get-AzAutomationAccount | Get-AzAutomationRunbook"
+    example: "Get-AzAutomationAccount | Get-AzAutomationRunbook"
+  - description: Find secrets in DevOps pipelines
+    template: "Get-AzPasswords -Verbose"
+    example: "Get-AzPasswords -Verbose"
+  - description: Enumerate SQL databases in subscription
+    template: "Get-AzSQLInstances"
+    example: "Get-AzSQLInstances"
+output_parsing: |
+  Returns PowerShell objects. Invoke-EnumerateAzureSubDomains shows valid Azure subdomains (potential attack surface).
+  Invoke-EnumerateAzureBlobs shows publicly readable/writable storage containers — always high priority finding.
+  Get-AzPasswords aggregates credentials from App Services, Automation Accounts, and Function Apps.
+attack_technique_ids:
+  - T1526      # Cloud Service Discovery
+  - T1530      # Data from Cloud Storage Object
+  - T1580      # Cloud Infrastructure Discovery
+  - T1552.001  # Unsecured Credentials: Credentials In Files
+  - T1087.004  # Account Discovery: Cloud Account
+notes: |
+  Install: git clone https://github.com/NetSPI/MicroBurst
+  Requires Az module: Install-Module Az -Force
+  Wiki: https://github.com/NetSPI/MicroBurst/wiki
+  Windows / PowerShell only.
+  Invoke-EnumerateAzureSubDomains and Invoke-EnumerateAzureBlobs are UNAUTHENTICATED — use for external recon.
+  Get-AzDomainInfo and Get-AzPasswords require authenticated Az session.

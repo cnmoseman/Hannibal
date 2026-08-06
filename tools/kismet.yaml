@@ -1,0 +1,12 @@
+name: kismet
+purpose: Wireless network detector, sniffer, and IDS
+binary: kismet
+invocations:
+  - description: Start Kismet
+    template: "kismet -c {interface}"
+    example: "kismet -c wlan0"
+  - description: Headless / non-daemonized capture (modern Kismet is web-UI based; keep it in foreground for logging)
+    template: "kismet --no-daemonize -c {interface}"
+    example: "kismet --no-daemonize -c wlan0"
+attack_technique_ids:
+  - T1040

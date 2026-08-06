@@ -1,0 +1,14 @@
+name: searchsploit
+purpose: Offline Exploit-DB search tool
+binary: searchsploit
+invocations:
+  - description: Search exploits
+    template: "searchsploit {term}"
+    example: "searchsploit apache 2.4"
+  - description: Show exploit path
+    template: "searchsploit -p {eid}"
+  - description: Copy to current dir
+    template: "searchsploit -m {eid}"
+attack_technique_ids:
+  - T1203
+  - T1588.005

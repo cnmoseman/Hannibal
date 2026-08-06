@@ -1,0 +1,11 @@
+name: sublist3r
+purpose: Fast subdomain enumeration using multiple search engines
+binary: sublist3r
+invocations:
+  - description: Basic subdomain enum
+    template: "sublist3r -d {domain}"
+    example: "sublist3r -d example.com"
+  - description: With bruteforce
+    template: "sublist3r -d {domain} -b -t {threads}"
+attack_technique_ids:
+  - T1596.001

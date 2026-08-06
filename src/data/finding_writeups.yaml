@@ -1,0 +1,135 @@
+# Finding writeup library — canned remediation + description text keyed for exact lookup.
+#
+# Looked up at RENDER TIME (report + findings API) to fill in remediation/description on
+# findings that lack their own. NEVER mutates finding rows; a finding's own text always wins.
+# Precedence, most-specific first: by_cve > by_template > by_category.
+#
+# Keys:
+#   by_cve       — exact CVE id (upper-case) from a finding's cve_ids list.
+#   by_template  — exact nuclei template-id (finding.unique_id_from_tool).
+#   by_category  — the finding's category (funnel: vulnerability / exposure / attack-surface /
+#                  credential; manual: finding). The catch-all fallback tier.
+#
+# Each entry: remediation (required), description (optional, 1-2 sentences).
+# Keep remediation generic-but-actionable. Do NOT invent CVE facts — if unsure of a specific
+# CVE's detail, drop the by_cve entry and let the template/category tier answer instead.
+
+by_cve:
+  CVE-2021-44228:
+    description: >-
+      Apache Log4j2 (Log4Shell) allows unauthenticated remote code execution via JNDI lookups
+      in attacker-controlled logged strings.
+    remediation: >-
+      Upgrade Log4j2 to 2.17.1 or later. Where an immediate upgrade is not possible, remove the
+      JndiLookup class from the classpath. Audit all applications and third-party components that
+      bundle Log4j, and treat any exposed host as potentially compromised pending investigation.
+  CVE-2014-0160:
+    description: >-
+      The OpenSSL "Heartbleed" flaw lets a remote attacker read up to 64KB of process memory per
+      request, potentially exposing private keys, session tokens, and credentials.
+    remediation: >-
+      Upgrade OpenSSL to 1.0.1g or later (or a patched distribution build). After patching,
+      reissue and revoke all affected TLS certificates, rotate private keys, and force a reset of
+      any credentials or session tokens that could have been exposed while the host was vulnerable.
+  CVE-2017-5638:
+    description: >-
+      Apache Struts 2 remote code execution via a crafted Content-Type header parsed by the
+      Jakarta multipart parser.
+    remediation: >-
+      Upgrade Apache Struts to 2.3.32 / 2.5.10.1 or later. If patching is delayed, apply a WAF
+      rule to reject malformed Content-Type headers and restrict inbound access to the application.
+
+by_template:
+  http-missing-security-headers:
+    description: >-
+      One or more recommended HTTP security response headers are absent, weakening the browser's
+      built-in defenses against clickjacking, MIME-sniffing, and transport downgrade.
+    remediation: >-
+      Set the missing response headers at the web server or application layer — typically
+      Content-Security-Policy, X-Content-Type-Options, X-Frame-Options (or CSP frame-ancestors),
+      Strict-Transport-Security, and Referrer-Policy — scoped to the application's needs.
+  git-config:
+    description: >-
+      A publicly reachable .git/config (or exposed .git directory) can leak repository metadata,
+      remote URLs, and often enough of the tree to reconstruct source code and secrets.
+    remediation: >-
+      Block web access to the .git directory at the server or CDN, and stop deploying version-
+      control metadata to production document roots. Rotate any credentials that were committed to
+      the repository history.
+  phpinfo-files:
+    description: >-
+      An exposed phpinfo() page discloses the full PHP configuration, loaded modules, environment
+      variables, and absolute paths — valuable reconnaissance for an attacker.
+    remediation: >-
+      Remove phpinfo() pages from production, or restrict them to trusted networks. Review the
+      disclosed configuration for anything sensitive (paths, versions, environment secrets).
+  directory-listing:
+    description: >-
+      The web server returns an automatic index of directory contents, exposing files that were
+      not meant to be enumerable.
+    remediation: >-
+      Disable automatic directory indexing (e.g. Apache "Options -Indexes", nginx "autoindex off")
+      and ensure sensitive files are not served from web-reachable directories.
+  cors-misconfig:
+    description: >-
+      A permissive Cross-Origin Resource Sharing policy (e.g. reflecting arbitrary origins with
+      credentials allowed) can let a malicious site read authenticated responses.
+    remediation: >-
+      Restrict Access-Control-Allow-Origin to an explicit allow-list of trusted origins, never
+      reflect the Origin header blindly, and avoid combining a wildcard origin with
+      Access-Control-Allow-Credentials.
+  tls-version:
+    description: >-
+      The service negotiates a deprecated TLS/SSL protocol version (SSLv3, TLS 1.0/1.1) that is no
+      longer considered secure.
+    remediation: >-
+      Disable SSLv3 and TLS 1.0/1.1 and require TLS 1.2 or later. Pair this with a modern cipher
+      suite policy and enable HSTS to prevent downgrade.
+  options-method:
+    description: >-
+      The HTTP OPTIONS method is enabled and enumerates the methods the server accepts, aiding an
+      attacker in mapping the attack surface.
+    remediation: >-
+      Disable the OPTIONS method where it is not required, and ensure unused HTTP methods
+      (PUT, DELETE, TRACE) are not exposed on production endpoints.
+  swagger-api:
+    description: >-
+      A publicly accessible Swagger / OpenAPI definition exposes the full API surface, including
+      undocumented or internal endpoints and their parameters.
+    remediation: >-
+      Restrict access to API documentation endpoints in production, or place them behind
+      authentication. Confirm that no internal-only endpoints are reachable from the internet.
+
+by_category:
+  vulnerability:
+    remediation: >-
+      Confirm the vulnerability against the affected service, apply the vendor patch or upgrade to
+      a fixed version, and re-test. Where patching is delayed, apply compensating controls
+      (network restriction, WAF rules) and track the item to closure.
+  exposure:
+    description: >-
+      A resource that should not be publicly reachable responded, potentially disclosing sensitive
+      information or expanding the attack surface.
+    remediation: >-
+      Verify whether the exposed resource should be internet-facing. If not, remove it or restrict
+      access at the network/application layer, and review it for any sensitive data it may have
+      disclosed.
+  attack-surface:
+    description: >-
+      This asset scored highly on external-exposure signals, making it a priority target for
+      further review.
+    remediation: >-
+      Review whether this asset needs to be internet-facing. Reduce the exposed surface by closing
+      unused ports and services, keeping software current, and placing management interfaces behind
+      a VPN or allow-list.
+  credential:
+    description: >-
+      Credentials associated with this organization or domain appear in a breach or leak dataset
+      and may be reused against your systems.
+    remediation: >-
+      Force a password reset for affected accounts, enforce multi-factor authentication, and check
+      for credential reuse across services. Monitor the affected accounts for anomalous logins.
+  finding:
+    remediation: >-
+      Validate the finding, determine its impact in context, and remediate at the source. Track it
+      to closure and re-test to confirm the fix.

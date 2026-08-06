@@ -1,0 +1,9 @@
+name: beef-xss
+purpose: Browser Exploitation Framework for XSS attacks
+binary: beef-xss
+invocations:
+  - description: Start BeEF
+    template: "beef-xss"
+attack_technique_ids:
+  - T1059.007
+  - T1185

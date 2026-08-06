@@ -1,0 +1,17 @@
+name: crackmapexec
+purpose: Network protocol toolkit for Windows/AD assessment
+binary: crackmapexec
+invocations:
+  - description: SMB enum
+    template: "crackmapexec smb {target} -u {user} -p {password}"
+    example: "crackmapexec smb 192.168.1.0/24 -u admin -p password"
+  - description: Spray passwords
+    template: "crackmapexec smb {target} -u {userlist} -p {passlist} --continue-on-success"
+  - description: Dump SAM
+    template: "crackmapexec smb {target} -u {user} -p {password} --sam"
+  - description: LDAP enum
+    template: "crackmapexec ldap {target} -u {user} -p {password} --users"
+attack_technique_ids:
+  - T1110.003
+  - T1003.002
+  - T1087.002

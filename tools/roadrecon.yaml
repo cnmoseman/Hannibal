@@ -1,0 +1,42 @@
+name: roadrecon
+purpose: ROADtools roadrecon — Azure AD / Entra ID graph enumeration and offline analysis tool. Dumps the entire tenant graph for offline analysis.
+binary: roadrecon
+platform: cross-platform
+invocations:
+  - description: Authenticate with device code flow
+    template: "roadrecon auth --device-code"
+    example: "roadrecon auth --device-code"
+  - description: Authenticate with username/password (creates audit log entry)
+    template: "roadrecon auth -u {username} -p {password}"
+    example: "roadrecon auth -u user@target.com -p 'Password123'"
+  - description: Gather all Entra ID data to SQLite database
+    template: "roadrecon gather"
+    example: "roadrecon gather"
+  - description: Gather including MFA methods (all groups are gathered by default)
+    template: "roadrecon gather --mfa"
+    example: "roadrecon gather --mfa"
+  - description: Launch web GUI for analysis
+    template: "roadrecon gui"
+    example: "roadrecon gui"
+  - description: Export to BloodHound format for attack path analysis
+    template: "roadrecon plugin bloodhound"
+    example: "roadrecon plugin bloodhound"
+  - description: Generate statistics report
+    template: "roadrecon plugin policies"
+    example: "roadrecon plugin policies"
+output_parsing: |
+  Data stored in roadrecon.db (SQLite). Access via GUI (roadrecon gui) on port 5000.
+  BloodHound export creates JSON files importable into BloodHound for attack path visualization.
+  Key queries: users with no MFA, guest accounts, privileged role members, app registrations with secrets.
+attack_technique_ids:
+  - T1087.004  # Account Discovery: Cloud Account
+  - T1526      # Cloud Service Discovery
+  - T1538      # Cloud Service Dashboard
+  - T1069.003  # Permission Groups Discovery: Cloud Groups
+notes: |
+  Install: pip3 install roadtools
+  GitHub: https://github.com/dirkjanm/ROADtools
+  PASSIVE — reads from Azure AD Graph / Microsoft Graph APIs, creates minimal logs.
+  Requires valid Entra ID credentials or token.
+  The gathered SQLite database can be shared with team members for offline analysis.
+  roadrecon gui launches on http://localhost:5000 — do not expose to untrusted networks.

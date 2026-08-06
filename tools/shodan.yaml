@@ -1,0 +1,18 @@
+name: shodan
+purpose: Query Shodan internet-wide scan database from CLI
+binary: shodan
+invocations:
+  - description: Host info for a specific IP (use this for single-IP lookups)
+    template: "shodan host {ip}"
+    example: "shodan host 4.210.156.184"
+  - description: Search Shodan for a query string
+    template: "shodan search '{query}'"
+    example: "shodan search 'apache port:80 country:US'"
+  - description: Search with specific fields
+    template: "shodan search --fields ip_str,port,org,hostnames '{query}'"
+    example: "shodan search --fields ip_str,port,org 'nginx'"
+  - description: Download results to file for later parsing
+    template: "shodan download {outfile} '{query}'"
+    example: "shodan download results 'apache port:443'"
+attack_technique_ids:
+  - T1596.005

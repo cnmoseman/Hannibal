@@ -1,0 +1,12 @@
+name: dmitry
+purpose: Deep magic information gathering tool — ports, subdomains, emails
+binary: dmitry
+invocations:
+  - description: Full scan
+    template: "dmitry -winsepo {outfile} {target}"
+    example: "dmitry -winsepo out.txt example.com"
+  - description: Port scan + subdomains
+    template: "dmitry -ps {target}"
+attack_technique_ids:
+  - T1596
+  - T1046

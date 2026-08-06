@@ -1,0 +1,11 @@
+name: veil
+purpose: AV-evasion payload generator framework
+binary: veil
+invocations:
+  - description: Launch Veil
+    template: "veil"
+  - description: Generate payload
+    template: "veil -t Evasion -p {payload} --ip {lhost} --port {lport} -o {outname}"
+attack_technique_ids:
+  - T1027
+  - T1587.001

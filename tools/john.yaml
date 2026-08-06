@@ -1,0 +1,15 @@
+name: john
+purpose: John the Ripper — offline password hash cracker
+binary: john
+invocations:
+  - description: Auto crack hash file
+    template: "john {hashfile}"
+    example: "john hashes.txt"
+  - description: Wordlist attack
+    template: "john --wordlist={wordlist} {hashfile}"
+  - description: Show cracked
+    template: "john --show {hashfile}"
+  - description: Specify format
+    template: "john --format={format} --wordlist={wordlist} {hashfile}"
+attack_technique_ids:
+  - T1110.002

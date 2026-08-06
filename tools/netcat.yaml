@@ -1,0 +1,24 @@
+name: netcat
+purpose: TCP/UDP networking utility — port listening, banner grabbing, file transfer, reverse shells.
+binary: nc
+invocations:
+  - description: Banner grab / connect to port
+    template: "nc -nv {target} {port}"
+    example: "nc -nv 192.168.1.10 22"
+  - description: Listen for incoming connection
+    template: "nc -nlvp {port}"
+    example: "nc -nlvp 4444"
+  - description: Port scan (limited)
+    template: "nc -zv {target} {port_range}"
+    example: "nc -zv 192.168.1.10 20-1024"
+  - description: Transfer file (receiver)
+    template: "nc -nlvp {port} > {output_file}"
+    example: "nc -nlvp 4444 > received_file.bin"
+output_parsing: |
+  Connection established: "(UNKNOWN) [IP] port open".
+  Banner data appears immediately after connection on interactive mode.
+attack_technique_ids:
+  - T1059.004 # Command and Scripting Interpreter: Unix Shell
+  - T1071.001 # Application Layer Protocol: Web Protocols
+  - T1105    # Ingress Tool Transfer
+notes: Use ncat (nmap's version) for TLS support. Reverse shell payloads must match target OS.

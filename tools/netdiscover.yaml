@@ -1,0 +1,12 @@
+name: netdiscover
+purpose: ARP-based network host discovery
+binary: netdiscover
+invocations:
+  - description: Active scan of subnet
+    template: "netdiscover -r {cidr}"
+    example: "netdiscover -r 192.168.1.0/24"
+  - description: Passive mode
+    template: "netdiscover -p -i {interface}"
+attack_technique_ids:
+  - T1018
+  - T1040

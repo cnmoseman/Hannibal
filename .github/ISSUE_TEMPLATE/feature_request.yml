@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a capability, tool, or workflow for Hannibal
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's the problem or gap?
+      description: What can't you do today, or what's clumsy about the current flow?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Hannibal to do?
+      description: Describe the feature. For a new tool, name it and link its repo/docs.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: How do you handle this now, if at all?
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: Authorized-use check
+      options:
+        - label: This request is for authorized security testing and does not aim to weaken Hannibal's scope gate or authorization safeguards.
+          required: true

@@ -1,0 +1,27 @@
+name: hannibal-subcat
+purpose: Subdomain categorizer — bucket discovered subdomains by inferred role (dev/staging, admin, auth, api, dev-ops, mail, cdn…) and pentest priority, with optional liveness (resolves, HTTP status, server stack).
+binary: hannibal-subcat
+invocations:
+  - description: Categorize a file of subdomains (role + liveness)
+    template: "hannibal-subcat {hosts_file}"
+    example: "hannibal-subcat subdomains.txt"
+  - description: Pipe enumeration straight in
+    template: "subfinder -d {domain} -silent | hannibal-subcat"
+    example: "subfinder -d target.com -silent | hannibal-subcat"
+  - description: Role categorization only (no network)
+    template: "hannibal-subcat {hosts_file} --no-probe"
+    example: "hannibal-subcat subdomains.txt --no-probe"
+output_parsing: |
+  "[SUBCAT] N subdomain(s) categorized:" then grouped sections "HIGH (n):" / "MEDIUM" /
+  "LOW", each listing "  <host> — <role> [<scheme> <status> <server>]" (or "[dead]").
+attack_technique_ids:
+  - T1590.005 # Gather Victim Network Information: IP Addresses
+  - T1596     # Search Open Technical Databases
+notes: >
+  Native recon enrichment inspired by leebaird/discover's subdomain handling. Reads
+  newline-separated hosts from a file or stdin (pipe from subfinder/sublist3r/amass).
+  Role inference is offline; liveness does a DNS resolve + one HTTPS/HTTP GET per host
+  (bounded concurrency). High-priority hosts (api/auth/dev) are the ones to feed into
+  hannibal-apiscan / hannibal-jwtscan. Not part of the autonomous playbook (no stage).
+platform: cross-platform
+tier: 1

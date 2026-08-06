@@ -1,0 +1,2042 @@
+:root {
+  /* Neutral base — dark (Apple system grays) */
+  --bg-black: #161618;
+  --bg-panel: #1c1c1e;
+  --bg-surface: #242427;
+  --bg-elevated: #2c2c2f;
+  --border: rgba(255,255,255,0.10);
+  --border-hover: rgba(255,255,255,0.20);
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a1a6;
+  --text-muted: #909096;   /* AA on ALL dark surfaces: 4.88:1 on --bg-surface (lightest), 5.36 on --bg-panel, 5.69 on --bg-black. Was #86868b (4.27 on --bg-surface → failed AA). */
+  /* Accent — rebound at runtime by applyTheme(). Base fallback = bronze-normal (the
+     default theme), so first paint before JS, or any no-JS path, reads on-brand bronze
+     rather than the old first-build purple. */
+  --purple: #c08a3e;
+  --purple-bright: #e0b063;
+  --purple-dim: #8a5e22;
+  --purple-bg: rgba(192,138,62,0.14);
+  --purple-rgb: 192,138,62;
+  --purple-bright-rgb: 224,176,99;
+  /* Semantic */
+  --green: #30d158;
+  --red: #ff453a;
+  --yellow: #ffd60a;
+  --orange: #ff9f0a;   /* Apple system orange (dark) — warning/stale/paused states */
+  --blue: #0a84ff;
+  /* Shape / elevation / motion tokens */
+  --radius-xs: 4px;
+  --radius-sm: 7px;
+  --radius: 11px;
+  --radius-lg: 16px;
+  /* Semantic z-index scale (low → high) */
+  --z-header: 10;
+  --z-overlay: 100;
+  --z-modal: 1000;
+  --z-toast: 1100;
+  --z-tooltip: 1200;
+  --z-splash: 2000;
+  --z-guard: 3000;   /* min-width guard overlay — above everything */
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.32);
+  --shadow: 0 6px 22px rgba(0,0,0,0.36);
+  --shadow-lg: 0 20px 56px rgba(0,0,0,0.52);
+  --ease: cubic-bezier(0.4, 0.0, 0.2, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);   /* strong ease-out for enter/exit */
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --t-fast: 0.15s;
+  --t: 0.26s;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+  /* Spacing scale (4px base; 2/6/10 half-steps for dense UI). Design-system foundation:
+     migrate inline padding/gap/margin literals onto these. Additive — nothing consumes
+     them yet, so introducing them is a no-op until panels are migrated. */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  /* Type scale — consolidates the app's ~12 ad-hoc font sizes to 8 steps. --text-base is
+     the default dense-UI size; migration folds 13→md, 18/19→lg, 8→2xs. */
+  --text-2xs: 9px;
+  --text-xs: 10px;
+  --text-sm: 11px;
+  --text-base: 12px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  /* Line-height tokens (unitless): tight for headings/labels, relaxed for prose. */
+  --leading-tight: 1.2;
+  --leading-normal: 1.45;
+  --leading-relaxed: 1.6;
+}
+
+/* Keyboard focus ring for borderless segmented-control buttons (chat Mode/Targets) —
+   inline styles can't express :focus-visible, so it lives here. */
+.seg-btn:focus-visible {
+  outline: 2px solid var(--purple-bright);
+  outline-offset: -2px;
+}
+
+/* Light mode — overrides only the neutral base (accent hue is unchanged). */
+:root[data-mode="light"] {
+  --bg-black: #f2f2f6;
+  --bg-panel: #fbfbfd;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --border: rgba(0,0,0,0.10);
+  --border-hover: rgba(0,0,0,0.22);
+  --text-primary: #1d1d1f;
+  --text-secondary: #57575c;
+  --text-muted: #6f6f74;   /* AA: ~4.8:1 on --bg-panel (was #8a8a8e ≈ 3.29:1) */
+  --green: #248a3d;
+  --red: #d70015;
+  --yellow: #a85800;
+  --orange: #c2410c;   /* AA ~5.5:1 on light panel — distinct from the dark-amber --yellow */
+  --blue: #0066cc;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.06);
+  --shadow: 0 6px 22px rgba(0,0,0,0.10);
+  --shadow-lg: 0 20px 56px rgba(0,0,0,0.16);
+}
+
+/* Beige mode — warm parchment / papyrus base (accent hue unchanged). */
+:root[data-mode="beige"] {
+  --bg-black: #e7dcc4;     /* page — aged parchment */
+  --bg-panel: #eee5d2;     /* panels */
+  --bg-surface: #f5eede;   /* cards */
+  --bg-elevated: #fbf6ea;  /* raised surfaces */
+  --border: rgba(74,52,28,0.20);
+  --border-hover: rgba(74,52,28,0.36);
+  --text-primary: #2a2014;   /* espresso ink — ~11:1 on parchment */
+  --text-secondary: #5a4632;
+  --text-muted: #6c5740;     /* AA: ~5.0:1 on --bg-panel */
+  --green: #2f661e;          /* AA ~5.1:1 on parchment */
+  --red: #a8301f;            /* oxblood-leaning, on-theme */
+  --yellow: #946400;
+  --orange: #b5480f;         /* burnt terracotta — AA ~5.1:1 on parchment */
+  --blue: #2b6ca3;
+  --shadow-sm: 0 1px 2px rgba(74,52,28,0.10);
+  --shadow: 0 6px 22px rgba(74,52,28,0.14);
+  --shadow-lg: 0 20px 56px rgba(74,52,28,0.20);
+}
+
+html { color-scheme: dark; }
+html[data-mode="light"] { color-scheme: light; }
+html[data-mode="beige"] { color-scheme: light; }
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body, #root {
+  height: 100%;
+  background: var(--bg-black);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  /* Aligned digits everywhere — IPs, ports, timestamps, counts, hashes line up
+     in columns. The single highest-leverage "this was engineered" detail for a
+     data-dense tool. Harmless for the little prose the UI has. */
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* When the layout is wider than the viewport (narrow window or browser zoom),
+   scroll horizontally at the app root instead of clipping. Vertical stays owned
+   by the inner panels, so no page-level vertical scrollbar appears. */
+#root {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+/* Smooth light/dark mode crossfade across the whole UI */
+body, .app-header, .panel, .tab-bar, .tab, .engagement-card, .message-content,
+.audit-entry, .pending-card, input, select, textarea, button, .terminal-output {
+  transition: background-color var(--t) var(--ease), border-color var(--t) var(--ease),
+              color var(--t) var(--ease), box-shadow var(--t) var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  /* Genuine progress indicators must still convey motion, not freeze mid-frame. */
+  .spinner, .thinking-dots .dot { animation-duration: revert !important; }
+}
+
+/* Keyboard focus — visible ring on every interactive element. Mouse clicks
+   (:focus without :focus-visible) stay clean; only keyboard nav shows the ring. */
+:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+button:focus-visible,
+.tab:focus-visible,
+.engagement-card:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+/* Inputs already show an accent ring on :focus; keep it tidy with no double outline. */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: none; }
+
+/* Scrollbars */
+html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-muted) 45%, transparent) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--text-muted) 45%, transparent); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--text-muted) 70%, transparent); background-clip: padding-box; }
+
+/* Layout */
+.app-layout {
+  display: grid;
+  grid-template-columns: 280px 1fr 320px;
+  grid-template-rows: 60px 1fr;
+  height: 100vh;
+  gap: 0;
+  /* Below this width (a narrow window, or zoomed in) the layout stops crushing
+     the center pane and instead overflows, so #root shows a horizontal scrollbar
+     rather than clipping content out of reach. */
+  min-width: 1000px;
+}
+
+/* Minimum-width guard. Hannibal is a desktop-only 3-column workspace; below
+   ~1000px the 280/320px side rails crush the center pane. Rather than let the
+   layout break silently, show a deliberate message and block interaction. */
+@media (max-width: 479px) {
+  #root::after {
+    content: "Window too narrow\A\A Hannibal needs at least 1000px of width.\A Please widen or maximize this window.";
+    white-space: pre-wrap;
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-guard);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 40px;
+    background: var(--bg-black);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.75;
+    letter-spacing: 0.04em;
+  }
+}
+
+.app-header {
+  grid-column: 1 / -1;
+  background: color-mix(in srgb, var(--bg-panel) 80%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 20px;
+  position: relative;
+  z-index: var(--z-header);
+  overflow: hidden;
+}
+
+/* soft accent aura behind the title */
+.app-header::before {
+  content: '';
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 480px; height: 320px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse at center,
+    color-mix(in srgb, var(--purple) 22%, transparent) 0%, transparent 68%);
+  pointer-events: none;
+  opacity: 0.7;
+}
+
+/* gradient accent hairline */
+.app-header::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--purple), transparent);
+  opacity: 0.55;
+}
+
+/* Spartan phalanx friezes flanking the title */
+.header-frieze {
+  position: absolute;
+  top: 0; bottom: 0;
+  width: 40%;
+  max-width: 460px;
+  display: flex;
+  align-items: center;
+  color: var(--purple);
+  opacity: 0.26;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+}
+.header-frieze.left {
+  left: 0;
+  justify-content: flex-start;
+  padding-left: 22px;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14%, #000 52%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 14%, #000 52%, transparent 100%);
+}
+.header-frieze.right {
+  right: 0;
+  justify-content: flex-start;
+  padding-left: 22px;
+  transform: scaleX(-1);                 /* mirror so they charge toward the title */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14%, #000 52%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 14%, #000 52%, transparent 100%);
+}
+/* tinted silhouette from a dropped-in /frieze.(svg|png) asset */
+.frieze-mask {
+  width: 100%;
+  height: 48px;
+  background: currentColor;
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-size: auto 100%; mask-size: auto 100%;
+  -webkit-mask-position: left center; mask-position: left center;
+}
+
+@media (max-width: 900px) { .header-frieze { display: none; } }
+
+.app-title { position: relative; z-index: 1; animation: fadeUp 0.55s var(--ease) both; }
+
+.app-title-row { display: flex; align-items: center; justify-content: center; gap: 10px; }
+
+/* Elephant-head logo mark (flipped to face left, gradient-tinted to match the wordmark) */
+.logo-mark {
+  display: inline-block;
+  width: 40px;
+  height: 34px;
+  flex-shrink: 0;
+  transform: scaleX(-1);
+  background: linear-gradient(135deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-size: contain; mask-size: contain;
+  -webkit-mask-position: center; mask-position: center;
+  filter: drop-shadow(0 1px 7px color-mix(in srgb, var(--purple) 32%, transparent));
+}
+
+/* Punic helmet emblems flanking the title */
+.title-helmet {
+  display: inline-block;
+  width: 72px;
+  height: 50px;
+  background: var(--purple);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+  -webkit-mask-size: contain; mask-size: contain;
+  -webkit-mask-position: center; mask-position: center;
+  filter: drop-shadow(0 1px 8px color-mix(in srgb, var(--purple) 34%, transparent));
+}
+
+.title-flourish {
+  font-size: 16px;
+  color: var(--purple);
+  opacity: 0.65;
+  transition: transform var(--t) var(--ease-spring), opacity var(--t) var(--ease);
+}
+.title-flourish.right { transform: scaleX(-1); }
+.app-header:hover .title-flourish { opacity: 1; }
+.app-header:hover .title-flourish.left  { transform: translateX(-3px); }
+.app-header:hover .title-flourish.right { transform: scaleX(-1) translateX(-3px); }
+
+.app-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.app-header .logo {
+  font-family: 'Cinzel', 'Trajan Pro', Georgia, 'Times New Roman', serif;
+  font-size: 27px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  line-height: 1;
+  user-select: none;
+  /* sRGB fallback for browsers without oklab-interpolation support */
+  background: linear-gradient(135deg,
+    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  /* oklab interpolation ramps lightness perceptually evenly → far less stepping on
+     this narrow bronze band. Ignored (falls back to the line above) on old browsers. */
+  background: linear-gradient(135deg in oklab,
+    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 1px 8px color-mix(in srgb, var(--purple) 35%, transparent));
+  position: relative;
+}
+
+/* Random glitch burst (toggled by .glitching) — chromatic split + slice + jitter */
+.app-header .logo::before,
+.app-header .logo::after {
+  content: attr(data-text);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  background: none;
+  -webkit-background-clip: border-box;
+  background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+.app-header .logo.glitching { animation: glitch-shake 0.43s steps(3) 1; }
+.app-header .logo.glitching::before { color: #ff2e63; opacity: 0.85; mix-blend-mode: screen; animation: glitch-a 0.43s steps(2) 1; }
+.app-header .logo.glitching::after  { color: #19e6ff; opacity: 0.85; mix-blend-mode: screen; animation: glitch-b 0.43s steps(2) 1; }
+
+@keyframes glitch-shake {
+  0%, 100% { transform: none; }
+  20% { transform: translate(-2px, 1px); }
+  40% { transform: translate(2px, -1px) skewX(-5deg); }
+  60% { transform: translate(-1px, 0); }
+  80% { transform: translate(1px, 1px) skewX(3deg); }
+}
+@keyframes glitch-a {
+  0%, 100% { clip-path: inset(0 0 100% 0); transform: none; }
+  20% { clip-path: inset(0 0 58% 0); transform: translateX(-4px); }
+  45% { clip-path: inset(42% 0 30% 0); transform: translateX(4px); }
+  70% { clip-path: inset(8% 0 72% 0); transform: translateX(-3px); }
+  90% { clip-path: inset(62% 0 4% 0); transform: translateX(2px); }
+}
+@keyframes glitch-b {
+  0%, 100% { clip-path: inset(100% 0 0 0); transform: none; }
+  20% { clip-path: inset(70% 0 0 0); transform: translateX(4px); }
+  45% { clip-path: inset(28% 0 44% 0); transform: translateX(-4px); }
+  70% { clip-path: inset(54% 0 20% 0); transform: translateX(3px); }
+  90% { clip-path: inset(16% 0 60% 0); transform: translateX(-2px); }
+}
+
+.header-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.header-engagement {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.header-engagement-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.app-header .status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 10px var(--green), 0 0 4px var(--green);
+}
+
+/* Active-funnel: pulsing dot on the stage that is currently running */
+.af-pulse-dot {
+  background: var(--purple-bright);
+  box-shadow: 0 0 8px var(--purple-bright), 0 0 3px var(--purple-bright);
+  animation: afPulse 1.4s ease-in-out infinite;
+}
+@keyframes afPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .af-pulse-dot { animation: none; } }
+
+/* Row flash — briefly highlights a host row jumped-to from the Select-box scan lists. */
+@keyframes af-row-flash-kf {
+  0%   { background: color-mix(in srgb, var(--purple-bright) 28%, transparent); }
+  100% { background: transparent; }
+}
+.af-row-flash > td { animation: af-row-flash-kf 1.2s ease-out; }
+@media (prefers-reduced-motion: reduce) { .af-row-flash > td { animation: none; } }
+
+.app-header .status-text {
+  display: block;
+  text-align: center;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+
+/* Panels */
+.panel {
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel:last-child { border-right: none; border-left: 1px solid var(--border); }
+
+/* Collapsible audit log — fully hidden when collapsed (toggled by tab-bar clock) */
+.app-layout.audit-collapsed { grid-template-columns: 280px 1fr 0; }
+.app-layout.audit-collapsed > .panel:last-child { display: none; }
+.panel-collapse-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 4px 0 0;
+}
+.panel-collapse-btn:hover { color: var(--text-primary); }
+
+/* Chevron rotates 90° when parent <details> opens */
+details[open] > summary .collapse-chevron { transform: rotate(90deg); }
+
+/* Collapsed left panel — a thin full-height rail to bring it back */
+.panel-rail {
+  background: var(--bg-panel); border: none; border-right: 1px solid var(--border);
+  color: var(--text-muted); cursor: pointer; font-size: 13px;
+  display: flex; align-items: flex-start; justify-content: center;
+  /* Center the ‹/› glyph inside the top band whose height equals the panel-header (50px),
+     so the collapse/expand toggle sits at the SAME vertical position in both states — no
+     jump/"drop" when the panel opens. Was padding-top:12px, which sat ~4px too high. */
+  padding: 0; line-height: 50px;
+  transition: background-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.panel-rail:hover { background: var(--bg-elevated); color: var(--text-primary); }
+
+/* Drag-to-resize dividers on the side panels */
+.resize-handle {
+  position: absolute; top: 0; bottom: 0; width: 7px; z-index: 6;
+  cursor: col-resize; background: transparent;
+}
+.resize-handle.left { right: -4px; }
+.resize-handle.right { left: -4px; }
+.resize-handle::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px;
+  transform: translateX(-50%); background: transparent;
+  transition: background-color var(--t-fast) var(--ease);
+}
+.resize-handle:hover::after { background: var(--purple); }
+
+/* Command palette (Ctrl/Cmd+K) */
+.palette-backdrop {
+  position: fixed; inset: 0; z-index: var(--z-modal, 2000);
+  background: color-mix(in srgb, var(--bg-black) 55%, transparent);
+  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
+  display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh;
+  animation: modalBackdropIn var(--t-fast) var(--ease-out) both;
+}
+.palette {
+  width: min(560px, 92vw); max-height: 60vh; display: flex; flex-direction: column;
+  background: var(--bg-surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); overflow: hidden;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.28), 0 12px 40px rgba(0,0,0,0.18);
+  animation: modalPanelIn 0.18s var(--ease-out) both;
+}
+.palette-input {
+  width: 100%; border: none; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: transparent; color: var(--text-primary); font-family: var(--font-mono);
+  font-size: 14px; padding: 14px 16px; outline: none;
+}
+.palette-input:focus { box-shadow: none; border-color: var(--border); }
+.palette-list { overflow-y: auto; padding: 6px; }
+.palette-item {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: var(--radius-sm);
+  cursor: pointer; font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary);
+}
+.palette-item.active { background: var(--purple-bg); color: var(--text-primary); }
+.palette-label { flex: 1; }
+.palette-hint {
+  font-size: 10px; color: var(--text-muted); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 1px 6px; flex-shrink: 0;
+}
+.palette-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px; font-family: var(--font-mono); }
+
+/* Tab notification badge — small dot on a tab with pending news */
+.tab-badge {
+  display: inline-block; width: 7px; height: 7px; margin-left: 5px; vertical-align: middle;
+  border-radius: 50%; background: var(--green);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--green) 30%, transparent);
+}
+
+/* Reusable copy affordance */
+.copy-btn {
+  background: none; border: none; cursor: pointer; color: var(--text-muted);
+  font-size: 12px; line-height: 1; padding: 2px 5px; border-radius: var(--radius-sm);
+  flex-shrink: 0; transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.copy-btn:hover { color: var(--text-primary); background: var(--bg-elevated); }
+
+/* Engagement list controls (search + sort) */
+.eng-controls {
+  display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  height: 50px;   /* matches the OSINT "recon" sub-tab bar height (tab 30 + 12 top + 7 bottom + 1 border) */
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-panel); flex-shrink: 0;
+}
+.eng-search { flex: 1; min-width: 0; font-size: 12px; padding: 5px 9px; }
+.eng-sort { width: auto; flex-shrink: 0; font-size: 11px; padding: 5px 6px; }
+/* Card action icons (pin/duplicate/archive/edit) */
+.card-action {
+  background: none; border: none; padding: 0; cursor: pointer; flex-shrink: 0;
+  color: var(--text-muted); font-size: 13px; line-height: 1;
+  /* ≥24px hit target (WCAG 2.5.8) while the glyph itself stays 13px, centered. */
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; min-height: 24px;
+  border-radius: var(--radius-sm);
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+.card-action:hover { color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
+.eng-archived-toggle {
+  width: 100%; margin-top: 6px; background: none; border: 1px dashed var(--border);
+  border-radius: var(--radius-sm); color: var(--text-muted); cursor: pointer;
+  font-family: var(--font-mono); font-size: 11px; padding: 7px; text-align: center;
+  transition: color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.eng-archived-toggle:hover { color: var(--text-primary); border-color: var(--border-hover); }
+/* Live "scanning" light next to an engagement name in the sidebar */
+.scan-dot {
+  width: 8px; height: 8px; border-radius: 50%; margin-top: 4px; flex-shrink: 0;
+  background: var(--green); box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 70%, transparent);
+  animation: scanPulse 1.4s ease-out infinite;
+}
+@keyframes scanPulse {
+  0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 70%, transparent); }
+  70%  { box-shadow: 0 0 0 6px color-mix(in srgb, var(--green) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 0%, transparent); }
+}
+.engagement-card.dragging { opacity: 0.5; }
+.engagement-card[draggable="true"] { cursor: grab; }
+
+.panel-header {
+  height: 50px;   /* shared rail height (Engagements + Audit headers) — matches the tab bars */
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-header .panel-icon { color: var(--purple); }
+
+.panel-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* Engagement Panel */
+.engagement-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px 14px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease),
+              transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.engagement-card:hover { border-color: var(--border-hover); transform: translateY(-1px); box-shadow: var(--shadow); }
+.engagement-card:active { transform: translateY(0); }
+.engagement-card.active {
+  border-color: color-mix(in srgb, var(--purple) 55%, var(--border));
+  background: var(--purple-bg);
+  box-shadow: 0 0 0 1px var(--purple-bg), var(--shadow-sm);
+}
+
+.engagement-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.engagement-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+}
+
+.phase-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 5px;
+  border-radius: 3px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  /* Readable in every mode without per-theme tuning: the label is the hue blended
+     toward the foreground ink — a LIGHT tint of the hue in dark mode (text-primary
+     ≈ white) and a DARK tint in light/beige mode (text-primary ≈ black) — so it
+     always clears AA contrast. Fill + border are translucent tints of the hue. */
+  background: color-mix(in srgb, var(--badge-hue, var(--blue)) 14%, transparent);
+  color: color-mix(in srgb, var(--badge-hue, var(--blue)) 64%, var(--text-primary));
+  border: 1px solid color-mix(in srgb, var(--badge-hue, var(--blue)) 42%, transparent);
+}
+
+.phase-recon             { --badge-hue: #3b82f6; }
+.phase-exploration       { --badge-hue: #22c55e; }
+.phase-exploitation      { --badge-hue: #22c55e; }
+.phase-post-exploitation { --badge-hue: #a855f7; }
+.phase-lateral-movement  { --badge-hue: #f97316; }
+.phase-scripting         { --badge-hue: #ef4444; }
+.phase-reporting         { --badge-hue: #eab308; }
+.phase-report            { --badge-hue: #eab308; }
+
+.scope-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.scope-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+}
+
+.scope-item {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  padding: 2px 0;
+}
+
+/* Form elements */
+input, select, textarea {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 8px 11px;
+  width: 100%;
+  outline: none;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+input:focus, select:focus, textarea:focus {
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px var(--purple-bg);
+}
+input::placeholder, textarea::placeholder { color: var(--text-muted); }
+
+/* Checkboxes/radios are native controls — exempt them from the text-input box
+   model above (width:100%, padding, font-size). Without this they inherit
+   width:100% and briefly balloon to full width on re-render, reflowing the
+   layout ("everything gets larger for a second"). Makes the inline width:auto
+   hacks in the panels redundant but harmless. */
+input[type="checkbox"], input[type="radio"] {
+  width: auto;
+  padding: 0;
+  flex-shrink: 0;
+  accent-color: var(--purple);
+  /* No transition: Chromium animates the inherited box-shadow focus ring on
+     native checkboxes (Firefox doesn't), which reads as a click-time "grows
+     larger + shifts right" jitter. Keep them static. */
+  transition: none;
+}
+/* Replace the text-input glow ring (box-shadow grows layout-adjacent + animates)
+   with a layout-neutral outline shown only for keyboard focus. */
+input[type="checkbox"]:focus, input[type="radio"]:focus { box-shadow: none; }
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 1px;
+}
+
+textarea {
+  resize: vertical;
+  min-height: 60px;
+}
+
+label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.form-group { margin-bottom: 10px; }
+
+/* Buttons */
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 7px 14px;
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease),
+              color var(--t-fast) var(--ease), transform var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease);
+}
+button:active { transform: scale(0.97); }
+/* Press feedback is movement — drop it (not just shorten it) under reduced-motion. */
+@media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
+
+.btn-primary {
+  background: var(--purple);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.btn-primary:hover { background: var(--purple-bright); }
+.btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
+
+.btn-secondary {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+
+.btn-secondary:hover { border-color: var(--border-hover); color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-elevated)); }
+.btn-secondary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+/* Ghost — the quietest weight tier: transparent until hovered. For optional side-actions
+   (passive enrichment, help) that shouldn't compete with the primary/secondary controls. */
+.btn-ghost {
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+.btn-ghost:hover { background: var(--bg-elevated); color: var(--text-secondary); }
+.btn-ghost:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+.btn-success {
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+  color: var(--green);
+  border: 1px solid color-mix(in srgb, var(--green) 32%, transparent);
+}
+.btn-success:hover { background: color-mix(in srgb, var(--green) 24%, transparent); }
+.btn-success:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+/* Destructive — outline/tinted danger red, tracking the semantic --red token (never the
+   accent). Deliberately NOT a solid fill, so it never reads as the primary CTA even when
+   the chosen accent is itself red (oxblood/scarlet/ember). */
+.btn-danger {
+  background: color-mix(in srgb, var(--red) 15%, transparent);
+  color: var(--red);
+  border: 1px solid color-mix(in srgb, var(--red) 32%, transparent);
+}
+.btn-danger:hover { background: color-mix(in srgb, var(--red) 24%, transparent); }
+.btn-danger:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+.btn-sm { padding: 3px 8px; font-size: 11px; }
+
+/* Glyph-only buttons & panel icons: optically centre a single character so it
+   sits dead-centre in its box regardless of the glyph's own font metrics. */
+.btn-glyph { display: inline-flex; align-items: center; justify-content: center; line-height: 1; min-width: 24px; min-height: 24px; }
+
+/* The shared switch (ui.tsx <Toggle>). A restyled native checkbox: track + knob, the
+   accent driving the on-state via :has(). Keyboard/focus/SR come from the real input. */
+.ui-switch {
+  position: relative; flex-shrink: 0; margin-top: 1px;
+  width: 32px; height: 16px; border-radius: 999px;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.ui-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.ui-switch-knob {
+  position: absolute; top: 50%; left: 2px; transform: translateY(-50%);
+  width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); pointer-events: none;
+  transition: left var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease);
+}
+.ui-switch:has(input:checked) { background: var(--purple); border-color: var(--purple); }
+.ui-switch:has(input:checked) .ui-switch-knob { left: 19px; background: #fff; }
+.ui-switch:has(input:focus-visible) { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .ui-switch, .ui-switch-knob { transition: none; } }
+.panel-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 1; font-size: 14px; }
+
+/* The button whose task is actively running stays vivid and pulses the theme accent, so it
+   reads as "working" while the other (disabled) buttons just grey out via :disabled. */
+@keyframes af-run-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--purple-bright-rgb), 0); }
+  50%      { box-shadow: 0 0 0 4px rgba(var(--purple-bright-rgb), 0.32); }
+}
+.btn-running, .btn-running:disabled {
+  opacity: 1 !important;
+  cursor: progress;
+  border-color: var(--purple-bright) !important;
+  animation: af-run-pulse 1.2s ease-in-out infinite;
+}
+.btn-secondary.btn-running { color: var(--purple-bright); }
+
+/* Chat */
+.chat-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  position: relative;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  position: relative;
+  z-index: 1;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.message-role {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.message.user .message-role { color: var(--purple-bright); }
+.message.assistant .message-role { color: var(--text-secondary); }
+
+.message-content {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 11px 13px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+  /* Message boxes span the full width of the chat panel (operator preference). */
+  max-width: 100%;
+}
+
+/* Fresh-thread welcome: one centered composition (prompt + hint) that reads as a
+   deliberate hero over the persistent brand watermark — not a lone greeting bubble
+   stranded at the top of an empty pane. */
+.chat-welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 24px;
+}
+.chat-welcome-title {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+  max-width: 30ch;
+  line-height: 1.4;
+}
+.chat-welcome-hint {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  max-width: 48ch;
+  line-height: 1.55;
+}
+
+.message-content:hover { border-color: var(--border-hover); box-shadow: var(--shadow); }
+.pending-card:hover { border-color: rgba(234,179,8,0.5); box-shadow: var(--shadow); }
+
+.message.user .message-content {
+  background: var(--purple-bg);
+  border: 1px solid rgba(var(--purple-rgb),0.2);
+}
+
+.message.assistant .message-content {
+  border: 1px solid var(--border);
+}
+
+/* streaming cursor removed — thinking-dots handle the loading state */
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
+}
+
+/* Code blocks in messages */
+.message-content code {
+  font-family: var(--font-mono);
+  background: var(--bg-elevated);
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 12px;
+}
+
+.message-content pre {
+  background: var(--bg-black);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 10px 12px;
+  overflow-x: auto;
+  margin: 8px 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* GFM tables the model emits in chat (rendered by renderRichText, not raw pipes) */
+.message-content table.chat-md-table {
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+  white-space: normal;
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.message-content .chat-md-table th,
+.message-content .chat-md-table td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.message-content .chat-md-table th {
+  background: var(--bg-surface);
+  font-weight: 600;
+}
+
+/* Chat input */
+.chat-input-area {
+  border-top: 1px solid var(--border);
+  padding: 12px 16px;
+  display: flex;
+  gap: 8px;
+  background: var(--bg-panel);
+  flex-shrink: 0;
+  position: relative;
+  z-index: 1;
+}
+
+.chat-input {
+  flex: 1;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 8px 12px;
+  resize: none;
+  min-height: 40px;
+  max-height: 120px;
+  outline: none;
+  transition: border-color var(--t-fast) var(--ease);
+}
+
+.chat-input:focus { border-color: var(--purple); }
+
+/* Command output */
+.terminal-output {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  /* Themed "phosphor": text + tint + glow follow the active accent hue. */
+  color: var(--purple-bright);
+  background:
+    linear-gradient(180deg, rgba(var(--purple-rgb), 0.07), rgba(var(--purple-rgb), 0.02)),
+    #111113;                       /* terminals stay dark in every mode */
+  text-shadow: 0 0 6px rgba(var(--purple-bright-rgb), 0.16);
+  padding: 12px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(var(--purple-rgb), 0.22);
+  overflow-x: auto;
+  white-space: pre;
+  min-height: 80px;
+}
+
+/* Inline chat command output — themed phosphor, mode-aware like .terminal-output. */
+.cmd-output {
+  margin: 0;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 300px;
+  overflow-y: auto;
+  border-radius: 6px;
+  color: var(--purple-bright);
+  background:
+    linear-gradient(180deg, rgba(var(--purple-rgb), 0.07), rgba(var(--purple-rgb), 0.02)),
+    #111113;
+  border: 1px solid rgba(var(--purple-rgb), 0.22);
+  text-shadow: 0 0 6px rgba(var(--purple-bright-rgb), 0.16);
+}
+
+/* Light & beige modes: a parchment terminal with dark accent text (readable),
+   instead of a black box that clashes with the light UI. */
+:root[data-mode="light"] .terminal-output,
+:root[data-mode="beige"] .terminal-output,
+:root[data-mode="light"] .cmd-output,
+:root[data-mode="beige"] .cmd-output {
+  color: var(--purple-dim);
+  background:
+    linear-gradient(180deg, rgba(var(--purple-rgb), 0.12), rgba(var(--purple-rgb), 0.05)),
+    var(--bg-surface);
+  border-color: rgba(var(--purple-rgb), 0.30);
+  text-shadow: none;
+}
+
+.output-blocked { color: var(--red); }
+.output-pending { color: var(--yellow); }
+.output-exit-ok { color: var(--green); }
+.output-exit-err { color: var(--red); }
+
+/* Audit log */
+.audit-entry {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.audit-event-type {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin-bottom: 4px;
+}
+
+.event-proposed { color: var(--yellow); }
+.event-approved { color: var(--green); }
+.event-rejected { color: var(--red); }
+.event-executed { color: var(--purple-bright); }
+.event-blocked { color: var(--red); }
+
+.audit-command {
+  color: var(--text-primary);
+  word-break: break-all;
+  margin-bottom: 2px;
+}
+
+.audit-timestamp {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+/* Pending command card */
+.pending-card {
+  background: var(--bg-elevated);
+  border: 1px solid rgba(234,179,8,0.3);
+  border-radius: var(--radius-xs);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+
+.pending-command-text {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+  word-break: break-all;
+}
+
+.pending-actions { display: flex; gap: 6px; }
+
+/* Divider */
+.divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 8px 0;
+}
+
+/* Collapsible */
+.collapsible-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  padding: 6px 0;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  user-select: none;
+}
+
+.collapsible-header:hover { color: var(--text-primary); }
+
+/* Tags */
+.tag {
+  display: inline-block;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  padding: 1px 5px;
+  border-radius: 2px;
+  margin: 1px;
+}
+
+.tag-attack {
+  background: rgba(var(--purple-rgb),0.15);
+  color: var(--purple-bright);
+  border: 1px solid rgba(var(--purple-rgb),0.25);
+}
+
+/* Notification */
+.notif {
+  position: fixed;
+  top: 60px;
+  right: 16px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-size: 12px;
+  font-family: var(--font-mono);
+  z-index: var(--z-toast);
+  animation: slideIn 0.2s ease;
+  max-width: 320px;
+}
+
+.notif.success { border-color: var(--green); color: var(--green); }
+.notif.error { border-color: var(--red); color: var(--red); }
+.notif.info { border-color: var(--purple); color: var(--purple-bright); }
+
+@keyframes slideIn {
+  from { transform: translateX(20px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+/* Tabs — segmented-pill control */
+.tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-panel) 82%, transparent);
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  backdrop-filter: saturate(180%) blur(16px);
+  padding: 7px 10px;
+}
+
+/* Main workspace tab-bar → 50px to match the recon sub-tab bar + panel headers. Scoped
+   to the direct child of <main> so the OSINT sub-bar and the modal/tools tab-bars
+   (which also use .tab-bar) are untouched. */
+main > .tab-bar {
+  height: 50px;
+  padding: 0 10px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: var(--font-sans);
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  transition: color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
+}
+/* Leading tab glyph — fixed box so every icon sits vertically centred and at a
+   uniform size regardless of the symbol's own metrics. */
+.tab-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+/* God-emblem tab icons are per-icon scaled for uniform size (see TabIcons.tsx);
+   non-scaling-stroke keeps the line weight identical across every scale factor. */
+.tab-ico svg * { vector-effect: non-scaling-stroke; }
+
+.tab:hover { color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
+.tab.active {
+  color: var(--purple);
+  font-weight: 600;
+  background: var(--purple-bg);
+}
+.tab:active { transform: scale(0.96); }
+
+/* icon-only tabs (settings gear, audit clock) */
+.tab-icon { display: inline-flex; align-items: center; justify-content: center; padding: 6px 10px; }
+.tab-icon svg { display: block; }
+
+/* Thinking dots */
+.thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+}
+
+.thinking-dots .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  animation: dot-pulse 1.4s ease-in-out infinite;
+}
+
+/* Compact variant — same motion/colour as the chat's thinking dots, sized to sit inline in a
+   button (e.g. the scan panel's "Tailoring" state). */
+.thinking-dots--sm { gap: 3px; padding: 0; }
+.thinking-dots--sm .dot { width: 4px; height: 4px; }
+
+.thinking-dots .dot:nth-child(1) {
+  animation-delay: 0s;
+}
+.thinking-dots .dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+.thinking-dots .dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes dot-pulse {
+  0%, 60%, 100% {
+    background: var(--purple-dim);
+    transform: scale(0.8);
+  }
+  30% {
+    background: var(--purple-bright);
+    transform: scale(1.2);
+    box-shadow: 0 0 8px var(--purple);
+  }
+}
+
+/* Loading spinner */
+.spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--purple);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Empty state */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  text-align: center;
+  gap: 8px;
+}
+
+/* Faint elephant mark above empty-state copy — carries the Carthage motif into
+   the quiet "nothing here yet" moments. */
+.empty-state-mark {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 2px;
+  background: var(--purple);
+  opacity: 0.22;
+  -webkit-mask: url('../assets/brand-elephant.png') center / contain no-repeat;
+  mask: url('../assets/brand-elephant.png') center / contain no-repeat;
+  flex-shrink: 0;
+}
+
+/* Uniform blank page (no engagement): opaque cover + centred text over the
+   watermark, anchored to the tab-deck so size + location match on every tab. */
+.center-blank {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-black);
+  pointer-events: none;
+}
+.center-blank-text {
+  position: relative;
+  z-index: 1;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  text-align: center;
+}
+
+/* Faint elephant watermark — persistent on EVERY tab. Anchored to the tab-deck
+   centre and layered above the (opaque) panels as a click-through brand wash. */
+.center-watermark {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: clamp(280px, 50vh, 460px);
+  height: clamp(280px, 50vh, 460px);
+  background: var(--purple);
+  opacity: 0.07;
+  pointer-events: none;
+  z-index: 6;   /* above tab-panels (auto) and the blank cover (5) */
+  -webkit-mask: url('../assets/brand-emblem.png') center / contain no-repeat;
+  mask: url('../assets/brand-emblem.png') center / contain no-repeat;
+}
+
+/* Suppress the brand wash while the AI Scribe report popout is open, so it can't
+   show through the modal's translucent backdrop. */
+body.scribe-open .center-watermark { display: none; }
+/* Hide the brand wash while a screenshot lightbox is open so it can't show through the
+   backdrop over the image. */
+body.af-lightbox-open .center-watermark { display: none; }
+/* Hide the brand wash on the OSINT Screens tab so it never sits behind a screenshot. */
+body.osint-screens-open .center-watermark { display: none; }
+/* Hide the brand wash while the Active-tab Codex popup is open, so it can't show through
+   the modal's translucent backdrop. */
+body.af-codex-open .center-watermark { display: none; }
+
+/* ── Tab panels — cross-fade between tabs (all kept mounted, state preserved) ── */
+.tab-deck { position: relative; flex: 1; overflow: hidden; }
+
+.tab-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  visibility: hidden;
+  /* No exit transition. Panels are absolutely stacked, so a fading-out panel
+     would paint over the incoming one — most visible switching back to the
+     Hannibal tab (first in the DOM, always bottom of the stack). Hiding the
+     outgoing panel instantly and animating only the entering panel (.active)
+     removes that cross-panel bleed while keeping the fade-in. */
+  transition: none;
+}
+
+.tab-panel.active {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+  visibility: visible;
+  /* Tactical: tab switching is a tens-of-times-a-day action, so keep the crossfade fast
+     and opacity-forward — no spring, minimal lift (the framework's "drastically reduce"). */
+  transition: opacity 130ms var(--ease-out), transform 130ms var(--ease-out);
+}
+
+.tab-panel.scroll { overflow-y: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .tab-panel { transform: none; }
+  .tab-panel.active { transition: opacity 100ms linear; }
+}
+
+/* Modal entrance — backdrop fade + panel scale from center. Modals are exempt
+   from origin-awareness (they appear centered, not anchored to a trigger).
+   Entrance-only keyframes are fine here: modals mount once, not rapidly. The
+   global prefers-reduced-motion rule collapses these to an instant appear. */
+.modal-backdrop { animation: modalBackdropIn var(--t-fast) var(--ease-out) both; }
+.modal-panel {
+  animation: modalPanelIn 0.2s var(--ease-out) both;
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+@keyframes modalBackdropIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+@keyframes modalPanelIn {
+  from { opacity: 0; transform: scale(0.96); }
+  to   { opacity: 1; transform: scale(1); }
+}
+/* Exit (played on a clone of the overlay after the real modal unmounts). */
+@keyframes modalBackdropOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes modalPanelOut {
+  from { opacity: 1; transform: scale(1); }
+  to   { opacity: 0; transform: scale(0.96); }
+}
+/* Active host-table rows: subtle first-paint stagger (delay set inline per row, capped).
+   Plays only when a row first mounts (rows keyed by host value, not virtualized), so it
+   fires on first populate / new host / engagement switch — never on a background poll. */
+@keyframes afRowIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.af-row-in { animation: afRowIn 260ms var(--ease-out) both; }
+@media (prefers-reduced-motion: reduce) { .af-row-in { animation: none; } }
+
+/* Inline-editable funnel cell: signal it's editable on hover/focus (subtle tint +
+   a pencil glyph that fades in) so operators discover the click-to-edit fields. */
+.af-editable { transition: background-color var(--t-fast) var(--ease); }
+.af-editable:hover { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
+.af-editable:focus-within { background: color-mix(in srgb, var(--text-primary) 7%, transparent); }
+.af-edit-glyph { opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+.af-editable:hover .af-edit-glyph { opacity: 0.55; }
+
+/* ── Entrance / motion utilities ── */
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: none; }
+}
+.fade-up { animation: fadeUp var(--t) var(--ease) both; }
+
+@keyframes shimmer {
+  0%   { background-position: -480px 0; }
+  100% { background-position: 480px 0; }
+}
+.skeleton {
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--text-muted) 10%, transparent) 25%,
+    color-mix(in srgb, var(--text-muted) 22%, transparent) 37%,
+    color-mix(in srgb, var(--text-muted) 10%, transparent) 63%);
+  background-size: 960px 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* Indeterminate progress bar (parser analyze) */
+/* Active-funnel host/IP link — opens the live site in a new tab. Understated in the dense
+   table (inherits the cell color), reveals as a link on hover. */
+.af-hostlink { color: inherit; text-decoration: none; cursor: pointer; }
+.af-hostlink:hover { color: var(--purple-bright); text-decoration: underline; text-underline-offset: 2px; }
+
+.parse-progress-track {
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--purple) 14%, transparent);
+  overflow: hidden;
+}
+.parse-progress-bar {
+  height: 100%;
+  width: 40%;
+  border-radius: 2px;
+  background: var(--purple);
+  /* [audit:polish] animate transform (compositor) instead of margin-left (layout). */
+  animation: parseProgress 1.1s ease-in-out infinite;
+  will-change: transform;
+}
+@keyframes parseProgress {
+  0%   { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+
+/* Header mode toggle */
+.mode-toggle {
+  position: absolute;
+  right: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1;
+}
+.mode-toggle:hover { color: var(--text-primary); border-color: var(--border-hover); }
+.mode-toggle:active { transform: translateY(-50%) scale(0.92); }
+
+/* Responsive: hide right panel at narrow widths if needed */
+@media (max-width: 1100px) {
+  .app-layout {
+    grid-template-columns: 260px 1fr 280px;
+  }
+}
+
+/* Below 900px: auto-collapse the right rail (audit log), same as the manual
+   audit-collapsed toggle, so the center pane keeps usable width. !important is
+   required to beat the inline grid-template-columns App.tsx sets on .app-layout. */
+@media (max-width: 899px) {
+  .app-layout {
+    grid-template-columns: 240px 1fr 0 !important;
+  }
+  .app-layout > .panel:last-child { display: none; }
+}
+
+/* Below 700px: collapse BOTH side rails; center pane takes the full width. */
+@media (max-width: 699px) {
+  .app-layout {
+    grid-template-columns: 0 1fr 0 !important;
+  }
+  /* Left panel is the 2nd grid child (header is :first-child); .panel-rail is the
+     collapsed-left stand-in button. Hide both, plus the right (last) panel. */
+  .app-layout > .panel:nth-child(2),
+  .app-layout > .panel:last-child { display: none; }
+  .panel-rail { display: none; }
+  .tab-bar { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+   First-run splash (intro) — plays once per browser. Rare/first-time moment,
+   so it can carry the full Carthage motif. Skippable; reduced-motion collapses
+   the animations to an instant hold via the global rule.
+   ────────────────────────────────────────────────────────────────────────── */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-splash);
+  background: var(--bg-black);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+  /* soft accent aura behind the mark */
+  background-image: radial-gradient(ellipse at center,
+    color-mix(in srgb, var(--purple) 16%, transparent) 0%, transparent 62%);
+}
+.splash.leaving {
+  opacity: 0;
+  transform: scale(1.015);
+  transition: opacity 0.42s var(--ease-out), transform 0.42s var(--ease-out);
+  pointer-events: none;
+}
+
+/* Marching phalanx friezes flanking the intro (reuses .header-frieze mask) */
+.splash-frieze {
+  width: 38%;
+  max-width: 520px;
+  opacity: 0;
+  color: var(--purple);
+  animation: splashFrieze 0.9s var(--ease-out) 0.15s both;
+}
+.splash-frieze.left  { animation-name: splashFriezeL; }
+.splash-frieze.right { animation-name: splashFriezeR; }
+
+.splash-core {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 0 24px;
+}
+
+/* The Hannibal crest — the full engraved lockup (legionary + ĦΔΠΠΙΒΔŁ banner +
+   tagline), rendered as a THEME-COLORED duotone: the crest shape is masked, the
+   box is filled with the accent, and a bright grayscale of the crest is multiplied
+   over it so the engraving modeling shows in the accent hue. Recolors with the
+   selected theme. The mask also clips the intro light-sweeps (cinematic ::after,
+   boot scan) to the crest silhouette instead of a rectangular box. */
+.splash-hero {
+  height: clamp(440px, 78vh, 780px);
+  aspect-ratio: 1331 / 1400;           /* the crest cutout */
+  width: auto;
+  background-color: var(--purple);
+  background-image: url('../assets/brand-crest-mono.png');
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-blend-mode: multiply;
+  -webkit-mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
+  mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
+  filter: drop-shadow(0 10px 34px color-mix(in srgb, var(--purple) 30%, transparent));
+  animation: splashHero 1.15s var(--ease-out) both;
+}
+
+.splash-wordmark {
+  font-family: 'Cinzel', 'Trajan Pro', Georgia, 'Times New Roman', serif;
+  font-size: clamp(60px, 10vw, 116px);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  user-select: none;
+  /* sRGB fallback, then oklab-interpolated override for a smoother bronze ramp (see .logo) */
+  background: linear-gradient(135deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  background: linear-gradient(135deg in oklab, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+  filter: drop-shadow(0 2px 12px color-mix(in srgb, var(--purple) 36%, transparent));
+  animation: splashWordmark 0.9s var(--ease-out) 0.25s both;
+}
+
+.splash-tagline {
+  font-family: var(--font-mono);
+  font-size: clamp(13px, 2.3vw, 19px);
+  letter-spacing: 0.36em;
+  text-indent: 0.36em;                          /* balance the trailing tracking */
+  color: var(--text-muted);
+  text-transform: uppercase;
+  animation: splashFade 0.8s var(--ease-out) 0.55s both;
+}
+
+/* "March" progress bar — fills over the hold, like an advancing column */
+.splash-bar {
+  width: clamp(140px, 22vw, 240px);
+  height: 2px;
+  margin-top: 8px;
+  background: color-mix(in srgb, var(--text-muted) 24%, transparent);
+  border-radius: 2px;
+  overflow: hidden;
+  animation: splashFade 0.6s var(--ease-out) 0.6s both;
+}
+.splash-bar span {
+  display: block;
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: linear-gradient(90deg, var(--purple), var(--purple-bright));
+  animation: splashMarch 2.05s cubic-bezier(0.65, 0, 0.35, 1) 0.35s both;
+}
+
+.splash-skip {
+  position: absolute;
+  bottom: clamp(18px, 5vh, 40px);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  opacity: 0;
+  animation: splashFade 0.8s var(--ease) 1.4s both;
+}
+
+@keyframes splashHero {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes splashWordmark {
+  from { opacity: 0; transform: translateY(8px); letter-spacing: 0.3em; }
+  to   { opacity: 1; transform: translateY(0);   letter-spacing: 0.12em; }
+}
+@keyframes splashFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes splashMarch { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes splashFriezeL {
+  from { opacity: 0; transform: translateX(-24px); }
+  to   { opacity: 0.22; transform: translateX(0); }
+}
+@keyframes splashFriezeR {
+  from { opacity: 0; transform: scaleX(-1) translateX(-24px); }
+  to   { opacity: 0.22; transform: scaleX(-1) translateX(0); }
+}
+
+/* ── Cinematic intro variant — toggled by CINEMATIC in Splash.tsx (.cinematic).
+   The bust emerges from blur/dark into focus, a bronze light sweeps down across
+   it, and the wordmark catches a gleam. Everything else (tagline, bar, friezes,
+   fade-out, reduced-motion) is unchanged. Delete this whole block (or set
+   CINEMATIC=false) to revert to the original entrance. ── */
+.splash.cinematic .splash-hero {
+  position: relative;
+  animation: splashEmerge 1.25s var(--ease-out) both;
+}
+.splash.cinematic .splash-hero::after {
+  content: '';
+  position: absolute;
+  left: -5%;
+  right: -5%;
+  top: 0;
+  height: 32%;
+  background: linear-gradient(180deg, transparent 0%,
+    color-mix(in srgb, var(--purple-bright) 75%, #fff4e2) 50%, transparent 100%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  animation: splashSweep 1.15s var(--ease-out) 0.3s both;
+}
+/* Emerge via scale + opacity + brightness only. Animating filter: blur() rasterizes
+   at discrete radii, which reads as visible "layered" steps mid-transition; scale from
+   1.06 keeps the come-into-focus feel without the stepping. */
+@keyframes splashEmerge {
+  from {
+    opacity: 0;
+    transform: scale(1.06);
+    filter: brightness(0.4) drop-shadow(0 8px 24px transparent);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 8px 24px color-mix(in srgb, var(--purple) 34%, transparent));
+  }
+}
+@keyframes splashSweep {
+  0%   { opacity: 0; transform: translateY(-90%); }
+  30%  { opacity: 0.65; }
+  100% { opacity: 0; transform: translateY(330%); }
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   LANDING → TOOL TRANSITION TRIALS  (concepts 4 / 6 / 7)
+   Selected by the variant class on .splash (set in Splash.tsx; live-switch with
+   ?intro=boot|forge|zoom|cinematic). Each defines BOTH the entrance and — the
+   point of the exercise — the LEAVING transition that carries you into the tool.
+   reduced-motion is handled globally (durations collapse to ~0).
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ── (7) ZOOM — camera pushes through the bust into the workspace ──────────── */
+.splash.zoom .splash-hero { animation: splashEmerge 1.25s var(--ease-out) both; }
+.splash.zoom.leaving {
+  opacity: 0;
+  transform: none;
+  transition: opacity 0.64s var(--ease-out);
+}
+/* The bust flies forward hard with motion-blur; the wordmark/tagline drift
+   forward more slowly — parallax depth, so you "pass through" the figure. */
+.splash.zoom.leaving .splash-hero {
+  animation: zoomHero 0.64s cubic-bezier(0.5, 0, 0.75, 0) both;
+}
+.splash.zoom.leaving .splash-wordmark,
+.splash.zoom.leaving .splash-tagline,
+.splash.zoom.leaving .splash-bar {
+  animation: zoomFront 0.64s cubic-bezier(0.5, 0, 0.75, 0) both;
+}
+@keyframes zoomHero {
+  from { transform: scale(1);   filter: blur(0); }
+  to   { transform: scale(7.5); filter: blur(18px); opacity: 0; }
+}
+@keyframes zoomFront {
+  from { transform: scale(1) translateY(0); }
+  to   { transform: scale(2.6) translateY(12px); opacity: 0; }
+}
+
+/* ── (6) FORGE — elements come up with the normal entrance; the single bronze
+   "ingot of light" appears only ONCE, on exit, wiping the splash away into the
+   tool in its wake. (No entrance pass.) ── */
+.splash.forge { clip-path: inset(0 0 0 0); }
+/* The ribbon lives here but stays dark until the leave — no first pass. */
+.splash.forge::after {
+  content: '';
+  position: absolute;
+  left: -5%; right: -5%;
+  top: 0;
+  height: 16%;
+  background: linear-gradient(180deg, transparent 0%,
+    color-mix(in srgb, var(--purple-bright) 85%, #fff) 50%, transparent 100%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+/* Leaving: the ribbon races down and the splash wipes away behind it
+   (top→bottom), revealing the tool in the light's wake — one continuous gesture. */
+.splash.forge.leaving {
+  opacity: 1;
+  transform: none;
+  clip-path: inset(100% 0 0 0);
+  transition: clip-path 0.58s cubic-bezier(0.6, 0, 0.3, 1);
+}
+.splash.forge.leaving::after {
+  opacity: 0.9;
+  animation: forgeExit 0.58s cubic-bezier(0.6, 0, 0.3, 1) both;
+}
+@keyframes forgeExit {
+  0%   { opacity: 0.9; transform: translateY(-40%); }
+  100% { opacity: 0;   transform: translateY(580%); }
+}
+
+/* ── (4) BOOT — system-init terminal log that powers/glitches into the tool ── */
+/* The bust "renders in" like the console is drawing it: a bronze scan edge
+   sweeps top→bottom, revealing the silhouette in its wake (masked to the bust
+   shape), with a final brightness settle. Sits above the wordmark + log. */
+.splash.boot .splash-hero {
+  position: relative;
+  width: clamp(200px, 31vh, 300px);
+  height: clamp(210px, 33vh, 316px);
+  animation: bootHeroRender 0.85s var(--ease-out) 0.1s both;
+}
+.splash.boot .splash-hero::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 20%;
+  background: linear-gradient(180deg, transparent 0%,
+    color-mix(in srgb, var(--purple-bright) 80%, #fff) 50%, transparent 100%);
+  mix-blend-mode: screen;
+  opacity: 0;
+  pointer-events: none;
+  animation: bootHeroScan 0.85s linear 0.1s both;
+}
+@keyframes bootHeroRender {
+  0%   { opacity: 0; clip-path: inset(0 0 100% 0); filter: brightness(2.4); }
+  16%  { opacity: 1; }
+  100% { opacity: 1; clip-path: inset(0 0 0 0);
+         filter: brightness(1) drop-shadow(0 8px 24px color-mix(in srgb, var(--purple) 34%, transparent)); }
+}
+@keyframes bootHeroScan {
+  0%   { opacity: 0;   transform: translateY(-100%); }
+  18%  { opacity: 0.9; }
+  100% { opacity: 0;   transform: translateY(520%); }
+}
+.splash.boot .splash-core { gap: 13px; }
+.splash.boot .splash-wordmark { position: relative; }
+.splash.boot { animation: bootFlicker 2.8s ease-out both; }
+
+.splash-boot {
+  font-family: var(--font-mono);
+  font-size: clamp(15px, 2.4vw, 21px);
+  line-height: 1.95;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  text-align: left;
+  min-width: min(440px, 82vw);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--purple) 30%, transparent);
+}
+.boot-line, .boot-ready {
+  clip-path: inset(0 100% 0 0);                            /* typewriter wipe L→R */
+  animation: bootType 0.34s steps(26) both;
+  white-space: nowrap;
+}
+.boot-ok { color: var(--purple-bright); }
+.boot-ready {
+  margin-top: 10px;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  color: var(--green);
+}
+.boot-cursor { animation: bootBlink 1s steps(1) infinite; }
+.splash-scanlines {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0.4;
+  background: repeating-linear-gradient(180deg, transparent 0 2px, rgba(0, 0, 0, 0.5) 2px 3px);
+  mix-blend-mode: multiply;
+}
+@keyframes bootType  { to { clip-path: inset(0 0 0 0); } }
+@keyframes bootBlink { 50% { opacity: 0; } }
+/* CRT flicker, front-loaded to the first ~0.34s then held steady. The old version
+   ran on steps(48) with a 44%→100% brightness ramp, which read as the whole panel
+   lightening in visible discrete steps. Smooth easing + an early-only flicker fixes it. */
+@keyframes bootFlicker {
+  0%   { filter: brightness(1); }
+  5%   { filter: brightness(1.22); }
+  7%   { filter: brightness(0.86); }
+  9%   { filter: brightness(1.05); }
+  12%  { filter: brightness(1); }
+  100% { filter: brightness(1); }
+}
+/* Leaving: the wordmark glitches (reusing the header's chromatic split) while the
+   whole screen collapses to a bright scanline and snaps off — CRT power-through. */
+.splash.boot.leaving {
+  animation: bootOff 0.46s var(--ease) both;
+  transition: none;
+}
+/* CRT power-off collapse. Brightness kept modest (was 1.7/2.2 on steps(10)) so the
+   filter doesn't wash the splash's background rectangle into a visible light box as it
+   collapses; the scaleY snap still carries the "power-through" feel, now smoothly. */
+@keyframes bootOff {
+  0%   { opacity: 1; transform: scaleY(1);    filter: brightness(1); }
+  16%  { opacity: 1; transform: scaleY(1.02) translateX(2px); filter: brightness(1.18); }
+  40%  { transform: scaleY(0.9) translateX(-3px); }
+  72%  { opacity: 1; transform: scaleY(0.05);  filter: brightness(1.35); }
+  100% { opacity: 0; transform: scaleY(0.004); filter: brightness(1.35); }
+}
+.splash.boot.leaving .splash-wordmark { animation: glitch-shake 0.43s steps(3) 1; }
+.splash.boot.leaving .splash-wordmark::before,
+.splash.boot.leaving .splash-wordmark::after {
+  content: attr(data-text);
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%;
+  background: none;
+  -webkit-background-clip: initial; background-clip: initial;
+  -webkit-text-fill-color: currentColor;
+}
+.splash.boot.leaving .splash-wordmark::before {
+  color: #ff2e63; mix-blend-mode: screen; animation: glitch-a 0.43s steps(2) 1;
+}
+.splash.boot.leaving .splash-wordmark::after {
+  color: #19e6ff; mix-blend-mode: screen; animation: glitch-b 0.43s steps(2) 1;
+}
+
+/* ── Toast notifications — global bottom-right stack (toast.ts + ToastHost) ── */
+.toast-host {
+  position: fixed; right: 22px; bottom: 22px; z-index: 1500;
+  display: flex; flex-direction: column; gap: 10px;
+  max-width: min(460px, 92vw); pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 12px;
+  background: var(--bg-surface);
+  /* [audit:polish] was a 4px colored border-left side-stripe; now a full subtly
+     tinted border + the (already colored) icon carries the type. */
+  border: 1px solid var(--border);
+  border-radius: 9px; padding: 15px 18px;
+  font-family: var(--font-mono); font-size: 14px; color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+  animation: toastIn 0.22s var(--ease-out) both;
+}
+.toast-success { border-color: color-mix(in srgb, var(--green) 40%, var(--border)); }
+.toast-error   { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+.toast-info    { border-color: color-mix(in srgb, var(--blue) 40%, var(--border)); }
+.toast-icon { font-size: 16px; }
+.toast-success .toast-icon { color: var(--green); }
+.toast-error   .toast-icon { color: var(--red); }
+.toast-info    .toast-icon { color: var(--blue); }
+.toast-msg { flex: 1; line-height: 1.4; word-break: break-word; }
+.toast-action {
+  flex-shrink: 0; background: none; border: 1px solid var(--purple);
+  color: var(--purple-bright); border-radius: 5px; padding: 3px 9px;
+  font-size: 11px; cursor: pointer; font-family: var(--font-mono);
+}
+.toast-action:hover { background: var(--purple); color: #fff; }
+.toast-close {
+  flex-shrink: 0; background: none; border: none; color: var(--text-muted);
+  cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px;
+}
+.toast-close:hover { color: var(--text-primary); }
+@keyframes toastIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+/* Exit: reverse of the enter but snappier, sliding out toward the screen edge. */
+@keyframes toastOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateX(16px); } }
+.toast-leaving { animation: toastOut 180ms var(--ease-out) both; pointer-events: none; }
+/* Reduced motion: keep the fade (aids comprehension), drop the travel. */
+@media (prefers-reduced-motion: reduce) {
+  @keyframes toastIn  { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes toastOut { from { opacity: 1; } to { opacity: 0; } }
+}

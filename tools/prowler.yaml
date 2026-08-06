@@ -1,0 +1,49 @@
+name: prowler
+purpose: Prowler — comprehensive cloud security assessment tool for AWS, Azure, GCP, and Kubernetes. 400+ checks mapped to CIS Benchmarks, NIST, SOC2, ISO27001, MITRE ATT&CK.
+binary: prowler
+platform: cross-platform
+invocations:
+  - description: Scan Azure subscription with default checks
+    template: "prowler azure --az-cli-auth"
+    example: "prowler azure --az-cli-auth"
+  - description: Scan with service principal credentials
+    template: "prowler azure --sp-env-auth"
+    example: "prowler azure --sp-env-auth"
+  - description: Run specific compliance framework (CIS Azure)
+    template: "prowler azure --az-cli-auth --compliance cis_2.0_azure"
+    example: "prowler azure --az-cli-auth --compliance cis_2.0_azure"
+  - description: Run specific service checks only
+    template: "prowler azure --az-cli-auth --service {service}"
+    example: "prowler azure --az-cli-auth --service entra storage keyvault"
+  - description: Output HTML report
+    template: "prowler azure --az-cli-auth -M html"
+    example: "prowler azure --az-cli-auth -M html"
+  - description: Output JSON for further processing
+    template: "prowler azure --az-cli-auth -M json-ocsf"
+    example: "prowler azure --az-cli-auth -M json-ocsf"
+  - description: List available compliance frameworks
+    template: "prowler azure --list-compliance"
+    example: "prowler azure --list-compliance"
+  - description: Check specific finding category
+    template: "prowler azure --az-cli-auth --category {category}"
+    example: "prowler azure --az-cli-auth --category encryption logging"
+output_parsing: |
+  Per-check output: PASS/FAIL/MUTED with resource ID, subscription, and remediation guidance.
+  HTML report provides executive-friendly summary with severity breakdown.
+  JSON output maps to finding structure: CheckID, Status, ServiceName, ResourceId, Region, Description.
+  Key Azure services: entra (identity), storage, keyvault, monitor, defender, network, vm, aks.
+  FAIL checks = findings; group by severity (CRITICAL/HIGH/MEDIUM/LOW).
+attack_technique_ids:
+  - T1562.008  # Impair Defenses: Disable Cloud Logs (checks logging/monitoring gaps)
+  - T1530      # Data from Cloud Storage Object (checks public storage)
+  - T1580      # Cloud Infrastructure Discovery
+  - T1078.004  # Valid Accounts: Cloud Accounts (checks MFA, legacy auth)
+  - T1526      # Cloud Service Discovery
+notes: |
+  Install: pip3 install prowler  OR  brew install prowler
+  Cross-platform: Windows, Linux, macOS.
+  PASSIVE — read-only API calls.
+  GitHub: https://github.com/prowler-cloud/prowler
+  Requires: az login (az-cli-auth) or env vars AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID (sp-env-auth).
+  Maps findings to ATT&CK for Cloud — excellent for structured reporting.
+  CIS Azure 2.0 benchmark is a common deliverable expectation in enterprise engagements.

@@ -1,0 +1,11 @@
+name: crunch
+purpose: Wordlist generator for custom character sets
+binary: crunch
+invocations:
+  - description: Basic generation
+    template: "crunch {min} {max} {charset} -o {outfile}"
+    example: "crunch 8 10 abcdefghijklmnopqrstuvwxyz0123456789 -o wordlist.txt"
+  - description: Pattern based
+    template: "crunch {min} {max} -t {pattern} -o {outfile}"
+attack_technique_ids:
+  - T1110.003

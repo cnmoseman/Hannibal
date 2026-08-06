@@ -1,0 +1,14 @@
+name: commix
+purpose: Automated command injection and exploitation tool
+binary: commix
+invocations:
+  - description: Basic scan
+    template: "commix --url='{target}'"
+    example: "commix --url='http://example.com/page?id=1'"
+  - description: POST data
+    template: "commix --url={target} --data='{postdata}'"
+attack_technique_ids:
+  - T1059
+  - T1190
+stage: exploit
+tier: 2

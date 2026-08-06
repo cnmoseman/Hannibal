@@ -1,0 +1,23 @@
+Hannibal
+========
+
+Copyright 2026 Carter Moseman
+
+Hannibal's own application code (src/, frontend/, tools/, scripts/, and other
+first-party files) is licensed under the Apache License, Version 2.0. See the root
+LICENSE file for the full text.
+
+This product also bundles third-party security "skills" (technique playbooks and
+helper scripts) located under the `skills/` directory. These are redistributed
+under the Apache License, Version 2.0.
+
+  Bundled skills package
+  Original author: mukul975
+  License: Apache License 2.0
+           - Full text:        skills/LICENSE
+           - Per-skill text:   each skills/<skill>/LICENSE
+
+Each skill subdirectory retains its original LICENSE file and copyright headers.
+
+Use of Hannibal is subject to the authorized-use notice in the README: it is a tool
+for AUTHORIZED security testing only.

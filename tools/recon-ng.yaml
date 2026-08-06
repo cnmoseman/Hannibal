@@ -1,0 +1,11 @@
+name: recon-ng
+purpose: Full-featured web reconnaissance framework with modular design
+binary: recon-ng
+invocations:
+  - description: Launch interactive console
+    template: "recon-ng"
+  - description: Run non-interactively from a resource file (batch commands)
+    template: "recon-ng -r {resource_file}"
+attack_technique_ids:
+  - T1596
+  - T1589.002

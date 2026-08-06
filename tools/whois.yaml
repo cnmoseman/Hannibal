@@ -1,0 +1,11 @@
+name: whois
+purpose: Domain/IP registration and ownership lookup
+binary: whois
+invocations:
+  - description: Domain lookup
+    template: "whois {domain}"
+    example: "whois example.com"
+  - description: IP lookup
+    template: "whois {ip}"
+attack_technique_ids:
+  - T1596

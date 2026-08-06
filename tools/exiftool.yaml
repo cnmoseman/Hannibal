@@ -1,0 +1,14 @@
+name: exiftool
+purpose: Read and write metadata from files
+binary: exiftool
+invocations:
+  - description: Show all metadata
+    template: "exiftool {file}"
+    example: "exiftool photo.jpg"
+  - description: Remove all metadata
+    template: "exiftool -all= {file}"
+  - description: Recursive scan
+    template: "exiftool -r {directory}"
+attack_technique_ids:
+  - T1592
+  - T1589

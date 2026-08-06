@@ -1,0 +1,11 @@
+name: amass
+purpose: In-depth attack surface mapping and asset discovery
+binary: amass
+invocations:
+  - description: Passive enum
+    template: "amass enum -passive -d {domain}"
+    example: "amass enum -passive -d example.com"
+  - description: Active enum
+    template: "amass enum -active -d {domain} -o {outfile}"
+attack_technique_ids:
+  - T1596.001

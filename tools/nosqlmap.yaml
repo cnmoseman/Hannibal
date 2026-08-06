@@ -1,0 +1,14 @@
+name: nosqlmap
+purpose: MongoDB and NoSQL injection assessment tool
+binary: nosqlmap
+install: "git clone --depth 1 https://github.com/codingo/NoSQLMap /opt/NoSQLMap && python3 -m venv /opt/NoSQLMap/.venv && /opt/NoSQLMap/.venv/bin/pip install -r /opt/NoSQLMap/requirements.txt"
+invocations:
+  - description: Launch interactive
+    template: "/opt/NoSQLMap/.venv/bin/python /opt/NoSQLMap/nosqlmap.py"
+  - description: Set the target host (interactive menu opens; target flag is -t)
+    template: "/opt/NoSQLMap/.venv/bin/python /opt/NoSQLMap/nosqlmap.py -t {target}"
+    example: "/opt/NoSQLMap/.venv/bin/python /opt/NoSQLMap/nosqlmap.py -t target.example.com"
+attack_technique_ids:
+  - T1190
+stage: exploit
+tier: 2

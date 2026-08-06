@@ -1,0 +1,13 @@
+name: xsstrike
+purpose: Advanced XSS detection and exploitation suite
+binary: xsstrike
+invocations:
+  - description: Scan URL for XSS
+    template: "xsstrike -u '{target}'"
+    example: "xsstrike -u 'http://example.com/search?q=test'"
+  - description: Crawl and scan
+    template: "xsstrike -u {target} --crawl"
+attack_technique_ids:
+  - T1059.007
+stage: exploit
+tier: 2

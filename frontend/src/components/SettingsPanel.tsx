@@ -1,0 +1,1036 @@
+import { useState, useEffect, useSyncExternalStore } from 'react';
+import { THEMES, applyTheme, saveTheme, type Theme, type Mode } from '../themes';
+import { TIMEZONES, DATE_FORMATS, AUDIT_PAGE_SIZES, getHourFormat, getTimeZone, getDateFormat, getAuditPageSize, setHourFormat, setTimeZone, setDateFormat, setAuditPageSize, type DateFormat } from '../time';
+import { chimeEnabled, setChimeEnabled } from '../chime';
+import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen } from '../sidepanel';
+import { emitAppEvent } from '../appEvents';
+import { FRIEZE_CHOICE_KEY, FRIEZE_OPTIONS } from './Phalanx';
+import { INTRO_CHOICE_KEY, INTRO_OPTIONS } from './Splash';
+import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
+import { Alert, Button, Toggle } from './ui';
+import { DoctorPanel } from './DoctorPanel';
+import { toast } from '../toast';
+
+interface Props {
+  currentThemeId: string;
+  onThemeChange: (id: string) => void;
+  mode: Mode;
+  onModeChange: (m: Mode) => void;
+  beigeUnlocked: boolean;
+}
+
+const PROVIDERS: Array<{ value: string; label: string; defaultEnv: string; defaultModel: string; needsBaseUrl: boolean }> = [
+  { value: 'claude_code',       label: 'Claude Code (Pro / Max subscription)',     defaultEnv: '',                  defaultModel: 'sonnet',            needsBaseUrl: false },
+  { value: 'anthropic',         label: 'Anthropic (Claude)',                       defaultEnv: 'ANTHROPIC_API_KEY', defaultModel: 'claude-sonnet-4-6', needsBaseUrl: false },
+  { value: 'openai',            label: 'OpenAI',                                   defaultEnv: 'OPENAI_API_KEY',    defaultModel: 'gpt-4o',            needsBaseUrl: false },
+  { value: 'openai_compatible', label: 'OpenAI-compatible (Ollama / vLLM / etc.)', defaultEnv: 'OLLAMA_API_KEY',    defaultModel: 'granite4:7b-a1b-h', needsBaseUrl: true  },
+  { value: 'bedrock',           label: 'AWS Bedrock',                              defaultEnv: '',                   defaultModel: 'anthropic.claude-3-5-sonnet-20241022-v2:0', needsBaseUrl: false },
+  { value: 'grok',              label: 'Grok (xAI)',                               defaultEnv: 'XAI_API_KEY',        defaultModel: 'grok-4',                           needsBaseUrl: false },
+  { value: 'gemini',            label: 'Google Gemini',                            defaultEnv: 'GEMINI_API_KEY',     defaultModel: 'gemini-2.0-flash',                 needsBaseUrl: false },
+  { value: 'openrouter',        label: 'OpenRouter',                               defaultEnv: 'OPENROUTER_API_KEY', defaultModel: 'meta-llama/llama-3.3-70b-instruct:free', needsBaseUrl: false },
+];
+
+const TEMPERATURE_HELP =
+  'Temperature controls how random the model’s replies are. 0 = focused and deterministic ' +
+  '(the same prompt gives the same answer — best for precise, repeatable commands). Higher, ' +
+  'up to 2, makes replies more varied and creative. ~0.1–0.3 suits offensive tooling.';
+
+const MAX_TOKENS_HELP =
+  'Max tokens is the longest reply the model may produce, measured in tokens (~4 characters each). ' +
+  'Higher allows longer answers but costs more. Cloud providers clamp a value beyond their model’s ' +
+  'limit automatically — but a local/self-hosted model (Ollama, vLLM) takes it literally, so a very ' +
+  'large value on a slow model can generate for many minutes with no visible output (chat is not ' +
+  'streamed). Keep it modest (≈2048–4096) for local endpoints.';
+
+const HUE_ORDER = [
+  // warm → cool, antiquity-themed palette
+  'oxblood', 'scarlet', 'ember', 'bronze', 'saffron', 'laurel',
+  'verdigris', 'aegean', 'lapis', 'amethyst', 'tyrian', 'steel',
+];
+const HUE_LABEL: Record<string, string> = {
+  oxblood: 'Oxblood', scarlet: 'Scarlet', ember: 'Ember', bronze: 'Bronze',
+  saffron: 'Saffron', laurel: 'Laurel', verdigris: 'Verdigris', aegean: 'Aegean',
+  lapis: 'Lapis', amethyst: 'Amethyst', tyrian: 'Tyrian', steel: 'Steel',
+};
+
+// Left-nav groups. Each id gates which section cards render in the content pane;
+// only one group is visible at a time (macOS-Settings-style grouped sidebar).
+const GROUPS: Array<{ id: string; label: string; icon: string }> = [
+  { id: 'appearance', label: 'Appearance',           icon: '◐' },
+  { id: 'locale',     label: 'Time & Locale',        icon: '◷' },
+  { id: 'ai',         label: 'AI Provider',          icon: '✦' },
+  { id: 'security',   label: 'Execution & Security', icon: '⚿' },
+  { id: 'network',    label: 'OPSEC',                icon: '◈' },
+  { id: 'system',     label: 'Medicus',              icon: '⚕' },
+  { id: 'help',       label: 'Help',                 icon: '?' },
+];
+
+type LLMDraft = LLMSettings & { api_key: string };
+
+// Appearance-mode icons: sun (Light / Sol), moon (Dark / Luna), scroll (Beige).
+function ModeIcon({ m }: { m: Mode }) {
+  const p = { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+    strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true };
+  if (m === 'light') return (
+    <svg {...p}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2 12h2M20 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4" />
+    </svg>
+  );
+  if (m === 'dark') return (
+    <svg {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>
+  );
+  return ( // beige → a scroll of parchment
+    <svg {...p}>
+      <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+      <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+    </svg>
+  );
+}
+
+export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChange, beigeUnlocked }: Props) {
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const [llm, setLlm] = useState<LLMSettings | null>(null);
+  const [llmDraft, setLlmDraft] = useState<LLMDraft | null>(null);
+  const [llmSaving, setLlmSaving] = useState(false);
+  const [llmError, setLlmError] = useState<string | null>(null);
+  const [llmSavedAt, setLlmSavedAt] = useState<number>(0);
+  const [llmTesting, setLlmTesting] = useState(false);
+  const [llmTest, setLlmTest] = useState<LLMTestResult | null>(null);
+  const [enforceScope, setEnforceScope] = useState<boolean | null>(null);
+  const [scopeSaving, setScopeSaving] = useState(false);
+  const [scopeError, setScopeError] = useState<string | null>(null);
+  const [operatorDraft, setOperatorDraft] = useState<string | null>(null);
+  const [operatorSaving, setOperatorSaving] = useState(false);
+  const [operatorSavedAt, setOperatorSavedAt] = useState(0);
+  const [operatorError, setOperatorError] = useState<string | null>(null);
+  const [ua, setUa] = useState<UserAgentStatus | null>(null);
+  const [uaRefreshing, setUaRefreshing] = useState(false);
+  const [uaListOpen, setUaListOpen] = useState(false);
+  const [activeGroup, setActiveGroup] = useState<string>('appearance');
+  // Side-panel visibility — controlled so it stays in sync with the ✦ header toggle.
+  const sidePanelOpen = useSyncExternalStore(subscribeSidePanel, isSidePanelOpen, isSidePanelOpen);
+
+  useEffect(() => {
+    fetchLLMSettings()
+      .then(s => { setLlm(s); setLlmDraft({ ...s, api_key: '' }); })
+      .catch(err => setLlmError(String(err)));
+    fetchExecutionSettings()
+      .then(s => setEnforceScope(s.enforce_scope))
+      .catch(err => setScopeError(String(err)));
+    fetchOperatorSettings().then(s => setOperatorDraft(s.name)).catch(() => setOperatorDraft('operator'));
+    fetchUserAgentStatus().then(setUa).catch(() => {});
+  }, []);
+
+  async function saveOperator() {
+    if (operatorDraft === null) return;
+    setOperatorSaving(true);
+    setOperatorError(null);
+    try {
+      const updated = await updateOperatorSettings(operatorDraft.trim());
+      setOperatorDraft(updated.name);
+      setOperatorSavedAt(Date.now());
+    } catch (err) {
+      // Surface it — most often the backend hasn't been restarted since this endpoint
+      // was added, so the PATCH 404s. Don't fail silently.
+      setOperatorError(`Couldn't save — ${err instanceof Error ? err.message : String(err)}. If you just updated, restart the ĦΔΠΠΙΒΔŁ backend.`);
+    } finally { setOperatorSaving(false); }
+  }
+
+  async function pullUserAgents() {
+    setUaRefreshing(true);
+    try {
+      const res = await refreshUserAgents();
+      setUa(await fetchUserAgentStatus());
+      toast.success(`Pulled ${res.count} current browser User-Agents`);
+    } catch (err) {
+      toast.error(`User-Agent refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setUaRefreshing(false);
+    }
+  }
+
+  async function toggleScope(next: boolean) {
+    setScopeSaving(true);
+    setScopeError(null);
+    const prev = enforceScope;
+    setEnforceScope(next);                       // optimistic
+    try {
+      const updated = await updateExecutionSettings({ enforce_scope: next });
+      setEnforceScope(updated.enforce_scope);
+    } catch (err) {
+      setEnforceScope(prev);                     // revert on failure
+      setScopeError(String(err));
+    } finally {
+      setScopeSaving(false);
+    }
+  }
+
+  function pick(t: Theme) {
+    applyTheme(t);
+    saveTheme(t.id);
+    onThemeChange(t.id);
+  }
+
+  function updateDraft<K extends keyof LLMDraft>(key: K, val: LLMDraft[K]) {
+    setLlmDraft(d => d ? { ...d, [key]: val } : d);
+  }
+
+  function switchProvider(value: string) {
+    const p = PROVIDERS.find(x => x.value === value);
+    if (!p) return;
+    setLlmDraft(d => d ? {
+      ...d,
+      provider: value,
+      api_key_env: d.api_key_env || p.defaultEnv,
+      model: d.model || p.defaultModel,
+      base_url: p.needsBaseUrl ? (d.base_url ?? 'http://localhost:11434/v1') : null,
+    } : d);
+  }
+
+  async function saveLlm() {
+    if (!llmDraft) return;
+    setLlmSaving(true);
+    setLlmError(null);
+    try {
+      const payload: Partial<LLMSettings> & { api_key?: string } = {
+        provider: llmDraft.provider,
+        model: llmDraft.model,
+        api_key_env: llmDraft.api_key_env,
+        base_url: llmDraft.base_url ?? '',
+        verify_ssl: llmDraft.verify_ssl,
+        aws_region: llmDraft.aws_region ?? '',
+        aws_profile: llmDraft.aws_profile ?? '',
+        temperature: llmDraft.temperature,
+        max_tokens: llmDraft.max_tokens,
+        compact_context: llmDraft.compact_context,
+      };
+      if (llmDraft.api_key) payload.api_key = llmDraft.api_key;
+      const updated = await updateLLMSettings(payload);
+      setLlm(updated);
+      setLlmDraft({ ...updated, api_key: '' });
+      setLlmSavedAt(Date.now());
+    } catch (err) {
+      setLlmError((err as Error).message);
+    } finally {
+      setLlmSaving(false);
+    }
+  }
+
+  async function testLlm() {
+    setLlmTesting(true);
+    setLlmTest(null);
+    setLlmError(null);
+    try {
+      setLlmTest(await testLLMConnection());
+    } catch (err) {
+      // Transport/HTTP failure (backend unreachable). Model-side failures come back
+      // as ok:false from the endpoint, not a throw.
+      setLlmTest({ ok: false, provider: '', model: '', latency_ms: null, reply: null,
+        error: (err as Error).message });
+    } finally {
+      setLlmTesting(false);
+    }
+  }
+
+  const inputStyle: React.CSSProperties = {
+    width: '100%', padding: '6px 8px', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)',
+    background: 'var(--bg-black)', color: 'var(--text-primary)',
+    border: '1px solid var(--border)', borderRadius: 4, boxSizing: 'border-box',
+  };
+  const llmLabelStyle: React.CSSProperties = {
+    fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)',
+    letterSpacing: '0.08em', marginBottom: 5, display: 'block', textTransform: 'uppercase',
+  };
+  const justSaved = llmSavedAt > 0 && Date.now() - llmSavedAt < 4000;
+  // "Local" = an OpenAI-compatible endpoint on this host (Ollama). Everything else —
+  // cloud APIs and claude_code (sends to Anthropic) — leaves the machine.
+  const isLocalLLM = !!llmDraft && llmDraft.provider === 'openai_compatible'
+    && /(localhost|127\.0\.0\.1|0\.0\.0\.0)/.test((llmDraft.base_url || '').toLowerCase());
+  const currentProvider = llmDraft ? (PROVIDERS.find(p => p.value === llmDraft.provider) ?? PROVIDERS[0]) : PROVIDERS[0];
+
+  return (
+    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
+      {/* Grouped sidebar nav — one category at a time */}
+      <nav style={{
+        flexShrink: 0, width: 232, borderRight: '1px solid var(--border)',
+        background: 'var(--bg-surface)', padding: 14, overflowY: 'auto',
+        display: 'flex', flexDirection: 'column', gap: 5,
+      }}>
+        <div style={{
+          fontFamily: 'var(--font-mono)', fontSize: 18, fontWeight: 600, color: 'var(--text-primary)',
+          letterSpacing: '0.02em', padding: '4px 8px 14px', display: 'flex', alignItems: 'center', gap: 9,
+        }}>
+          <span style={{ fontSize: 19 }}>⚙</span> Settings
+        </div>
+        {GROUPS.map(g => {
+          const on = g.id === activeGroup;
+          return (
+            <button
+              key={g.id}
+              onClick={() => setActiveGroup(g.id)}
+              aria-current={on ? 'page' : undefined}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 12, width: '100%',
+                padding: '11px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
+                fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', textAlign: 'left',
+                background: on ? 'color-mix(in srgb, var(--purple) 18%, transparent)' : 'transparent',
+                color: on ? 'var(--text-primary)' : 'var(--text-secondary)',
+                transition: 'background 0.12s var(--ease), color 0.12s var(--ease)',
+              }}
+              onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-elevated)'; }}
+              onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span style={{
+                flexShrink: 0, width: 26, height: 26, borderRadius: 6, fontSize: 17,
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1,
+                background: on ? 'color-mix(in srgb, var(--purple) 22%, transparent)' : 'var(--bg-elevated)',
+                color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
+              }}>{g.icon}</span>
+              {g.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Content pane — renders only the active group's section card(s) */}
+      <div style={{ flex: 1, padding: 24, overflowY: 'auto', height: '100%' }}>
+        <div style={{ maxWidth: 720 }}>
+
+          {activeGroup === 'appearance' && (<>
+        {/* Appearance / mode section */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Appearance
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            Light, beige (parchment), or dark mode for the whole interface.
+          </div>
+          <div style={{ display: 'inline-flex', gap: 6, padding: 4, borderRadius: 10, background: 'var(--bg-elevated)', border: '1px solid var(--border)' }}>
+            {(['light', 'beige', 'dark'] as Mode[]).map(m => {
+              const active = mode === m;
+              const label = { light: 'Light', beige: 'Beige', dark: 'Dark' }[m];
+              // Beige is a locked reward until the Konami code unlocks it.
+              if (m === 'beige' && !beigeUnlocked) {
+                return (
+                  <button key={m} disabled title="Locked. An old war-code opens this mode."
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 7, padding: '7px 16px', borderRadius: 7,
+                      border: 'none', cursor: 'default', fontSize: 'var(--text-base)', fontWeight: 600,
+                      background: 'transparent', color: 'var(--text-muted)', opacity: 0.7,
+                    }}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="5" y="11" width="14" height="10" rx="2" />
+                      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+                    </svg>
+                    Beige
+                  </button>
+                );
+              }
+              return (
+                <button key={m} onClick={() => onModeChange(m)}
+                  style={{
+                    display: 'flex', alignItems: 'center', gap: 7, padding: '7px 16px', borderRadius: 7,
+                    border: 'none', cursor: 'pointer', fontSize: 'var(--text-base)', fontWeight: 600,
+                    background: active ? 'var(--purple)' : 'transparent',
+                    color: active ? '#fff' : 'var(--text-secondary)',
+                  }}>
+                  <ModeIcon m={m} />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Theme color section */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Theme Color
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 20, lineHeight: 1.65 }}>
+            Pick the accent color for all UI highlights, buttons, and selected states.
+            Each hue offers a dark, normal, and light variant.
+          </div>
+
+          {/* Column headers — shade meaning shown once, not on every chip */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
+            <div style={{ width: 60, flexShrink: 0 }} />
+            <div style={{ display: 'flex', gap: 6, flex: 1 }}>
+              {['Dark', 'Normal', 'Light'].map(l => (
+                <div key={l} style={{
+                  flex: 1, textAlign: 'center', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)',
+                  color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em',
+                }}>{l}</div>
+              ))}
+            </div>
+          </div>
+
+          {/* Grid: one row per hue, three compact swatches (dark / normal / light) */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {HUE_ORDER.map(hue => {
+              const row = THEMES.filter(t => t.hue === hue);
+              const dark = row.find(t => t.shade === 'dark')!;
+              const normal = row.find(t => t.shade === 'normal')!;
+              const light = row.find(t => t.shade === 'light')!;
+              const ordered = [dark, normal, light];
+              return (
+                <div key={hue} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{
+                    width: 60, flexShrink: 0, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
+                    color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em',
+                  }}>
+                    {HUE_LABEL[hue]}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flex: 1 }}>
+                    {ordered.map(t => {
+                      const isActive = currentThemeId === t.id;
+                      const isHover = hoverId === t.id;
+                      return (
+                        <button
+                          key={t.id}
+                          onClick={() => pick(t)}
+                          onMouseEnter={() => setHoverId(t.id)}
+                          onMouseLeave={() => setHoverId(null)}
+                          title={t.label}
+                          aria-label={t.label}
+                          aria-pressed={isActive}
+                          style={{
+                            flex: 1, height: 24, padding: 0, borderRadius: 5, cursor: 'pointer',
+                            background: t.primary,
+                            border: `2px solid ${isActive ? '#fff' : isHover ? 'rgba(255,255,255,0.45)' : 'transparent'}`,
+                            boxShadow: isActive ? '0 0 0 1px rgba(0,0,0,0.35)' : 'none',
+                            transition: 'border-color 0.15s var(--ease), transform 0.1s var(--ease-out)',
+                            transform: isHover && !isActive ? 'translateY(-1px)' : 'none',
+                            display: 'flex', alignItems: 'center', justifyContent: 'center',
+                          }}
+                        >
+                          {isActive && (
+                            <span style={{ fontSize: 'var(--text-sm)', lineHeight: 1, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>✓</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div style={{
+            marginTop: 22, paddingTop: 16, borderTop: '1px solid var(--border)',
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+            display: 'flex', alignItems: 'center', gap: 8,
+          }}>
+            <span style={{
+              display: 'inline-block', width: 14, height: 14, borderRadius: 3,
+              background: 'var(--purple)',
+            }} />
+            Current accent
+            <select
+              defaultValue={(() => { try { return localStorage.getItem(INTRO_CHOICE_KEY) ?? 'cinematic'; } catch { return 'cinematic'; } })()}
+              onChange={e => { try { localStorage.setItem(INTRO_CHOICE_KEY, e.target.value); } catch { /* ignore */ } }}
+              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              title="Pick which landing→tool intro plays (applies on the next replay/refresh)"
+            >
+              {INTRO_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+            <Button
+              variant="secondary"
+              size="sm"
+              style={{ fontSize: 'var(--text-xs)' }}
+              title="Play the selected intro again"
+              onClick={() => { try { localStorage.removeItem('redteam.splashSeen'); } catch { /* ignore */ } location.reload(); }}
+            >Replay intro</Button>
+          </div>
+
+          {/* Header frieze — lock a specific Roman ornament, or auto-rotate each load */}
+          <div style={{
+            marginTop: 14, display: 'flex', alignItems: 'center', gap: 10,
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+          }}>
+            <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Header frieze</span>
+            <select
+              defaultValue={(() => { try { return localStorage.getItem(FRIEZE_CHOICE_KEY) ?? 'auto'; } catch { return 'auto'; } })()}
+              onChange={e => { try { localStorage.setItem(FRIEZE_CHOICE_KEY, e.target.value); } catch { /* ignore */ } location.reload(); }}
+              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              title="Pick a fixed ornament or let it rotate each visit"
+            >
+              <option value="auto">Auto (rotate)</option>
+              {FRIEZE_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            </select>
+          </div>
+
+          {/* Completion sound — a soft ping when a command, scan, chat reply, or Surus run finishes */}
+          <div style={{
+            marginTop: 14, display: 'flex', alignItems: 'center', gap: 10,
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+          }}>
+            <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Completion sound</span>
+            <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
+              title="Play a soft ping when a command, OSINT scan, Hannibal reply, or Surus run completes">
+              <input type="checkbox" defaultChecked={chimeEnabled()}
+                onChange={e => setChimeEnabled(e.target.checked)} />
+              <span style={{ color: 'var(--text-secondary)' }}>Ping when actions finish</span>
+            </label>
+          </div>
+
+          {/* Hannibal side panel — an opt-in dock on the right of any tab, sharing ONE
+              conversation with the HANNIBAL tab. Also toggled by the laurel button in
+              the header. */}
+          <div style={{
+            marginTop: 14, display: 'flex', alignItems: 'center', gap: 10,
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+          }}>
+            <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>ĦΔΠΠΙΒΔŁ side panel</span>
+            <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
+              title="Dock ĦΔΠΠΙΒΔŁ on the right of any tab — same conversation as the HANNIBAL tab">
+              <input type="checkbox" checked={sidePanelOpen}
+                onChange={e => setSidePanelOpen(e.target.checked)} />
+              <span style={{ color: 'var(--text-secondary)' }}>Dock ĦΔΠΠΙΒΔŁ on other tabs</span>
+            </label>
+          </div>
+
+        </section>
+          </>)}
+
+          {activeGroup === 'help' && (<>
+        {/* Guided tour section */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Guided Tour
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            A quick walkthrough of the workspace tabs on the demo engagements. It opens automatically
+            the first time you launch ĦΔΠΠΙΒΔŁ — replay it any time from here.
+          </div>
+          <Button
+            variant="secondary"
+            title="Walk through the app on the demo engagements"
+            onClick={() => emitAppEvent('start-tour')}
+          >Start guided tour</Button>
+        </section>
+          </>)}
+
+          {activeGroup === 'locale' && (<>
+        {/* Time & Date section — its own section (was nested under Theme Color). 12/24-hour clock
+            + timezone, applied to the audit log, dates across the app, and reports. Live (no reload). */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Time &amp; Date
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            Clock format, date format, and timezone for the audit log, timestamps across the app, and generated reports.
+          </div>
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+          }}>
+            <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Time format</span>
+            <select
+              defaultValue={getHourFormat()}
+              onChange={e => setHourFormat(e.target.value === '24' ? '24' : '12')}
+              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              title="12-hour (am/pm) or 24-hour clock"
+            >
+              <option value="12">12-hour (am/pm)</option>
+              <option value="24">24-hour</option>
+            </select>
+            <select
+              defaultValue={getTimeZone()}
+              onChange={e => setTimeZone(e.target.value)}
+              style={{ width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              title="Timezone for all timestamps (audit log + reports)"
+            >
+              {TIMEZONES.map(z => <option key={z.id} value={z.id}>{z.label}</option>)}
+            </select>
+          </div>
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 12,
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+          }}>
+            <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date format</span>
+            <select
+              defaultValue={getDateFormat()}
+              onChange={e => setDateFormat(e.target.value as DateFormat)}
+              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              title="How dates are shown in the audit log, timestamps across the app, and copied rows"
+            >
+              {DATE_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+          </div>
+        </section>
+
+        {/* Audit Log display — how many rows the audit log loads per page and per "Load more".
+            A smaller page keeps a large log snappy; search always covers the whole log server-side. */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Audit Log
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            How many entries the audit log shows per page. “Load more” adds another page of the same
+            size. Searching always covers the entire log, not just the loaded page.
+          </div>
+          <div style={{
+            display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+            fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
+          }}>
+            <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Entries per page</span>
+            <select
+              defaultValue={String(getAuditPageSize())}
+              onChange={e => setAuditPageSize(parseInt(e.target.value, 10))}
+              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              title="Rows loaded per page in the audit log (and per Load more)"
+            >
+              {AUDIT_PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </div>
+        </section>
+          </>)}
+
+          {activeGroup === 'ai' && (<>
+        {/* LLM Provider section */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            LLM Provider
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 20, lineHeight: 1.65 }}>
+            The model ĦΔΠΠΙΒΔŁ uses for chat. Non-secret fields are written to
+            <span style={{ fontFamily: 'var(--font-mono)' }}> config.yaml</span>. The API key
+            (if set here) is loaded into the running process only — for permanence, also export
+            it in your shell.
+          </div>
+
+          {llmDraft === null ? (
+            <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              {llmError ?? 'Loading…'}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <label style={llmLabelStyle}>Provider</label>
+                <select
+                  value={llmDraft.provider}
+                  onChange={e => switchProvider(e.target.value)}
+                  style={inputStyle}
+                >
+                  {PROVIDERS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </div>
+
+              {!isLocalLLM && (
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--yellow)', lineHeight: 1.5,
+                  background: 'color-mix(in srgb, var(--yellow) 12%, transparent)',
+                  border: '1px solid color-mix(in srgb, var(--yellow) 40%, transparent)',
+                  borderRadius: 6, padding: '8px 10px' }}>
+                  ⚠ Remote model — prompts are sent off this machine. Do not submit sensitive or
+                  client engagement data. Use a local model (Ollama) for anything confidential.
+                </div>
+              )}
+
+              <div>
+                <label style={llmLabelStyle}>Model</label>
+                <input
+                  type="text"
+                  value={llmDraft.model}
+                  onChange={e => updateDraft('model', e.target.value)}
+                  placeholder={currentProvider.defaultModel}
+                  style={inputStyle}
+                />
+                {llmDraft.provider === 'anthropic' && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-mono)' }}>
+                    e.g. claude-opus-4-7 · claude-sonnet-4-6 · claude-haiku-4-5 · claude-fable-5
+                  </div>
+                )}
+                {llmDraft.provider === 'claude_code' && (
+                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-mono)' }}>
+                    sonnet · opus · haiku — runs via your local Claude Code login (no API credits)
+                  </div>
+                )}
+              </div>
+
+              {currentProvider.needsBaseUrl && (
+                <div>
+                  <label style={llmLabelStyle}>Base URL</label>
+                  <input
+                    type="text"
+                    value={llmDraft.base_url ?? ''}
+                    onChange={e => updateDraft('base_url', e.target.value)}
+                    placeholder="http://localhost:11434/v1"
+                    style={inputStyle}
+                  />
+                  <Toggle
+                    checked={!llmDraft.verify_ssl}
+                    onChange={v => updateDraft('verify_ssl', !v)}
+                    style={{ marginTop: 8 }}
+                    label={<>Skip TLS certificate verification (self-signed endpoint · = <code>curl -k</code>)</>}
+                  />
+                  {!llmDraft.verify_ssl && (
+                    <div style={{ fontSize: 'var(--text-xs)', color: 'var(--yellow)', marginTop: 4, fontFamily: 'var(--font-mono)', lineHeight: 1.5 }}>
+                      ⚠ Disables MITM protection — only for a trusted local/self-signed server.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {llmDraft.provider === 'claude_code' ? (
+                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6, background: 'var(--bg-elevated)', borderRadius: 6, padding: '10px 12px' }}>
+                  Uses your local <strong>Claude Code</strong> login — no API key needed. Requires the{' '}
+                  <code style={{ fontFamily: 'var(--font-mono)' }}>claude</code> CLI installed and signed in to your
+                  Pro/Max subscription, with <code style={{ fontFamily: 'var(--font-mono)' }}>ANTHROPIC_API_KEY</code> unset.
+                  Usage counts against your Claude Code rate limits (shared with interactive use).
+                </div>
+              ) : llmDraft.provider === 'bedrock' ? (<>
+              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6, background: 'var(--bg-elevated)', borderRadius: 6, padding: '10px 12px' }}>
+                Uses <strong>AWS Bedrock</strong> with the standard AWS credential chain — no API key here.
+                Provide credentials via environment (<code style={{ fontFamily: 'var(--font-mono)' }}>AWS_ACCESS_KEY_ID</code> /
+                <code style={{ fontFamily: 'var(--font-mono)' }}> AWS_SECRET_ACCESS_KEY</code>), a shared profile, or an
+                instance role. Model is a Bedrock model id or inference-profile id/ARN.
+              </div>
+              <div>
+                <label style={llmLabelStyle}>AWS region</label>
+                <input
+                  type="text"
+                  value={llmDraft.aws_region ?? ''}
+                  onChange={e => updateDraft('aws_region', e.target.value)}
+                  placeholder="us-east-1 (falls back to AWS_REGION)"
+                  style={inputStyle}
+                />
+              </div>
+              <div>
+                <label style={llmLabelStyle}>AWS profile <span style={{ textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-xs)' }}>(optional)</span></label>
+                <input
+                  type="text"
+                  value={llmDraft.aws_profile ?? ''}
+                  onChange={e => updateDraft('aws_profile', e.target.value)}
+                  placeholder="leave blank to use the default credential chain"
+                  style={inputStyle}
+                />
+              </div>
+              </>) : (<>
+              <div>
+                <label style={llmLabelStyle}>API key env var</label>
+                <input
+                  type="text"
+                  value={llmDraft.api_key_env}
+                  onChange={e => updateDraft('api_key_env', e.target.value)}
+                  placeholder={currentProvider.defaultEnv}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div>
+                <label style={llmLabelStyle}>
+                  API key &nbsp;
+                  <span style={{
+                    color: llm?.api_key_set ? 'var(--green)' : 'var(--text-muted)',
+                    textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-xs)',
+                  }}>
+                    {llm?.api_key_set ? '✓ currently set' : '— not set in environment'}
+                  </span>
+                </label>
+                <input
+                  type="password"
+                  value={llmDraft.api_key}
+                  onChange={e => updateDraft('api_key', e.target.value)}
+                  placeholder={llm?.api_key_set ? 'leave blank to keep current' : 'sk-ant-…'}
+                  style={inputStyle}
+                  autoComplete="off"
+                />
+              </div>
+              </>)}
+
+              <div style={{ display: 'flex', gap: 10 }}>
+                <div style={{ flex: 1 }} title={TEMPERATURE_HELP}>
+                  <label style={llmLabelStyle}>Temperature</label>
+                  <input
+                    type="number"
+                    step="0.05"
+                    min="0"
+                    max="2"
+                    title={TEMPERATURE_HELP}
+                    value={llmDraft.temperature}
+                    onChange={e => updateDraft('temperature', parseFloat(e.target.value) || 0)}
+                    style={inputStyle}
+                  />
+                </div>
+                <div style={{ flex: 1 }} title={MAX_TOKENS_HELP}>
+                  <label style={llmLabelStyle}>Max tokens</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="256"
+                    max="1000000"
+                    title={MAX_TOKENS_HELP}
+                    value={llmDraft.max_tokens}
+                    onChange={e => updateDraft('max_tokens', parseInt(e.target.value) || 4096)}
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+              <p style={{ margin: '6px 2px 0', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                <strong>Temperature</strong> controls randomness — 0 is focused and repeatable
+                (best for precise commands), up to 2 is more varied. <strong>Max tokens</strong> caps
+                the reply length (~4 chars/token). Cloud providers clamp an oversized value to their
+                model's limit automatically.
+              </p>
+              <p style={{ margin: '4px 2px 0', fontSize: 'var(--text-sm)', color: 'var(--yellow)', lineHeight: 1.5 }}>
+                ⚠ On a <strong>local/self-hosted model</strong> (Ollama, vLLM) max tokens is taken
+                literally — a very large value on a slow model can generate for many minutes with no
+                visible output (chat isn't streamed). Keep it modest (≈2048–4096) for local endpoints.
+              </p>
+
+              <Toggle
+                checked={llmDraft.compact_context}
+                onChange={v => updateDraft('compact_context', v)}
+                style={{ marginTop: 12 }}
+                label={<>Smaller / local model — <strong>compact prompts</strong></>}
+              />
+              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', margin: '4px 2px 0', fontFamily: 'var(--font-mono)', lineHeight: 1.5 }}>
+                Trims the prompt so a 7–14B model isn't overwhelmed: drops the MITRE ATT&CK taxonomy
+                (~950 tokens) on command turns and caps chat history. Turn on for Ollama/local models;
+                leave off for frontier models (Claude, GPT).
+              </div>
+
+              {llmError && <Alert tone="error">{llmError}</Alert>}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 4 }}>
+                <Button
+                  variant="primary"
+                  onClick={saveLlm}
+                  disabled={llmSaving}
+                  style={{ minWidth: 110 }}
+                >{llmSaving ? 'Saving…' : 'Save'}</Button>
+                <Button
+                  variant="secondary"
+                  onClick={testLlm}
+                  disabled={llmTesting}
+                  title="Send a one-word prompt to the saved model to confirm it responds"
+                  style={{ minWidth: 130 }}
+                >{llmTesting ? 'Testing…' : 'Test connection'}</Button>
+                {justSaved && (
+                  <span style={{ fontSize: 'var(--text-sm)', color: 'var(--green)', fontFamily: 'var(--font-mono)' }}>
+                    ✓ Saved
+                  </span>
+                )}
+              </div>
+
+              {llmTest && (
+                <Alert tone={llmTest.ok ? 'success' : 'error'} style={{ marginTop: 10, wordBreak: 'break-word' }}>
+                  {llmTest.ok ? (
+                    <>✓ Connected — {llmTest.model} responded in {llmTest.latency_ms}ms.
+                      {llmTest.reply ? <span style={{ color: 'var(--text-secondary)' }}> Reply: “{llmTest.reply}”</span> : null}
+                    </>
+                  ) : (
+                    <>✗ No response — {llmTest.error || 'unknown error'}</>
+                  )}
+                </Alert>
+              )}
+            </div>
+          )}
+        </section>
+          </>)}
+
+          {activeGroup === 'security' && (<>
+        {/* Command execution / scope enforcement section */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Command Execution
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            Scope enforcement validates every operator-typed command against the engagement's
+            authorized targets before it runs. The autonomous engine is always scope-gated and is
+            not affected by this switch.
+          </div>
+
+          {enforceScope === null ? (
+            <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              {scopeError ?? 'Loading…'}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <Toggle
+                checked={enforceScope}
+                disabled={scopeSaving}
+                onChange={v => toggleScope(v)}
+                label={<span style={{ fontSize: 'var(--text-base)', color: 'var(--text-primary)' }}>Enforce scope on operator commands</span>}
+              />
+
+              {!enforceScope && (
+                <Alert tone="warning">
+                  ⚠ Scope enforcement is OFF. The command tab will run against ANY target,
+                  including hosts outside the authorized engagement scope. Only you are
+                  responsible for staying within authorization. Every command is still audited.
+                </Alert>
+              )}
+              {scopeError && <Alert tone="error">{scopeError}</Alert>}
+            </div>
+          )}
+        </section>
+
+        {/* Operator identity — stamped as the Operator on hand-run commands in the audit
+            log's copy-to-spreadsheet rows. Set at install; blank falls back to "operator". */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Operator
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            Your name or handle, stamped as the Operator on commands you run by hand in the audit
+            log — including its copy-to-spreadsheet rows. Set once at install; leave blank to fall
+            back to “operator”.
+          </div>
+          {operatorDraft === null ? (
+            <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>Loading…</div>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <input type="text" value={operatorDraft} onChange={e => setOperatorDraft(e.target.value)}
+                placeholder="operator" style={{ ...inputStyle, maxWidth: 280 }} />
+              <Button variant="primary" onClick={saveOperator} disabled={operatorSaving} style={{ minWidth: 90 }}>
+                {operatorSaving ? 'Saving…' : 'Save'}
+              </Button>
+              {operatorSavedAt > 0 && Date.now() - operatorSavedAt < 4000 && (
+                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--green)', fontFamily: 'var(--font-mono)' }}>✓ Saved</span>
+              )}
+            </div>
+          )}
+          {operatorError && <Alert tone="error" style={{ marginTop: 10 }}>{operatorError}</Alert>}
+        </section>
+          </>)}
+
+          {activeGroup === 'network' && (<>
+        {/* Browser User-Agent rotation section */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Browser User-Agents
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            OSINT and scan traffic rotates through a pool of realistic browser User-Agents to blend
+            in. Pull the latest to keep them matching current browser versions — stale or malformed
+            UAs are themselves a bot tell. Fetched from an upstream that tracks live browser releases;
+            takes effect immediately (no restart).
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <Button variant="secondary" onClick={pullUserAgents} disabled={uaRefreshing}>
+                {uaRefreshing ? '↻ Pulling…' : '↻ Pull current browser UAs'}
+              </Button>
+              {ua && (
+                <span style={{ fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                  {ua.count} in rotation
+                  {ua.using_refreshed_file && ua.updated
+                    ? ` · updated ${new Date(ua.updated).toLocaleString()}`
+                    : ' · built-in baseline'}
+                </span>
+              )}
+            </div>
+            {ua && (ua.agents ?? ua.sample).length > 0 && (
+              <div data-nogreek>
+                <button
+                  type="button"
+                  onClick={() => setUaListOpen(o => !o)}
+                  aria-expanded={uaListOpen}
+                  title="Every User-Agent currently in rotation — open to browse the full list"
+                  style={{
+                    width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+                    fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', textAlign: 'left',
+                    color: 'var(--text-secondary)', background: 'var(--bg-black)',
+                    border: '1px solid var(--border)',
+                    borderRadius: uaListOpen ? '6px 6px 0 0' : 6,
+                    padding: '8px 10px', cursor: 'pointer',
+                  }}
+                >
+                  <span style={{
+                    display: 'inline-block', transition: 'transform 0.12s ease',
+                    transform: uaListOpen ? 'rotate(90deg)' : 'none', color: 'var(--text-muted)',
+                  }}>▸</span>
+                  {uaListOpen ? 'Hide' : 'Browse'} the {(ua.agents ?? ua.sample).length} User-Agents in rotation
+                </button>
+                {uaListOpen && (
+                  <div style={{
+                    maxHeight: 260, overflowY: 'auto',
+                    border: '1px solid var(--border)', borderTop: 'none',
+                    borderRadius: '0 0 6px 6px', background: 'var(--bg-black)',
+                  }}>
+                    {(ua.agents ?? ua.sample).map((s, i) => (
+                      <div
+                        key={i}
+                        title={s}
+                        style={{
+                          fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', lineHeight: 1.5,
+                          color: 'var(--text-secondary)', padding: '6px 10px',
+                          borderTop: i === 0 ? 'none' : '1px solid var(--border)',
+                          wordBreak: 'break-all', whiteSpace: 'normal',
+                        }}
+                      >
+                        {s}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+          </>)}
+
+          {activeGroup === 'system' && <DoctorPanel />}
+        </div>
+      </div>
+    </div>
+  );
+}

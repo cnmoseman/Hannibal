@@ -1,0 +1,338 @@
+// [audit:extract] Shared control vocabulary so features stop re-inventing inline-styled
+// primitives. The design-system layer for the uniformity initiative (see
+// docs/handoff / memory project_design_system_uniformity): Button/Card/StatTile/Alert/
+// Badge/IconButton. Buttons wrap the existing .btn-* CSS (drop-in, identical look); the
+// rest are token-based (--space-*/--text-*/--radius-*). Migrate panels onto these.
+import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+
+// A small uppercase mono chip in the same filled-tint format as the engagement
+// tags: `color` is the hue — a translucent fill + border, with the label blended
+// toward the foreground ink so it stays readable in every mode. inline-flex +
+// centered so the text sits centered in the box (not pinned to the top).
+export function Badge({ color = 'var(--text-muted)', title, filled = false, children, style }: {
+  color?: string;
+  title?: string;
+  filled?: boolean;   // solid fill — reserved for the single "loudest" chip (e.g. CRITICAL),
+                      // so it reads as a distinct treatment, not just another tinted hue. The
+                      // default tint is for every other chip.
+  children: ReactNode;
+  style?: CSSProperties;
+}) {
+  const skin: CSSProperties = filled
+    ? {
+        background: `color-mix(in srgb, ${color} 90%, black)`, color: '#fff', fontWeight: 700,
+        border: `1px solid color-mix(in srgb, ${color} 70%, black)`,
+      }
+    : {
+        background: `color-mix(in srgb, ${color} 14%, transparent)`,
+        color: `color-mix(in srgb, ${color} 64%, var(--text-primary))`,
+        border: `1px solid color-mix(in srgb, ${color} 42%, transparent)`,
+      };
+  return (
+    <span
+      title={title}
+      style={{
+        display: 'inline-flex', alignItems: 'center', lineHeight: 1,
+        fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '0.05em',
+        textTransform: 'uppercase', whiteSpace: 'nowrap', borderRadius: 3, padding: '3px 7px',
+        cursor: title ? 'help' : undefined, ...skin, ...style,
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+// A labelled button. Wraps the existing .btn-* CSS classes so it's a drop-in replacement
+// for `<button className="btn-primary">` with no visual change; `variant` picks the class,
+// `size='sm'` adds .btn-sm. All native button props (onClick, disabled, type, title…) pass
+// through. Use IconButton for borderless glyph buttons.
+type ButtonVariant = 'primary' | 'secondary' | 'success' | 'danger' | 'ghost';
+const _VARIANT_CLASS: Record<ButtonVariant, string> = {
+  primary: 'btn-primary', secondary: 'btn-secondary',
+  success: 'btn-success', danger: 'btn-danger', ghost: 'btn-ghost',
+};
+export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: ButtonVariant;
+  size?: 'sm' | 'md';
+}>(function Button({ variant = 'secondary', size = 'md', type = 'button', className, children, ...rest }, ref) {
+  const cls = [_VARIANT_CLASS[variant], size === 'sm' ? 'btn-sm' : '', className].filter(Boolean).join(' ');
+  return <button ref={ref} type={type} className={cls} {...rest}>{children}</button>;
+});
+
+// A surface card: the recurring `bg-surface + 1px border + --radius + padding` pattern in
+// one place, on tokens. `padding` overridable (defaults to --space-4). Not a mandatory
+// wrapper — use it where a panel currently hand-rolls this exact block.
+export function Card({ padding = 'var(--space-4)', className, style, children, ...rest }: {
+  padding?: string;
+  className?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+} & HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={className}
+      style={{
+        background: 'var(--bg-surface)', border: '1px solid var(--border)',
+        borderRadius: 'var(--radius)', padding, ...style,
+      }}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+}
+
+// A compact stat tile: big value over a small uppercase label, on tokens. The severity-
+// rollup / posture tiles standardised (small labelled tile, NOT a hero-metric block).
+export function StatTile({ value, label, color = 'var(--text-primary)', valueSize = 'var(--text-xl)', style }: {
+  value: ReactNode;
+  label: ReactNode;
+  color?: string;
+  valueSize?: string;   // override for word-valued tiles (e.g. a posture label vs a count)
+  style?: CSSProperties;
+}) {
+  return (
+    <div style={{
+      flex: '1 1 60px', textAlign: 'center',
+      padding: 'var(--space-1-5) var(--space-2)',
+      border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', ...style,
+    }}>
+      <div style={{ fontSize: valueSize, fontWeight: 700, lineHeight: 'var(--leading-tight)', color, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      <div style={{
+        fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em',
+        color: 'var(--text-muted)', marginTop: 'var(--space-0-5)',
+      }}>{label}</div>
+    </div>
+  );
+}
+
+// An inline alert / error block: full border + tinted fill (never a side-stripe). `tone`
+// picks the semantic hue. `role='alert'` on errors so screen readers announce them. This
+// is the shared home for the ad-hoc inline error blocks scattered across panels.
+type AlertTone = 'error' | 'warning' | 'success' | 'info';
+const _TONE_COLOR: Record<AlertTone, string> = {
+  error: 'var(--red)', warning: 'var(--orange)', success: 'var(--green)', info: 'var(--blue)',
+};
+export function Alert({ tone = 'info', title, children, style }: {
+  tone?: AlertTone;
+  title?: ReactNode;
+  children?: ReactNode;
+  style?: CSSProperties;
+}) {
+  const c = _TONE_COLOR[tone];
+  return (
+    <div
+      role={tone === 'error' ? 'alert' : undefined}
+      style={{
+        display: 'flex', flexDirection: 'column', gap: 'var(--space-0-5)',
+        padding: 'var(--space-2) var(--space-2-5)',
+        fontSize: 'var(--text-sm)', lineHeight: 'var(--leading-normal)',
+        background: `color-mix(in srgb, ${c} 10%, var(--bg-surface))`,
+        border: `1px solid color-mix(in srgb, ${c} 35%, transparent)`,
+        borderRadius: 'var(--radius-sm)', color: 'var(--text-secondary)', ...style,
+      }}
+    >
+      {title && <strong style={{ color: `color-mix(in srgb, ${c} 55%, var(--text-primary))`, fontWeight: 600 }}>{title}</strong>}
+      {children}
+    </div>
+  );
+}
+
+// The shared modal/dialog. Replaces the hand-rolled fixed-overlay + card blocks scattered
+// across the panels (each re-coded Esc, click-outside, z-index and padding). Rendered through a
+// portal to <body> so it can't be clipped by an ancestor's overflow/transform; handles Esc,
+// click-outside, Tab focus-trap (+ restores focus to the trigger on close) and background
+// scroll-lock, and reuses the modalBackdropIn/modalPanelIn animations. Mount to open, unmount to
+// close (matches the existing `{show && <Modal…>}` call sites). Callers own the inner content
+// (header, body, buttons); this owns the shell.
+//
+// Not for the full-bleed screenshot lightbox or the spotlight tour — those aren't card dialogs.
+export function Modal({
+  onClose, ariaLabel, labelledById, children,
+  maxWidth = 460, width = '100%', align = 'top', accent = true,
+  padding = '18px 20px', scroll = false, dismissable = true,
+  card, overlay,
+}: {
+  onClose: () => void;
+  ariaLabel?: string;            // accessible name (provide this or labelledById)
+  labelledById?: string;         // id of an element inside that titles the dialog
+  children: ReactNode;
+  maxWidth?: number | string;
+  width?: number | string;
+  align?: 'top' | 'center';      // vertical placement of the card
+  accent?: boolean;              // 3px accent top-border (the house style)
+  padding?: string;              // card padding
+  scroll?: boolean;              // cap height and scroll the card body
+  dismissable?: boolean;         // Esc + click-outside close (off for must-answer dialogs)
+  card?: CSSProperties;          // extra card style overrides
+  overlay?: CSSProperties;       // extra overlay style overrides
+}) {
+  const cardRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  // Read the latest onClose/dismissable from refs so the mount effect below can run
+  // ONCE ([] deps). Depending on onClose meant a caller's fresh function identity each
+  // render tore the effect down and re-ran it, whose cleanup refocused the mount-time
+  // element (an autoFocus'd field at the top) — scrolling long modals back to the top
+  // on every interaction (e.g. toggling a tool in the engagement editor).
+  const onCloseRef = useRef(onClose);
+  const dismissableRef = useRef(dismissable);
+  onCloseRef.current = onClose;
+  dismissableRef.current = dismissable;
+
+  // Esc to close + Tab focus-trap; restore focus to the trigger on unmount; lock background scroll.
+  useEffect(() => {
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    const overlayNode = overlayRef.current;   // captured for the exit-clone on unmount
+    document.body.style.overflow = 'hidden';
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dismissableRef.current) { e.stopPropagation(); onCloseRef.current(); return; }
+      if (e.key !== 'Tab') return;
+      const el = cardRef.current;
+      if (!el) return;
+      const f = el.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey, true);
+
+    // Pull focus into the dialog if a child didn't already claim it (e.g. an autoFocus input).
+    const t = window.setTimeout(() => {
+      const el = cardRef.current;
+      if (el && !el.contains(document.activeElement)) el.focus();
+    }, 0);
+
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.body.style.overflow = prevOverflow;
+      window.clearTimeout(t);
+      prevFocus?.focus?.();
+      // Exit animation: the parent unmounts this modal ({show && <Modal>}), so no element is
+      // left to transition. Clone the overlay into <body> and animate the clone out — backdrop
+      // fades, panel scales down + fades — using the same ease-out/180ms vocabulary as the
+      // toast exit, so the two feel like one motion system. Skipped under reduced motion.
+      if (overlayNode && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+        const clone = overlayNode.cloneNode(true) as HTMLElement;
+        clone.style.pointerEvents = 'none';
+        clone.setAttribute('aria-hidden', 'true');   // it's a non-interactive exit snapshot —
+        clone.setAttribute('inert', '');              // hide it from AT and tab order
+        clone.style.animation = 'modalBackdropOut 180ms var(--ease-out) both';
+        const card = clone.firstElementChild as HTMLElement | null;
+        if (card) card.style.animation = 'modalPanelOut 180ms var(--ease-out) both';
+        document.body.appendChild(clone);
+        window.setTimeout(() => clone.remove(), 210);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return createPortal(
+    <div
+      ref={overlayRef}
+      onMouseDown={e => { if (dismissable && e.target === e.currentTarget) onClose(); }}
+      style={{
+        position: 'fixed', inset: 0, zIndex: 'var(--z-modal)' as unknown as number,
+        background: 'rgba(0,0,0,0.6)',
+        display: 'flex', justifyContent: 'center',
+        alignItems: align === 'center' ? 'center' : 'flex-start',
+        padding: align === 'center' ? '16px' : '8vh 16px 24px',
+        overflowY: 'auto',
+        animation: 'modalBackdropIn var(--t-fast) var(--ease-out) both',
+        ...overlay,
+      }}
+    >
+      <div
+        ref={cardRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={labelledById ? undefined : ariaLabel}
+        aria-labelledby={labelledById}
+        tabIndex={-1}
+        onMouseDown={e => e.stopPropagation()}
+        style={{
+          width, maxWidth,
+          background: 'var(--bg-panel)', border: '1px solid var(--border)',
+          borderTop: accent ? '3px solid var(--purple-bright)' : '1px solid var(--border)',
+          borderRadius: 8, padding, outline: 'none',
+          boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
+          animation: 'modalPanelIn 0.18s var(--ease-out) both',
+          ...(scroll ? { maxHeight: 'calc(100vh - 16vh)', overflowY: 'auto' } : {}),
+          ...card,
+        }}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// A borderless icon/glyph button. `title` doubles as the accessible name.
+export const IconButton = forwardRef<HTMLButtonElement, {
+  title?: string;
+  onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
+  color?: string;
+  children: ReactNode;
+  style?: CSSProperties;
+}>(function IconButton({ title, onClick, color = 'var(--text-muted)', children, style }, ref) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      title={title}
+      aria-label={title}
+      onClick={onClick}
+      style={{
+        background: 'none', border: 'none', color, cursor: 'pointer',
+        fontSize: 'var(--text-md)', lineHeight: 1, padding: '0 4px', flexShrink: 0, ...style,
+      }}
+    >
+      {children}
+    </button>
+  );
+});
+
+// The one switch. Replaces the ~5 hand-rolled `<label><input type=checkbox>…</label>`
+// grammars for labelled on/off options. Wraps a real checkbox (native keyboard + SR
+// semantics) restyled as a track+knob via `.ui-switch` CSS (:has() drives the on-state,
+// reduced-motion-safe). Use for boolean options with a label (+ optional description);
+// keep native checkboxes for data-grid row selection, which isn't a switch.
+export function Toggle({ checked, onChange, label, description, disabled = false, style }: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label?: ReactNode;
+  description?: ReactNode;
+  disabled?: boolean;
+  style?: CSSProperties;
+}) {
+  return (
+    <label
+      style={{
+        display: 'flex', alignItems: 'flex-start', gap: 'var(--space-2)',
+        cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.5 : 1,
+        fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', ...style,
+      }}
+    >
+      <span className="ui-switch">
+        <input type="checkbox" role="switch" checked={checked} disabled={disabled}
+          onChange={e => onChange(e.target.checked)} />
+        <span className="ui-switch-knob" aria-hidden="true" />
+      </span>
+      {(label || description) && (
+        <span>
+          {label}
+          {description && (
+            <span style={{ display: 'block', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)',
+              lineHeight: 1.5, marginTop: 'var(--space-0-5)' }}>{description}</span>
+          )}
+        </span>
+      )}
+    </label>
+  );
+}

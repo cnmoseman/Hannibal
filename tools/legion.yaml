@@ -1,0 +1,11 @@
+name: legion
+purpose: Automated network scanner and vulnerability identifier
+binary: legion
+install: "sudo apt install legion"
+gui: true
+invocations:
+  - description: Open Legion
+    template: "legion &"
+attack_technique_ids:
+  - T1595
+  - T1046

@@ -1,0 +1,2722 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { Engagement } from '../types';
+import {
+  addTargetsToEngagement, advanceFunnelStage, buildCveDb, bulkSelectFunnel, classifyFunnelTypes, correlateFunnelVersionCves, cveDbStatus, enrichFunnelCveSeverity, enrichFunnelShodan, funnelCsvUrl, funnelXlsxUrl, funnelHtmlUrl, funnelNodeAction, getFunnel,
+  getFunnelCommands, getFunnelEgress, getFunnelEstimate, enrichFunnelNode, addManualFinding, screenshotUrl, seedFunnel, setFunnelConfig, setFunnelNodeFields,
+  setFunnelNodeType, getHostScanCommands, regenerateHostScanCommands, runCommandStream,
+  recordScanResult, getScanResult, nmapScanHost, screenshotHits,
+  type AddTargetsResult, type CveDbStatus, type FunnelCommands, type FunnelEstimate, type FunnelNode, type FunnelState, type FuzzShot, type HostScanCommand, type NodeFields, type ShodanData,
+} from '../api';
+import { SudoModal } from './SudoModal';
+import { Button, Modal } from './ui';
+import { toast, updateToast } from '../toast';
+
+// Curated site types the operator can hand-assign (mirrors SITE_TYPES in
+// active_funnel/scoring.py — the four score-nudging ones plus the neutral rest).
+// "Other…" reveals a free-text box for anything off-list.
+const SITE_TYPES = [
+  'Login Portal', 'Admin Panel', 'API / Service', 'Dashboard (Kibana/Grafana)',
+  'Marketing / Info', 'File / Storage', 'Dev / Staging', 'Parked / Empty',
+] as const;
+
+interface Props { engagement: Engagement | null }
+
+const STAGE_LABEL: Record<string, string> = {
+  seed: 'Seed', resolve: 'Resolve', liveness: 'Liveness', visual: 'Visual',
+  fingerprint: 'Fingerprint', select: 'Select', deep: 'Deep', ports: 'Ports',
+};
+// What each step actually runs, shown on hover (command + effect on the funnel).
+const STAGE_RUN: Record<string, string> = {
+  seed: 'SEED — no target contact\n'
+    + 'Pulls hosts + resolved IPs from the passive scan into the funnel.\n'
+    + '→ de-dupes; out-of-scope hosts skipped. Nothing eliminated.',
+  resolve: 'RESOLVE — DNS lookup per host (system resolver)\n'
+    + 'getaddrinfo(<host>)   ·   IP nodes pass through\n'
+    + '→ resolves: advance (IP recorded)\n'
+    + '→ no record: eliminated (no DNS resolution)',
+  liveness: 'LIVENESS — one batched httpx probe over a WIDE web-port set\n'
+    + 'status / title / server per host across http:80,https:443,…:8080,:8443,… (narrows to 80/443 when stealthy)\n'
+    + '→ any port responds: alive; every responder kept as a port sub-row\n'
+    + '→ no response: eliminated. Falls back to a per-host GET if httpx is absent. 403/429 → back off.',
+  visual: 'VISUAL — screenshot + tech (enrich only)\n'
+    + 'gowitness scan file -f <alive web hosts>\n'
+    + '→ keeps screenshot + browser-detected tech; never eliminates.',
+  fingerprint: 'FINGERPRINT — EASM score (enrich only)\n'
+    + 'scores from the batched-probe data — login / WAF / TLS / headers — with no new contact\n'
+    + '→ never eliminates; attaches the priority score.',
+  select: 'SELECT — judgment gate, the funnel\'s last step (no target contact)\n'
+    + 'hand-pick the hosts worth a closer look\n'
+    + '→ then scan them per-host from the Scan panel.',
+  deep: 'DEEP (loud) — nuclei + common paths\n'
+    + 'nuclei -u https://<host> -u http://<host> -tags … -rate-limit 60\n'
+    + '  + ~28 sensitive paths (/.git/HEAD, /.env, /api, /swagger.json…)\n'
+    + '→ produces findings; never eliminates.',
+  ports: 'PORTS (loud, privileged) — two-phase nmap, per host\n'
+    + '① SYN/UDP discovery → ② -sV -O + NSE "default or (safe and vuln)" on the open ports\n'
+    + '→ TCP/UDP switch; runs under sudo; enrich only (ports, services, OS, script output).',
+};
+// Stages 'Next step' walks through, in order. Deep/Ports are loud (confirm first).
+const ADVANCEABLE = ['resolve', 'liveness', 'visual', 'fingerprint', 'select', 'ports', 'deep'];
+const LOUD = ['deep', 'ports'];
+// Quiet probe steps the "Run step on N selected" toolbar can re-run per host (Select is the
+// judgment gate — governed by the Pick checkbox — so it's excluded from the per-host menu).
+const STEP_STAGES = ['resolve', 'liveness', 'visual', 'fingerprint'] as const;
+const PROFILES = ['paranoid', 'sneaky', 'polite', 'normal', 'aggressive'];
+
+const MONO = 'var(--font-mono)';
+
+// A thin vertical rule that separates the toolbar's weight groups (primary · populate · enrich).
+function TbDiv() {
+  return <span aria-hidden="true" style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 2px', flex: '0 0 auto' }} />;
+}
+
+// HTTP status → colour band (2xx green, 3xx yellow, 4xx/5xx red, none muted). Shared by the
+// primary Status cell and the per-port sub-rows.
+function statusColor(status?: number | null): string {
+  if (status == null) return 'var(--text-muted)';
+  return status < 300 ? 'var(--green)' : status < 400 ? 'var(--yellow)' : 'var(--red)';
+}
+
+// Sortable table columns. Numeric columns default to descending (biggest first).
+type SortKey = 'host' | 'stage' | 'status' | 'owner' | 'title' | 'priority' | 'findings' | 'pick';
+const NUMERIC_SORT: SortKey[] = ['status', 'priority', 'findings', 'pick'];
+
+// Owner sort clusters by hosting bucket (on-prem first) then org name, so the operator can
+// group directly-owned hosts together for triage.
+const HOSTING_RANK: Record<string, number> = { 'on-prem': 0, cloud: 1, unknown: 2 };
+
+function cmpNodes(a: FunnelNode, b: FunnelNode, key: SortKey, stages: string[]): number {
+  switch (key) {
+    case 'host': return a.value.localeCompare(b.value);
+    case 'stage': return stages.indexOf(a.stage) - stages.indexOf(b.stage);
+    case 'status': return (a.http_status ?? -1) - (b.http_status ?? -1);
+    case 'owner': {
+      const d = (HOSTING_RANK[a.hosting ?? 'unknown'] ?? 2) - (HOSTING_RANK[b.hosting ?? 'unknown'] ?? 2);
+      return d !== 0 ? d : (a.net_org || '').localeCompare(b.net_org || '');
+    }
+    case 'title': return (a.title || a.server || '').localeCompare(b.title || b.server || '');
+    case 'priority': return (a.score ?? -1) - (b.score ?? -1);
+    case 'findings': return (a.findings ?? 0) - (b.findings ?? 0);
+    case 'pick': return (a.selected ? 1 : 0) - (b.selected ? 1 : 0);
+  }
+}
+
+// Live URL for a host/IP — its detected scheme (from liveness) or https by default.
+const hostUrl = (n: { value: string; scheme?: string }) => `${n.scheme || 'https'}://${n.value}`;
+
+// Priority (EASM 0–100) → heat colour, so the column scans by severity at a glance
+// rather than by bar length alone. Bands: critical / high / medium / low.
+function scoreColor(score: number): string {
+  if (score >= 75) return 'var(--red)';
+  if (score >= 50) return 'var(--orange)';
+  if (score >= 25) return 'var(--yellow)';
+  return 'var(--green)';
+}
+
+// Scan-tool tags (row tags, Select-box counters, scan-panel rail) all use the theme accent
+// (--purple-bright) so they read as one system and rebind with the active theme.
+// The five named Scan tools; everything else buckets into "other".
+const SCAN_TOOLS5 = ['nuclei', 'ffuf', 'feroxbuster', 'nikto', 'nmap'];
+
+// Human-friendly wall-time estimate ("~4m", "~45s", "~1h 5m", "instant").
+function fmtDur(sec: number): string {
+  if (sec <= 0) return 'instant';
+  if (sec < 60) return `~${Math.round(sec)}s`;
+  const m = Math.round(sec / 60);
+  if (m < 60) return `~${m}m`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  return mm ? `~${h}h ${mm}m` : `~${h}h`;
+}
+
+export function ActiveFunnelPanel({ engagement }: Props) {
+  const engId = engagement?.id ?? null;
+  const [state, setState] = useState<FunnelState | null>(null);
+  const [loading, setLoading] = useState(true);   // funnel fetch in flight — distinguishes "loading" from a genuinely empty funnel (stops the seed-CTA flash)
+  const [running, setRunning] = useState<string | null>(null);   // stage currently advancing
+  const [busy, setBusy] = useState(false);
+  const [showElim, setShowElim] = useState(false);
+  const [codexOpen, setCodexOpen] = useState(false);   // report key/legend modal
+  const [cveDb, setCveDb] = useState<CveDbStatus>({ built: false, count: 0, built_at: '', years: '' });
+
+  // The local CVE grading mirror is global (not per-engagement) — load its status once.
+  useEffect(() => { cveDbStatus().then(setCveDb).catch(() => {}); }, []);
+  const [pendingLoud, setPendingLoud] = useState<FunnelEstimate | null>(null);
+  const [loudRerun, setLoudRerun] = useState(false);   // is the pending loud confirm a re-run?
+  const [portsProto, setPortsProto] = useState<'tcp' | 'udp' | 'both'>('tcp');   // Ports stage protocol switch
+  // When the privileged Ports stage asks for sudo, hold the pending run so the modal can resume it.
+  const [sudoPrompt, setSudoPrompt] = useState<{ stage: string; confirm: boolean; rerun: boolean } | null>(null);
+  const [egress, setEgress] = useState('');
+  const [shot, setShot] = useState<{ file: string; host: string; tech: string[]; status?: number | null } | null>(null);
+  const [infoModal, setInfoModal] = useState<{ node: FunnelNode; kind: string } | null>(null);
+  const [xlsxScope, setXlsxScope] = useState<'selected' | 'live' | 'eliminated' | 'all'>('all');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'priority', dir: 'desc' });
+  const [expandedClusters, setExpandedClusters] = useState<Set<string>>(new Set());
+  // Which host rows have the per-host Scan panel expanded (independent of the funnel run-lock).
+  const [scanExpanded, setScanExpanded] = useState<Set<string>>(new Set());
+  const [openTool, setOpenTool] = useState<Map<string, string>>(new Map());   // host → tool to focus when its Scan panel opens
+  // The row checkbox = the host's persisted `selected` (picked) flag: it promotes to the Select
+  // stage, scopes the "Selected" exports, AND is the target set for the "Run step on N selected"
+  // bar. One control, one meaning (replaced the old separate transient step-select + Pick column).
+  const [runningHosts, setRunningHosts] = useState<Set<string> | null>(null);  // hosts a per-host step run is touching (row spinner)
+  const [showAdd, setShowAdd] = useState(false);   // manual "add host" modal open
+  const stepAnchor = useRef<number | null>(null);  // last-clicked row index, for shift-click range select
+  const abortRef = useRef<(() => void) | null>(null);
+
+  // Reset per-host expansion state SYNCHRONOUSLY when the engagement changes — during render, not in
+  // an effect. An effect runs too late: the ScanPanel would render once with the NEW engagement id but
+  // the PREVIOUS engagement's still-expanded host and fire a 404 scan-commands/scan-result fetch before
+  // the effect could collapse it. Adjusting state during render is React's sanctioned "reset on prop
+  // change" pattern (it re-renders immediately without committing the stale intermediate).
+  const prevEngForScan = useRef(engId);
+  if (prevEngForScan.current !== engId) {
+    prevEngForScan.current = engId;
+    setScanExpanded(new Set());
+    setOpenTool(new Map());
+    setExpandedClusters(new Set());
+  }
+
+  const load = useCallback(async () => {
+    if (!engId) return;
+    setLoading(true);
+    try { setState(await getFunnel(engId)); } catch { /* fresh engagement — no funnel yet */ }
+    finally { setLoading(false); }
+  }, [engId]);
+
+  // Jump the main host table to a row + briefly highlight it (Select-box host lists, tag deep-links).
+  const jumpToHost = useCallback((value: string) => {
+    const el = document.getElementById(`hostrow-${value}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('af-row-flash');
+    setTimeout(() => el.classList.remove('af-row-flash'), 1200);
+  }, []);
+
+  // Open a host's Scan panel focused on a specific tool (from a row's scan tag).
+  const openScanTool = useCallback((host: string, tool: string) => {
+    setScanExpanded(s => new Set(s).add(host));
+    setOpenTool(m => new Map(m).set(host, tool));
+    setTimeout(() => jumpToHost(host), 60);
+  }, [jumpToHost]);
+
+  // Per-tool scan tallies for the Select box — count of ALIVE hosts that ran each tool + their
+  // host lists. 'other' = hosts that ran any tool outside the five named ones.
+  const scanSummary = useMemo(() => {
+    const rows: Record<string, string[]> = { nuclei: [], ffuf: [], feroxbuster: [], nikto: [], nmap: [], other: [] };
+    for (const nd of state?.nodes ?? []) {
+      if (nd.eliminated_stage) continue;
+      let other = false;
+      for (const t of nd.scanned_tools ?? []) {
+        if (SCAN_TOOLS5.includes(t)) rows[t].push(nd.value); else other = true;
+      }
+      if (other) rows.other.push(nd.value);
+    }
+    return rows;
+  }, [state]);
+
+  useEffect(() => {
+    // Abort any stage stream from the previous engagement so its SSE can't clobber the
+    // new engagement's table, and clear the run-lock so the new engagement's buttons
+    // aren't left disabled by a `running` value that belonged to the old one.
+    abortRef.current?.(); abortRef.current = null;
+    setRunning(null);
+    setRunningHosts(null);
+    stepAnchor.current = null;
+    setState(null);
+    load();
+  }, [engId, load]);
+  useEffect(() => { if (engId) getFunnelEgress(engId).then(r => setEgress(r.ip)).catch(() => {}); }, [engId]);
+  useEffect(() => () => abortRef.current?.(), []);
+  // Esc closes the screenshot lightbox; while it's open, hide the page watermark so it
+  // doesn't show through the backdrop over the screenshot.
+  useEffect(() => {
+    document.body.classList.toggle('af-lightbox-open', !!shot);
+    if (!shot) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShot(null); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shot]);
+  // Hide the persistent brand watermark while the Codex popup is open (it would otherwise
+  // show through the modal's translucent backdrop).
+  useEffect(() => {
+    document.body.classList.toggle('af-codex-open', codexOpen);
+    return () => document.body.classList.remove('af-codex-open');
+  }, [codexOpen]);
+  useEffect(() => () => document.body.classList.remove('af-lightbox-open'), []);
+
+  const alive = state?.nodes.filter(n => n.alive) ?? [];
+  const eliminated = state?.nodes.filter(n => !n.alive) ?? [];
+  const stages = state?.stages ?? [];
+
+  // Hosts that PASSED the Liveness gate (answered http/s) — this must equal the "2. Liveness"
+  // funnel-rail box: total minus everyone dropped AT or BEFORE liveness. A host dropped at a LATER
+  // stage (e.g. parked at Visual) still answered HTTP/S, so it stays counted here — the stat tracks
+  // "answered liveness", not "currently alive past it", and so never drops below the Liveness box.
+  const answeredCount = (() => {
+    const li = stages.indexOf('liveness');
+    if (li < 0) return alive.length;
+    const es = state?.eliminated_summary ?? {};
+    const droppedThroughLiveness = stages.slice(0, li + 1).reduce((n, s) => n + (es[s] ?? 0), 0);
+    return Math.max(0, (state?.nodes.length ?? 0) - droppedThroughLiveness);
+  })();
+
+  // Next runnable quiet stage = the earliest whose predecessor holds an alive node.
+  const nextStage = useMemo(() => {
+    if (!state) return null;
+    for (const s of ADVANCEABLE) {
+      const prev = stages[stages.indexOf(s) - 1];
+      if (alive.some(n => n.stage === prev)) return s;
+    }
+    return null;
+  }, [state, alive, stages]);
+
+  async function doSeed() {
+    if (!engId) return;
+    setBusy(true);
+    try {
+      const s = await seedFunnel(engId);
+      setState(s);
+      const scope = s.scope_enforced
+        ? ` — ${s.out_of_scope} out-of-scope excluded`
+        : ' (no scope set — all in scope)';
+      const priv = s.private_ips ? ` · ${s.private_ips} private IP(s) excluded` : '';
+      toast.success(`Seeded ${s.added} new host(s)/IP(s) from passive${scope}${priv}.`);
+    } catch (e) { toast.error(`Seed failed: ${e instanceof Error ? e.message : String(e)}`); }
+    finally { setBusy(false); }
+  }
+
+  async function onNext(stage: string) {
+    if (!engId || running) return;
+    if (LOUD.includes(stage)) {
+      // Loud: show the footprint estimate and let the operator confirm first.
+      setLoudRerun(false);
+      try { setPendingLoud(await getFunnelEstimate(engId, stage)); }
+      catch (e) { toast.error(`Estimate failed: ${e instanceof Error ? e.message : String(e)}`); }
+      return;
+    }
+    runStage(stage, false, false);
+  }
+
+  // Re-run an already-run stage over the hosts that reached it — refresh in place, keep
+  // progress. Loud stages still go through the footprint-confirm gate (re-scan = traffic).
+  async function onRerun(stage: string) {
+    if (!engId || running) return;
+    if (LOUD.includes(stage)) {
+      setLoudRerun(true);
+      try { setPendingLoud(await getFunnelEstimate(engId, stage)); }
+      catch (e) { toast.error(`Estimate failed: ${e instanceof Error ? e.message : String(e)}`); }
+      return;
+    }
+    runStage(stage, false, true);
+  }
+
+  function runStage(stage: string, confirm: boolean, rerun: boolean, sudoPassword?: string) {
+    if (!engId) return;
+    setPendingLoud(null);
+    setRunning(stage);
+    const protocols = stage === 'ports' ? portsProto : undefined;
+    abortRef.current = advanceFunnelStage(engId, stage, ev => {
+      if (ev.type === 'done') {
+        setState(ev as unknown as FunnelState);
+        setRunning(null);
+      } else if (ev.type === 'error') {
+        toast.error(`Stage failed: ${ev.error}`);
+        setRunning(null);
+      } else if (ev.type === 'warning') {
+        toast.info(String(ev.message));
+      } else if (ev.type === 'sudo_required') {
+        // Privileged Ports stage with no cached credential — stop and pop the sudo modal,
+        // which re-runs this exact stage with the password once entered.
+        abortRef.current?.(); abortRef.current = null;
+        setRunning(null);
+        setSudoPrompt({ stage, confirm, rerun });
+        toast.info(String(ev.message ?? 'sudo password required'));
+      }
+      // per-node 'node' events could animate the table live; the 'done' state refresh
+      // already reflects the final result, so we keep it simple here.
+    }, confirm, rerun, { protocols, sudoPassword });
+  }
+
+  // Run ONE quiet step on just the hand-picked hosts (the "Run step on N selected" toolbar
+  // action) — scoped server-side via `only`, so it re-probes those hosts in place without
+  // re-running the step over the whole cohort. Shares the `running` lock (single funnel writer);
+  // the touched rows show a spinner. Selection is kept after the run so another step can follow.
+  function runStepOnSelected(stage: string) {
+    if (!engId || running) return;
+    const only = (state?.nodes ?? []).filter(n => n.alive && n.selected && !n.duplicate_of).map(n => n.value);
+    if (only.length === 0) return;
+    setRunning(stage); setRunningHosts(new Set(only));
+    let processed = 0;
+    abortRef.current = advanceFunnelStage(engId, stage, ev => {
+      if (ev.type === 'node') { if (ev.node) processed++; }
+      else if (ev.type === 'warning') { toast.info(String(ev.message)); }
+      else if (ev.type === 'done') {
+        setState(ev as unknown as FunnelState);
+        setRunning(null); setRunningHosts(null);
+        toast.success(`Ran ${STAGE_LABEL[stage]} on ${processed} of ${only.length} selected host(s).`);
+      } else if (ev.type === 'error') {
+        toast.error(`Step failed: ${ev.error}`);
+        setRunning(null); setRunningHosts(null);
+      }
+    }, false, false, { only });
+  }
+
+  // Manual add: paste hosts/IPs (records them in the OSINT inventory AND seeds the funnel).
+  function onHostsAdded(res: AddTargetsResult & FunnelState) {
+    setState(res);
+    setShowAdd(false);
+    const bits = [`Added ${res.added} new host(s)/IP(s)`];
+    if (res.invalid?.length) bits.push(`${res.invalid.length} invalid skipped`);
+    if (res.private_ips) bits.push(`${res.private_ips} private IP(s) excluded`);
+    if (res.scope_enforced && res.out_of_scope) bits.push(`${res.out_of_scope} out-of-scope excluded`);
+    toast.success(bits.join(' · ') + '.');
+  }
+
+  // Halt the running scan: abort the SSE fetch (the backend cancels the stage and still
+  // persists whatever it probed so far), clear the running lock, then re-load the saved state.
+  function haltScan() {
+    abortRef.current?.();
+    abortRef.current = null;
+    setRunning(null);
+    toast.info('Scan halted — progress so far kept.');
+    setTimeout(() => { load(); }, 600);   // give the server a moment to persist, then refresh
+  }
+
+  // The picked (selected) host values — the scope for an enrichment pass. Empty = run on the
+  // action's default cohort (current phase / all alive). Excludes duplicate-of members (hidden).
+  function pickedValues(): string[] {
+    return (state?.nodes ?? []).filter(n => n.alive && n.selected && !n.duplicate_of).map(n => n.value);
+  }
+
+  // Opt-in Shodan enrichment. Passive (Shodan's DB by IP, never the target), so it runs outside
+  // the stealth stage flow — but shares the `running` lock so the operator can't fire a stage and
+  // an enrich at once. Runs on the SELECTED hosts if any are picked, else the current-phase cohort.
+  function runShodan() {
+    if (!engId || running) return;
+    const picked = pickedValues();
+    const only = picked.length ? picked : undefined;
+    setRunning('shodan');
+    abortRef.current = enrichFunnelShodan(engId, ev => {
+      if (ev.type === 'done') {
+        setState(ev as unknown as FunnelState);
+        setRunning(null);
+        if (only) toast.success(`Shodan enriched ${only.length} selected host(s).`);
+      } else if (ev.type === 'error') {
+        toast.error(`Shodan enrichment failed: ${ev.error}`);
+        setRunning(null);
+      }
+    }, only);
+  }
+
+  // Opt-in CVE severity grading over whatever CVEs the funnel has surfaced (typically from
+  // Shodan). Passive (NVD by CVE id, never the target); shares the `running` lock. On done,
+  // refresh with fresh state so the graded metadata reaches the report export.
+  // Grade CVEs from the LOCAL mirror — instant + deterministic, no network. Nothing to retry.
+  function runCveSeverity() {
+    if (!engId || running) return;
+    const picked = pickedValues();
+    const only = picked.length ? picked : undefined;
+    setRunning('cve');
+    let graded = 0, missing = 0, kev = 0, seen = 0, unique = 0, dbBuilt = false;
+    abortRef.current = enrichFunnelCveSeverity(engId, ev => {
+      if (ev.type === 'node') {
+        seen++;
+        if (ev.outcome === 'graded') graded++; else missing++;
+        if (ev.kev) kev++;
+        if (typeof ev.unique === 'number') unique = ev.unique;
+        if (typeof ev.db_built === 'boolean') dbBuilt = ev.db_built;
+      } else if (ev.type === 'done') {
+        setState(ev as unknown as FunnelState);
+        if (!seen) {
+          toast.info('No CVEs to grade yet — run Shodan first.');
+        } else if (!dbBuilt) {
+          toast.info(`Graded ${graded} of ${unique} from Shodan. Click "Build CVE DB" to grade all of them offline.`);
+        } else {
+          const bits = [`Graded ${graded} of ${unique}`];
+          if (only) bits[0] += ` on ${only.length} selected host(s)`;
+          if (kev) bits.push(`${kev} KEV`);
+          if (missing) bits.push(`${missing} not in the CVE database`);
+          toast.success(bits.join(' · ') + '.');
+        }
+        setRunning(null);
+      } else if (ev.type === 'error') {
+        toast.error(`CVE grading failed: ${ev.error}`);
+        setRunning(null);
+      }
+    }, only);
+  }
+
+  // Correlate each host's fingerprinted product VERSIONS → real CVEs (covers every fingerprinted
+  // host, not just Shodan-indexed IPs). Results fold into the same CVE chips; grade with CVE severity.
+  function runVersionCves() {
+    if (!engId || running) return;
+    const picked = pickedValues();
+    const only = picked.length ? picked : undefined;
+    setRunning('vcve');
+    let hosts = 0, found = 0;
+    abortRef.current = correlateFunnelVersionCves(engId, ev => {
+      if (ev.type === 'node') {
+        hosts++;
+        if (typeof ev.found === 'number') found += ev.found as number;
+      } else if (ev.type === 'done') {
+        setState(ev as unknown as FunnelState);
+        if (!hosts) {
+          // No host carried a versioned product — a genuinely empty cohort, not a lookup miss.
+          toast.info('No fingerprinted versions yet — run Liveness/Fingerprint first so product versions are detected.');
+        } else if (!found) {
+          // We DID look up N host(s)' versions and matched nothing. Don't blame the fingerprint;
+          // on a large cohort the keyless CVE source may be rate-limiting.
+          toast.info(`Checked ${hosts} host(s); no CVEs matched their versions. On a large cohort the CVE source can rate-limit — set an NVD_API_KEY (or Build CVE DB) and retry.`);
+        } else {
+          const bits = [`${found} version→CVE match(es) across ${hosts} host(s)`];
+          if (only) bits[0] += ' (selected)';
+          bits.push('grade them with ▲ CVE severity');
+          toast.success(bits.join(' · ') + '.');
+        }
+        setRunning(null);
+      } else if (ev.type === 'error') {
+        toast.error(`Version→CVE correlation failed: ${ev.error}`);
+        setRunning(null);
+      }
+    }, only);
+  }
+
+  // Build/refresh the local CVE mirror (one-time-ish; grading then reads it offline).
+  function runBuildCveDb() {
+    if (running) return;
+    setRunning('cvedb');
+    const cveToastId = toast.info('Building CVE database — downloading the NVD mirror from GitHub…', { ttl: 0 });
+    let total = 0;
+    abortRef.current = buildCveDb(ev => {
+      if (ev.type === 'progress') {
+        if (typeof ev.total === 'number') total = ev.total;
+        const feed = typeof ev.feed === 'string' ? ` (${ev.feed})` : '';
+        updateToast(cveToastId, { msg: `Building CVE database…${feed} ${total.toLocaleString()} CVEs so far` });
+      } else if (ev.type === 'done') {
+        setCveDb(ev as unknown as CveDbStatus);
+        updateToast(cveToastId, { kind: 'success', ttl: 7000, msg: typeof ev.count === 'number' && ev.count > 0
+          ? `CVE database ready: ${(ev.count as number).toLocaleString()} CVEs. Run ▲ CVE severity.`
+          : 'CVE database build finished but is empty — check connectivity to github.com.' });
+        setRunning(null);
+      } else if (ev.type === 'error') {
+        updateToast(cveToastId, { kind: 'error', ttl: 7000, msg: `CVE database build failed: ${ev.error}` });
+        setRunning(null);
+      }
+    });
+  }
+
+  async function nodeAct(value: string, action: 'eliminate' | 'reinstate' | 'select' | 'deselect') {
+    if (!engId) return;
+    try { await funnelNodeAction(engId, value, action); await load(); } catch { /* ignore */ }
+  }
+
+  // AI auto site-type classification over the alive cohort (one LLM pass, text signals).
+  // Confident guesses auto-apply + re-score server-side; the returned state reflects them.
+  async function classifyTypes() {
+    if (!engId || running) return;
+    const picked = pickedValues();
+    const only = picked.length ? picked : undefined;
+    setRunning('classify');
+    try {
+      const s = await classifyFunnelTypes(engId, only);
+      setState(s);
+      toast.success(`AI classified ${s.classified}/${s.hosts} host(s)${only ? ' (selected)' : ''}; ${s.applied} applied confidently.`);
+    } catch (e) { toast.error(`Classify failed: ${e instanceof Error ? e.message : String(e)}`); }
+    finally { setRunning(null); }
+  }
+
+  // Operator sets/clears a host's site type; the backend re-scores it, so reload
+  // to pick up the nudged Priority.
+  async function setNodeType(value: string, siteType: string) {
+    if (!engId) return;
+    try { await setFunnelNodeType(engId, value, siteType); await load(); } catch { /* ignore */ }
+  }
+
+  // Operator inline-edits a host's probed fields (scheme/status/title/server/tech). The
+  // backend re-scores, so reload to reflect the corrected data + Priority.
+  async function setNodeFields(value: string, fields: NodeFields) {
+    if (!engId) return;
+    try { await setFunnelNodeFields(engId, value, fields); await load(); } catch { /* ignore */ }
+  }
+
+  async function changeProfile(profile: string) {
+    if (!engId) return;
+    try { setState(await setFunnelConfig(engId, { stealth_profile: profile })); } catch { /* ignore */ }
+  }
+
+  if (!engagement) return <div className="empty-state">Select an engagement to run active recon.</div>;
+
+  const seeded = (state?.nodes.length ?? 0) > 0;
+  // Funnel-rail baseline: the seed cohort of alive nodes = the widest bar.
+  const totalNodes = state?.nodes.length ?? 0;
+  const base = Math.max(1, totalNodes);
+  // "Reached" per stage = how many nodes ENTERED it = total − everything eliminated at
+  // EARLIER stages. reached(s) − its "−N out" = reached(next stage), so the rail narrows
+  // like a real funnel. (The backend's live `counts` collapse every completed stage to the
+  // current-alive total, which is why Seed and Resolve looked identical.)
+  const reachedByStage = computeReached(totalNodes, stages, state?.eliminated_summary ?? {});
+  const currentIdx = nextStage ? stages.indexOf(nextStage) : stages.length;
+
+  // Estimated wall-time for a stage = (hosts it will process × per-host requests) bounded
+  // by the profile's rate budget — the same formula the backend uses. Recomputes on its
+  // own when the stealth profile changes (changeProfile swaps in fresh pacing). Shown on
+  // the running stage, or the next one to run.
+  const estTargetStage = running ?? nextStage;
+  const estSeconds = (stage: string): number | null => {
+    const p = state?.pacing;
+    if (!p) return null;
+    const idx = stages.indexOf(stage);
+    const prev = idx > 0 ? stages[idx - 1] : null;
+    const ready = prev ? alive.filter(n => n.stage === prev).length : alive.length;
+    // Count the hosts a run/RE-RUN of this stage will actually probe. reachedByStage[stage] =
+    // everything that ENTERED the stage (including hosts it later eliminated) = exactly the
+    // re-run cohort, since a re-run reinstates & re-probes those. max() so a re-run isn't
+    // undercounted by `ready` (which, mid-re-run, only sees the reinstated hosts at the prev stage).
+    const hosts = Math.max(ready, reachedByStage[stage] ?? 0);
+    if (hosts <= 0) return 0;
+    // Visual (gowitness) is concurrency-bound: time ≈ ceil(hosts/threads) × sec/host.
+    if (stage === 'visual') {
+      const threads = p.visual_threads ?? 6;
+      return Math.ceil(hosts / threads) * (p.visual_sec_per_host ?? 8);
+    }
+    const rph = p.req_per_host[stage] ?? 0;
+    const requests = rph * hosts;
+    if (requests <= 0) return 0;
+    const byRate = p.rpm > 0 ? requests / (p.rpm / 60) : 0;
+    const byHost = rph * p.per_host_gap;
+    return Math.max(byRate, byHost);
+  };
+  const findingsTotal = alive.reduce((n, x) => n + (x.findings ?? 0), 0);
+  const selectedCount = state?.counts?.['select'] ?? 0;
+
+  function toggleSort(key: SortKey) {
+    setSort(s => s.key === key
+      ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' }
+      : { key, dir: NUMERIC_SORT.includes(key) ? 'desc' : 'asc' });
+  }
+  const sortedAlive = [...alive].sort((a, b) => {
+    const c = cmpNodes(a, b, sort.key, stages);
+    return sort.dir === 'asc' ? c : -c;
+  });
+  // De-dupe view: same-app hosts collapse under their representative. Members (duplicate_of)
+  // are hidden from the main table and revealed by expanding the representative's ×N badge.
+  const membersByRep = new Map<string, FunnelNode[]>();
+  for (const n of alive) {
+    if (n.duplicate_of) {
+      const arr = membersByRep.get(n.duplicate_of) ?? [];
+      arr.push(n);
+      membersByRep.set(n.duplicate_of, arr);
+    }
+  }
+  const visibleAlive = sortedAlive.filter(n => !n.duplicate_of);
+  // Select-all state for the leading step-selection column (over the visible, non-duplicate rows).
+  const allStepSel = visibleAlive.length > 0 && visibleAlive.every(n => n.selected);
+  const someStepSel = visibleAlive.some(n => n.selected);
+  const pickedCount = visibleAlive.filter(n => n.selected).length;   // picked (selected) hosts — drives the run-step bar
+  // Persist the picked flag on a batch of hosts — optimistic (flip locally now) then reconcile
+  // with the server's fresh state. Backs the row checkbox, its shift-range, and select-all.
+  async function applySelect(values: string[], selected: boolean) {
+    if (!engId || values.length === 0) return;
+    const set = new Set(values);
+    setState(s => (s ? { ...s, nodes: s.nodes.map(n => (set.has(n.value) ? { ...n, selected } : n)) } : s));
+    try { setState(await bulkSelectFunnel(engId, values, selected)); }
+    catch { load(); }
+  }
+  // Row-checkbox toggle with shift-click range support: shift-clicking extends from the last
+  // clicked row to this one, setting the whole span to the clicked box's new state (like a file
+  // list). `index` is the row's position in the visible (non-duplicate) order.
+  const toggleStepSel = (index: number, value: string, checked: boolean, shift: boolean) => {
+    const anchor = stepAnchor.current;
+    stepAnchor.current = index;   // this click becomes the anchor for the next shift-click
+    if (shift && anchor != null) {
+      const lo = Math.min(anchor, index), hi = Math.max(anchor, index);
+      applySelect(visibleAlive.slice(lo, hi + 1).map(n => n.value), checked);
+    } else {
+      applySelect([value], checked);
+    }
+  };
+  const th = (label: string, key?: SortKey, title?: string) => (
+    <th title={title}
+      onClick={key ? () => toggleSort(key) : undefined}
+      onKeyDown={key ? (e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleSort(key); } }) : undefined}
+      tabIndex={key ? 0 : undefined}
+      role={key ? 'button' : undefined}
+      aria-sort={key ? (sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
+      style={{ padding: '4px 8px', whiteSpace: 'nowrap', userSelect: 'none', cursor: key ? 'pointer' : 'default' }}>
+      {label}{key && sort.key === key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+    </th>
+  );
+
+  return (
+    // When empty, fill the panel so the "no hosts" state centers. When seeded, stay
+    // content-sized so the stat strip, stage rail, and table render at natural height
+    // and the OSINT scroll container scrolls them — otherwise flex-shrink squashes them.
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14,
+      ...(seeded ? {} : { flex: 1, minHeight: 0 }) }}>
+      {/* loud-stage footprint confirm */}
+      {pendingLoud && (
+        <div style={{ border: '1px solid var(--red)', borderRadius: 6, padding: 12,
+          background: 'color-mix(in srgb, var(--red) 8%, transparent)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)' }}>
+            <b>{STAGE_LABEL[pendingLoud.stage]}</b> is a loud stage. Estimated footprint at the{' '}
+            <b>{pendingLoud.profile}</b> profile:
+          </div>
+          <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--red)' }}>
+            ~{pendingLoud.requests} requests across {pendingLoud.hosts} host(s) · ~{Math.round(pendingLoud.est_seconds)}s
+          </div>
+          {pendingLoud.stage === 'ports' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: MONO, fontSize: 'var(--text-base)' }}>
+              <span style={{ color: 'var(--text-muted)' }}>Protocols:</span>
+              {(['tcp', 'udp', 'both'] as const).map(p => (
+                <button key={p} onClick={() => setPortsProto(p)}
+                  style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '2px 10px', borderRadius: 4,
+                    cursor: 'pointer', textTransform: 'uppercase', letterSpacing: '0.04em',
+                    color: portsProto === p ? 'var(--bg-panel)' : 'var(--text-secondary)',
+                    background: portsProto === p ? 'var(--red)' : 'var(--bg-surface)',
+                    border: `1px solid ${portsProto === p ? 'var(--red)' : 'var(--border)'}` }}>
+                  {p}
+                </button>
+              ))}
+              <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-xs)' }}>
+                UDP is slow — opt in only when needed. Privileged (sudo).
+              </span>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button variant="danger" onClick={() => runStage(pendingLoud.stage, true, loudRerun)}>
+              {loudRerun ? 'Re-run' : 'Run'} {STAGE_LABEL[pendingLoud.stage]}
+            </Button>
+            <Button variant="secondary" onClick={() => setPendingLoud(null)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+
+      {sudoPrompt && (
+        <SudoModal
+          command={`sudo nmap (privileged ${STAGE_LABEL[sudoPrompt.stage] ?? sudoPrompt.stage} scan)`}
+          onSubmit={pw => { const p = sudoPrompt; setSudoPrompt(null); runStage(p.stage, p.confirm, p.rerun, pw); }}
+          onCancel={() => setSudoPrompt(null)} />
+      )}
+
+      {/* summary stat strip */}
+      {seeded && (
+        <div style={{ display: 'flex', border: '1px solid var(--border)', borderRadius: 6,
+          background: 'var(--bg-panel)', overflow: 'hidden' }}>
+          <Stat first label="Surface" value={state!.nodes.length} sub="Hosts + IPs" dot="var(--text-muted)" />
+          <Stat label="Alive" value={answeredCount} sub="Answering HTTP/S" dot="var(--green)" />
+          <Stat label="Selected" value={selectedCount} sub="Promoted" dot="var(--purple-bright)" />
+          <Stat label="Findings" value={findingsTotal} sub="From Deep" dot="var(--red)" />
+        </div>
+      )}
+
+      {/* controls — only once seeded; before that the seed CTA lives in the empty state below */}
+      {seeded && (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        {/* PRIMARY — the funnel's next action (the single prominent button) */}
+        {nextStage ? (
+          <Button variant={LOUD.includes(nextStage) ? 'danger' : 'primary'}
+            className={running && STAGE_LABEL[running] ? 'btn-running' : undefined}
+            disabled={!!running} onClick={() => onNext(nextStage)}>
+            {running && STAGE_LABEL[running] ? `Running ${STAGE_LABEL[running]}…`
+              : `Next step: ${STAGE_LABEL[nextStage]}${LOUD.includes(nextStage) ? ' (loud)' : ''} →`}
+          </Button>
+        ) : (
+          <span style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: MONO }}>
+            Funnel complete — all stages run.
+          </span>
+        )}
+        <TbDiv />
+
+        {/* POPULATE — re-seed / add hosts (secondary) */}
+        <Button variant="secondary" size="sm" disabled={busy || !!running} onClick={doSeed}
+          title="Re-seed the funnel from this engagement's completed passive scans (de-dupes; won't duplicate existing hosts).">
+          Re-seed
+        </Button>
+        <Button variant="secondary" size="sm" disabled={!!running} onClick={() => setShowAdd(true)}
+          title="Manually add a host or IP to this engagement — records it in the OSINT inventory and seeds it into the funnel at the Seed stage.">
+          + Add host
+        </Button>
+        <TbDiv />
+
+        {/* ENRICH — passive, optional side-actions (ghost weight so they don't compete) */}
+        <Button variant="ghost" size="sm" className={running === 'shodan' ? 'btn-running' : undefined} disabled={!!running} onClick={runShodan}
+          title="Passive Shodan enrichment (by resolved IP, deduped). Free InternetDB adds ports/CVEs/CPEs/tags with no key; a configured Shodan key adds depth (services, versions, tech, TLS/JARM, CVSS). Never contacts the target. Runs on the selected hosts if any are checked, else the current-phase cohort.">
+          {running === 'shodan' ? 'Querying Shodan…' : '⌖ Shodan'}
+        </Button>
+        <Button variant="ghost" size="sm" className={running === 'vcve' ? 'btn-running' : undefined} disabled={!!running} onClick={runVersionCves}
+          title="Correlate fingerprinted VERSIONS → CVEs. Takes each host's detected product versions (server banners, nmap service versions, Shodan CPEs — already gathered, no new contact) and looks up real CVEs for them (NVD → Shodan CVEDB → offline searchsploit). Unlike Shodan this covers every fingerprinted host, not just Shodan-indexed IPs. Matches fold into the row's CVE chips; grade them with ▲ CVE severity. Runs on the selected hosts if any are checked, else the whole alive cohort.">
+          {running === 'vcve' ? 'Correlating…' : '⊛ Version CVEs'}
+        </Button>
+        <Button variant="ghost" size="sm" className={running === 'cve' ? 'btn-running' : undefined} disabled={!!running} onClick={runCveSeverity}
+          title="Grade the funnel's CVEs — CVSS base score, exploit category (RCE, SQLi, info-disclosure…) and the CISA-KEV known-exploited flag — so the report colour-codes them by severity. OFFLINE: reads the local CVE database (build it once with the CVE DB button), so it's instant, deterministic, and needs no network. Runs on the selected hosts if any are checked, else every alive host with CVEs.">
+          {running === 'cve' ? 'Grading CVEs…' : '▲ CVE severity'}
+        </Button>
+        <Button variant="ghost" size="sm" className={running === 'cvedb' ? 'btn-running' : undefined} disabled={!!running} onClick={runBuildCveDb}
+          title={cveDb.built
+            ? `Local CVE database: ${cveDb.count.toLocaleString()} CVEs${cveDb.years ? ` (${cveDb.years})` : ''}. Click to refresh from the NVD mirror on GitHub. CVE grading reads this offline — no live NVD calls.`
+            : 'Build the local CVE database — downloads the NVD mirror from GitHub (~a few minutes, one time). CVE grading then works offline, reliably, on any box. Sidesteps NVD rate limits / IPv6 issues entirely.'}>
+          {running === 'cvedb' ? 'Building CVE DB…' : (cveDb.built ? 'CVE DB ✓' : 'Build CVE DB')}
+        </Button>
+        <Button variant="ghost" size="sm" className={running === 'classify' ? 'btn-running' : undefined} disabled={!!running} onClick={classifyTypes}
+          title="AI auto site-type — Hannibal classifies each host (Login Portal, API, Admin, Dashboard…) from its hostname, title, server & tech in one pass. Confident guesses auto-apply and nudge Priority; your manual type always wins. Runs on the selected hosts if any are checked, else the whole alive cohort.">
+          {running === 'classify' ? 'Classifying…' : '✦ AI site-types'}
+        </Button>
+
+        {/* UTILITY — help + export, pushed right, quietest tier */}
+        <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+          <Button variant="ghost" size="sm" onClick={() => setCodexOpen(true)}
+            title="Codex — the key to this table: what every column, colour and badge means, and how a host earns its Priority.">
+            ☰ Codex
+          </Button>
+          {engId && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6,
+              border: '1px solid var(--border)', borderRadius: 6, padding: '3px 5px 3px 9px', background: 'var(--bg-panel)' }}>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: MONO, textTransform: 'uppercase', letterSpacing: '0.07em' }}>Export</span>
+              <select className="btn-secondary btn-sm" value={xlsxScope}
+                onChange={e => setXlsxScope(e.target.value as typeof xlsxScope)}
+                title="Which hosts every export below includes">
+                <option value="selected">Selected</option>
+                <option value="live">Live</option>
+                <option value="eliminated">Eliminated</option>
+                <option value="all">All hosts</option>
+              </select>
+              <a className="btn-secondary btn-sm" href={funnelCsvUrl(engId, xlsxScope)} style={{ textDecoration: 'none' }}
+                title="Download the chosen hosts as a CSV for Excel or Google Sheets">CSV</a>
+              <a className="btn-secondary btn-sm" href={funnelXlsxUrl(engId, xlsxScope)} style={{ textDecoration: 'none' }}
+                title="Excel workbook with each gowitness screenshot embedded per row — self-contained and emailable">Excel</a>
+              <a className="btn-secondary btn-sm" href={funnelHtmlUrl(engId, xlsxScope)}
+                onClick={e => {
+                  // Pass the operator's live theme accent so the export matches what they see.
+                  const acc = getComputedStyle(document.documentElement).getPropertyValue('--purple-bright').trim();
+                  if (acc) { e.preventDefault(); window.location.href = funnelHtmlUrl(engId, xlsxScope, false, acc); }
+                }}
+                style={{ textDecoration: 'none' }}
+                title="Self-contained interactive HTML page mirroring the Active table — sort, filter, expand, view screenshots offline, no app needed">HTML</a>
+            </div>
+          )}
+        </div>
+      </div>
+      )}
+
+      {/* stealth profile — sits directly under the Seed/Re-seed control; only once seeded */}
+      {seeded && (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>STEALTH</span>
+        {/* width:auto overrides the global `select { width:100% }` so the pill stays content-
+            sized on its own row instead of stretching the full width. */}
+        <select value={state?.stealth_profile ?? 'polite'} disabled={!!running}
+          onChange={e => changeProfile(e.target.value)}
+          style={{ fontFamily: MONO, fontSize: 'var(--text-base)', padding: '3px 6px', width: 'auto' }}>
+          {PROFILES.map(p => <option key={p} value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>)}
+        </select>
+        {/* Halt — stop whatever active-tab scan is running; the backend keeps progress so far. */}
+        {running && (
+          <Button variant="secondary" size="sm" onClick={haltScan}
+            title="Stop the running scan now — hosts already probed are kept"
+            style={{ marginLeft: 4, color: 'var(--red)', borderColor: 'var(--red)', fontFamily: MONO }}>
+            ■ Halt
+          </Button>
+        )}
+      </div>
+      )}
+
+      {/* telemetry — quiet status line under the controls */}
+      {seeded && ((state?.total_requests ?? 0) > 0 || egress) && (
+        <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 'var(--text-sm)',
+          color: 'var(--text-muted)', fontFamily: MONO }}>
+          {(state?.total_requests ?? 0) > 0 && (
+            <span title="Cumulative active requests sent / target pushbacks (403/429) this engagement">
+              ⌁ {state!.total_requests} sent{state!.total_blocks ? ` · ${state!.total_blocks} blocked` : ''}</span>
+          )}
+          {egress && <span title="The source IP the target sees for your active traffic">Egress {egress}</span>}
+        </div>
+      )}
+
+
+      {/* Funnel still loading — show a quiet spinner, NOT the seed CTA (which would
+          otherwise flash for a frame before the hosts arrive on every engagement switch). */}
+      {!seeded && loading && (
+        <div className="empty-state" style={{ flex: 1, display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center', gap: 12 }}>
+          <span className="thinking-dots" role="status" aria-label="Loading funnel" style={{ display: 'flex' }}>
+            <span className="dot" /><span className="dot" /><span className="dot" />
+          </span>
+          <div style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>Loading funnel…</div>
+        </div>
+      )}
+      {!seeded && !loading && (
+        <div className="empty-state" style={{ flex: 1, display: 'flex', flexDirection: 'column',
+          alignItems: 'center', justifyContent: 'center', gap: 16, textAlign: 'center' }}>
+          <div style={{ maxWidth: 360, lineHeight: 1.6 }}>
+            No hosts yet. Seed the funnel from a passive scan's domains &amp; IPs, or add a host by hand.
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+            <Button variant="primary" disabled={busy || !!running} onClick={doSeed}>
+              {busy ? 'Seeding…' : 'Seed from passive'}
+            </Button>
+            <Button variant="secondary" disabled={busy || !!running} onClick={() => setShowAdd(true)}>
+              + Add host manually
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* funnel rail — connected steps, cohort bar narrows left→right */}
+      {seeded && (
+        <div style={{ display: 'flex', gap: 0, overflowX: 'auto', paddingBottom: 4,
+          border: '1px solid var(--border)', borderRadius: 6, background: 'var(--bg-panel)' }}>
+          {stages.map((s, i) => {
+            const c = reachedByStage[s] ?? 0;                // entered this stage
+            const dropped = state!.eliminated_summary[s] ?? 0;
+            const passed = Math.max(0, c - dropped);         // survived it — headline; for Liveness this = the Alive box (answered http/s)
+            const isCurrent = i === currentIdx;
+            const isDone = i < currentIdx;
+            const isPending = i > currentIdx;
+            const isLoud = LOUD.includes(s);
+            const isRunning = running === s;
+            const canRerun = isDone && ADVANCEABLE.includes(s) && c > 0 && !running;
+            return (
+              <div key={s} title={STAGE_RUN[s] ?? ''} style={{
+                position: 'relative', flex: '1 0 auto', minWidth: 108, padding: '9px 12px', cursor: 'default',
+                borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
+                background: isCurrent ? 'rgba(var(--purple-rgb),0.08)' : 'transparent',
+                opacity: isPending ? 0.5 : 1,
+              }}>
+                {canRerun && (
+                  <button onClick={() => onRerun(s)}
+                    title={`Re-run ${STAGE_LABEL[s] ?? s} — re-test every host from the previous step; hosts it previously dropped get another chance, and hosts that already advanced are kept${isLoud ? ' (loud: re-scans)' : ''}${state?.pacing ? ` · ~est ${fmtDur(estSeconds(s) ?? 0)}` : ''}`}
+                    aria-label={`Re-run ${STAGE_LABEL[s] ?? s}`}
+                    style={{ position: 'absolute', top: 4, right: 4, width: 18, height: 18, padding: 0,
+                      lineHeight: '16px', textAlign: 'center', fontSize: 'var(--text-base)', cursor: 'pointer',
+                      background: 'transparent', border: '1px solid var(--border)', borderRadius: 4,
+                      color: isLoud ? 'var(--red)' : 'var(--text-muted)' }}>
+                    ↻
+                  </button>
+                )}
+                <div style={{ fontSize: 'var(--text-xs)', color: isDone ? 'var(--green)' : 'var(--text-muted)',
+                  fontFamily: MONO, textTransform: 'uppercase', letterSpacing: '0.06em',
+                  display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span className={isRunning ? 'af-pulse-dot' : undefined} style={{
+                    width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto',
+                    background: isRunning ? undefined : isDone ? 'var(--green)' : 'var(--text-muted)',
+                  }} />
+                  {i}. {STAGE_LABEL[s] ?? s}{isLoud ? ' ◈' : ''}
+                </div>
+                {/* The Select box carries the per-tool Scan summary instead of a stage count. */}
+                {s !== 'select' && (<>
+                <div style={{ fontSize: 20, fontWeight: 600, marginTop: 4, fontVariantNumeric: 'tabular-nums',
+                  color: isPending ? 'var(--text-muted)' : 'var(--text-primary)' }}>
+                  <AnimatedNumber value={passed} dash={isPending && passed === 0} />
+                </div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--red)', fontFamily: MONO, height: 13 }}>
+                  {dropped > 0 ? `−${dropped} out` : ' '}
+                </div>
+                {/* cohort bar — width = alive nodes reaching this stage / seed cohort */}
+                <div style={{ height: 4, borderRadius: 2, background: 'var(--border)', marginTop: 6, overflow: 'hidden' }}>
+                  <div style={{ height: '100%', borderRadius: 2, width: `${Math.round((passed / base) * 100)}%`,
+                    background: isCurrent ? 'var(--purple)' : isDone ? 'rgba(var(--purple-rgb),0.5)' : 'var(--text-muted)' }} />
+                </div>
+                </>)}
+                {/* Estimated wall-time — on the running stage, else the next to run. Reflects
+                    host count × stage cost × stealth profile; updates when the profile changes. */}
+                {s !== 'select' && s === estTargetStage && state?.pacing && (
+                  <div style={{ fontSize: 'var(--text-xs)', marginTop: 5, fontFamily: MONO,
+                    color: isRunning ? 'var(--purple-bright)' : 'var(--text-secondary)' }}
+                    title={`Estimated wall-time for ${STAGE_LABEL[s] ?? s} at the "${state.stealth_profile}" stealth profile, from the host count. Assumes the fast batched probe; change the profile to see it update.`}>
+                    {isRunning ? 'running · ' : 'next · '}est {fmtDur(estSeconds(s) ?? 0)}
+                  </div>
+                )}
+                {s === 'select' && <ScanSummary summary={scanSummary} onJump={jumpToHost} />}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* contextual bulk-action bar — appears when hosts are checked. Run one quiet step on
+          just those hosts (scoped server-side), without re-running it over the whole cohort. */}
+      {seeded && pickedCount > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
+          padding: '8px 12px', border: '1px solid var(--purple-bright)', borderRadius: 6,
+          background: 'color-mix(in srgb, var(--purple-bright) 8%, transparent)' }}>
+          <span style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', fontWeight: 600 }}>
+            {pickedCount} host{pickedCount > 1 ? 's' : ''} selected
+          </span>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>· run one step on just these:</span>
+          <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+            {STEP_STAGES.map(s => (
+              <Button key={s} variant="secondary" size="sm" disabled={!!running}
+                className={running === s && runningHosts ? 'btn-running' : undefined}
+                onClick={() => runStepOnSelected(s)}
+                title={`Re-run ${STAGE_LABEL[s]} on just the ${pickedCount} selected host(s) — re-probes them in place. Hosts already past this step are refreshed; a host still waiting for it advances. The rest of the cohort is untouched.`}>
+                {running === s && runningHosts ? `Running ${STAGE_LABEL[s]}…` : `↻ ${STAGE_LABEL[s]}`}
+              </Button>
+            ))}
+          </div>
+          <Button variant="secondary" size="sm" disabled={!!running}
+            onClick={() => applySelect(visibleAlive.filter(n => n.selected).map(n => n.value), false)}
+            style={{ marginLeft: 'auto' }} title="Clear the selection">Clear</Button>
+        </div>
+      )}
+
+      {/* alive host table — bounded scroll box: maxHeight caps the table so its horizontal
+          scrollbar sits at the bottom of a visible region rather than thousands of px down at
+          the end of every row (otherwise a narrow pane hides the right-hand columns with no
+          reachable way to scroll to them). minWidth keeps the columns readable so the box
+          scrolls horizontally instead of crushing them. */}
+      {seeded && (
+        <div style={{ overflow: 'auto', maxHeight: '60vh' }}>
+          <table style={{ width: '100%', minWidth: 1150, borderCollapse: 'collapse', fontSize: 'var(--text-base)' }}>
+            <thead>
+              <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
+                <th style={{ padding: '4px 4px 4px 8px', width: 24 }}
+                  title="Select hosts — promotes them and targets them for the run-step bar. Toggle all.">
+                  <input type="checkbox" aria-label="Select all hosts"
+                    ref={el => { if (el) el.indeterminate = !allStepSel && someStepSel; }}
+                    checked={allStepSel}
+                    onChange={e => applySelect(visibleAlive.map(n => n.value), e.target.checked)} />
+                </th>
+                {th('Host / IP', 'host')}
+                {th('Stage', 'stage')}
+                {th('Status', 'status')}
+                {th('Owner', 'owner',
+                  'Network owner — the AS org announcing the route (Team Cymru, free). '
+                  + 'on-prem = the org routes its own space (often a better target); cloud = hosted/CDN. '
+                  + 'Sort to cluster on-prem hosts.')}
+                {th('CDN', undefined, 'CDN provider fronting the host, detected by the httpx probe (blank = no CDN detected).')}
+                {th('Title / Server / Tech', 'title')}
+                {th('Type')}
+                {th('Priority', 'priority',
+                  'Priority — EASM score 0–100 (role, login panels, banners, TLS, headers…). '
+                  + 'Informational ranking; check a host (left) to promote it. Computed at the Fingerprint stage.')}
+                {th('Findings', 'findings',
+                  'Findings — what the loud Deep stage discovered (nuclei matches + exposed paths).')}
+                {th('')}
+              </tr>
+            </thead>
+            <tbody>
+              {visibleAlive.map((n, rowIdx) => {
+                const members = membersByRep.get(n.value) ?? [];
+                const open = expandedClusters.has(n.value);
+                const scanOpen = scanExpanded.has(n.value);
+                return (
+                  <Fragment key={n.value}>
+                    <NodeRow n={n} engId={engId!} enterIndex={rowIdx}
+                      clusterCount={members.length}
+                      clusterOpen={open}
+                      onToggleCluster={members.length ? () => setExpandedClusters(s => {
+                        const next = new Set(s); next.has(n.value) ? next.delete(n.value) : next.add(n.value); return next;
+                      }) : undefined}
+                      scanOpen={scanOpen}
+                      onToggleScan={() => {
+                        setScanExpanded(s => {
+                          const next = new Set(s); next.has(n.value) ? next.delete(n.value) : next.add(n.value); return next;
+                        });
+                        setOpenTool(m => { const x = new Map(m); x.delete(n.value); return x; });   // manual open = fresh, no forced tool
+                      }}
+                      onOpenScan={(tool) => openScanTool(n.value, tool)}
+                      stepSelected={!!n.selected}
+                      onStepSelect={(value, checked, shift) => toggleStepSel(rowIdx, value, checked, shift)}
+                      stepRunning={runningHosts?.has(n.value) ? (running ?? undefined) : undefined}
+                      onAct={nodeAct} onType={setNodeType} onFields={setNodeFields} onShot={setShot}
+                      onInfo={(node, kind) => setInfoModal({ node, kind })} />
+                    {scanOpen && (
+                      <tr>
+                        <td colSpan={11} style={{ padding: 0 }}>
+                          <ScanPanel n={n} engId={engId!} onChanged={load} initialTool={openTool.get(n.value)} onShot={setShot} />
+                        </td>
+                      </tr>
+                    )}
+                    {open && members.map(m => (
+                      <tr key={m.value} style={{ borderTop: '1px solid var(--border)', background: 'color-mix(in srgb, var(--text-primary) 3%, transparent)' }}>
+                        <td colSpan={11} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                          ↳ {m.value} — duplicate (same app as {n.value})
+                        </td>
+                      </tr>
+                    ))}
+                    {/* Extra responding web ports (host-node + port-children) — each its own sub-row. */}
+                    {(n.ports ?? []).filter(p => p.port !== n.port).map(p => (
+                      <tr key={`${n.value}:${p.port}`} style={{ borderTop: '1px dotted var(--border)', background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)' }}>
+                        <td colSpan={11} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                          <span style={{ color: 'var(--purple-bright)' }}>↳ :{p.port}</span>
+                          {' '}<span style={{ color: statusColor(p.http_status) }}>{p.scheme}/{p.http_status ?? '—'}</span>
+                          {p.title ? ` · ${p.title}` : ''}{p.server ? ` · ${p.server}` : ''}
+                          {p.screenshot && (
+                            <button onClick={() => setShot({ file: p.screenshot!, host: `${n.value}:${p.port}`, tech: [] })}
+                              title="Screenshot of this port"
+                              style={{ display: 'inline-flex', verticalAlign: '-2px', marginLeft: 8, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', padding: 0 }}>
+                              {picIcon(11)}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+          {alive.length === 0 && <div className="empty-state">All hosts eliminated — check the bucket below.</div>}
+          <div style={{ marginTop: 6, fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
+            display: 'flex', gap: 16, flexWrap: 'wrap' }}>
+            <span>hover a priority bar for the score breakdown · ×N = duplicate hosts (same app, scanned once) · ↻ = re-run a stage · ◈ = loud stage</span>
+          </div>
+        </div>
+      )}
+
+      {/* eliminated bucket */}
+      {eliminated.length > 0 && (
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+          <Button variant="secondary" size="sm" onClick={() => setShowElim(v => !v)}>
+            {showElim ? '▾' : '▸'} Eliminated ({eliminated.length})
+          </Button>
+          {showElim && (
+            <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-base)', marginTop: 6 }}>
+              <tbody>
+                {eliminated.map(n => (
+                  <tr key={n.value} style={{ color: 'var(--text-secondary)' }}>
+                    <td style={{ padding: '3px 8px', fontFamily: MONO }}>
+                      <a className="af-hostlink" href={hostUrl(n)} target="_blank" rel="noopener noreferrer"
+                        title={`Open ${hostUrl(n)} in a new tab`}>{n.value}</a>
+                    </td>
+                    <td style={{ padding: '3px 8px', color: 'var(--text-muted)', wordBreak: 'break-word' }}>
+                      {STAGE_LABEL[n.eliminated_stage ?? ''] ?? n.eliminated_stage} — {n.eliminated_reason}
+                    </td>
+                    <td style={{ padding: '3px 8px', textAlign: 'right' }}>
+                      <Button variant="secondary" size="sm" onClick={() => nodeAct(n.value, 'reinstate')}>re-include</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* screenshot lightbox — click outside the image (or Esc) to close */}
+      {shot && (
+        <div onClick={() => setShot(null)} style={{
+          position: 'fixed', inset: 0, zIndex: 1000 /* --z-modal */, display: 'flex', flexDirection: 'column',
+          // Anchor to the top and reserve a banner-clearing gap (scales with zoom / viewport)
+          // so the app header never crops the top of the screenshot.
+          alignItems: 'center', justifyContent: 'flex-start', gap: 10,
+          paddingTop: 'max(80px, 10vh)', paddingBottom: 24, paddingLeft: 24, paddingRight: 24,
+          cursor: 'zoom-out', background: 'rgba(0,0,0,0.85)',
+        }}>
+          <div onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: '95vw',
+            maxHeight: 'calc(100vh - max(80px, 10vh) - 24px)', cursor: 'default' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontFamily: MONO, fontSize: 'var(--text-base)', color: '#f5f5f7' }}>
+              {shot.status != null && (
+                <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '1px 8px', borderRadius: 999,
+                  background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.28)', color: '#f5f5f7' }}>
+                  {shot.status}
+                </span>
+              )}
+              <span data-nogreek>{shot.host}</span>
+              {shot.tech.length > 0 && (
+                <span data-nogreek style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                  {shot.tech.map(t => <TechChip key={t} t={t} onDark />)}
+                </span>
+              )}
+              <span style={{ marginLeft: 'auto', color: 'rgba(255,255,255,0.6)', fontSize: 'var(--text-sm)' }}>click outside or Esc to close</span>
+            </div>
+            <img src={screenshotUrl(engId!, shot.file)} alt={`${shot.host} screenshot`}
+              style={{ maxWidth: '100%', maxHeight: 'calc(100vh - max(80px, 10vh) - 72px)', borderRadius: 6, background: '#fff',
+                border: '1px solid var(--border)', objectFit: 'contain' }} />
+          </div>
+        </div>
+      )}
+
+      {codexOpen && <CodexModal onClose={() => setCodexOpen(false)}
+        initialProfile={state?.stealth_profile ?? 'polite'} />}
+
+      {infoModal && (
+        <NodeInfoModal engId={engId!} node={infoModal.node} initialKind={infoModal.kind}
+          onClose={() => setInfoModal(null)} onSaved={() => { setInfoModal(null); load(); }} />
+      )}
+
+      {showAdd && engId && (
+        <AddHostModal engId={engId} onClose={() => setShowAdd(false)} onAdded={onHostsAdded} />
+      )}
+    </div>
+  );
+}
+
+// Manually add hosts/IPs to the engagement: paste one per line. Records them in the OSINT
+// inventory (so they show in the report) AND seeds them into the funnel at the Seed stage —
+// out-of-scope entries are eliminated up front exactly like a passive seed.
+function AddHostModal({ engId, onClose, onAdded }: {
+  engId: string; onClose: () => void; onAdded: (res: AddTargetsResult & FunnelState) => void;
+}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [fileNote, setFileNote] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Read a dropped/picked .txt list client-side and MERGE its lines into the textarea (appending
+  // to whatever's already there), so the operator can review/edit before it goes through the same
+  // scope-gated add-targets endpoint. 5 MB cap so a huge paste can't hang the tab.
+  async function loadFile(f: File | undefined | null) {
+    if (!f) return;
+    if (f.size > 5 * 1024 * 1024) { setErr(`"${f.name}" is over the 5 MB limit.`); return; }
+    setErr('');
+    try {
+      const content = (await f.text()).replace(/\r\n/g, '\n');
+      const lines = content.split('\n').filter(l => l.trim()).length;
+      setText(prev => (prev.trim() ? prev.replace(/\s*$/, '') + '\n' : '') + content.trim() + '\n');
+      setFileNote(`Loaded ${lines} line(s) from ${f.name}.`);
+    } catch { setErr(`Could not read "${f.name}".`); }
+  }
+
+  async function save() {
+    const t = text.trim();
+    if (!t) return;
+    setBusy(true); setErr('');
+    try { onAdded(await addTargetsToEngagement(engId, t)); }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); }
+  }
+
+  const inp: CSSProperties = { width: '100%', padding: '8px 10px', fontSize: 'var(--text-base)', fontFamily: MONO, boxSizing: 'border-box' };
+  return (
+    <Modal onClose={onClose} ariaLabel="Add host">
+      <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 2 }}>Add host</div>
+      <div style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 10 }}>
+        One host or IP per line — paste, drop a .txt file, or upload one. Added to the OSINT inventory
+        and seeded into the funnel; out-of-scope entries are excluded.
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+        <input ref={fileRef} type="file" accept=".txt,.lst,.csv,text/plain" style={{ display: 'none' }}
+          onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; loadFile(f); }} />
+        <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}
+          title="Load a .txt host list — its lines are added to the box below for review">⭱ Upload .txt</Button>
+        {fileNote && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: MONO }}>{fileNote}</span>}
+      </div>
+      <textarea data-nogreek
+        style={{ ...inp, minHeight: 130, resize: 'vertical',
+          outline: dragOver ? '2px dashed var(--purple-bright)' : undefined, outlineOffset: 2 }}
+        autoFocus value={text}
+        onChange={e => setText(e.target.value)}
+        onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') save(); }}
+        onDragOver={e => { e.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={e => { e.preventDefault(); setDragOver(false); loadFile(e.dataTransfer.files?.[0]); }}
+        placeholder={'app.example.com\napi.example.com\n203.0.113.10\n\n…or drop a .txt file here'} />
+      {err && <div style={{ color: 'var(--red)', fontSize: 'var(--text-sm)', marginTop: 8 }}>{err}</div>}
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+        <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+        <Button variant="primary" size="sm" disabled={busy || !text.trim()} onClick={save}>
+          {busy ? 'Adding…' : 'Add to funnel'}
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+// How many nodes ENTERED each stage: total minus everything eliminated at earlier stages.
+// Gives a true funnel (reached[s] − the stage's "−N out" = reached[next]); the backend's
+// live `counts` instead show current-alive-reaching-≥s, which collapses finished stages.
+function computeReached(total: number, order: string[], elim: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  let cumulativeBefore = 0;
+  for (const s of order) {
+    out[s] = total - cumulativeBefore;
+    cumulativeBefore += elim[s] ?? 0;
+  }
+  return out;
+}
+
+function Stat({ label, value, sub, dot, first }: { label: string; value: number; sub: string; dot: string; first?: boolean }) {
+  return (
+    <div style={{ flex: 1, minWidth: 0, padding: '11px 14px', borderLeft: first ? 'none' : '1px solid var(--border)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: MONO, fontSize: 'var(--text-xs)',
+        letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>
+        <span style={{ width: 6, height: 6, borderRadius: '50%', background: dot, flex: '0 0 auto' }} />
+        {label}
+      </div>
+      <div style={{ fontSize: 26, fontWeight: 640, lineHeight: 1, marginTop: 5, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 5 }}>{sub}</div>
+    </div>
+  );
+}
+
+// Compact Shodan enrichment row under a host: open ports as chips + a known-CVE badge
+// (the vuln list on hover). Passive intel from Shodan's DB, distinct from live findings.
+function ShodanChips({ s }: { s: ShodanData }) {
+  const label = <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', letterSpacing: '0.04em' }}>Shodan</span>;
+  const ports = s.ports ?? [];
+  const vulns = s.vulns ?? [];
+  const tags = s.tags ?? [];
+  // Fallbacks (rate-limit / error / no data) render as a muted tag too, so the row reads
+  // consistently instead of switching between chips and bare text.
+  if (!ports.length && !vulns.length && !tags.length) {
+    const msg = s.error ?? 'no exposed ports';
+    return (
+      <div style={{ display: 'flex', gap: 5, marginTop: 4, alignItems: 'center' }}
+        title="Shodan (passive) lookup by IP. 429 = Shodan rate-limited the query — re-run in a moment.">
+        {label}<Chip label={msg} />
+      </div>
+    );
+  }
+  const shown = ports.slice(0, 12);
+  // Colour the CVE badge by the worst CVSS Shodan gave us (from the keyed depth tier).
+  const cvssVals = s.cvss ? Object.values(s.cvss) : [];
+  const maxCvss = cvssVals.length ? Math.max(...cvssVals) : null;
+  // Colour by the worst CVSS; when nothing is graded yet (no CVSS), stay neutral rather than
+  // red — an un-graded set shouldn't masquerade as critical. Run ▲ CVE severity to grade.
+  const cveColor = maxCvss == null ? 'var(--text-muted)' : maxCvss >= 7 ? 'var(--red)' : maxCvss >= 4 ? 'var(--yellow)' : 'var(--text-secondary)';
+  const cveList = (s.cvss && Object.keys(s.cvss).length
+    ? Object.entries(s.cvss).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} (CVSS ${v})`)
+    : vulns).join(', ');
+  // Depth details (services/tech/TLS) live in the hover so the row stays compact.
+  const detail = [
+    s.sources?.length ? `via ${s.sources.join('+')}` : '',
+    (s.services ?? []).filter(x => x.product).slice(0, 4).map(x => `${x.product}${x.version ? ' ' + x.version : ''}`).join(', '),
+    s.http?.components?.length ? `tech: ${s.http.components.slice(0, 6).join(', ')}` : '',
+    s.tls?.jarm ? `JARM ${s.tls.jarm.slice(0, 12)}…` : '',
+  ].filter(Boolean).join(' · ');
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4, alignItems: 'center' }}
+      title={`Shodan (passive), by IP — ports/services from Shodan's DB; CVEs/tags are known intel, not a live finding.${detail ? '\n' + detail : ''}`}>
+      {label}
+      {shown.map(p => <Chip key={p} label={String(p)} />)}
+      {ports.length > shown.length && (
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>+{ports.length - shown.length}</span>
+      )}
+      {tags.map(t => <Chip key={t} label={t} color="var(--purple-bright)" />)}
+      {vulns.length > 0 && maxCvss != null && (
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: cveColor, fontVariantNumeric: 'tabular-nums' }} title={cveList}>CVSS {maxCvss.toFixed(1)}</span>
+      )}
+      {vulns.slice(0, 10).map(cve => {
+        const c = s.cvss?.[cve];
+        const col = c == null ? 'var(--text-muted)' : c >= 7 ? 'var(--red)' : c >= 4 ? 'var(--yellow)' : 'var(--text-secondary)';
+        return (
+          <a key={cve} href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cve)}`} target="_blank" rel="noreferrer"
+            title={`${cve}${c != null ? ` · CVSS ${c}` : ''} — open in the NVD`}
+            style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 7px', borderRadius: 999, textDecoration: 'none',
+              color: col, border: `1px solid color-mix(in srgb, ${col} 45%, transparent)` }}>
+            {cve}
+          </a>
+        );
+      })}
+      {vulns.length > 10 && (
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>+{vulns.length - 10}</span>
+      )}
+    </div>
+  );
+}
+
+// Small tag. Neutral (bg-surface + border) by default; pass `color` to tint the border
+// and text (used to keep the HTTP-status colour semantics: green 2xx / yellow 3xx / red 4xx+).
+function Chip({ label, color }: { label: string; color?: string }) {
+  return (
+    <span style={{
+      fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 6px', borderRadius: 4, whiteSpace: 'nowrap',
+      color: color ?? 'var(--text-secondary)',
+      background: color ? 'transparent' : 'var(--bg-surface)',
+      border: `1px solid ${color ? `color-mix(in srgb, ${color} 45%, transparent)` : 'var(--border)'}`,
+    }}>{label}</span>
+  );
+}
+
+// Codex — the Active table's key/legend, opened from the toolbar. A read-only reference
+// describing every column, colour and badge, and how a host earns its Priority. Mirrors the
+// Codex baked into the standalone HTML export (html_export.py) so both surfaces read alike.
+function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialProfile: string }) {
+  // Per-stage exact commands, fetched from the backend (rendered there from the real runner flag
+  // constants). Profile-selectable so the operator can see how each stage changes with the dial —
+  // most visibly the liveness pre-filter (passive InternetDB on stealthy profiles, nmap on loud).
+  const [cmdProfile, setCmdProfile] = useState(initialProfile);
+  const [cmds, setCmds] = useState<FunnelCommands | null>(null);
+  useEffect(() => {
+    let live = true;
+    getFunnelCommands(cmdProfile).then(c => { if (live) setCmds(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [cmdProfile]);
+
+  const sw = (c: string) => (
+    <i style={{ width: 13, height: 13, borderRadius: 3, background: c,
+      border: '1px solid rgba(255,255,255,0.15)', flex: '0 0 auto' }} />
+  );
+  const Row = ({ term, children }: { term: ReactNode; children: ReactNode }) => (
+    <>
+      <dt style={{ color: 'var(--text-primary)', fontWeight: 600, fontSize: 'var(--text-base)', whiteSpace: 'nowrap' }}>{term}</dt>
+      <dd style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-base)', lineHeight: 1.5 }}>{children}</dd>
+    </>
+  );
+  const H4 = ({ children }: { children: ReactNode }) => (
+    <h4 style={{ margin: '18px 0 7px', fontSize: 'var(--text-xs)', letterSpacing: '0.07em', textTransform: 'uppercase',
+      color: 'var(--purple-bright)', borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>{children}</h4>
+  );
+  const lead: CSSProperties = { color: 'var(--text-secondary)', fontSize: 'var(--text-base)', lineHeight: 1.5 };
+  const dl: CSSProperties = { margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '3px 14px' };
+  const swrow: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: '8px 16px', margin: '2px 0', alignItems: 'center' };
+  const swspan: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 'var(--text-base)' };
+
+  return (
+    <Modal onClose={onClose} ariaLabel="Codex — reading the Active table" maxWidth={820}
+      scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
+      <Button onClick={onClose} aria-label="Close Codex" variant="secondary" size="sm"
+        style={{ position: 'absolute', top: 12, right: 14 }}>✕</Button>
+      <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Codex</h3>
+        <p style={{ margin: '0 0 16px', ...lead }}>
+          How to read the Active table — every column, colour and badge, and how a host earns its Priority.
+        </p>
+
+        <H4>Commands — exactly what each stage runs</H4>
+        <p style={{ margin: '0 0 8px', ...lead }}>
+          The precise tool + flags each stage fires, for the selected stealth profile. Rendered from
+          the live code, so this is what actually executes. The liveness pre-filter changes with the
+          profile — stealthy profiles dead-skip <b>passively</b> via Shodan InternetDB (no scan);
+          louder profiles use a fast nmap connect scan.
+        </p>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '0 0 10px' }}>
+          {(cmds?.profiles ?? PROFILES).map(p => (
+            <button key={p} onClick={() => setCmdProfile(p)}
+              style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '2px 10px', borderRadius: 4,
+                cursor: 'pointer', textTransform: 'capitalize',
+                color: p === cmdProfile ? 'var(--bg-panel)' : 'var(--text-secondary)',
+                background: p === cmdProfile ? 'var(--purple-bright)' : 'var(--bg-surface)',
+                border: `1px solid ${p === cmdProfile ? 'var(--purple-bright)' : 'var(--border)'}` }}>
+              {p}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {(cmds?.stages ?? []).map(s => (
+            <div key={s.stage} style={{ display: 'grid', gridTemplateColumns: 'max-content 1fr',
+              gap: '2px 14px', alignItems: 'baseline' }}>
+              <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-primary)',
+                whiteSpace: 'nowrap' }}>
+                {s.label}{s.passive && <span style={{ marginLeft: 6, fontSize: 'var(--text-xs)', fontWeight: 600,
+                  letterSpacing: '0.04em', color: 'var(--green)' }}>PASSIVE</span>}
+              </div>
+              <div style={{ display: 'grid', gap: 3 }}>
+                {s.lines.map((ln, i) => (
+                  <code key={i} style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', lineHeight: 1.45,
+                    color: 'var(--text-muted)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                    {ln}
+                  </code>
+                ))}
+              </div>
+            </div>
+          ))}
+          {!cmds && <p style={{ margin: 0, ...lead }}>Loading commands…</p>}
+        </div>
+
+        <H4>Scan — per-host, on-demand</H4>
+        <p style={{ margin: '0 0 8px', ...lead }}>
+          Hit <b>Scan</b> on any host row to drop down ready-to-run commands for just that host —{' '}
+          <b>nuclei</b>, <b>ffuf</b>, <b>feroxbuster</b>, <b>nikto</b> and <b>nmap</b>, plus a
+          tech-based tool when the stack calls for it (e.g. <b>wpscan</b> on WordPress). Each command
+          is editable and streams its output inline. Unlike the cohort <b>Ports</b> / <b>Deep</b>{' '}
+          stages — which scan every promoted survivor as a batch — the Scan panel aims the same tools
+          at one host, by hand, whenever you want.
+        </p>
+        <dl style={dl}>
+          <Row term="✦ AI">Rewrites a single command tailored to this host's stack, ports and CVEs. Every AI suggestion is scope-checked and lint-flagged before it appears.</Row>
+          <Row term="Guardrails">Runs through the same executor as the Command tab — engagement scope, the sudo prompt for privileged scans, and a rotating browser User-Agent all apply.</Row>
+        </dl>
+
+        <H4>Columns</H4>
+        <dl style={dl}>
+          <Row term="Host / IP">The hostname (links out) with its resolved IP. The picture icon opens the screenshot; ×N marks a cluster of duplicate hosts served once.</Row>
+          <Row term="Stage">Furthest step the host passed in the recon funnel (see the pipeline below).</Row>
+          <Row term="Status">The HTTP response — scheme + status code, colour-coded.</Row>
+          <Row term="Owner">The AS org announcing the route, with an On-Prem / Cloud tag.</Row>
+          <Row term="Title / Server / Tech">Page title, Server banner and tech; the shodan row adds passive ports / CVEs.</Row>
+          <Row term="Type">Site type — your pick, or Hannibal's ✦ AI suggestion.</Row>
+          <Row term="Priority">The 0–100 EASM score and its bar. Higher = more worth your attention.</Row>
+          <Row term="Find">◆ count of findings from per-host Scan panel runs (nuclei + exposed paths + content hits).</Row>
+          <Row term="Select">The leftmost checkbox. Check a host to promote it — it counts in Selected, is included in Selected-scope exports, passes the Select stage, and is the target for the run-step bar. Shift-click to select a range.</Row>
+        </dl>
+
+        <H4>Priority — how the 0–100 score is built</H4>
+        <p style={{ margin: '0 0 8px', ...lead }}>
+          An explainable EASM model: points are ADDED for exposure and sensitivity signals. Hover a score for its exact breakdown.
+        </p>
+        <dl style={dl}>
+          <Row term="Role">Admin, auth, API, staging / dev, remote access, or exposed cloud storage.</Row>
+          <Row term="Login panel">A sign-in surface is present.</Row>
+          <Row term="Status codes">Telling responses — 403 forbidden, 5xx errors.</Row>
+          <Row term="Banner">A version-disclosing Server banner.</Row>
+          <Row term="Unshielded">No WAF / CDN in front of the origin.</Row>
+          <Row term="TLS">Expired, self-signed, or obsolete (TLS 1.0 / 1.1).</Row>
+          <Row term="Headers">Missing security headers.</Row>
+        </dl>
+
+        <H4>Stage — the funnel pipeline</H4>
+        <dl style={dl}>
+          <Row term="Seed">Discovered by passive recon.</Row>
+          <Row term="Resolve">DNS resolves (dead names dropped).</Row>
+          <Row term="Liveness">Answers on HTTP/S across a wide web-port set (non-web dropped); each responding port becomes a sub-row.</Row>
+          <Row term="Visual">Screenshot + tech (parked / empty may be dropped).</Row>
+          <Row term="Fingerprint">TLS / headers / tech, and the Priority score is assigned.</Row>
+          <Row term="Select">Hand-pick the hosts worth a closer look — the funnel's last step. Loud scanning is then per-host in the Scan panel.</Row>
+        </dl>
+
+        <H4>Colours &amp; badges</H4>
+        <div style={swrow}>
+          <span style={swspan}>{sw('var(--green)')}2xx OK</span>
+          <span style={swspan}>{sw('var(--yellow)')}3xx redirect</span>
+          <span style={swspan}>{sw('var(--red)')}4xx / 5xx error</span>
+          <span style={swspan}>{sw('var(--text-muted)')}no response</span>
+        </div>
+        <p style={{ margin: '8px 0 4px', ...lead }}>
+          The shodan row's CVE badge is coloured by the worst CVSS (red ≥7, amber ≥4). Run <b>▲ CVE severity</b> to grade every
+          CVE — the full per-CVE severity, exploit class and CISA-KEV flag appear in the exported HTML report.
+        </p>
+        <dl style={{ ...dl, marginTop: 10 }}>
+          <Row term={<Chip label="On-Prem" color="var(--green)" />}>The org routes its own space — often a better target.</Row>
+          <Row term={<Chip label="Cloud" />}>Hosted or behind a CDN.</Row>
+          <Row term="Priority bar">Fills in proportion to the 0–100 score.</Row>
+          <Row term="◆ N">Findings gathered from per-host Scan panel runs.</Row>
+          <Row term="✦ type">Hannibal's AI site-type guess (bright = applied &amp; nudged Priority; dim = low-confidence suggestion). Your pick always wins.</Row>
+        </dl>
+
+        <H4>Getting around</H4>
+        <p style={{ margin: 0, ...lead }}>
+          Sort by any column header. Hover a Priority score for its point breakdown, or a truncated cell for the full value.
+          Check hosts (leftmost box) to select them, then <b>Scan</b> them per-host. Export the table (CSV / Excel / HTML) from the toolbar —
+          the HTML export carries this same Codex.
+        </p>
+    </Modal>
+  );
+}
+
+function TechChip({ t, onDark }: { t: string; onDark?: boolean }) {
+  return (
+    <span style={{
+      fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 4,
+      color: onDark ? 'rgba(255,255,255,0.82)' : 'var(--text-secondary)',
+      background: onDark ? 'rgba(255,255,255,0.10)' : 'var(--bg-surface)',
+      border: `1px solid ${onDark ? 'rgba(255,255,255,0.2)' : 'var(--border)'}`,
+    }}>{t}</span>
+  );
+}
+
+// A recognized product/service (Server banner, favicon, or header/cookie signature). Stronger
+// identity than a detected tech, so it reads as an accent-tinted chip. The tooltip explains the
+// inferred role (which nudges Priority) and where the match came from.
+function FingerprintChip({ f }: { f: { product: string; role: string | null; source: string } }) {
+  const title = `Identified from the ${f.source} signature`
+    + (f.role ? `. Role: ${f.role} — nudges Priority.` : '. Label only.');
+  return (
+    <span title={title} style={{
+      fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 4, cursor: 'default',
+      color: 'var(--purple-bright)', background: 'var(--purple-bg)',
+      border: '1px solid rgba(var(--purple-rgb), 0.4)',
+    }}>◎ {f.product}</span>
+  );
+}
+
+// Screenshot (picture) icon at a given px size — same glyph everywhere, just scaled (the
+// per-port sub-rows use a smaller one so they read as a lighter-weight version of the host row).
+function picIcon(size = 14) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <circle cx="8.5" cy="9.5" r="1.5" fill="currentColor" stroke="none" />
+      <path d="M21 15l-5-5L5 21" />
+    </svg>
+  );
+}
+const PIC_ICON = picIcon(14);
+
+// Pencil (note) icon — same construction/size as the picture icon so the two host-cell buttons
+// line up exactly (a text glyph baselined differently and looked off).
+function noteIcon(size = 14) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
+    </svg>
+  );
+}
+
+// Per-host site-type picker: curated list + "Other…" free text. Empty clears.
+// A curated pick nudges Priority server-side; the value shown reflects whatever
+// the operator last set (including an off-list custom label).
+function SiteTypeSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const isCustom = value !== '' && !(SITE_TYPES as readonly string[]).includes(value);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const boxStyle = {
+    fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '2px 5px', minWidth: 104, maxWidth: 168,
+    flexShrink: 0, background: 'var(--bg-surface)', color: 'var(--text-secondary)',
+    border: '1px solid var(--border)', borderRadius: 4,
+  } as const;
+
+  if (editing) {
+    const commit = () => { onChange(draft.trim()); setEditing(false); };
+    return (
+      <input autoFocus value={draft} placeholder="custom type…"
+        onChange={e => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(false); }}
+        style={{ ...boxStyle, width: 150 }} />
+    );
+  }
+
+  return (
+    <select value={isCustom ? '__custom__' : value}
+      title="Manually set what kind of site this is — corrects a blank or mislabeled AI guess and nudges Priority."
+      onChange={e => {
+        const v = e.target.value;
+        if (v === '__other__') { setDraft(isCustom ? value : ''); setEditing(true); }
+        else onChange(v);   // '' clears; a curated label sets + re-scores
+      }}
+      style={boxStyle}>
+      <option value="">— set —</option>
+      {SITE_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+      {isCustom && <option value="__custom__">{value}</option>}
+      <option value="__other__">Other…</option>
+    </select>
+  );
+}
+
+// Common HTTP codes offered in the status dropdown (operator can't free-type a code).
+const STATUS_CODES = [200, 201, 204, 301, 302, 304, 307, 308, 400, 401, 403, 404, 405, 429, 500, 501, 502, 503];
+
+// Editable STATUS cell: click the scheme chip to flip HTTP↔HTTPS; pick the code from a
+// dropdown. Both persist + re-score server-side. Shows the IP when there's no status yet.
+function StatusCell({ n, onFields }: { n: FunnelNode; onFields: (v: string, f: NodeFields) => void }) {
+  const scheme = n.scheme === 'http' ? 'http' : 'https';
+  const statusCol = statusColor(n.http_status);
+  const codes = n.http_status != null && !STATUS_CODES.includes(n.http_status)
+    ? [n.http_status, ...STATUS_CODES] : STATUS_CODES;
+  return (
+    <span style={{ display: 'inline-flex', gap: 5, alignItems: 'center', whiteSpace: 'nowrap' }}>
+      <button title="Click to switch scheme (HTTP ↔ HTTPS)"
+        onClick={() => onFields(n.value, { scheme: scheme === 'http' ? 'https' : 'http' })}
+        style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 6px', borderRadius: 4, cursor: 'pointer',
+          flex: '0 0 auto',
+          color: 'var(--text-secondary)', background: 'var(--bg-surface)', border: '1px solid var(--border)' }}>
+        {scheme.toUpperCase()}
+      </button>
+      <select value={n.http_status ?? ''} title="Set the HTTP status code"
+        onChange={e => onFields(n.value, { http_status: e.target.value === '' ? null : Number(e.target.value) })}
+        style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 6px', borderRadius: 4, cursor: 'pointer',
+          flex: '0 0 auto', width: 'auto', minWidth: 46,
+          color: statusCol, background: 'transparent', textAlignLast: 'center',
+          appearance: 'none', WebkitAppearance: 'none', MozAppearance: 'none',
+          border: `1px solid color-mix(in srgb, ${statusCol} 45%, transparent)` }}>
+        <option value="">—</option>
+        {codes.map(c => <option key={c} value={c}>{c}</option>)}
+      </select>
+      {n.edited_fields?.some(f => f === 'scheme' || f === 'http_status') && <EditedDot />}
+      {n.http_status == null && n.ip && (
+        <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 'var(--text-sm)' }}>{n.ip}</span>
+      )}
+    </span>
+  );
+}
+
+// Network owner cell: the AS org announcing the route + an on-prem/cloud tag (Team Cymru).
+// on-prem is highlighted (often a better target); cloud/CDN is muted. Org truncates; full
+// value + ASN on hover.
+function OwnerCell({ n }: { n: FunnelNode }) {
+  if (!n.hosting && !n.net_org) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
+  const onPrem = n.hosting === 'on-prem';
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 150 }}
+      title={`${n.net_org || 'unknown owner'}${n.net_asn ? ` (AS${n.net_asn})` : ''} — ${n.hosting || 'unknown'}`}>
+      {n.hosting && n.hosting !== 'unknown' && <Chip label={onPrem ? 'On-Prem' : 'Cloud'} color={onPrem ? 'var(--green)' : undefined} />}
+      {n.net_org && (
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
+          whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.3 }}>{n.net_org}</span>
+      )}
+    </div>
+  );
+}
+
+// CDN provider fronting the host (from the httpx probe). Blank when no CDN was detected.
+function CdnCell({ n }: { n: FunnelNode }) {
+  const name = (n.cdn_name || '').trim();
+  if (!name && !n.cdn) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
+  return <Chip label={name || 'CDN'} />;
+}
+
+// A small accent dot marking a field the operator manually overrode (survives re-probes).
+function EditedDot() {
+  return <span title="Manually edited — survives stage re-runs"
+    style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--purple-bright)',
+      display: 'inline-block', flex: '0 0 auto', cursor: 'default' }} />;
+}
+
+// Editable TITLE / SERVER / TECH: click to edit all three inline (tech is comma-separated).
+// Cinematic count-up for the funnel stage numbers: when a stage run populates the next
+// stage's count, the number rolls up to its new value with a brief accent glow. Skips the
+// initial mount (from === to) so it only fires on real changes, and honours
+// prefers-reduced-motion (snaps). Always kept mounted (even while a stage is pending and
+// showing '—') so a 0 → N change animates. [Impeccable #5 — Cinematic hero moment]
+function AnimatedNumber({ value, dash }: { value: number; dash?: boolean }) {
+  const [display, setDisplay] = useState(value);
+  const [glow, setGlow] = useState(false);
+  const prev = useRef(value);
+  const raf = useRef<number | null>(null);
+  const glowT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    const from = prev.current, to = value;
+    prev.current = value;
+    if (from === to) return;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { setDisplay(to); return; }
+    const dur = 440, start = performance.now(), ease = (t: number) => 1 - Math.pow(1 - t, 3);
+    setGlow(true);
+    if (raf.current) cancelAnimationFrame(raf.current);
+    const step = (now: number) => {
+      const k = Math.min((now - start) / dur, 1);
+      setDisplay(Math.round(from + (to - from) * ease(k)));
+      if (k < 1) { raf.current = requestAnimationFrame(step); }
+      else { glowT.current = setTimeout(() => setGlow(false), 260); }
+    };
+    raf.current = requestAnimationFrame(step);
+    return () => { if (raf.current) cancelAnimationFrame(raf.current); if (glowT.current) clearTimeout(glowT.current); };
+  }, [value]);
+  return (
+    <span style={{
+      textShadow: glow ? '0 0 14px rgba(var(--purple-rgb),0.55)' : '0 0 0 rgba(var(--purple-rgb),0)',
+      transition: 'text-shadow 300ms var(--ease)',
+    }}>{dash ? '—' : display}</span>
+  );
+}
+
+function TitleServerTech({ n, onFields }: { n: FunnelNode; onFields: (v: string, f: NodeFields) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(n.title ?? '');
+  const [server, setServer] = useState(n.server ?? '');
+  const [tech, setTech] = useState((n.technologies ?? []).join(', '));
+  useEffect(() => {
+    if (editing) return;   // don't clobber an in-progress edit when a background reload lands
+    setTitle(n.title ?? ''); setServer(n.server ?? ''); setTech((n.technologies ?? []).join(', '));
+    // join to a stable string so a background reload that hands back an equal-but-new
+    // technologies array doesn't re-run this sync effect on every poll.
+  }, [n.title, n.server, (n.technologies ?? []).join(','), editing]);
+
+  const inputStyle = {
+    fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '2px 5px', width: 210, maxWidth: '100%',
+    background: 'var(--bg-surface)', color: 'var(--text-primary)',
+    border: '1px solid var(--border)', borderRadius: 4,
+  } as const;
+
+  if (editing) {
+    const save = () => {
+      onFields(n.value, { title, server, technologies: tech.split(',').map(t => t.trim()).filter(Boolean) });
+      setEditing(false);
+    };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+        onKeyDown={e => { if (e.key === 'Escape') setEditing(false); }}>
+        <input autoFocus value={title} placeholder="title" onChange={e => setTitle(e.target.value)} style={inputStyle} />
+        <input value={server} placeholder="server" onChange={e => setServer(e.target.value)} style={inputStyle} />
+        <input value={tech} placeholder="tech, comma, separated" onChange={e => setTech(e.target.value)} style={inputStyle} />
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Button variant="secondary" size="sm" onClick={save}>Save</Button>
+          <Button variant="secondary" size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="af-editable" onClick={() => setEditing(true)} title="Click to edit title / server / tech"
+      style={{ cursor: 'text', minWidth: 80, borderRadius: 3, padding: '1px 3px', margin: '-1px -3px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span>{n.title || n.server || <span style={{ color: 'var(--text-muted)' }}>— add title / server —</span>}</span>
+        {n.edited_fields?.some(f => f === 'title' || f === 'server' || f === 'technologies') && <EditedDot />}
+        <span className="af-edit-glyph" aria-hidden="true" style={{ color: 'var(--text-muted)', display: 'inline-flex' }}>{noteIcon(11)}</span>
+      </div>
+      {((n.fingerprints?.length ?? 0) > 0 || (n.technologies?.length ?? 0) > 0) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
+          {n.fingerprints?.map(f => <FingerprintChip key={f.product} f={f} />)}
+          {n.technologies?.map(t => <TechChip key={t} t={t} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Add-info popup: operator-authored host intel by category. A CVE folds into shodan.vulns/
+// cve_meta (and becomes a promotable finding); Technology / Server / Title reuse the inline-field
+// override endpoint. Notes have their OWN ✎ button (note-only mode), so Note isn't a category here.
+const INFO_KINDS = [
+  { id: 'finding', label: 'Finding' }, { id: 'cve', label: 'CVE' }, { id: 'tech', label: 'Technology' },
+  { id: 'server', label: 'Server' }, { id: 'title', label: 'Title' },
+] as const;
+const SEVERITIES = ['', 'critical', 'high', 'medium', 'low', 'info'];
+
+function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
+  engId: string; node: FunnelNode; initialKind: string; onClose: () => void; onSaved: () => void;
+}) {
+  const noteOnly = initialKind === 'note';   // launched from the ✎ button → notes only, no picker
+  const [kind, setKind] = useState(noteOnly ? 'note'
+    : (INFO_KINDS.some(k => k.id === initialKind) ? initialKind : 'cve'));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [cveId, setCveId] = useState('');
+  const [cvss, setCvss] = useState('');
+  const [sev, setSev] = useState('');
+  const [kev, setKev] = useState(false);
+  const [text, setText] = useState(node.notes ?? '');
+  const [val, setVal] = useState('');
+  const [find, setFind] = useState({ title: '', severity: 'medium', description: '' });
+
+  async function save() {
+    setBusy(true); setErr('');
+    try {
+      if (kind === 'finding') {
+        await addManualFinding(engId, { title: find.title.trim(), severity: find.severity,
+          asset: node.value, description: find.description, promoted: true });
+      } else if (kind === 'cve') {
+        await enrichFunnelNode(engId, node.value, { kind: 'cve', cve_id: cveId.trim(),
+          cvss: cvss === '' ? null : Number(cvss), severity: sev || undefined, kev });
+      } else if (kind === 'note') {
+        await enrichFunnelNode(engId, node.value, { kind: 'note', text });
+      } else if (kind === 'tech') {
+        await setFunnelNodeFields(engId, node.value, { technologies: [...(node.technologies ?? []), val.trim()].filter(Boolean) });
+      } else if (kind === 'server') {
+        await setFunnelNodeFields(engId, node.value, { server: val.trim() });
+      } else if (kind === 'title') {
+        await setFunnelNodeFields(engId, node.value, { title: val.trim() });
+      }
+      onSaved();
+    } catch (e) { setErr(String(e)); setBusy(false); }
+  }
+
+  const canSave = kind === 'cve' ? /^CVE-\d{4}-\d{4,7}$/i.test(cveId.trim())
+    : kind === 'finding' ? find.title.trim().length > 0
+    : kind === 'note' ? true : val.trim().length > 0;
+  const inp: CSSProperties = { width: '100%', padding: '7px 9px', fontSize: 'var(--text-base)', fontFamily: MONO, boxSizing: 'border-box' };
+  const lab: CSSProperties = { fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '8px 0 3px' };
+
+  return (
+    <Modal onClose={onClose} ariaLabel={noteOnly ? 'Host note' : 'Add info'}>
+      <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 2 }}>{noteOnly ? 'Host note' : 'Add info'}</div>
+        <div data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 12 }}>{node.value}</div>
+
+        {!noteOnly && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            {INFO_KINDS.map(k => (
+              <button key={k.id} onClick={() => setKind(k.id)}
+                style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '3px 11px', borderRadius: 4, cursor: 'pointer',
+                  color: kind === k.id ? 'var(--bg-panel)' : 'var(--text-secondary)',
+                  background: kind === k.id ? 'var(--purple-bright)' : 'var(--bg-surface)',
+                  border: `1px solid ${kind === k.id ? 'var(--purple-bright)' : 'var(--border)'}` }}>
+                {k.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {kind === 'finding' && (
+          <>
+            <div style={lab}>Finding title</div>
+            <input style={inp} autoFocus placeholder="e.g. Exposed admin panel" value={find.title}
+              onChange={e => setFind({ ...find, title: e.target.value })} />
+            <div style={lab}>Severity</div>
+            <select style={inp} value={find.severity} onChange={e => setFind({ ...find, severity: e.target.value })}>
+              {SEVERITIES.filter(Boolean).map(s => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <div style={lab}>Description (optional)</div>
+            <textarea style={{ ...inp, minHeight: 80, resize: 'vertical' }} value={find.description}
+              onChange={e => setFind({ ...find, description: e.target.value })}
+              placeholder="What it is, impact, evidence…" />
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 6 }}>
+              Added to {node.value} and promoted to the reports.
+            </div>
+          </>
+        )}
+        {kind === 'cve' && (
+          <>
+            <div style={lab}>CVE ID</div>
+            <input style={inp} autoFocus placeholder="CVE-2021-26855" value={cveId} onChange={e => setCveId(e.target.value)} />
+            <div style={{ display: 'flex', gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <div style={lab}>CVSS (0–10)</div>
+                <input style={inp} type="number" min="0" max="10" step="0.1" placeholder="9.8" value={cvss} onChange={e => setCvss(e.target.value)} />
+              </div>
+              <div style={{ flex: 1 }}>
+                <div style={lab}>Severity</div>
+                <select style={inp} value={sev} onChange={e => setSev(e.target.value)}>
+                  {SEVERITIES.map(s => <option key={s} value={s}>{s || 'auto (from CVSS)'}</option>)}
+                </select>
+              </div>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, fontSize: 'var(--text-base)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input type="checkbox" checked={kev} onChange={e => setKev(e.target.checked)} /> CISA Known-Exploited (KEV)
+            </label>
+          </>
+        )}
+        {kind === 'note' && (
+          <>
+            <div style={lab}>Note about this host</div>
+            <textarea style={{ ...inp, minHeight: 120, resize: 'vertical' }} autoFocus value={text} onChange={e => setText(e.target.value)}
+              placeholder="Observations, context, next steps…" />
+          </>
+        )}
+        {(kind === 'tech' || kind === 'server' || kind === 'title') && (
+          <>
+            <div style={lab}>{kind === 'tech' ? 'Technology to add' : kind === 'server' ? 'Server banner' : 'Page title'}</div>
+            <input style={inp} autoFocus value={val} onChange={e => setVal(e.target.value)}
+              placeholder={kind === 'tech' ? 'e.g. WordPress' : kind === 'server' ? 'e.g. nginx/1.18' : 'e.g. Admin Login'} />
+          </>
+        )}
+
+        {err && <div style={{ color: 'var(--red)', fontSize: 'var(--text-sm)', marginTop: 8 }}>{err}</div>}
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 16 }}>
+          <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" size="sm" disabled={busy || !canSave} onClick={save}>{busy ? 'Saving…' : 'Save'}</Button>
+        </div>
+    </Modal>
+  );
+}
+
+// Severity → colour for the per-finding chips (mirrors the CVSS bands used elsewhere:
+// critical/high = red, medium = amber, low = green, info = muted).
+const SEV_COLOR: Record<string, string> = {
+  critical: 'var(--red)', high: 'var(--red)', medium: 'var(--yellow)',
+  low: 'var(--green)', info: 'var(--text-muted)',
+};
+
+// One folded finding, rendered as a leading kind/severity chip + the finding text. The
+// backend emits three shapes: "[sev] name" (nuclei/nikto), "path: /x" (exposed paths) and
+// "content: /x" (ffuf/ferox hits). The chip is a single compact glyph (C/H/M/L/I for
+// severities, P/W for path/web hits) so it barely eats horizontal space — the finding text
+// gets the room it needs instead of wrapping a few characters per line.
+const SEV_GLYPH: Record<string, string> = {
+  critical: 'C', high: 'H', medium: 'M', low: 'L', info: 'I',
+};
+function FindingLine({ text }: { text: string }) {
+  const sev = text.match(/^\[(critical|high|medium|low|info)\]\s*(.*)$/i);
+  const kind = text.match(/^(path|content):\s*(.*)$/i);
+  let label: string, glyph: string, color: string, body: ReactNode, bodyMono = false;
+  if (sev) {
+    label = sev[1].toLowerCase();
+    glyph = SEV_GLYPH[label] ?? '•';
+    color = SEV_COLOR[label] ?? 'var(--text-secondary)';
+    body = sev[2] || '—';
+  } else if (kind) {
+    const isPath = kind[1].toLowerCase() === 'path';
+    label = isPath ? 'path' : 'web';
+    glyph = isPath ? 'P' : 'W';
+    color = 'var(--purple-bright)';
+    body = kind[2]; bodyMono = true;
+  } else {
+    label = 'note';
+    glyph = '•';
+    color = 'var(--text-muted)';
+    body = text;
+  }
+  return (
+    <div data-nogreek style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}>
+      <span title={label} style={{
+        flexShrink: 0, boxSizing: 'border-box', width: 17, height: 17, textAlign: 'center',
+        fontFamily: MONO, fontSize: 'var(--text-xs)', fontWeight: 700, lineHeight: '16px',
+        letterSpacing: 0, borderRadius: 3, color,
+        background: `color-mix(in srgb, ${color} 12%, transparent)`,
+        border: `1px solid color-mix(in srgb, ${color} 38%, transparent)`,
+      }}>{glyph}</span>
+      <span style={{
+        fontFamily: bodyMono ? MONO : undefined, fontSize: 'var(--text-sm)', lineHeight: 1.4,
+        color: 'var(--text-secondary)', wordBreak: 'break-word', minWidth: 0,
+      }}>{body}</span>
+    </div>
+  );
+}
+
+// Full pop-out of a host's findings, mirroring the Codex modal (shared <Modal>, portal, Esc /
+// click-outside close). Groups findings_list by category — CVEs and other vulns (severity-sorted),
+// exposed paths, content hits, notes — instead of the old inline tooltip/expander.
+const _SEV_RANK = ['critical', 'high', 'medium', 'low', 'info'];
+function FindingsModal({ node, onClose }: { node: FunnelNode; onClose: () => void }) {
+  const list = node.findings_list ?? [];
+  const cves: string[] = [], vulns: string[] = [], paths: string[] = [], content: string[] = [], notes: string[] = [];
+  for (const t of list) {
+    // Any bracketed severity token counts as a vuln/CVE — the backend can emit '[unknown]' (nuclei)
+    // alongside the canonical five, so don't hard-code the list here or those land in Notes.
+    const sev = t.match(/^\[([a-z]+)\]\s*(.*)$/i);
+    const kind = t.match(/^(path|content):\s*(.*)$/i);
+    if (sev) (/CVE-\d{4}-\d+/i.test(sev[2]) ? cves : vulns).push(t);
+    else if (kind) (kind[1].toLowerCase() === 'path' ? paths : content).push(t);
+    else notes.push(t);
+  }
+  // Rank by severity; an unrecognized token (e.g. 'unknown') sorts to the BOTTOM, not the top.
+  const rank = (s: string) => { const i = _SEV_RANK.indexOf(s.toLowerCase()); return i < 0 ? _SEV_RANK.length : i; };
+  const bySev = (a: string, b: string) =>
+    rank(a.match(/^\[(\w+)\]/)?.[1] || 'info') - rank(b.match(/^\[(\w+)\]/)?.[1] || 'info');
+  cves.sort(bySev); vulns.sort(bySev);
+  const groups: [string, string[]][] = ([
+    ['CVEs', cves], ['Vulnerabilities', vulns], ['Exposed paths', paths],
+    ['Content hits', content], ['Notes', notes],
+  ] as [string, string[]][]).filter(([, items]) => items.length);
+  return (
+    <Modal onClose={onClose} ariaLabel={`Findings for ${node.value}`} maxWidth={720}
+      scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
+      <Button onClick={onClose} aria-label="Close findings" variant="secondary" size="sm"
+        style={{ position: 'absolute', top: 12, right: 14 }}>✕</Button>
+      <h3 data-nogreek style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--red)', letterSpacing: '0.04em' }}>
+        ◆ Findings — {node.value}
+      </h3>
+      <p data-nogreek style={{ margin: '0 0 16px', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+        {list.length} finding{list.length === 1 ? '' : 's'} from Deep, per-host scans, Shodan &amp; version→CVE correlation.
+      </p>
+      {list.length === 0 ? (
+        <p style={{ color: 'var(--text-muted)' }}>No finding detail recorded for this host.</p>
+      ) : (
+        <div style={{ display: 'grid', gap: 16 }}>
+          {groups.map(([title, items]) => (
+            <div key={title}>
+              <div data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
+                letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: 7 }}>
+                {title} <span style={{ opacity: 0.6 }}>({items.length})</span>
+              </div>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {items.map((f, i) => <FindingLine key={i} text={f} />)}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// Per-tool boolean switches shown as toggle chips above the Scan-panel command editor. Every flag
+// here is documented in skills/<tool>.md, so flipping one never trips the command linter. Toggling
+// a chip adds/removes the bare flag from the editable command string (value-carrying flags like
+// -rl/-t stay in the text box). Keyed by the command's `tool`.
+const SCAN_SWITCHES: Record<string, { flag: string; label: string; hint: string }[]> = {
+  nuclei: [
+    { flag: '-silent', label: 'silent', hint: 'results only — no banner/progress' },
+    { flag: '-nc', label: 'no-color', hint: 'disable ANSI colour' },
+    { flag: '-duc', label: 'no-update', hint: 'skip the template update check' },
+    { flag: '-jsonl', label: 'jsonl', hint: 'JSON-lines output (parseable)' },
+  ],
+  ffuf: [
+    { flag: '-r', label: 'follow-redirects', hint: 'follow 3xx redirects' },
+    { flag: '-ac', label: 'auto-calibrate', hint: 'auto-filter soft-404 noise' },
+  ],
+  feroxbuster: [
+    { flag: '--thorough', label: 'thorough', hint: 'link extraction + heuristics (louder)' },
+    { flag: '--auto-bail', label: 'auto-bail', hint: 'stop on WAF/error storms' },
+    { flag: '--no-recursion', label: 'no-recursion', hint: 'single flat pass' },
+    { flag: '-r', label: 'follow-redirects', hint: 'follow 3xx redirects' },
+    { flag: '-k', label: 'insecure-tls', hint: 'ignore TLS cert errors' },
+  ],
+  nikto: [
+    { flag: '-nointeractive', label: 'non-interactive', hint: 'no prompts (unattended)' },
+    { flag: '-no404', label: 'no-404-guess', hint: 'fewer false positives' },
+    { flag: '-ssl', label: 'force-ssl', hint: 'force HTTPS' },
+  ],
+  wpscan: [
+    { flag: '--random-user-agent', label: 'random-UA', hint: 'rotate the User-Agent' },
+  ],
+};
+
+const scanHasFlag = (cmd: string, flag: string): boolean => cmd.split(/\s+/).includes(flag);
+function scanToggleFlag(cmd: string, flag: string): string {
+  const toks = cmd.trim().split(/\s+/).filter(Boolean);
+  const i = toks.indexOf(flag);
+  if (i >= 0) toks.splice(i, 1); else toks.push(flag);   // append boolean flags (order-independent)
+  return toks.join(' ');
+}
+
+function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onToggleScan, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, enterIndex = 0 }: {
+  n: FunnelNode; engId: string;
+  clusterCount?: number; clusterOpen?: boolean; onToggleCluster?: () => void;
+  scanOpen?: boolean; onToggleScan?: () => void;
+  onOpenScan?: (tool: string) => void;
+  stepSelected?: boolean; onStepSelect?: (v: string, checked: boolean, shift: boolean) => void;
+  stepRunning?: string;   // stage currently running on this host (per-host step run) — shows a spinner
+  onAct: (v: string, a: 'eliminate' | 'select' | 'deselect') => void;
+  onType: (v: string, siteType: string) => void;
+  onFields: (v: string, fields: NodeFields) => void;
+  onShot: (s: { file: string; host: string; tech: string[] }) => void;
+  onInfo: (n: FunnelNode, kind: string) => void;
+  enterIndex?: number;   // position in the list, for the first-paint stagger delay
+}) {
+  const scored = n.score != null;
+  const [showFind, setShowFind] = useState(false);
+
+  // Priority breakdown → native multi-line tooltip (like the funnel-rail tooltips).
+  const priorityTitle = !scored
+    ? 'Not scored yet — priority is computed at the Fingerprint stage.'
+    : [
+        `${n.value} — ${n.score}/100`,
+        ...(n.score_breakdown ?? []).map(b => `+${b.points} ${b.desc}`),
+        'Informational — check the host (leftmost box) to promote it.',
+      ].join('\n');
+
+  return (
+    <tr id={`hostrow-${n.value}`} className="af-row-in" style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top',
+      animationDelay: `${Math.min(enterIndex, 12) * 35}ms`,
+      // When the Scan panel is open, wash the whole host row with the panel's own faint tint so the
+      // two read as one expanded block: the tall detail cell forces a tall row, and the dead space
+      // under the short left cells now reads as intentional padding instead of a watermark-lit void.
+      ...(scanOpen
+        ? { background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)' }
+        : stepSelected
+          ? { background: 'color-mix(in srgb, var(--purple-bright) 6%, transparent)' }
+          : {}) }}>
+      <td style={{ padding: '4px 4px 4px 8px', verticalAlign: 'top' }}>
+        {/* onClick carries the shift key + the post-toggle checked state (checkbox flips before
+            click fires), so shift-click can select a whole range. onChange is a no-op that keeps
+            React's controlled input happy and still handles keyboard (Space) toggling. */}
+        <input type="checkbox" checked={stepSelected}
+          onClick={e => onStepSelect?.(n.value, (e.currentTarget as HTMLInputElement).checked, e.shiftKey)}
+          onChange={() => { /* state handled in onClick */ }}
+          aria-label={`Select ${n.value}`}
+          title="Select this host — promotes it (counts in Selected, included in Selected-scope exports, passes the Select stage) and targets it for the run-step bar. Shift-click another row to select the range." />
+      </td>
+      <td style={{ padding: '4px 8px', fontFamily: MONO, whiteSpace: 'nowrap' }}>
+        <a className="af-hostlink" href={hostUrl(n)} target="_blank" rel="noopener noreferrer"
+          title={`Open ${hostUrl(n)} in a new tab`}>{n.value}</a>
+        {n.ntype === 'ip'
+          ? <span style={{ color: 'var(--text-muted)', marginLeft: 4 }}>[ip]{n.ptr ? ` ${n.ptr}` : ''}</span>
+          : n.ip && <span style={{ color: 'var(--text-muted)', marginLeft: 4 }}>({n.ip})</span>}
+        {n.screenshot && (
+          <button title="View screenshot" aria-label="View screenshot"
+            onClick={() => onShot({ file: n.screenshot!, host: n.value, tech: n.technologies ?? [] })}
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 22, height: 20, marginLeft: 8, verticalAlign: '-5px', padding: 0, cursor: 'pointer',
+              background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-muted)' }}>
+            {PIC_ICON}
+          </button>
+        )}
+        <button title={n.notes ? `Note: ${n.notes}` : 'Add a note about this host'} aria-label="Host note"
+          onClick={() => onInfo(n, 'note')}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            width: 22, height: 20, marginLeft: 6, verticalAlign: '-5px', padding: 0, cursor: 'pointer',
+            background: n.notes ? 'color-mix(in srgb, var(--purple-bright) 22%, transparent)' : 'var(--bg-surface)',
+            border: `1px solid ${n.notes ? 'var(--purple-bright)' : 'var(--border)'}`, borderRadius: 4,
+            color: n.notes ? 'var(--purple-bright)' : 'var(--text-muted)' }}>
+          {noteIcon(14)}
+        </button>
+        {clusterCount > 0 && onToggleCluster && (
+          <button onClick={onToggleCluster}
+            title={`${clusterCount} duplicate host(s) serving the same app — scanned once. Click to ${clusterOpen ? 'hide' : 'show'}.`}
+            style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)', cursor: 'pointer',
+              background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 999,
+              color: 'var(--text-secondary)' }}>
+            {clusterOpen ? '▾' : '▸'} ×{clusterCount + 1}
+          </button>
+        )}
+        {(n.ports?.length ?? 0) > 1 && (
+          <span title={`Answers on ${n.ports!.length} web ports: ${n.ports!.map(p => p.port).join(', ')} — each shown as a sub-row below`}
+            style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)',
+              background: 'color-mix(in srgb, var(--purple-bright) 14%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)',
+              borderRadius: 999, color: 'var(--purple-bright)' }}>
+            {n.ports!.length} ports
+          </span>
+        )}
+        {(n.scanned_tools?.length ?? 0) > 0 && (
+          <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+            {n.scanned_tools!.map(t => {
+              const cc = 'var(--purple-bright)';   // uniform theme accent (was per-tool toolCat)
+              return (
+                <button key={t} data-nogreek onClick={() => onOpenScan?.(t)}
+                  title={`View the ${t} scan output for this host`}
+                  style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.03em', padding: '0 6px', height: 15,
+                    lineHeight: '13px', borderRadius: 999, cursor: 'pointer', color: cc,
+                    background: `color-mix(in srgb, ${cc} 14%, transparent)`,
+                    border: `1px solid color-mix(in srgb, ${cc} 40%, transparent)` }}>
+                  {t}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </td>
+      <td style={{ padding: '4px 8px', color: 'var(--text-secondary)', fontFamily: MONO, whiteSpace: 'nowrap' }}>
+        {STAGE_LABEL[n.stage] ?? n.stage}
+        {stepRunning && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 3,
+            fontSize: 'var(--text-xs)', color: 'var(--purple-bright)' }}>
+            <span className="af-pulse-dot" style={{ width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto' }} />
+            {STAGE_LABEL[stepRunning] ?? stepRunning}…
+          </div>
+        )}
+      </td>
+      <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
+        <StatusCell n={n} onFields={onFields} />
+      </td>
+      <td data-nogreek style={{ padding: '4px 8px' }}>
+        <OwnerCell n={n} />
+      </td>
+      <td data-nogreek style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
+        <CdnCell n={n} />
+      </td>
+      <td data-nogreek style={{ padding: '4px 8px', color: 'var(--text-secondary)' }}>
+        <TitleServerTech n={n} onFields={onFields} />
+        {n.shodan && <ShodanChips s={n.shodan} />}
+        <button onClick={() => onInfo(n, 'finding')} title="Add info (finding, CVE, technology, server, title)"
+          style={{ marginTop: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer',
+            background: 'var(--bg-surface)', border: '1px dashed var(--border)', borderRadius: 4, color: 'var(--text-muted)' }}>
+          + add info
+        </button>
+      </td>
+      <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
+        <SiteTypeSelect value={n.operator_type ?? ''} onChange={v => onType(n.value, v)} />
+        {n.ai_type && !(n.operator_type ?? '').trim() && (
+          <div title={`Hannibal's auto-classification — ${Math.round(n.ai_type.confidence * 100)}% confident.`
+            + (n.ai_type.applied ? ' Applied: nudges Priority.' : ' Below the confidence bar — a suggestion only.')
+            + ' Pick a type above to override.'}
+            style={{ marginTop: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', display: 'flex', alignItems: 'center',
+              gap: 5, cursor: 'default', color: n.ai_type.applied ? 'var(--purple-bright)' : 'var(--text-muted)' }}>
+            <span style={{ letterSpacing: '0.04em' }}>✦ {n.ai_type.type}</span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              {Math.round(n.ai_type.confidence * 100)}%{n.ai_type.applied ? '' : ' · low'}
+            </span>
+          </div>
+        )}
+      </td>
+      <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }} title={priorityTitle}>
+        {scored ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 120, cursor: 'default' }}>
+            <div style={{ position: 'relative', flex: 1, height: 6, background: 'var(--border)', borderRadius: 3 }}>
+              <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3,
+                width: `${Math.min(100, n.score!)}%`, background: scoreColor(n.score!) }} />
+            </div>
+            <span style={{ fontFamily: MONO, fontSize: 'var(--text-base)', width: 22, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: scoreColor(n.score!) }}>{n.score}</span>
+          </div>
+        ) : (
+          <span style={{ fontFamily: MONO, color: 'var(--text-muted)', cursor: 'default' }}>—</span>
+        )}
+      </td>
+      <td style={{ padding: '4px 8px' }}>
+        {n.findings ? (
+          <>
+            <button onClick={() => setShowFind(true)}
+              title="Open the full findings for this host"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', cursor: 'pointer',
+                color: 'color-mix(in srgb, var(--red) 80%, var(--text-primary))', background: 'transparent', fontVariantNumeric: 'tabular-nums',
+                border: '1px solid color-mix(in srgb, var(--red) 45%, transparent)', borderRadius: 999, padding: '2px 7px' }}>
+              ◆ {n.findings}{(n.findings_list?.length ?? 0) > 0 && <span style={{ opacity: 0.6 }}>⇱</span>}
+            </button>
+            {showFind && <FindingsModal node={n} onClose={() => setShowFind(false)} />}
+          </>
+        ) : ''}
+      </td>
+      <td style={{ padding: '4px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+          {onToggleScan && (
+            <Button variant="secondary" size="sm" onClick={onToggleScan}
+              title="Per-host scan commands — nuclei / ffuf / feroxbuster / nikto / nmap, editable and runnable inline">
+              {scanOpen ? '▾' : '▸'} Scan
+            </Button>
+          )}
+          <Button variant="secondary" size="sm" onClick={() => onAct(n.value, 'eliminate')}>Drop</Button>
+        </span>
+      </td>
+    </tr>
+  );
+}
+
+// Streaming output for one scan command: appended chunks + a running flag. `blocked`
+// marks a scope/authorization refusal so the pre reads as a stopped state, not a run.
+interface ScanOutput { lines: string[]; running: boolean; blocked?: boolean; }
+
+// Per-host Scan panel — the expanded detail row under a host. Loads template-filled scan
+// command lines (nuclei / ffuf / feroxbuster / nikto / nmap + a tech-based one), each editable
+// and runnable inline (streamed via runCommandStream, same executor as the Command tab). The
+// AI Regenerate button re-tailors the whole set to this host. Independent of the funnel run-lock.
+// The Select box's per-tool scan tallies: 6 rows (5 named tools + "other"), each a live count of
+// alive hosts scanned; click a row to list those hosts, click a host to jump to its table row.
+function ScanSummary({ summary, onJump }: { summary: Record<string, string[]>; onJump: (v: string) => void }) {
+  const [open, setOpen] = useState('');
+  const TILES: { id: string; label: string }[] = [
+    { id: 'nuclei', label: 'nuclei' }, { id: 'ffuf', label: 'ffuf' },
+    { id: 'feroxbuster', label: 'ferox' }, { id: 'nikto', label: 'nikto' },
+    { id: 'nmap', label: 'nmap' }, { id: 'other', label: 'other' },
+  ];
+  const openHosts = open ? (summary[open] ?? []) : [];
+  return (
+    <div style={{ marginTop: 6, minWidth: 174 }}>
+      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: MONO, letterSpacing: '0.08em', marginBottom: 4 }}>SCANS</div>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
+        {TILES.map(({ id, label }) => {
+          const hosts = summary[id] ?? [];
+          const cc = 'var(--purple-bright)';   // uniform accent across all scan tiles (was per-tool toolCat)
+          const has = hosts.length > 0;
+          const isOpen = open === id;
+          return (
+            <button key={id} onClick={() => setOpen(isOpen ? '' : (has ? id : ''))} disabled={!has}
+              title={has ? `${hosts.length} host(s) scanned with ${label} — click for the list` : `no ${label} scans yet`}
+              style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                padding: '8px 4px', borderRadius: 7, cursor: has ? 'pointer' : 'default',
+                background: isOpen ? `color-mix(in srgb, ${cc} 12%, var(--bg-surface))` : 'var(--bg-surface)',
+                border: `1px solid ${isOpen ? cc : 'var(--border)'}`,
+                opacity: has ? 1 : 0.45 }}>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 16, lineHeight: 1.1,
+                color: has ? cc : 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{hosts.length}</span>
+              <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.03em',
+                color: 'var(--text-muted)' }}>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {open && openHosts.length > 0 && (
+        <div style={{ display: 'grid', gap: 1, marginTop: 5, padding: '4px 5px', borderRadius: 5,
+          background: 'var(--bg-black)', border: '1px solid var(--border)' }}>
+          {openHosts.map(h => (
+            <button key={h} data-nogreek onClick={() => onJump(h)} title={`Jump to ${h}`}
+              style={{ textAlign: 'left', fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 4px', borderRadius: 3,
+                background: 'transparent', border: 'none', cursor: 'pointer', color: 'var(--text-secondary)',
+                whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {h}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
+  n: FunnelNode; engId: string; onChanged?: () => void; initialTool?: string;
+  onShot?: (s: { file: string; host: string; tech: string[]; status?: number | null }) => void;
+}) {
+  const [cmds, setCmds] = useState<HostScanCommand[] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [regenIds, setRegenIds] = useState<Set<string>>(new Set());   // command ids currently AI-tailoring
+  // Edited command text + streaming output, both keyed by `${n.value}-${cmd.id}`.
+  const [values, setValues] = useState<Map<string, string>>(new Map());
+  const [outputs, setOutputs] = useState<Map<string, ScanOutput>>(new Map());
+  const [sudoReq, setSudoReq] = useState<{ key: string; command: string; tool?: string; nmap?: boolean } | null>(null);
+  const abortsRef = useRef<Map<string, { abort: () => void }>>(new Map());
+  const [selected, setSelected] = useState<string>(initialTool ?? '');   // focused tool id (rail selection)
+  // "Screenshot discovered pages" (ffuf/feroxbuster): which response codes to shoot + in-flight flag.
+  const [shotCodes, setShotCodes] = useState<Set<number>>(new Set([200, 301, 302]));
+  const [shotting, setShotting] = useState(false);
+  const [fuzzShots, setFuzzShots] = useState<FuzzShot[]>(n.fuzz_shots ?? []);
+  useEffect(() => { setFuzzShots(n.fuzz_shots ?? []); }, [n.value, n.fuzz_shots]);
+
+  const keyOf = (id: string) => `${n.value}-${id}`;
+
+  // Seed edited-command values from a freshly loaded/regenerated command set.
+  const seedValues = useCallback((list: HostScanCommand[]) => {
+    setValues(prev => {
+      const next = new Map(prev);
+      for (const c of list) next.set(keyOf(c.id), c.command);
+      return next;
+    });
+  }, [n.value]);
+
+  // Load templates on first expand (this component only mounts once expanded).
+  useEffect(() => {
+    let live = true;
+    setLoading(true); setErr('');
+    getHostScanCommands(engId, n.value)
+      .then(res => { if (!live) return; setCmds(res.commands); seedValues(res.commands); })
+      .catch(e => { if (live) setErr(e instanceof Error ? e.message : String(e)); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [engId, n.value, seedValues]);
+
+  // Abort any in-flight runs when the panel collapses (unmounts).
+  useEffect(() => () => { abortsRef.current.forEach(c => c.abort()); abortsRef.current.clear(); }, []);
+
+  // Opened from a host-row tag: focus that tool and load its stored output into the console.
+  useEffect(() => {
+    if (!initialTool) return;
+    setSelected(initialTool);
+    getScanResult(engId, n.value, initialTool)
+      .then(r => setOutputs(prev => new Map(prev).set(`${n.value}-${initialTool}`, { lines: [r.output], running: false })))
+      .catch(() => { /* no stored output */ });
+  }, [initialTool, engId, n.value]);
+
+  async function runCmd(key: string, command: string, sudoPassword?: string, tool?: string) {
+    const cmd = command.trim();
+    if (!cmd) return;
+    abortsRef.current.get(key)?.abort();
+    const abort = new AbortController();
+    abortsRef.current.set(key, abort);
+    setOutputs(prev => new Map(prev).set(key, { lines: [], running: true }));
+
+    const acc: string[] = [];
+    let completed = false;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    try {
+      const res = await runCommandStream(engId, cmd, 'active-panel', '', abort.signal, sudoPassword);
+      if (!res.body) return;
+      reader = res.body.getReader();
+      const dec = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) { completed = true; break; }
+        if (abort.signal.aborted) break;
+        const text = dec.decode(value);
+        // Privileged command — pop the sudo modal, then re-run this same block with the password.
+        if (text.includes('[SUDO_REQUIRED]')) {
+          setOutputs(prev => {
+            const cur = prev.get(key) ?? { lines: [], running: true };
+            return new Map(prev).set(key, { ...cur, lines: [...cur.lines, '▲ awaiting sudo password…\n'] });
+          });
+          setSudoReq({ key, command: cmd, tool });
+          break;
+        }
+        if (text.includes('[BLOCKED]')) {
+          setOutputs(prev => new Map(prev).set(key, { lines: [text], running: false, blocked: true }));
+          break;
+        }
+        acc.push(text);
+        setOutputs(prev => {
+          const cur = prev.get(key) ?? { lines: [], running: true };
+          return new Map(prev).set(key, { ...cur, lines: [...cur.lines, text] });
+        });
+      }
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return;
+      setOutputs(prev => {
+        const cur = prev.get(key) ?? { lines: [], running: false };
+        return new Map(prev).set(key, { ...cur, lines: [...cur.lines, `[ERROR] ${e}`] });
+      });
+    } finally {
+      try { reader?.releaseLock(); } catch { /* already released */ }
+      setOutputs(prev => {
+        const cur = prev.get(key);
+        if (!cur) return prev;
+        return new Map(prev).set(key, { ...cur, running: false });
+      });
+    }
+    // A normally-finished run (EOF, not aborted/sudo/blocked) is recorded on the host so the
+    // row tags + Select-box counters pick it up.
+    if (completed && tool) {
+      const output = acc.join('');
+      const m = output.match(/\[exit code:\s*(-?\d+)\]/);
+      try {
+        await recordScanResult(engId, n.value, {
+          tool: tool.toLowerCase(), command: cmd, output, exit_code: m ? parseInt(m[1], 10) : null,
+        });
+        onChanged?.();
+      } catch { /* non-fatal */ }
+    }
+  }
+
+  // nmap is special: the two-phase privileged scan (nmap_deep_scan) via its own SSE endpoint,
+  // which persists structured results + records the run server-side. Not an editable command.
+  function runNmap(key: string, sudoPassword?: string, protocols = 'tcp') {
+    abortsRef.current.get(key)?.abort();
+    setOutputs(prev => new Map(prev).set(key, { lines: [], running: true }));
+    const abort = nmapScanHost(engId, n.value, ev => {
+      const t = ev.type as string;
+      if (t === 'sudo_required') {
+        setOutputs(prev => {
+          const cur = prev.get(key) ?? { lines: [], running: true };
+          return new Map(prev).set(key, { ...cur, lines: [...cur.lines, `▲ ${(ev.message as string) ?? 'sudo password required'}\n`] });
+        });
+        setSudoReq({ key, command: 'nmap (two-phase privileged scan)', nmap: true });
+      } else if (t === 'output') {
+        setOutputs(prev => {
+          const cur = prev.get(key) ?? { lines: [], running: true };
+          return new Map(prev).set(key, { ...cur, lines: [...cur.lines, String(ev.text ?? '')] });
+        });
+      } else if (t === 'error') {
+        setOutputs(prev => {
+          const cur = prev.get(key) ?? { lines: [], running: false };
+          return new Map(prev).set(key, { ...cur, lines: [...cur.lines, `[ERROR] ${ev.error}\n`], running: false });
+        });
+      } else if (t === 'done') {
+        setOutputs(prev => {
+          const cur = prev.get(key);
+          return cur ? new Map(prev).set(key, { ...cur, running: false }) : prev;
+        });
+        onChanged?.();
+      }
+    }, { protocols, sudoPassword });
+    abortsRef.current.set(key, { abort });
+  }
+
+  function cancelCmd(key: string) {
+    abortsRef.current.get(key)?.abort();
+    abortsRef.current.delete(key);
+    setOutputs(prev => {
+      const cur = prev.get(key);
+      if (!cur) return prev;
+      return new Map(prev).set(key, { ...cur, running: false, lines: [...cur.lines, '\n■ Halted.\n'] });
+    });
+  }
+
+  // Per-row ✦: AI-tailor ONE command, seeded with the operator's current text, and swap just
+  // that row in place. Regenerating a single command is far faster than the whole set.
+  async function regenerateOne(id: string) {
+    const cur = values.get(keyOf(id)) ?? cmds?.find(c => c.id === id)?.command ?? '';
+    setRegenIds(prev => new Set(prev).add(id)); setErr('');
+    try {
+      const res = await regenerateHostScanCommands(engId, n.value, id, cur);
+      const fresh = res.commands.find(c => c.id === id) ?? res.commands[0];
+      if (fresh) {
+        setCmds(prev => (prev ? prev.map(c => (c.id === id ? fresh : c)) : prev));
+        setValues(prev => new Map(prev).set(keyOf(id), fresh.command));
+      }
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setRegenIds(prev => { const nx = new Set(prev); nx.delete(id); return nx; }); }
+  }
+
+  // The focused tool: the rail's selection, falling back to the first command.
+  const active = cmds?.find(c => c.id === selected) ?? cmds?.[0] ?? null;
+  const aKey = active ? keyOf(active.id) : '';
+  const aVal = active ? (values.get(aKey) ?? active.command) : '';
+  const aOut = active ? outputs.get(aKey) : undefined;
+  const aRunning = aOut?.running ?? false;
+  const aRegen = active ? regenIds.has(active.id) : false;
+  const cat = 'var(--purple-bright)';   // uniform theme accent for the scan panel (was per-tool catOf)
+  const isNmap = active?.id === 'nmap';   // the two-phase privileged scan — not an editable command
+  const isFuzz = active?.id === 'ffuf' || active?.id === 'feroxbuster';   // content discovery → screenshottable
+
+  const captureHits = useCallback(async () => {
+    if (!active || !isFuzz || shotting) return;
+    const codes = [...shotCodes];
+    if (!codes.length) { toast.error('Pick at least one response code to screenshot.'); return; }
+    setShotting(true);
+    const t = toast.info(`Screenshotting ${active.id} pages (${codes.join('/')})…`, { ttl: 0 });
+    try {
+      const res = await screenshotHits(engId, n.value, active.id as 'ffuf' | 'feroxbuster', codes);
+      setFuzzShots(res.fuzz_shots ?? []);
+      onChanged?.();
+      if (!res.installed) updateToast(t, { kind: 'error', msg: 'gowitness is not installed on this host.', ttl: 7000 });
+      else if (res.captured === 0) updateToast(t, { kind: 'info', msg: res.message ?? 'No pages matched those codes.', ttl: 7000 });
+      else updateToast(t, { kind: 'success', msg: `Captured ${res.captured}${res.requested > res.captured ? ` of ${res.requested}` : ''} page screenshot(s).`, ttl: 7000 });
+    } catch (e) {
+      updateToast(t, { kind: 'error', msg: `Screenshot failed: ${e instanceof Error ? e.message : String(e)}`, ttl: 8000 });
+    } finally { setShotting(false); }
+  }, [active, isFuzz, shotting, shotCodes, engId, n.value, onChanged]);
+
+  return (
+    <div style={{ background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)',
+      borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)',
+      padding: '10px 16px 14px 26px', display: 'flex', flexDirection: 'column', gap: 10,
+      // Pin the panel to the left edge so it stays in view while the wide host table scrolls
+      // horizontally, and cap it to the visible area so its content never drifts off-screen.
+      position: 'sticky', left: 0, maxWidth: '100vw', boxSizing: 'border-box' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+          Scan <b style={{ color: 'var(--text-primary)' }}>{n.value}</b>
+        </span>
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+          · pick a tool · ✦ AI tailors it to this host
+        </span>
+      </div>
+
+      {loading && <div style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>Loading commands…</div>}
+      {err && <div className="notif info" style={{ margin: 0 }}>Scan commands: {err}</div>}
+      {!loading && !err && cmds && cmds.length === 0 && (
+        <div style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>No scan commands available for this host.</div>
+      )}
+
+      {active && (
+        <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)',
+          background: 'var(--bg-black)', overflow: 'hidden' }}>
+
+          {/* Tool rail — one tab per command, category-tinted; click to focus. */}
+          <div style={{ display: 'flex', gap: 6, padding: '8px 10px', overflowX: 'auto',
+            borderBottom: '1px solid var(--border)' }}>
+            {cmds!.map(c => {
+              const cc = 'var(--purple-bright)';   // uniform theme accent (was per-tool catOf)
+              const on = c.id === active.id;
+              const cRun = outputs.get(keyOf(c.id))?.running ?? false;
+              const cWarn = (c.warnings?.length ?? 0) > 0;
+              return (
+                <button key={c.id} onClick={() => setSelected(c.id)} title={c.note}
+                  style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 7,
+                    fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.06em', textTransform: 'uppercase',
+                    padding: '5px 11px', borderRadius: 7, cursor: 'pointer',
+                    color: on ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    background: on ? `color-mix(in srgb, ${cc} 15%, transparent)` : 'var(--bg-surface)',
+                    border: `1px solid ${on ? `color-mix(in srgb, ${cc} 50%, transparent)` : 'var(--border)'}` }}>
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: cc,
+                    boxShadow: cRun ? `0 0 0 3px color-mix(in srgb, ${cc} 30%, transparent)` : 'none' }} />
+                  {c.tool}
+                  {c.id === 'tech' && <span data-nogreek style={{ fontSize: 'var(--text-xs)', color: cc, letterSpacing: 0,
+                    background: `color-mix(in srgb, ${cc} 16%, transparent)`, borderRadius: 999, padding: '0 5px' }}>tech</span>}
+                  {cWarn && <span style={{ color: 'var(--yellow)' }}>⚠</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Focused editor + console for the selected tool. */}
+          <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', letterSpacing: '0.08em',
+                textTransform: 'uppercase', color: cat, fontWeight: 600 }}>{active.tool}</span>
+              {active.note && <span data-nogreek style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)' }}>{active.note}</span>}
+              <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flex: 'none' }}>
+                {!isNmap && (
+                  <button onClick={() => regenerateOne(active.id)} disabled={aRegen || aRunning}
+                    title="AI-tailor this command to the host's stack, ports and site type"
+                    style={{ background: 'transparent',
+                      border: `1px solid ${aRegen ? 'var(--border)' : 'rgba(var(--purple-rgb),0.4)'}`,
+                      color: aRegen ? 'var(--text-muted)' : 'var(--purple-bright)', borderRadius: 5,
+                      padding: '3px 11px', display: 'inline-flex', alignItems: 'center', gap: 6,
+                      cursor: aRegen ? 'progress' : (aRunning ? 'not-allowed' : 'pointer'),
+                      opacity: aRunning && !aRegen ? 0.6 : 1,
+                      fontSize: 'var(--text-sm)', fontFamily: MONO, letterSpacing: '0.04em' }}>
+                    {aRegen
+                      ? <>Tailoring<span className="thinking-dots thinking-dots--sm"><span className="dot" /><span className="dot" /><span className="dot" /></span></>
+                      : '✦ AI tailor'}
+                  </button>
+                )}
+                {aRunning
+                  ? <button onClick={() => cancelCmd(aKey)}
+                      style={{ background: 'color-mix(in srgb, var(--red) 15%, transparent)',
+                        border: '1px solid color-mix(in srgb, var(--red) 50%, transparent)', color: 'var(--red)',
+                        borderRadius: 5, padding: '3px 12px', cursor: 'pointer', fontSize: 'var(--text-sm)', fontFamily: MONO,
+                        letterSpacing: '0.04em' }}>■ Halt</button>
+                  : <button onClick={() => (isNmap ? runNmap(aKey) : runCmd(aKey, aVal, undefined, active.tool))} disabled={aRegen}
+                      style={{ background: 'rgba(var(--purple-rgb),0.2)',
+                        border: '1px solid rgba(var(--purple-rgb),0.5)', color: 'var(--purple-bright)',
+                        borderRadius: 5, padding: '3px 14px', cursor: aRegen ? 'not-allowed' : 'pointer',
+                        fontSize: 'var(--text-sm)', fontFamily: MONO, letterSpacing: '0.04em' }}>▶ Run</button>}
+              </div>
+            </div>
+
+            {isNmap ? (
+              <div data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', lineHeight: 1.6, padding: '10px 12px',
+                color: 'var(--text-secondary)', background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border)',
+                borderRadius: 6, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                <span>Two-phase privileged nmap. Ports and pacing are chosen per host from the stealth profile; requires sudo.</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 8, whiteSpace: 'pre-wrap' }}>
+                    <span style={{ color: 'var(--text-muted)', flex: 'none' }}>① discover</span>
+                    <span style={{ color: 'var(--text-primary)' }}>nmap -sS -n -Pn --open -p &lt;curated ports&gt; {n.value} -oX -</span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, whiteSpace: 'pre-wrap' }}>
+                    <span style={{ color: 'var(--text-muted)', flex: 'none' }}>② deep&nbsp;&nbsp;&nbsp;&nbsp;</span>
+                    <span style={{ color: 'var(--text-primary)' }}>nmap -sS -sV -O -n -Pn --script "default or (safe and vuln)" -p &lt;open ports&gt; {n.value} -oX -</span>
+                  </div>
+                </div>
+                <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-xs)' }}>
+                  Phase 2 runs -sV -O + NSE on only the ports phase 1 found open (adds -sU when UDP is selected). Structured results (open ports, OS) fold straight into the row.
+                </span>
+              </div>
+            ) : (
+              <>
+                {(SCAN_SWITCHES[active.tool]?.length ?? 0) > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <span data-nogreek title="Toggle a flag on/off — it's added to or removed from the command below"
+                      style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
+                        letterSpacing: '0.07em', color: 'var(--text-muted)', marginRight: 2 }}>switches</span>
+                    {SCAN_SWITCHES[active.tool].map(sw => {
+                      const on = scanHasFlag(aVal, sw.flag);
+                      return (
+                        <button key={sw.flag} data-nogreek disabled={aRunning}
+                          onClick={() => setValues(prev => new Map(prev).set(aKey, scanToggleFlag(aVal, sw.flag)))}
+                          title={`${sw.flag} — ${sw.hint}`}
+                          style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.02em',
+                            cursor: aRunning ? 'not-allowed' : 'pointer', padding: '2px 9px', borderRadius: 999,
+                            color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
+                            background: on ? 'color-mix(in srgb, var(--purple-bright) 16%, transparent)' : 'transparent',
+                            border: `1px solid ${on ? 'color-mix(in srgb, var(--purple-bright) 55%, transparent)' : 'var(--border)'}` }}>
+                          {on ? '● ' : '○ '}{sw.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+                <textarea data-nogreek value={aVal}
+                  onChange={e => setValues(prev => new Map(prev).set(aKey, e.target.value))}
+                  rows={Math.max(2, aVal.split('\n').length)} spellCheck={false}
+                  style={{ display: 'block', width: '100%', margin: 0, fontSize: 'var(--text-base)', lineHeight: 1.6,
+                    fontFamily: MONO, padding: '10px 12px', color: 'var(--text-primary)',
+                    background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border)', borderRadius: 6,
+                    resize: 'vertical', outline: 'none', boxSizing: 'border-box' }} />
+              </>
+            )}
+
+            {(active.warnings?.length ?? 0) > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 2,
+                fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--yellow)' }}>
+                {active.warnings!.map((w, j) => <div key={j} data-nogreek>⚠ {w}</div>)}
+              </div>
+            )}
+
+            {aOut && (
+              <div style={{ border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 12px',
+                  background: 'var(--bg-surface)', borderBottom: '1px solid var(--border)',
+                  fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.06em', textTransform: 'uppercase',
+                  color: 'var(--text-muted)' }}>
+                  <span style={{ width: 6, height: 6, borderRadius: '50%',
+                    background: aRunning ? 'var(--green)' : 'var(--text-muted)' }} />
+                  output · <span data-nogreek style={{ letterSpacing: 0 }}>{active.tool}</span>
+                </div>
+                <pre data-nogreek className={`terminal-output ${aOut.blocked ? 'output-blocked' : ''}`}
+                  style={{ margin: 0, maxHeight: 260, overflowY: 'auto', whiteSpace: 'pre-wrap',
+                    fontSize: 'var(--text-sm)', padding: '8px 12px', background: 'rgba(0,0,0,0.3)' }}>
+                  {aRunning && !aOut.lines.length && '↻ Starting…\n'}
+                  {aOut.lines.join('')}
+                  {aRunning && aOut.lines.length > 0 && ' ↻'}
+                </pre>
+              </div>
+            )}
+
+            {isFuzz && active && (() => {
+              const hits = (active.id === 'ffuf' ? n.fuzz : n.ferox) ?? [];
+              const codeCount = (c: number) => hits.filter(h => h.status === c).length;
+              const selCount = hits.filter(h => h.status != null && shotCodes.has(h.status)).length;
+              return (
+                <div style={{ marginTop: 12, border: '1px solid color-mix(in srgb, var(--accent) 45%, var(--border))',
+                  borderRadius: 6, background: 'color-mix(in srgb, var(--accent) 7%, transparent)', padding: '10px 12px' }}>
+                  <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.12em', textTransform: 'uppercase',
+                    color: 'var(--accent)', marginBottom: 8 }}>◉ Screenshot discovered pages</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    {[200, 301, 302, 401, 403].map(code => {
+                      const on = shotCodes.has(code);
+                      const cnt = codeCount(code);
+                      return (
+                        <button key={code} type="button" aria-pressed={on} data-nogreek
+                          onClick={() => setShotCodes(s => { const x = new Set(s); x.has(code) ? x.delete(code) : x.add(code); return x; })}
+                          title={`${cnt} hit(s) returned ${code}`}
+                          style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '4px 10px', borderRadius: 5, cursor: 'pointer',
+                            border: `1px solid ${on ? 'var(--accent)' : 'var(--border)'}`,
+                            background: on ? 'color-mix(in srgb, var(--accent) 14%, transparent)' : 'var(--bg-surface)',
+                            color: on ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                          {on ? '✓ ' : ''}{code}<span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-xs)' }}> ·{cnt}</span>
+                        </button>
+                      );
+                    })}
+                    <Button onClick={captureHits} disabled={shotting || !selCount} style={{ marginLeft: 'auto' }}
+                      title={selCount ? `Screenshot ${selCount} discovered page(s)` : 'No discovered pages match the selected codes'}>
+                      {shotting ? '◉ Capturing…' : `◉ Capture ${selCount} page${selCount === 1 ? '' : 's'}`}
+                    </Button>
+                  </div>
+                  {fuzzShots.length > 0 && (
+                    <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 }}>
+                      {fuzzShots.map((s, i) => (
+                        <button key={s.file + i} type="button" data-nogreek
+                          onClick={() => onShot?.({ file: s.file, host: s.url || s.file, tech: [], status: s.status })}
+                          title={`Open ${s.url || s.file}${s.status ? ` (${s.status})` : ''}`}
+                          style={{ display: 'block', textAlign: 'left', padding: 0, cursor: 'zoom-in',
+                            border: '1px solid var(--border)', borderRadius: 6, overflow: 'hidden', background: 'var(--bg-black)' }}>
+                          <img src={screenshotUrl(engId, s.file)} alt={s.url || s.file} loading="lazy"
+                            style={{ width: '100%', height: 90, objectFit: 'cover', objectPosition: 'top', display: 'block', background: 'var(--bg-black)' }} />
+                          <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', padding: '4px 6px',
+                            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {s.status ? `${s.status} ` : ''}{(s.url || '').replace(/^https?:\/\/[^/]+/, '') || s.file}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {sudoReq && (
+        <SudoModal
+          command={sudoReq.command}
+          onSubmit={pw => { const s = sudoReq; setSudoReq(null); if (s.nmap) runNmap(s.key, pw); else runCmd(s.key, s.command, pw, s.tool); }}
+          onCancel={() => setSudoReq(null)} />
+      )}
+    </div>
+  );
+}

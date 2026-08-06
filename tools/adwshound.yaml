@@ -1,0 +1,38 @@
+name: adwshound
+purpose: ADWSHound — BloodHound data collector that enumerates on-prem Active Directory over ADWS (AD Web Services, TCP/9389) instead of LDAP, a stealthier Linux-native SharpHound alternative. Outputs BloodHound CE v6 JSON zip for the Parser tab.
+binary: adwshound
+install: "git clone https://github.com/JosuPalacios99/ADWSHound /opt/ADWSHound && python3 -m venv /opt/ADWSHound/.venv && /opt/ADWSHound/.venv/bin/pip install -r /opt/ADWSHound/requirements.txt   (or re-run scripts/setup.sh)"
+platform: cross-platform
+tier: 2
+invocations:
+  - description: Collect all AD data (password auth)
+    template: "/opt/ADWSHound/.venv/bin/python /opt/ADWSHound/adwshound.py -d {domain} -u {user} -p {password} --dc {dc_ip}"
+    example: "/opt/ADWSHound/.venv/bin/python /opt/ADWSHound/adwshound.py -d corp.local -u svc_user -p 'Passw0rd!' --dc 10.0.0.10"
+  - description: Collect with NTLM hash (pass-the-hash)
+    template: "/opt/ADWSHound/.venv/bin/python /opt/ADWSHound/adwshound.py -d {domain} -u {user} -H {nt_hash} --dc {dc_ip}"
+    example: "/opt/ADWSHound/.venv/bin/python /opt/ADWSHound/adwshound.py -d corp.local -u svc_user -H aad3b...:31d6c... --dc 10.0.0.10"
+  - description: Collect with Kerberos
+    template: "/opt/ADWSHound/.venv/bin/python /opt/ADWSHound/adwshound.py -d {domain} -u {user} -k --dc {dc_ip}"
+    example: "/opt/ADWSHound/.venv/bin/python /opt/ADWSHound/adwshound.py -d corp.local -u svc_user -k --dc dc01.corp.local"
+attack_technique_ids:
+  - T1069.002  # Permission Groups Discovery: Domain Groups
+  - T1087.002  # Account Discovery: Domain Account
+  - T1482      # Domain Trust Discovery
+  - T1615      # Group Policy Discovery
+output_parsing: |
+  Emits BloodHound Community Edition v6-compatible JSON packaged as a ZIP (meta.version=6),
+  one JSON per object type (users/groups/computers/ous/containers/gpos/domains) with the full
+  relationship set (ContainedBy, ChildObjects, Links, GPOChanges). Import the ZIP directly
+  into Hannibal's Parser tab (BloodHound source) or BloodHound CE.
+  VERIFY ONCE on the VM that the Parser accepts BloodHound schema v6 (not pinned to v4/v5).
+notes: |
+  AUTHENTICATED + ACTIVE — requires valid domain credentials and contacts the Domain
+  Controller over ADWS (TCP/9389). Keep behind engagement authorization / rules of
+  engagement; this is NOT passive OSINT. Auth: password, NTLM hash (pass-the-hash), or Kerberos.
+  Install FROM UPSTREAM — the repo has NO license, so do NOT vendor its source into Hannibal.
+  scripts/setup.sh installs it to /opt/ADWSHound with a self-contained venv
+  (/opt/ADWSHound/.venv), which is why the invocations above use that absolute python path
+  (the executor runs from the app CWD, so a bare `python3 adwshound.py` would not resolve).
+  Deps: impacket>=0.11, pycryptodomex, pyasn1, dnspython, pyzipper. Pin to a known commit and
+  re-verify the output schema before relying on it (small, young solo project). Stealthier than
+  LDAP-based SharpHound; complements the existing BloodHound / AzureHound parser flow.

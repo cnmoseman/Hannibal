@@ -1,0 +1,14 @@
+name: bettercap
+purpose: Modern MITM and network attack framework
+binary: bettercap
+invocations:
+  - description: Launch interactive
+    template: "bettercap -iface {interface}"
+    example: "bettercap -iface eth0"
+  - description: ARP spoof
+    template: "bettercap -iface {interface} -eval 'arp.spoof on'"
+  - description: HTTP proxy
+    template: "bettercap -iface {interface} -eval 'http.proxy on'"
+attack_technique_ids:
+  - T1557
+  - T1040

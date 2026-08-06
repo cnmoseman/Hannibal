@@ -1,0 +1,268 @@
+"""FastAPI application entry point.
+
+Serves the API and (after `make build-frontend`) the built React static assets.
+Run: uv run hannibal
+"""
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Populate env (HANNIBAL_SECRET, OSINT *_API_KEY fallbacks) from .env before any
+# module reads os.environ. The app never loaded .env before this.
+load_dotenv()
+
+from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from src.config import load_config, get_config
+from src.database import init_db
+from src.safeguards import audit_trail
+from src.tools import registry as tool_registry
+from src.skills import registry as skill_registry
+from src.api.routes import (
+    engagement,
+    audit,
+    commands,
+    tools as tools_route,
+    osint as osint_route,
+    platform as platform_route,
+    memory as memory_route,
+    skills as skills_route,
+    settings as settings_route,
+    auto as auto_route,
+    parser as parser_route,
+    autopilot_report as autopilot_report_route,
+    phishing as phishing_route,
+    intel as intel_route,
+    active_funnel as active_funnel_route,
+    attribution as attribution_route,
+    surus as surus_route,
+    findings as findings_route,
+    doctor as doctor_route,
+)
+from src.api.websocket import chat_websocket, autopilot_websocket
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+)
+# httpx logs every request URL at INFO, which leaks API keys passed as query params
+# (e.g. SerpAPI's ?api_key=). Quiet it to WARNING so secrets don't land in the logs.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+log = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    cfg = load_config()
+    log.info("Hannibal starting — authorized engagements only")
+
+    # Initialize database
+    init_db(cfg.database.path)
+    log.info("Database ready: %s", cfg.database.path)
+
+    # First-run bootstrap: a fresh install (empty DB — the DB is gitignored, so every clone
+    # starts blank) gets ONE populated, entirely-fictional demo engagement (Cannae) so the app
+    # isn't a blank slate and the guided tour has real data to ride on. No-ops once any
+    # engagement exists, so it never disturbs a real operator's data. Best-effort — a seed
+    # failure must never stop the server from starting.
+    import sys
+    if "pytest" not in sys.modules:   # never inject demo data into a test run
+        try:
+            from scripts.seed_demo_engagements import ensure_first_run_demo
+            if ensure_first_run_demo():
+                log.info("First run — seeded the Cannae demo engagement (fictional sample data).")
+        except Exception:
+            log.warning("first-run demo seed skipped", exc_info=True)
+
+    # Configure audit trail
+    audit_trail.configure(cfg.audit.log_file)
+    log.info("Audit log: %s", cfg.audit.log_file)
+
+    # Load tool registry and start hot-loader
+    tool_registry.load_all(cfg.tools.definitions_dir)
+    tool_registry.start_watcher(cfg.tools.definitions_dir)
+    summary = tool_registry.get_registry_summary()
+    log.info("Tool registry: %d tools loaded, %d errors", len(summary["loaded"]), len(summary["errors"]))
+    if summary["errors"]:
+        for fname, err in summary["errors"].items():
+            log.error("Bad tool definition '%s': %s", fname, err)
+
+    # Load skills index (hot-reloads when scripts/import_skills.py rewrites it)
+    skill_registry.load_index("./skills/index.json")
+    skill_registry.start_watcher()
+    s_summary = skill_registry.summary()
+    log.info("Skills index: %d skills, %d tools (v%s)",
+             s_summary.get("loaded_skills", 0),
+             s_summary.get("loaded_tools", 0),
+             s_summary.get("version"))
+
+    from src.platform import get_platform
+    p = get_platform()  # raises RuntimeError if not Linux
+    log.info("Platform: %s — tools run natively", p)
+
+    # Seed sample engagement if DB is empty
+    _seed_if_empty()
+
+    # Warm the egress-IP cache in the background so the first command's audit row
+    # already carries the source IP (no first-hit lookup latency). Best-effort;
+    # never blocks startup and silently no-ops if offline.
+    import asyncio
+    from src.execution import get_execution_provider
+    asyncio.create_task(asyncio.to_thread(get_execution_provider().public_egress_ip))
+
+    # One-time isolated embedder self-test. fastembed/onnxruntime can die by signal — SIGILL
+    # on a CPU/VM without AVX, or an OOM-kill — which would otherwise take the whole server
+    # down mid-chat (the crash happens in a native lib, uncatchable by try/except). Prove it
+    # in a child process first; if the probe crashes, disable intel RAG here and serve on.
+    import os
+    if os.getenv("HANNIBAL_DISABLE_INTEL_RAG") != "1":
+        try:
+            from src.rag.embedder import is_available, run_embedder_selftest
+            from src.rag.store import set_embedder_health
+            if is_available():
+                ok = await asyncio.to_thread(run_embedder_selftest)
+                set_embedder_health(ok)
+                log.info("Intel RAG embedder self-test: %s",
+                         "passed" if ok else "FAILED — intel RAG disabled on this host")
+        except Exception:
+            log.warning("embedder self-test skipped (error)", exc_info=True)
+
+    log.info("Server ready on http://%s:%d", cfg.server.host, cfg.server.port)
+    yield
+
+    tool_registry.stop_watcher()
+    skill_registry.stop_watcher()
+    log.info("Hannibal shut down")
+
+
+def _seed_if_empty() -> None:
+    """Insert the sample engagement if no engagements exist yet."""
+    from src.database import get_conn
+    import json
+    from datetime import datetime, timezone
+
+    with get_conn() as conn:
+        count = conn.execute("SELECT COUNT(*) FROM engagements").fetchone()[0]
+        if count > 0:
+            return
+
+        eid = "sample-engagement-001"
+        ts = datetime.now(timezone.utc).isoformat()
+        scope = {
+            "cidrs": [],
+            "ips": [],
+            "domains": ["scanme.nmap.org"],
+            "time_window": None,
+            "current_phase": "recon",
+        }
+        conn.execute(
+            """INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, 'active', ?, ?)""",
+            (
+                eid,
+                "Sample",
+                "Sample engagement against scanme.nmap.org — the host Nmap provides for authorized scan testing.",
+                json.dumps(scope),
+                ts, ts,
+            ),
+        )
+        log.info("Seeded sample engagement: %s", eid)
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Hannibal",
+        description="AI-powered assistant for authorized penetration-testing engagements",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],  # tighten in production
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # API routers
+    app.include_router(engagement.router)
+    app.include_router(audit.router)
+    app.include_router(commands.router)
+    app.include_router(tools_route.router)
+    app.include_router(osint_route.router)
+    app.include_router(platform_route.router)
+    app.include_router(memory_route.router)
+    app.include_router(skills_route.router)
+    app.include_router(settings_route.router)
+    app.include_router(auto_route.router)
+    app.include_router(parser_route.router)
+    app.include_router(autopilot_report_route.router)
+    app.include_router(phishing_route.router)
+    app.include_router(intel_route.router)
+    app.include_router(active_funnel_route.router)
+    app.include_router(attribution_route.router)
+    app.include_router(surus_route.router)
+    app.include_router(findings_route.router)
+    app.include_router(doctor_route.router)
+
+    # WebSocket chat endpoint
+    @app.websocket("/ws/chat")
+    async def ws_chat(websocket: WebSocket):
+        await chat_websocket(websocket)
+
+    # WebSocket: L3 autopilot run driving/streaming
+    @app.websocket("/ws/autopilot")
+    async def ws_autopilot(websocket: WebSocket):
+        await autopilot_websocket(websocket)
+
+    # Serve built React frontend if available
+    cfg = get_config()
+    static_dir = Path(cfg.server.static_dir)
+    assets_dir = static_dir / "assets"
+    if static_dir.exists() and assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str):
+            # An unmatched /api/* GET must 404 as JSON, not fall through to index.html —
+            # otherwise the frontend's fetch(...).json() chokes on HTML and hides the real
+            # cause (a mistyped/removed endpoint).
+            if full_path == "api" or full_path.startswith("api/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            index = static_dir / "index.html"
+            if index.exists():
+                return FileResponse(str(index))
+            return {"message": "Frontend not built. Run: make build-frontend"}
+    else:
+        @app.get("/", include_in_schema=False)
+        async def root():
+            return {
+                "message": "Hannibal API is running. Frontend not built.",
+                "docs": "/docs",
+                "setup": "Run: make dev (builds frontend + starts server)",
+            }
+
+    return app
+
+
+app = create_app()
+
+
+def run() -> None:
+    """Console entry point (`hannibal` / `uv run hannibal`): start the server
+    using host/port from config.yaml."""
+    import uvicorn
+    cfg = get_config()
+    uvicorn.run("src.main:app", host=cfg.server.host, port=cfg.server.port, reload=False)
+
+
+if __name__ == "__main__":
+    run()

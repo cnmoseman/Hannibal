@@ -1,0 +1,105 @@
+"""Audit-logging wrapper around asyncio.create_subprocess_exec for OSINT tools.
+
+Passive/active recon and the active funnel spawn their CLI tools directly, so
+their commands never pass through the command executor that feeds the audit
+trail. Routing every OSINT subprocess through this module's
+``create_subprocess_exec`` closes that gap: the exact argv that touched a target
+is recorded, scoped to the engagement via a contextvar the entry points set.
+
+Auditing is best-effort — a logging failure must never break or block a scan.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import contextvars
+import logging
+import shlex
+from typing import Optional
+
+log = logging.getLogger(__name__)
+
+# Set by an entry point (run_osint, active-funnel advance, screenshot endpoint)
+# for the duration of a run. contextvars are copied into asyncio tasks at
+# creation, so tools spawned by nested gather/semaphore fan-out inherit it.
+_ctx: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar(
+    "osint_audit_ctx", default=None
+)
+
+
+@contextlib.contextmanager
+def audit_context(engagement_id: str, agent_name: str = "osint"):
+    """Scope OSINT subprocess auditing to an engagement for the duration of a run.
+
+    ``agent_name`` records provenance (e.g. "osint-passive", "active-funnel")
+    since these all land as 'executed' audit events.
+    """
+    token = _ctx.set({"engagement_id": engagement_id, "agent_name": agent_name})
+    try:
+        yield
+    finally:
+        # reset() raises if the CM's __exit__ runs in a different context than
+        # __enter__ (can happen when a streaming generator is finalized after a
+        # client disconnect). Fall back to clearing the var so it never leaks.
+        try:
+            _ctx.reset(token)
+        except ValueError:
+            _ctx.set(None)
+
+
+async def _resolve_source_ip(ctx: dict) -> Optional[str]:
+    """Egress IP a target would see. Resolved once per run, cached on the shared
+    context dict so concurrent tools don't each trigger the lookup."""
+    if "source_ip" in ctx:
+        return ctx["source_ip"]
+    ip: Optional[str] = None
+    try:
+        from src.safeguards.executor import public_egress_ip
+        ip = await asyncio.to_thread(public_egress_ip)
+    except Exception:
+        ip = None
+    ctx["source_ip"] = ip
+    return ip
+
+
+async def record_api_call(service: str, endpoint: str, *, target: Optional[str] = None) -> None:
+    """Audit a keyed/enrichment API HTTP call (Shodan/Censys/AbuseIPDB/Dehashed/…).
+
+    These reach external services over httpx rather than a subprocess, so the
+    ``create_subprocess_exec`` wrapper never sees them. Records the endpoint URL
+    only — never the credential, which travels in params/headers this helper does
+    not format in. Like the subprocess path it's best-effort and a pure no-op
+    outside an ``audit_context``, so it's safe to call unconditionally.
+    """
+    ctx = _ctx.get()
+    if not ctx:
+        return
+    try:
+        from src.safeguards import audit_trail
+        audit_trail.record_osint_command(
+            ctx["engagement_id"], ctx["agent_name"], f"{service} API {endpoint}",
+            target=target, source_ip=await _resolve_source_ip(ctx),
+        )
+    except Exception:
+        log.debug("OSINT API audit logging failed", exc_info=True)
+
+
+async def create_subprocess_exec(program, *args, target: Optional[str] = None, **kwargs):
+    """Drop-in for asyncio.create_subprocess_exec that audit-logs the argv.
+
+    Identical signature/return to the asyncio original except for the optional
+    ``target`` kwarg (recorded, not passed through). Outside an ``audit_context``
+    it's a pure pass-through, so it's safe everywhere.
+    """
+    ctx = _ctx.get()
+    if ctx:
+        try:
+            from src.safeguards import audit_trail
+            cmd = " ".join(shlex.quote(str(a)) for a in (program, *args))
+            audit_trail.record_osint_command(
+                ctx["engagement_id"], ctx["agent_name"], cmd,
+                target=target, source_ip=await _resolve_source_ip(ctx),
+            )
+        except Exception:
+            log.debug("OSINT audit logging failed", exc_info=True)
+    return await asyncio.create_subprocess_exec(program, *args, **kwargs)

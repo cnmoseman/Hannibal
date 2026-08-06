@@ -1,0 +1,29 @@
+name: dnsrecon
+purpose: DNS enumeration — zone transfers, brute force, standard records, reverse lookups.
+binary: dnsrecon
+invocations:
+  - description: Standard DNS enumeration (A, MX, NS, SOA, TXT)
+    template: "dnsrecon -d {domain}"
+    example: "dnsrecon -d target.example.com"
+  - description: Zone transfer attempt
+    template: "dnsrecon -d {domain} -t axfr"
+    example: "dnsrecon -d target.example.com -t axfr"
+  - description: Subdomain brute force with wordlist
+    template: "dnsrecon -d {domain} -t brt -D {wordlist}"
+    example: "dnsrecon -d target.example.com -t brt -D /usr/share/seclists/Discovery/DNS/subdomains-top1million-5000.txt"
+  - description: Reverse lookup range (PTR records for a CIDR)
+    template: "dnsrecon -r {cidr}"
+    example: "dnsrecon -r 192.168.1.0/24"
+  - description: All enumeration types
+    template: "dnsrecon -d {domain} -t std,axfr,brt,srv,bing"
+    example: "dnsrecon -d target.example.com -t std,axfr,brt,srv"
+output_parsing: |
+  Tab-separated records. Columns: type, name, address/value.
+  Zone transfer success shows full DNS zone — all records. AXFR failure is expected on hardened targets.
+attack_technique_ids:
+  - T1590.002  # Gather Victim Network Information: DNS
+notes: |
+  -t specifies the enumeration type (axfr, brt, std, srv, bing, etc.).
+  -r is for REVERSE lookup of an IP range (CIDR), NOT for specifying a nameserver.
+  -D specifies the brute-force wordlist for -t brt.
+  Do NOT use -r with a single IP — it expects a CIDR range.

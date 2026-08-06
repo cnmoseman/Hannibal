@@ -1,0 +1,14 @@
+name: subfinder
+purpose: Fast passive subdomain enumeration aggregating 30+ sources (CT, passive DNS, search engines, threat-intel APIs)
+binary: subfinder
+invocations:
+  - description: Passive subdomain enum (all sources)
+    template: "subfinder -d {domain} -all -silent"
+    example: "subfinder -d example.com -all -silent"
+  - description: JSON output for parsing
+    template: "subfinder -d {domain} -all -silent -oJ {outfile}"
+  - description: Multiple domains from a file
+    template: "subfinder -dL {infile} -all -silent -o {outfile}"
+attack_technique_ids:
+  - T1596.001
+  - T1590.005

@@ -1,0 +1,132 @@
+# Hannibal Configuration
+# Copy to config.yaml and fill in your values.
+# NEVER commit config.yaml — it contains secret references.
+
+llm:
+  # Provider: "openai" | "anthropic" | "openai_compatible" | "bedrock" | "claude_code"
+  provider: openai
+
+  # Model name as accepted by the provider
+  model: gpt-4o
+
+  # API key — read from environment variable (never hardcode)
+  api_key_env: OPENAI_API_KEY
+
+  # For openai_compatible: the base URL of your endpoint (Ollama, vLLM, etc.)
+  # Omit or leave null for native OpenAI / Anthropic endpoints.
+  # base_url: http://localhost:11434/v1
+
+  # Optional: override for Anthropic native endpoint
+  # api_key_env: ANTHROPIC_API_KEY
+
+  temperature: 0.1
+  max_tokens: 4096
+
+  # For fully-offline ops (recommended on engagement boxes), point at a local
+  # model server instead — no API key leaves the host:
+  # provider: openai_compatible
+  # model: qwen2.5-coder:7b
+  # base_url: http://localhost:11434/v1   # Ollama default
+  # api_key_env: OLLAMA_API_KEY           # can be unset
+
+  # Remote Ollama behind a self-signed HTTPS proxy (a friend's box, etc.). Use the
+  # OpenAI-compatible /v1 path — NOT Ollama's native /api/generate. verify_ssl:false
+  # is the equivalent of `curl -k`; only use it for a LOCAL/trusted endpoint.
+  # provider: openai_compatible
+  # model: llama2                          # must match a model your server has pulled
+  # base_url: https://SERVER_IP/v1
+  # verify_ssl: false                      # skip TLS cert check (self-signed only)
+  # api_key_env: OLLAMA_API_KEY            # can be unset
+
+  # ── Option B: free cloud models (no subscription, no API credits) ─────────────
+  # Any OpenAI-compatible endpoint works with provider: openai_compatible. Put the
+  # free key in the named env var (e.g. in .env). Free tiers may log/train on your
+  # prompts — DON'T use them for sensitive engagement data (use Ollama for that).
+  #
+  # OpenRouter (widest free model choice):
+  # provider: openai_compatible
+  # model: meta-llama/llama-3.3-70b-instruct:free
+  # base_url: https://openrouter.ai/api/v1
+  # api_key_env: OPENROUTER_API_KEY
+  #
+  # xAI Grok (multimodal — grok-4 / grok-2-vision accept images):
+  # provider: grok
+  # model: grok-4
+  # base_url: https://api.x.ai/v1
+  # api_key_env: XAI_API_KEY
+  #
+  # Google Gemini (OpenAI-compatible endpoint, free AI Studio key):
+  # provider: openai_compatible
+  # model: gemini-2.0-flash
+  # base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+  # api_key_env: GEMINI_API_KEY
+
+  # ── AWS Bedrock (Claude & others, billed to your AWS account) ─────────────────
+  # Auth uses the standard AWS credential chain — NO api_key_env. Set creds via env
+  # (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN), a shared profile
+  # (~/.aws/credentials), or an instance/role. Region falls back to AWS_REGION.
+  # `model` is a Bedrock model id or an inference-profile id/ARN.
+  # provider: bedrock
+  # model: anthropic.claude-3-5-sonnet-20241022-v2:0   # or us.anthropic.claude-...
+  # aws_region: us-east-1
+  # aws_profile: default                   # optional — omit to use the default chain
+
+  # ── Option C: Claude Pro/Max subscription via the local Claude Code CLI ────────
+  # No API credits. Requires `claude` installed + `claude login` (subscription),
+  # and ANTHROPIC_API_KEY UNSET. base_url / api_key_env are ignored for this provider.
+  # Heads-up: usage shares your Claude Code rate limits (5h + weekly windows).
+  # provider: claude_code
+  # model: sonnet                         # sonnet | opus | haiku
+
+execution:
+  # Require operator approval before running any command. Default false:
+  # commands run immediately when Run is clicked. Set true to make commands
+  # queue as [PENDING APPROVAL] until an operator approves them.
+  require_approval: false
+
+  # Max seconds a command may run before it is killed
+  timeout_seconds: 300
+
+  # Directory where generated scripts are written (per-engagement subdirs created automatically)
+  workspace_dir: ./workspaces
+
+database:
+  path: ./hannibal.db
+
+audit:
+  # Append-only log file (in addition to SQLite)
+  log_file: ./audit.log
+
+tools:
+  # Directory watched for tool-definition YAML files (hot-loaded, no restart needed)
+  definitions_dir: ./tools
+
+attack:
+  # Bundled MITRE ATT&CK taxonomy
+  data_file: ./data/attack_enterprise.json
+
+server:
+  # Bind to localhost by default. Use 0.0.0.0 only for a deliberate multi-machine
+  # setup (e.g. the server on a separate Kali box you reach over the network).
+  host: 127.0.0.1
+  port: 8000
+  # Path to built frontend assets served by FastAPI
+  static_dir: ./frontend/dist
+
+osint:
+  # Opt-in TLS impersonation (JA3/JA4 = real Chrome). No effect unless curl_cffi is installed.
+  tls_impersonate: false
+
+  # Distributed egress for ACTIVE target recon. Spread the funnel's target-facing requests
+  # across a pool of proxies so no single source IP shows the whole-cohort fan-out — the
+  # biggest scan tell. Per-host affinity (default) means each target consistently sees ONE
+  # source IP (looks like one client) while different hosts spread across the pool.
+  # EMPTY = disabled: every request leaves direct, exactly as before.
+  # Blend quality = pool quality: FireProx (AWS API-Gateway rotation) or a VPS spread across
+  # ASNs are the easy starting points; residential/mobile gateways blend best; Tor exits are
+  # blocklisted — avoid. Passive keyed-API calls (Shodan/Censys/NVD) never use this pool.
+  # egress:
+  #   proxies:
+  #     - socks5://127.0.0.1:1080
+  #     - http://user:pass@proxy2.example:8080
+  #   policy: per-host           # per-host (stable host→proxy) | round-robin

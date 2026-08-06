@@ -1,0 +1,13 @@
+name: hashcat
+purpose: GPU-accelerated password hash cracker
+binary: hashcat
+invocations:
+  - description: Dictionary attack
+    template: "hashcat -m {hashtype} -a 0 {hashfile} {wordlist}"
+    example: "hashcat -m 0 -a 0 hashes.txt rockyou.txt"
+  - description: Brute force mask
+    template: "hashcat -m {hashtype} -a 3 {hashfile} {mask}"
+  - description: Rule-based
+    template: "hashcat -m {hashtype} -a 0 {hashfile} {wordlist} -r {rulefile}"
+attack_technique_ids:
+  - T1110.002

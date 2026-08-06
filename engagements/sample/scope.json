@@ -1,0 +1,14 @@
+{
+  "engagement_name": "Sample",
+  "description": "Sample engagement against scanme.nmap.org — the host Nmap provides for authorized scan testing.",
+  "authorized_by": "Nmap Project (scanme.nmap.org test host)",
+  "cidrs": [],
+  "ips": [],
+  "domains": ["scanme.nmap.org"],
+  "time_window": null,
+  "notes": [
+    "scanme.nmap.org is provided by the Nmap Project specifically for testing scanners.",
+    "Light, infrequent scanning only — do not flood it.",
+    "For authorized testing only; replace this scope with your real engagement."
+  ]
+}

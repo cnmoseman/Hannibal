@@ -1,0 +1,10 @@
+name: burpsuite
+purpose: Integrated web application security testing platform
+binary: burpsuite
+gui: true
+invocations:
+  - description: Open Burp Suite
+    template: "burpsuite &"
+attack_technique_ids:
+  - T1190
+  - T1059.007

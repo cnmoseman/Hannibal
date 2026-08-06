@@ -1,0 +1,35 @@
+name: cloudsploit
+purpose: CloudSploit — open-source cloud security scanner for AWS, Azure, GCP, and Oracle. Identifies hundreds of security misconfigurations across all major cloud services.
+binary: cloudsploit
+platform: cross-platform
+install: "git clone --depth 1 https://github.com/aquasecurity/cloudsploit /opt/cloudsploit && (cd /opt/cloudsploit && npm install --omit=dev)"
+invocations:
+  - description: Scan Azure subscription (requires credentials)
+    template: "node /opt/cloudsploit/index.js --cloud azure --config {config_file}"
+    example: "node /opt/cloudsploit/index.js --cloud azure --config azure_config.js"
+  - description: Output results as JUnit XML (CI/CD integration)
+    template: "node /opt/cloudsploit/index.js --cloud azure --config {config_file} --junit {output_file}"
+    example: "node /opt/cloudsploit/index.js --cloud azure --config config.js --junit results.xml"
+  - description: Output as CSV for reporting
+    template: "node /opt/cloudsploit/index.js --cloud azure --config {config_file} --csv {output_file}"
+    example: "node /opt/cloudsploit/index.js --cloud azure --config config.js --csv results.csv"
+  - description: Run only specific plugin categories
+    template: "node /opt/cloudsploit/index.js --cloud azure --config {config_file} --plugin {category}"
+    example: "node /opt/cloudsploit/index.js --cloud azure --config config.js --plugin virtualMachines"
+output_parsing: |
+  Output per check: PASS/FAIL/WARN/UNKNOWN with resource identifier and description.
+  Categories for Azure: activedirectory, appservice, blobcontainers, keyvaults, monitor,
+  mysqlserver, networksecuritygroups, securitycenter, sqldatabases, storageaccounts, virtualmachines.
+  FAIL results are your findings — include resource ID, region, and remediation.
+attack_technique_ids:
+  - T1580      # Cloud Infrastructure Discovery
+  - T1562.008  # Impair Defenses: Disable Cloud Logs
+  - T1530      # Data from Cloud Storage Object
+  - T1526      # Cloud Service Discovery
+notes: |
+  Install: npm install -g @aquasecurity/cloudsploit  OR  git clone https://github.com/aquasecurity/cloudsploit && npm install
+  Cross-platform: Node.js required.
+  PASSIVE — read-only API calls to cloud provider.
+  GitHub: https://github.com/aquasecurity/cloudsploit
+  Azure config file needs: ApplicationID, KeyValue, DirectoryID, SubscriptionID.
+  Covers 500+ checks across AWS/Azure/GCP/Oracle.

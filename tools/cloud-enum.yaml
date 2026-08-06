@@ -1,0 +1,34 @@
+name: cloud-enum
+purpose: Unauthenticated cloud asset enumeration — discovers Azure, AWS, and GCP resources (storage, apps, VMs) by brute-forcing common naming patterns.
+binary: cloud_enum
+platform: cross-platform
+invocations:
+  - description: Enumerate all cloud providers for a keyword
+    template: "python3 cloud_enum.py -k {keyword}"
+    example: "python3 cloud_enum.py -k targetcorp"
+  - description: Enumerate Azure resources only
+    template: "python3 cloud_enum.py -k {keyword} --disable-aws --disable-gcp"
+    example: "python3 cloud_enum.py -k targetcorp --disable-aws --disable-gcp"
+  - description: Multiple keywords from file
+    template: "python3 cloud_enum.py -kf {keywords_file}"
+    example: "python3 cloud_enum.py -kf keywords.txt"
+  - description: Use custom mutation wordlist
+    template: "python3 cloud_enum.py -k {keyword} -m {mutations_file}"
+    example: "python3 cloud_enum.py -k targetcorp -m mutations.txt"
+  - description: Enumerate with threads for speed
+    template: "python3 cloud_enum.py -k {keyword} -t {threads}"
+    example: "python3 cloud_enum.py -k targetcorp -t 50"
+output_parsing: |
+  Outputs discovered URLs/endpoints for open/accessible cloud resources.
+  Look for: Azure Blob Storage (*.blob.core.windows.net), Azure Web Apps (*.azurewebsites.net),
+  Azure File Shares, Key Vaults (*.vault.azure.net), Azure Container Registry.
+  Any result showing "OPEN" indicates public/anonymous access.
+attack_technique_ids:
+  - T1526    # Cloud Service Discovery
+  - T1580    # Cloud Infrastructure Discovery
+  - T1530    # Data from Cloud Storage Object
+notes: |
+  Install: git clone https://github.com/initstring/cloud_enum && pip3 install -r requirements.txt
+  PASSIVE — no authentication required, uses DNS/HTTP enumeration only.
+  Common mutations include: -dev, -prod, -staging, -backup, -test, -data, -logs.
+  Run with engagement target company name and common abbreviations as keywords.

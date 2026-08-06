@@ -1,0 +1,33 @@
+name: omnispray
+purpose: Omnispray — modular Office 365 / Azure AD password spraying and user enumeration framework with multiple spray modules.
+binary: omnispray.py
+install: "git clone https://github.com/0xZDH/Omnispray /opt/Omnispray && python3 -m venv /opt/Omnispray/.venv && /opt/Omnispray/.venv/bin/pip install -r /opt/Omnispray/requirements.txt   (or re-run scripts/setup.sh)"
+platform: cross-platform
+invocations:
+  - description: Enumerate valid O365/Entra ID users
+    template: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --type enum -uf {users_file} --module o365_enum_office"
+    example: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --type enum -uf users.txt --module o365_enum_office"
+  - description: Password spray against O365
+    template: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --type spray -uf {users_file} -p {password} --module o365_spray_activesync"
+    example: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --type spray -uf users.txt -p 'Spring2024!' --module o365_spray_activesync"
+  - description: Spray with delay to avoid lockout
+    template: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --type spray -uf {users_file} -p {password} --module o365_spray_activesync --sleep {seconds} --jitter {jitter}"
+    example: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --type spray -uf users.txt -p 'Welcome1!' --module o365_spray_activesync --sleep 3600 --jitter 10"
+  - description: List available modules
+    template: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --list-modules"
+    example: "/opt/Omnispray/.venv/bin/python /opt/Omnispray/omnispray.py --list-modules"
+output_parsing: |
+  Valid users/credentials written to output files in results/ directory.
+  Monitor for: [+] Valid user, [+] Valid credentials lines.
+  Check results/valid_accounts.txt after spray completes.
+attack_technique_ids:
+  - T1110.003  # Brute Force: Password Spraying
+  - T1087.004  # Account Discovery: Cloud Account
+  - T1078.004  # Valid Accounts: Cloud Accounts
+notes: |
+  Install: git clone https://github.com/0xZDH/Omnispray && pip3 install -r requirements.txt
+  CAUTION: Password spraying creates sign-in log entries and can trigger Smart Lockout.
+  Default Azure AD Smart Lockout threshold: 10 attempts. Spray ONE password per hour max.
+  Always confirm authorization before spraying — creates audit trail in Azure AD.
+  Use --sleep 3600 (1 hour between rounds) and --jitter to stay under lockout thresholds.
+  For enumeration: office module is less noisy than login-based methods.
