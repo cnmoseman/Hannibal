@@ -82,6 +82,12 @@ testpaths = ["tests"]
 markers = [
     "doctor_smoke: fast, bounded confidence subset run by Hannibal Doctor's update cycle (NOT the full suite)",
 ]
+filterwarnings = [
+    # Starlette >=0.40 nags that its TestClient will move to httpx2; we pin httpx on
+    # purpose (anti-block http2/brotli traffic). Silence just this one so test output
+    # stays clean — revisit if/when we adopt httpx2.
+    "ignore::starlette.exceptions.StarletteDeprecationWarning",
+]
 
 [dependency-groups]
 dev = [
