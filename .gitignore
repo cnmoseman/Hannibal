@@ -19,7 +19,6 @@ htmlcov/
 *.db
 *.db-shm
 *.db-wal
-audit.log
 *.log
 shodan_results.json
 # Runtime-generated CVE-grading cache (built on demand by src/osint/cve_db.py).
@@ -55,7 +54,6 @@ workspaces/
 
 # Node / frontend
 frontend/node_modules/
-frontend/dist/
 frontend/.vite/
 
 # Stray shell-redirect artifacts (anchored to repo root so a legitimately-named
