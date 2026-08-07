@@ -113,6 +113,15 @@ class OSINTConfig(BaseModel):
         return data
 
 
+class GophishConfig(BaseModel):
+    base_url: str = ""
+    api_key_env: str = "GOPHISH_API_KEY"
+    # Secure by default: verify the GoPhish server's TLS certificate. Set False ONLY
+    # for a self-signed lab server you trust — this channel carries the admin API key
+    # and recipient PII, so an unverified TLS session is MITM-able. See audit H4.
+    verify_tls: bool = True
+
+
 class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
@@ -123,6 +132,7 @@ class AppConfig(BaseModel):
     attack: AttackConfig = Field(default_factory=AttackConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     osint: OSINTConfig = Field(default_factory=OSINTConfig)
+    gophish: GophishConfig = Field(default_factory=GophishConfig)
 
     @model_validator(mode="before")
     @classmethod

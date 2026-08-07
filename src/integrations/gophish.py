@@ -74,10 +74,11 @@ def parse_results(raw: dict) -> dict:
 # before relying on it. Tests inject a stand-in, so this is not unit-tested live.
 
 class GophishClient:
-    """Thin GoPhish REST client. `verify_tls=False` mirrors GoPhish's common
-    self-signed admin cert; point it at a trusted cert in production."""
+    """Thin GoPhish REST client. TLS verification is ON by default (audit H4); set
+    verify_tls=False (config `gophish.verify_tls`) only for a trusted self-signed lab.
+    The admin API key travels in the Authorization header, never the URL (audit H3)."""
 
-    def __init__(self, base_url: str, api_key: str, *, verify_tls: bool = False):
+    def __init__(self, base_url: str, api_key: str, *, verify_tls: bool = True):
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.verify_tls = verify_tls
@@ -85,10 +86,15 @@ class GophishClient:
     def _url(self, path: str) -> str:
         return f"{self.base_url}/api/{path.lstrip('/')}"
 
+    def _headers(self) -> dict:
+        # In the Authorization header, NOT a query param — a key in the URL leaks into
+        # server/proxy access logs and referer chains (audit H3, CWE-598).
+        return {"Authorization": f"Bearer {self.api_key}"}
+
     def create_campaign(self, spec: dict) -> dict:
         import httpx
         r = httpx.post(self._url("campaigns/"), json=spec,
-                       params={"api_key": self.api_key},
+                       headers=self._headers(),
                        verify=self.verify_tls, timeout=30.0)
         r.raise_for_status()
         return r.json()
@@ -96,7 +102,7 @@ class GophishClient:
     def campaign_summary(self, campaign_id: int) -> dict:
         import httpx
         r = httpx.get(self._url(f"campaigns/{campaign_id}/summary"),
-                      params={"api_key": self.api_key},
+                      headers=self._headers(),
                       verify=self.verify_tls, timeout=30.0)
         r.raise_for_status()
         return r.json()
@@ -104,14 +110,16 @@ class GophishClient:
 
 def client_from_config() -> Optional[GophishClient]:
     """Build a GophishClient from config/env, or None if unconfigured (inert)."""
+    verify_tls = True
     try:
         from src.config import get_config
         cfg = getattr(get_config(), "gophish", None)
         base_url = getattr(cfg, "base_url", None) or os.environ.get("GOPHISH_BASE_URL", "")
         key_env = getattr(cfg, "api_key_env", "GOPHISH_API_KEY")
+        verify_tls = bool(getattr(cfg, "verify_tls", True))
     except Exception:
         base_url, key_env = os.environ.get("GOPHISH_BASE_URL", ""), "GOPHISH_API_KEY"
     api_key = os.environ.get(key_env, "")
     if not (base_url and api_key):
         return None
-    return GophishClient(base_url, api_key)
+    return GophishClient(base_url, api_key, verify_tls=verify_tls)
