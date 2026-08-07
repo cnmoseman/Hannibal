@@ -301,7 +301,16 @@ def retrieve(engagement_id: str, query: str, top_k: int = 8, *,
         ).fetchall()
         if not rows:
             return []
-        matrix = np.vstack([_from_blob(r["embedding"]) for r in rows])
+        vecs = [_from_blob(r["embedding"]) for r in rows]
+        # After an embed-model / dimension change, sync re-embeds only CHANGED chunks, so
+        # stored vectors can have mixed lengths — np.vstack would raise ValueError and break
+        # ALL retrieval until a manual full reindex. Detect it and skip gracefully. Audit L5.
+        dim0 = vecs[0].shape[0]
+        if any(v.shape[0] != dim0 for v in vecs):
+            log.warning("intel retrieve: mixed embedding dims in index (model changed?) "
+                        "— full reindex needed; skipping retrieval")
+            return []
+        matrix = np.vstack(vecs)
         q = np.asarray(embed([query])[0], dtype=np.float32)
         if q.shape[0] != matrix.shape[1]:
             log.warning("intel retrieve: query dim %d != index dim %d — reindex needed",

@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 _registry: dict[str, ToolDefinition] = {}
 _errors: dict[str, str] = {}          # filename → error message for bad definitions
+_file_tools: dict[str, str] = {}      # source filename → the tool name it defined (audit L4)
 _disabled: set[str] = set()           # tool names explicitly disabled by operator
 _lock = threading.RLock()
 _observer: Optional[Observer] = None
@@ -36,6 +37,7 @@ def _load_file(path: Path) -> None:
                 raise ValueError("File is empty or contains only comments")
             tool = ToolDefinition.model_validate(raw)
             _registry[tool.name] = tool
+            _file_tools[path.name] = tool.name
             _errors.pop(path.name, None)
             log.info("Tool loaded: %s from %s", tool.name, path.name)
         except (ValidationError, ValueError, yaml.YAMLError) as exc:
@@ -45,10 +47,14 @@ def _load_file(path: Path) -> None:
 
 def _unload_file(path: Path) -> None:
     with _lock:
-        # Find any tool whose source file was this path
-        to_remove = [name for name, t in _registry.items()
-                     if t.name and (Path(path).stem == name or Path(path).name.startswith(name))]
-        for name in to_remove:
+        # Unload EXACTLY the tool this file defined, via the file→tool map. The old
+        # `name.startswith(name)` prefix fallback unloaded unrelated tools whose name
+        # was a prefix of the deleted file (deleting httpx.yaml also killed tool
+        # 'http'). See audit L4.
+        name = _file_tools.pop(path.name, None)
+        if name is None and Path(path).stem in _registry:
+            name = Path(path).stem  # fallback: exact stem only, never a prefix match
+        if name and name in _registry:
             del _registry[name]
             log.info("Tool unloaded: %s", name)
         _errors.pop(path.name, None)

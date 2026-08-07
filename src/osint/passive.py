@@ -918,7 +918,12 @@ async def theharvester(target: str, sources: list[str] | None = None) -> dict:
     sem = asyncio.Semaphore(6)          # bound concurrent theHarvester processes
 
     async def _run_one(source: str) -> dict | None:
-        base = os.path.join(tempfile.gettempdir(), f"th_{safe}_{source}_{os.getpid()}")
+        # Unique per-run temp DIR (mkdtemp: atomic, 0700) instead of a predictable
+        # pid-based path. Two concurrent same-domain scans used to compute identical
+        # bases and read/delete each other's output (data bleed across engagements),
+        # and the predictable /tmp name was a symlink-TOCTOU vector. See audit M6.
+        tmpdir = tempfile.mkdtemp(prefix=f"th_{safe}_{source}_")
+        base = os.path.join(tmpdir, "out")
         proc = None
         async with sem:
             try:
@@ -940,11 +945,7 @@ async def theharvester(target: str, sources: list[str] | None = None) -> dict:
         except Exception:
             one = None
         finally:
-            for ext in (".json", ".xml"):
-                try:
-                    os.remove(base + ext)
-                except Exception:
-                    pass
+            shutil.rmtree(tmpdir, ignore_errors=True)
         return one
 
     results = await asyncio.gather(*(_run_one(s) for s in src_list))

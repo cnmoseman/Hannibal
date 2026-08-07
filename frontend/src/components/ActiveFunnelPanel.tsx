@@ -175,11 +175,22 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     setExpandedClusters(new Set());
   }
 
+  // Tracks the engagement currently shown, so an in-flight getFunnel() that resolves
+  // AFTER the operator switches engagements can be dropped instead of painting one
+  // engagement's hosts onto another (audit M12).
+  const curEngRef = useRef(engId);
+  curEngRef.current = engId;
+
   const load = useCallback(async () => {
     if (!engId) return;
+    const reqEng = engId;
     setLoading(true);
-    try { setState(await getFunnel(engId)); } catch { /* fresh engagement — no funnel yet */ }
-    finally { setLoading(false); }
+    try {
+      const data = await getFunnel(reqEng);
+      if (curEngRef.current !== reqEng) return;   // engagement switched mid-flight — stale
+      setState(data);
+    } catch { /* fresh engagement — no funnel yet */ }
+    finally { if (curEngRef.current === reqEng) setLoading(false); }
   }, [engId]);
 
   // Jump the main host table to a row + briefly highlight it (Select-box host lists, tag deep-links).
