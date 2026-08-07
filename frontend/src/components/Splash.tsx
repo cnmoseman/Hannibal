@@ -3,9 +3,10 @@ import { Meander } from './Phalanx';
 
 const SPLASH_KEY = 'redteam.splashSeen';
 
-// Replay the intro on every page refresh (testing only). `false` = ships as
-// designed: plays once ever per browser.
-const ALWAYS_SHOW = true;
+// Ships as designed: the intro plays once ever per browser (first visit), then
+// stays out of the way. `?intro=<variant>` still forces a replay for testing, and
+// `?intro=off` skips it. Set true only to preview the intro on every refresh.
+const ALWAYS_SHOW = false;
 
 // ── Landing → tool transition TRIALS ────────────────────────────────────────
 // Pick the default here, or switch live in the browser with a query param —
