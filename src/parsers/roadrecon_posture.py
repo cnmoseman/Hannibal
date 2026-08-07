@@ -56,7 +56,15 @@ def _parse_ca_policies(conn: sqlite3.Connection, present: set[str],
         if not isinstance(details_raw, list):
             continue
         for det_str in details_raw:
-            det = json.loads(det_str) if isinstance(det_str, str) else det_str
+            if isinstance(det_str, str):
+                # Attacker-controlled SQLite value — a bad element must skip, not crash
+                # the whole upload parse with an uncaught JSONDecodeError (audit M10).
+                try:
+                    det = json.loads(det_str)
+                except (ValueError, TypeError):
+                    continue
+            else:
+                det = det_str
             if not isinstance(det, dict):
                 continue
             state = det.get("State", "?")

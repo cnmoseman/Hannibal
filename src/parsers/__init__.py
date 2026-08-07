@@ -7,10 +7,18 @@ Add a new file type by writing a detector + parser and registering it in
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from xml.etree import ElementTree as ET
 
 from src.parsers.common import Target, load_json, rank
+
+# Uploaded archives and XML are attacker-influenceable. Cap per-member decompression so
+# a zip bomb can't OOM the backend (audit M9), and refuse XML internal-entity
+# declarations so a billion-laughs / XXE document can't (audit M15). Nmap's benign
+# `<!DOCTYPE nmaprun>` has no <!ENTITY, so it is unaffected.
+_ZIP_MEMBER_MAX = 256 * 1024 * 1024  # 256 MB decompressed per zip member
+_XML_ENTITY_DECL_RE = re.compile(rb"<!\s*ENTITY", re.IGNORECASE)
 from src.parsers import (azurehound, bloodhound, burp, certipy, cloud, discover, graph,
                           httpx as httpx_p, masscan, nessus, nmap, nuclei, pingcastle,
                           roadrecon, roadrecon_posture, zap)
@@ -174,6 +182,12 @@ def _ingest(name: str, raw: bytes, targets: list[Target], stats: dict,
     # XML path: Nmap / Nessus / PingCastle / Burp — dispatched by root, never filename.
     lower = name.lower()
     if lower.endswith((".xml", ".nessus")) or raw.lstrip()[:5] == b"<?xml":
+        # Refuse XML that declares internal entities: stdlib ElementTree expands them,
+        # so a billion-laughs / XXE document could exhaust memory/CPU (audit M15).
+        if _XML_ENTITY_DECL_RE.search(raw):
+            warnings.append(f"{name}: XML entity declarations are not allowed "
+                            f"(possible entity-expansion / XXE) — skipped")
+            return
         try:
             # Burp preserves NULL bytes in HTTP fields — strip before parsing.
             root = ET.fromstring(burp.strip_nulls(raw))
@@ -338,7 +352,18 @@ def analyze_uploads(files: list[tuple[str, bytes]]) -> dict:
                     if not members:
                         warnings.append(f"{name}: zip has no .json/.db members")
                     for m in members:
-                        _ingest(m, zf.read(m), targets, stats, sources, warnings, g, posture)
+                        # Bounded streaming read: never inflate more than the cap into
+                        # memory, so a decompression bomb can't OOM the backend (M9).
+                        # zf.open(...).read(N+1) stops decompressing at the cap regardless
+                        # of the member's declared (possibly lied-about) size.
+                        with zf.open(m) as fh:
+                            data = fh.read(_ZIP_MEMBER_MAX + 1)
+                        if len(data) > _ZIP_MEMBER_MAX:
+                            warnings.append(
+                                f"{name}: member '{m}' exceeds "
+                                f"{_ZIP_MEMBER_MAX // (1024 * 1024)} MB decompressed — skipped")
+                            continue
+                        _ingest(m, data, targets, stats, sources, warnings, g, posture)
             except zipfile.BadZipFile:
                 warnings.append(f"{name}: corrupt zip — skipped")
         else:
