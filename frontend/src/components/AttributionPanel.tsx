@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, type ChangeEvent } from 'react';
 import type { Engagement } from '../types';
 import { runAttribution, verifyManyOwnership, type AttrCandidate, type Cluster } from '../api';
 import { Button } from './ui';
+import { safeHref } from '../safeUrl';
 
 interface Props {
   engagement: Engagement | null;
@@ -60,7 +61,7 @@ function CandidateRow({ c, onSeed }: { c: AttrCandidate; onSeed: (d: string) => 
           {c.ai.sources && c.ai.sources.length > 0 && (
             <div style={{ marginLeft: 4, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {c.ai.sources.map((s, i) => (
-                <a key={i} href={s} target="_blank" rel="noreferrer"
+                <a key={i} href={safeHref(s)} target="_blank" rel="noreferrer"
                   style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)',
                     textDecoration: 'none', maxWidth: 260, overflow: 'hidden',
                     textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}

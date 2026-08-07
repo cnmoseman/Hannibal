@@ -9,6 +9,7 @@ import {
   type OsintMode, type LogLine, type NextStep, type FindingEvent, type ScanParams,
 } from '../scanManager';
 import DnsMap, { type DnsGraph } from './DnsMap';
+import { safeHref } from '../safeUrl';
 import {
   streamOsint, fetchDorks, runDorks, type DorkRun, type DorkEngine, verifyDorks, type DorkVerifyResult,
   breachLookup, fetchOsintDiff, type OsintDiff,
@@ -57,7 +58,7 @@ const DEFAULT_DORK_CATS: Record<string, string> = {
 const LOG_COLOR: Record<string, string> = { progress: 'var(--text-muted)', finding: 'var(--purple-bright)', error: 'var(--red)', info: 'var(--green)' };
 
 const LinkChip = ({ href, label }: { href: string; label: string }) =>
-  <a href={href} target="_blank" rel="noopener noreferrer" style={CHIP}>{label}</a>;
+  <a href={safeHref(href)} target="_blank" rel="noopener noreferrer" style={CHIP}>{label}</a>;
 const str = (v: unknown) => (v == null ? '' : String(v));
 const toggle = <T,>(prev: Set<T>, v: T) => { const s = new Set(prev); s.has(v) ? s.delete(v) : s.add(v); return s; };
 
@@ -1107,7 +1108,7 @@ export function OSINTPanel({ engagement }: Props) {
                           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{f.intent}{f.fetched ? ' · fetched ✓' : ' · snippet-only'}</span>
                         </div>
                         <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-primary)', fontWeight: 600 }}>{f.what_it_is}</div>
-                        <a href={f.link} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--text-sm)', color: 'var(--blue)', wordBreak: 'break-all' }}>{f.title || f.link}</a>
+                        <a href={safeHref(f.link)} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--text-sm)', color: 'var(--blue)', wordBreak: 'break-all' }}>{f.title || f.link}</a>
                         {f.evidence && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', marginTop: 'var(--space-1)' }}>Evidence: {f.evidence}</div>}
                         {f.recommend && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 'var(--space-0-5)' }}>→ {f.recommend}</div>}
                       </div>
@@ -1169,7 +1170,7 @@ export function OSINTPanel({ engagement }: Props) {
                               {typeof h.confidence === 'number' && (
                                 <span style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: 'var(--space-0-5) var(--space-1-5)', borderRadius: 'var(--radius-xs)', background: 'var(--bg-elevated)', color: 'var(--green)' }}>{Math.round(h.confidence * 100)}%</span>
                               )}
-                              <a href={h.link} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', wordBreak: 'break-all' }}>{h.title || h.link}</a>
+                              <a href={safeHref(h.link)} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)', wordBreak: 'break-all' }}>{h.title || h.link}</a>
                             </div>
                             {h.reason && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', fontStyle: 'italic', marginTop: 'var(--space-0-5)' }}>{h.reason}</div>}
                             {h.snippet && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 'var(--space-0-5)' }}>{h.snippet}</div>}
@@ -1183,7 +1184,7 @@ export function OSINTPanel({ engagement }: Props) {
                                 {typeof h.confidence === 'number' && (
                                   <span style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: 'var(--space-0-5) var(--space-1-5)', borderRadius: 'var(--radius-xs)', background: 'var(--bg-elevated)', color: 'var(--text-muted)' }}>{Math.round(h.confidence * 100)}%</span>
                                 )}
-                                <a href={h.link} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--text-xs)', color: 'var(--blue)', wordBreak: 'break-all' }}>{h.title || h.link}</a>
+                                <a href={safeHref(h.link)} target="_blank" rel="noreferrer" style={{ fontSize: 'var(--text-xs)', color: 'var(--blue)', wordBreak: 'break-all' }}>{h.title || h.link}</a>
                               </div>
                             ))}
                           </div>
@@ -1302,7 +1303,7 @@ export function OSINTPanel({ engagement }: Props) {
 function InfoBox({ link, text }: { link: string; text: string }) {
   return (
     <div style={{ background: 'rgba(234,179,8,0.08)', border: '1px solid rgba(234,179,8,0.3)', borderRadius: 'var(--radius-sm)', padding: 'var(--space-3)' }}>
-      <a href={link} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--yellow)', fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', textDecoration: 'none' }}>⚠ {text}</a>
+      <a href={safeHref(link)} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--yellow)', fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', textDecoration: 'none' }}>⚠ {text}</a>
     </div>
   );
 }
@@ -1709,7 +1710,7 @@ function GithubBlock({ d }: { d: Record<string, unknown> }) {
             <div key={i} style={{ display: 'flex', gap: 'var(--space-1-5)', alignItems: 'baseline', flexWrap: 'wrap' }}>
               <span style={{ color: 'var(--red)', fontWeight: 700 }}>[{s.detector ?? '?'}]</span>
               {s.link
-                ? <a href={s.link} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--blue)', wordBreak: 'break-all', textDecoration: 'none' }}>{s.repo ?? ''} {s.file ?? ''}</a>
+                ? <a href={safeHref(s.link)} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--blue)', wordBreak: 'break-all', textDecoration: 'none' }}>{s.repo ?? ''} {s.file ?? ''}</a>
                 : <span style={{ color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{s.repo ?? ''} {s.file ?? ''}</span>}
             </div>
           ))}

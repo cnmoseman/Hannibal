@@ -172,8 +172,13 @@ def _exec_page_css(eng_name: str, classification: str, pdf_mode: bool = False,
     if pdf_mode:
         return ""
     box = "font-family:'Segoe UI',Arial,sans-serif;font-size:8.5pt"
-    def _q(s: str) -> str:  # escape for a CSS content:"…" string literal
-        return s.replace("\\", "\\\\").replace('"', '\\"')
+    def _q(s: str) -> str:
+        # Escape for a CSS content:"…" string literal. Also CSS-escape < and > so a
+        # value can never emit the literal "</style>" that would terminate the <style>
+        # element and inject markup/script into the report (audit H2). \3c / \3e render
+        # as < / > visually but never appear as raw "</style>" bytes in the HTML.
+        return (s.replace("\\", "\\\\").replace('"', '\\"')
+                 .replace("<", "\\3c ").replace(">", "\\3e "))
     hdr, foot_left, foot_center, page_numbers = _resolve_header_footer(
         eng_name, classification, overrides)
     head = _q(hdr)
