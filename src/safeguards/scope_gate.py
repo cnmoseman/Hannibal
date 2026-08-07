@@ -167,6 +167,20 @@ _SKIP_EXTS = (
 )
 
 
+# Single-label internal hostnames (dc01, intranet, fileserver) match neither the dotted
+# _HOST_RE nor _IP_RE, so they used to slip past the gate entirely (audit M1). We capture
+# them from two UNAMBIGUOUS positions only — never every bare token, which would flag
+# flags/ports/script-names and over-block:
+#   • UNC paths:  //host/share  or  \\host\share
+#   • the positional argument to a small set of tools that idiomatically take a bare host,
+#     when it is NOT a flag or a flag's value (previous token isn't a flag) and not numeric.
+_UNC_RE = re.compile(r"[\\/]{2}([A-Za-z0-9][A-Za-z0-9._-]*)")
+_BARE_HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")   # single label, no dot
+_TARGET_BINS = frozenset({
+    "nmap", "masscan", "ping", "ping6", "ssh", "telnet", "rdesktop", "xfreerdp", "hydra",
+})
+
+
 def extract_targets(command: str) -> list[str]:
     """Extract IP addresses and hostnames from a shell command string.
 
@@ -230,6 +244,23 @@ def extract_targets(command: str) -> list[str]:
             continue
         if host not in targets:
             targets.append(host)
+
+    # Single-label internal hosts (audit M1) — only from unambiguous positions.
+    for m in _UNC_RE.finditer(stripped):          # //host/share, \\host\share
+        h = m.group(1).lower()
+        if h not in targets:
+            targets.append(h)
+    toks = stripped.split()
+    if toks and toks[0].lower() in _TARGET_BINS:
+        for i in range(1, len(toks)):
+            tok = toks[i]
+            if not _BARE_HOST_RE.match(tok) or tok.isdigit():
+                continue
+            if toks[i - 1].startswith("-"):        # likely the value of a flag — skip (safe)
+                continue
+            low = tok.lower()
+            if low not in targets:
+                targets.append(low)
 
     return list(dict.fromkeys(targets))
 

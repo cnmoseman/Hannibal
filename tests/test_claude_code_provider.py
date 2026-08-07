@@ -48,6 +48,22 @@ def test_system_prompt_still_appended(monkeypatch):
     assert "my system" in captured["cmd"]
 
 
+def test_large_system_prompt_folded_into_stdin(monkeypatch):
+    # Audit M3: a system prompt too large for a CLI arg (big parser-context import)
+    # must NOT be passed via --append-system-prompt (would overflow the OS arg cap) —
+    # it folds into the stdin prompt instead so the turn doesn't crash.
+    captured: dict = {}
+    monkeypatch.setattr("src.llm.claude_code.subprocess.run", _fake_run_capture(captured))
+
+    big_system = "S" * 20000        # over the 16000-char arg cap
+    ChatClaudeCode()._run(big_system, "the question")
+
+    assert "--append-system-prompt" not in captured["cmd"]
+    assert big_system not in captured["cmd"]
+    assert big_system in captured["input"]      # folded into stdin
+    assert "the question" in captured["input"]
+
+
 def test_nonzero_exit_surfaces_the_stdout_reason(monkeypatch):
     # The CLI reports the real failure (usage limit, expired login) as JSON on stdout with a
     # non-zero exit; the error must carry that reason, not just "exited 1".

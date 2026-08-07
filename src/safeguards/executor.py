@@ -58,6 +58,12 @@ def _needs_sudo(command: str) -> bool:
     toks = command.strip().split()
     return len(toks) >= 2 and toks[0] == "sudo" and not toks[1].startswith("-h")
 
+
+# `sudo` reached via a pipe or a wrapper (proxychains/env/nice/timeout/stdbuf/xargs) —
+# i.e. NOT the leading token, so its password can't be wired to stdin (audit L1).
+_NONLEADING_SUDO_RE = re.compile(
+    r"(?:\|\s*|\b(?:proxychains4?|env|nice|timeout|stdbuf|xargs)\b[^|]*?\s)sudo\b")
+
 # Public-egress-IP resolution. The host's local socket address is NOT the VPN IP
 # a target sees — especially under WSL, where traffic NATs through the Windows
 # host and out a host-side VPN (e.g. WireGuard/ProtonVPN), so no local interface
@@ -405,6 +411,18 @@ async def stream_command(
             audit_trail.record_blocked(engagement_id, agent_name, command, chain_reason, source_ip=src_ip)
             yield f"[BLOCKED] {chain_reason}\n"
             return
+
+    # Non-leading sudo (piped `… | sudo tee`, or wrapped `proxychains sudo …`) is not
+    # detected as sudo, so the password is never wired to stdin and the process hangs on
+    # the TTY prompt until timeout (forever when timeout=0). Fail fast with a clear
+    # message instead of hanging — sudo must be the leading command. See audit L1.
+    if _NONLEADING_SUDO_RE.search(command) and not _needs_sudo(command):
+        reason = ("sudo must be the leading command — a piped or wrapped sudo "
+                  "(e.g. `proxychains sudo …`, `… | sudo …`) can't receive the password "
+                  "and would hang. Run the privileged command directly with sudo first.")
+        audit_trail.record_blocked(engagement_id, agent_name, command, reason, source_ip=src_ip)
+        yield f"[BLOCKED] {reason}\n"
+        return
 
     # Reference-only tools (e.g. mimikatz — Windows-native) are never executed
     # here, even if a same-named binary exists. The assistant may still discuss

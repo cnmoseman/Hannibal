@@ -12,9 +12,11 @@ the target directly — all queries go through public APIs and search engines.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import re
+import socket
 from typing import Any
 from urllib.parse import quote_plus
 
@@ -309,10 +311,45 @@ def _generate_queries(model: Any, domain: str, engine: str,
     return []
 
 
-def _fetch_page(url: str, max_chars: int = 4000) -> str:
-    """Fetch a URL and return readable text."""
+def _host_is_public(host: str) -> bool:
+    """True only if EVERY resolved address for `host` is a public/global IP. Blocks
+    private, loopback, link-local (incl. cloud metadata 169.254.169.254), reserved and
+    multicast targets — the SSRF surface for a server-side fetch. (Audit L3.)"""
+    if not host:
+        return False
     try:
-        r = httpx.get(url, headers=browser_headers(), timeout=_TIMEOUT, follow_redirects=True)
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror:
+        return False
+    for info in infos:
+        try:
+            addr = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            return False
+        if (addr.is_private or addr.is_loopback or addr.is_link_local
+                or addr.is_reserved or addr.is_multicast or addr.is_unspecified):
+            return False
+    return True
+
+
+def _fetch_page(url: str, max_chars: int = 4000) -> str:
+    """Fetch a URL and return readable text. Redirects are followed manually so each hop's
+    host is re-validated as public — a benign link can't 30x-redirect us into internal
+    infrastructure (cloud metadata / localhost admin). See audit L3."""
+    try:
+        cur = url
+        r = None
+        for _ in range(5):                     # bounded redirect chain, host-checked per hop
+            if not _host_is_public(httpx.URL(cur).host):
+                return ""
+            r = httpx.get(cur, headers=browser_headers(), timeout=_TIMEOUT,
+                          follow_redirects=False)
+            if r.is_redirect and r.headers.get("location"):
+                cur = str(httpx.URL(cur).join(r.headers["location"]))
+                continue
+            break
+        if r is None:
+            return ""
         r.raise_for_status()
         ctype = r.headers.get("content-type", "").lower()
         if "html" not in ctype and "text" not in ctype:

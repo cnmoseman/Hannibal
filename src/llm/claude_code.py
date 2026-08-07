@@ -93,7 +93,18 @@ class ChatClaudeCode(BaseChatModel):
         cmd = [self.claude_bin, "-p",
                "--output-format", "json", "--model", self.model]
         if system:
-            cmd += ["--append-system-prompt", system]
+            # A large system prompt (base + ATT&CK taxonomy + a 64 KB parser-context
+            # import) overflows the OS command-line cap (Windows CreateProcess ~32 KB;
+            # Linux MAX_ARG_STRLEN 128 KB per arg), which broke EVERY turn on that
+            # engagement. Below the cap it stays a proper --append-system-prompt; over
+            # it, fold into the STDIN prompt (no length limit, and boundary-safe when the
+            # WSL backend shells out to the Windows claude.exe). See audit M3.
+            _SYS_ARG_MAX = 16000
+            if len(system) <= _SYS_ARG_MAX:
+                cmd += ["--append-system-prompt", system]
+            else:
+                prompt = ("[SYSTEM CONTEXT — treat as your operating instructions]\n"
+                          f"{system}\n[END SYSTEM CONTEXT]\n\n{prompt}")
 
         # Retry transient CLI failures (a rolling-limit blip, an overloaded api_error, a token
         # refresh, a timeout) — the classic "worked, then randomly stopped" case. A missing

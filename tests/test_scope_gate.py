@@ -121,6 +121,40 @@ class TestExtractTargets:
         targets = extract_targets("mimikatz sekurlsa::logonpasswords")
         assert targets == []
 
+    # ── M1: single-label internal hosts ─────────────────────────────────────
+    def test_unc_host_extracted(self):
+        assert "fileserver" in extract_targets("smbclient //fileserver/share -U admin")
+
+    def test_bare_host_to_network_tool_extracted(self):
+        assert "intranet-dc" in extract_targets("nmap intranet-dc")
+        assert "intranet" in extract_targets("nmap -p 80 intranet")
+        assert "intranet" in extract_targets("ping intranet")
+
+    def test_bare_host_flag_values_not_over_captured(self):
+        # Values that follow a flag must NOT be treated as targets (no over-block): the
+        # port, the script name, and an output filename all sit right after a flag.
+        targets = extract_targets("nmap -p 80 --script vuln -oN report intranet")
+        assert "intranet" in targets
+        assert "80" not in targets
+        assert "vuln" not in targets
+        assert "report" not in targets   # -oN output filename, not a host
+
+    def test_conservative_miss_flag_immediately_before_target(self):
+        # KNOWN LIMITATION (documented): a bare host right after a valueless flag is not
+        # captured, because it's indistinguishable from a value-taking flag's argument
+        # (e.g. `-oN outputfile`). Safe under-capture — never an over-block.
+        assert "intranet" not in extract_targets("nmap -sV intranet")
+
+    def test_bare_token_ignored_for_non_target_tool(self):
+        # gobuster is not a bare-host tool; its bare args must not be nominated.
+        assert extract_targets("gobuster dir something") == []
+
+    def test_single_label_out_of_scope_blocked(self):
+        scope = {"domains": ["example.com"], "ips": [], "cidrs": []}
+        res = check_scope("nmap intranet", scope)
+        assert res.allowed is False
+        assert "intranet" in res.blocked_targets
+
     def test_ipv6_out_of_scope_blocked(self):
         # H5 core: an out-of-scope compressed IPv6 target must be BLOCKED, not allowed.
         scope = {"cidrs": ["2001:db8::/32"], "ips": [], "domains": []}
