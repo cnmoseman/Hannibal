@@ -69,6 +69,12 @@ class ServerConfig(BaseModel):
     host: str = "0.0.0.0"
     port: int = 8000
     static_dir: str = "./frontend/dist"
+    # Cross-origin allowlist for the API. The bundled frontend calls /api on its OWN
+    # origin (relative URLs), so it never needs CORS — this only widens access for a
+    # SEPARATE origin (e.g. a Vite dev server). Empty = loopback origins on `port`
+    # only. NEVER set "*": with credentials that reflects every origin and lets any
+    # web page drive this API cross-origin. See audit finding H1.
+    cors_origins: list[str] = []
 
 
 class EgressConfig(BaseModel):

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import stat
 from pathlib import Path
 from typing import Optional
@@ -24,6 +25,21 @@ from src.safeguards import secrets
 log = logging.getLogger(__name__)
 
 _STORE = Path("./data/llm_key.enc")
+
+# A provider API-key env var is an uppercase name ENDING in KEY or TOKEN
+# (ANTHROPIC_API_KEY, OPENAI_API_KEY, GROQ_API_KEY, …). This shape allowlist is the
+# guard for every path that writes os.environ[name] from a request/config value: it
+# admits real provider keys while rejecting process-critical vars an attacker would
+# want to poison (PATH, LD_PRELOAD, PYTHONPATH, HTTP(S)_PROXY, NODE_OPTIONS, …), none
+# of which end in KEY/TOKEN. See audit finding M5.
+_ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+
+
+def is_safe_env_name(name: str) -> bool:
+    """True if `name` is a safe target for os.environ writes (see module note)."""
+    name = (name or "").strip()
+    return bool(_ENV_NAME_RE.match(name)) and (name.endswith("KEY") or name.endswith("TOKEN"))
+
 
 # Env vars THIS module injected into os.environ (vault-managed). Lock revokes exactly
 # these, so a key that came from the real environment / .env is never disturbed.
@@ -49,6 +65,9 @@ def save_llm_key(env_name: str, key: str) -> None:
     env_name = (env_name or "").strip()
     key = (key or "").strip()
     if not env_name or not key:
+        return
+    if not is_safe_env_name(env_name):
+        log.warning("Refusing to persist LLM key for unsafe env var %r", env_name)
         return
     _STORE.parent.mkdir(parents=True, exist_ok=True)
     _STORE.write_bytes(secrets.encrypt({"env": env_name, "key": key}))
@@ -91,6 +110,9 @@ def apply_persisted_llm_key(expected_env: Optional[str] = None) -> None:
         return
     env, key = rec
     if expected_env and env != expected_env:
+        return
+    if not is_safe_env_name(env):
+        log.warning("Refusing to apply persisted LLM key to unsafe env var %r", env)
         return
     if (os.environ.get(env) or "").strip():
         return  # real env / .env already set it — don't override

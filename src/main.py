@@ -184,10 +184,20 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # The bundled frontend talks to /api on its own origin (relative URLs), so no
+    # cross-origin grant is needed for normal use. Restrict CORS to loopback origins
+    # on the configured port (plus any explicit config allowlist) instead of the old
+    # wildcard-with-credentials, which reflected EVERY origin and let any web page the
+    # operator visited drive this unauthenticated API cross-origin. See audit H1.
+    _cfg = get_config()
+    _allowed_origins = _cfg.server.cors_origins or [
+        f"http://localhost:{_cfg.server.port}",
+        f"http://127.0.0.1:{_cfg.server.port}",
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # tighten in production
-        allow_credentials=True,
+        allow_origins=_allowed_origins,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

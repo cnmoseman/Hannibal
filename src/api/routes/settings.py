@@ -13,10 +13,11 @@ from typing import Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from src.config import get_config
 from src.safeguards import secrets
+from src.safeguards.llm_secret import is_safe_env_name
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +67,18 @@ class LLMSettingsUpdate(BaseModel):
     # Secret. Sets os.environ for the running process AND is persisted encrypted at
     # rest (data/llm_key.enc) so it survives restarts — never written to config.yaml.
     api_key: Optional[str] = None
+
+    @field_validator("api_key_env")
+    @classmethod
+    def _safe_api_key_env(cls, v: Optional[str]) -> Optional[str]:
+        # api_key_env names the env var the secret is written to (os.environ[name]).
+        # Restrict it to a provider-key shape so a request can't poison a
+        # process-critical var (PATH, LD_PRELOAD, HTTPS_PROXY, …). See audit M5.
+        # Empty/blank clears the key-env (keyless providers like claude_code) — allow it;
+        # only a non-blank name must match the safe provider-key shape.
+        if v is not None and v.strip() and not is_safe_env_name(v):
+            raise ValueError("api_key_env must be an uppercase env var ending in KEY or TOKEN")
+        return v
 
 
 @router.get("/llm", response_model=LLMSettings)
@@ -179,6 +192,11 @@ async def update_llm_settings(payload: LLMSettingsUpdate) -> LLMSettings:
     # for this session but the operator must unlock to make it survive a restart.
     if payload.api_key is not None and payload.api_key.strip():
         env_name = llm.get("api_key_env") or "ANTHROPIC_API_KEY"
+        # Belt-and-suspenders: the field validator already rejects unsafe names on
+        # input, but env_name may come from a pre-existing config.yaml — never write
+        # os.environ for a name outside the provider-key shape. See audit M5.
+        if not is_safe_env_name(env_name):
+            raise HTTPException(422, f"Unsafe api_key_env in config: {env_name!r}")
         secret_val = payload.api_key.strip()
         os.environ[env_name] = secret_val
         if secrets.secret_available():
