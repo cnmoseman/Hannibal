@@ -282,7 +282,6 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const scanKey = useSyncExternalStore(subscribeScans, scanningKey, scanningKey);
   const scanningSet = useMemo(() => new Set(scanKey ? scanKey.split(',') : []), [scanKey]);
 
-  const didRestore = useRef(false);
   // Deferred-delete bookkeeping for undo-on-delete.
   const pendingDelete = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -316,16 +315,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
       // Drop any engagement whose delete is pending (optimistically removed, backend delete
       // deferred for the undo window) — otherwise this poll re-adds it and it visibly respawns.
       setEngagements(list.filter(e => !pendingDelete.current.has(e.id)));
-      // On first load, resume the engagement that was active before the reload.
-      if (!didRestore.current) {
-        didRestore.current = true;
-        if (!activeId) {
-          let saved: string | null = null;
-          try { saved = localStorage.getItem('redteam.activeEngagement'); } catch { /* ignore */ }
-          const match = saved ? list.find(e => e.id === saved) : undefined;
-          if (match) { onSelect(match); toast.info(`Resumed ${match.name}`); }
-        }
-      }
+      // (Active-engagement restore now lives in App's mount effect so it works even when
+      // this panel starts collapsed and never mounts — see App.tsx. Audit follow-up.)
     } catch {}
   }
 

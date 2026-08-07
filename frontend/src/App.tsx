@@ -229,7 +229,20 @@ export default function App() {
     migrateMsgIds();
     let cancelled = false;
     fetchEngagements()
-      .then(list => { if (!cancelled) pruneOrphanThreads(list.map(e => e.id)); })
+      .then(list => {
+        if (cancelled) return;
+        pruneOrphanThreads(list.map(e => e.id));
+        // Resume the engagement that was active before a reload. Done here at the App
+        // level (not in EngagementPanel) so it works even when the engagements side
+        // panel starts collapsed: the panel isn't mounted then, so its own restore never
+        // ran and the app looked engagement-less until you expanded it (then it "jumped").
+        if (!activeEngagementRef.current) {
+          let saved: string | null = null;
+          try { saved = localStorage.getItem(ENG_KEY); } catch { /* ignore */ }
+          const match = saved ? list.find(e => e.id === saved) : undefined;
+          if (match) { setActiveEngagement(match); toast.info(`Resumed ${match.name}`); }
+        }
+      })
       .catch(() => { /* leave threads untouched if the list can't be loaded */ });
     return () => { cancelled = true; };
   }, []);
@@ -240,9 +253,9 @@ export default function App() {
   useEffect(() => { try { localStorage.setItem(DOCK_W_KEY, String(dockWidth)); } catch { /* ignore */ } }, [dockWidth]);
   useEffect(() => { try { localStorage.setItem(LEFT_COLLAPSED_KEY, leftCollapsed ? '1' : '0'); } catch { /* ignore */ } }, [leftCollapsed]);
 
-  // Persist the active engagement so it can be resumed on reload. Restore happens
-  // in EngagementPanel (which owns the engagement list). Only write on non-null so
-  // the initial null render can't clobber the saved id before the list loads.
+  // Persist the active engagement so it can be resumed on reload. Restore happens in the
+  // mount effect above (panel-independent). Only write on non-null so the initial null
+  // render can't clobber the saved id before the list loads.
   useEffect(() => {
     if (activeEngagement) { try { localStorage.setItem(ENG_KEY, activeEngagement.id); } catch { /* ignore */ } }
   }, [activeEngagement]);
