@@ -39,11 +39,20 @@ function resolveVariant(): Variant {
   return VARIANT;
 }
 
-/** First-run intro plays once ever per browser. `?intro=…` forces a replay. */
+// Values that explicitly SKIP the intro: `?intro=off` (and friends) turns it off.
+const INTRO_OFF_VALUES = new Set(['off', 'no', '0', 'false', 'none', 'skip']);
+
+/**
+ * First-run intro plays once ever per browser. `?intro=<variant>` (or any other
+ * non-off value) forces a replay; `?intro=off` (or no/0/false/none/skip) skips it,
+ * overriding even the ALWAYS_SHOW testing flag.
+ */
 export function shouldShowSplash(): boolean {
-  if (ALWAYS_SHOW) return true;
   try {
-    if (new URLSearchParams(window.location.search).has('intro')) return true;
+    const intro = new URLSearchParams(window.location.search).get('intro');
+    if (intro !== null && INTRO_OFF_VALUES.has(intro.toLowerCase())) return false;
+    if (ALWAYS_SHOW) return true;
+    if (intro !== null) return true;   // any non-off value forces a replay
     return localStorage.getItem(SPLASH_KEY) !== '1';
   } catch {
     return false;
