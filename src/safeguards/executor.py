@@ -580,6 +580,23 @@ async def _exec_stream(
 ) -> AsyncIterator[str]:
     """Stream command output line-by-line as it arrives; write final result to audit trail."""
     output_parts: list[str] = []
+    # Retain at most ~1 MB of streamed output in memory: the audit only writes the first
+    # 256 KB and the sudo-failure markers appear early, so an unbounded buffer just risks
+    # OOM on a high-volume tool with timeout=0 (audit M2). Output still STREAMS to the
+    # client in full via the yields below; only the retained copy is capped.
+    _OUT_CAP = 1_048_576
+    _out_size = 0
+    _out_truncated = False
+
+    def _keep(s: str) -> None:
+        nonlocal _out_size, _out_truncated
+        if _out_size < _OUT_CAP:
+            output_parts.append(s)
+            _out_size += len(s)
+        elif not _out_truncated:
+            _out_truncated = True
+            output_parts.append("\n[retained output truncated at 1 MB — full output was streamed]\n")
+
     is_sudo = _needs_sudo(command)
     _, alias_note = _alias_binaries(command)
     if alias_note:
@@ -696,7 +713,7 @@ async def _exec_stream(
                 if buf:
                     decoded = bytes(buf).decode(errors="replace")
                     buf.clear()
-                    output_parts.append(decoded)
+                    _keep(decoded)
                     yield decoded
                 await proc.wait()
                 exit_code = proc.returncode
@@ -705,12 +722,12 @@ async def _exec_stream(
             buf.extend(chunk)
             for seg in _drain_lines(buf):
                 decoded = seg.decode(errors="replace")
-                output_parts.append(decoded)
+                _keep(decoded)
                 yield decoded
             if len(buf) >= _MAX_LINE:            # separator-less mega-line — flush anyway
                 decoded = bytes(buf).decode(errors="replace")
                 buf.clear()
-                output_parts.append(decoded)
+                _keep(decoded)
                 yield decoded
 
     except Exception as exc:

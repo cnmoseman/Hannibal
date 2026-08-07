@@ -202,9 +202,15 @@ def extract_targets(command: str) -> list[str]:
             targets.append(ip)
 
     # IPv6: nominate colon-hex runs, then let ipaddress validate — this catches the
-    # "::"-compressed forms the old pattern missed (audit H5).
+    # "::"-compressed forms the old pattern missed (audit H5). Reject a candidate that
+    # is embedded in a longer alphanumeric token (e.g. the 'a::' inside
+    # 'sekurlsa::logonpasswords') so mimikatz-style args aren't mistaken for targets.
     for m in _IPV6_RE.finditer(stripped):
         cand = m.group(1)
+        before = stripped[m.start(1) - 1] if m.start(1) > 0 else " "
+        after = stripped[m.end(1)] if m.end(1) < len(stripped) else " "
+        if before.isalnum() or after.isalnum():
+            continue
         try:
             if ipaddress.ip_address(cand).version != 6:
                 continue

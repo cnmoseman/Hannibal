@@ -114,6 +114,13 @@ class TestExtractTargets:
         targets = extract_targets("nmap 00:11:22:33:44:55 example.com:8080")
         assert "00:11:22:33:44:55" not in targets
 
+    def test_ipv6_regex_not_confused_by_word_internal_colons(self):
+        # 'sekurlsa::logonpasswords' embeds 'a::' which validates as IPv6 — but it is
+        # inside a word, so it must NOT be nominated as a target (else mimikatz-style
+        # args would trip the scope gate). Regression guard for the H5 IPv6 change.
+        targets = extract_targets("mimikatz sekurlsa::logonpasswords")
+        assert targets == []
+
     def test_ipv6_out_of_scope_blocked(self):
         # H5 core: an out-of-scope compressed IPv6 target must be BLOCKED, not allowed.
         scope = {"cidrs": ["2001:db8::/32"], "ips": [], "domains": []}

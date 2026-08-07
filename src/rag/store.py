@@ -263,18 +263,29 @@ def retrieve_fresh(engagement_id: str, query: str, top_k: int = 8, *,
     incremental (only changed chunks re-embed), so this is cheap when already fresh and bounded
     when not. When the embedder is disabled the sync is skipped and retrieve() returns whatever
     is indexed (the caller stamps staleness)."""
-    def _run(c: sqlite3.Connection) -> list[Retrieved]:
+    def _run(c: sqlite3.Connection, owns: bool) -> list[Retrieved]:
         if not intel_rag_disabled() and index_is_stale(engagement_id, conn=c):
             try:
                 sync_engagement(engagement_id, embed_fn=embed_fn, conn=c, base_dir=base_dir)
             except Exception:
                 log.warning("freshness sync failed for %s", engagement_id, exc_info=True)
+                if owns:
+                    try: c.rollback()
+                    except Exception: pass
+            else:
+                # Commit the sync's writes NOW so the WAL single-writer lock is released
+                # before retrieve()'s multi-second query embed — holding it across the
+                # embed serializes every other writer into busy_timeout (audit M11). Only
+                # when we own the connection; a caller-supplied conn manages its own txn.
+                if owns:
+                    try: c.commit()
+                    except Exception: pass
         return retrieve(engagement_id, query, top_k, embed_fn=embed_fn, conn=c)
     if conn is not None:
-        return _run(conn)
+        return _run(conn, owns=False)
     from src.database import get_conn
     with get_conn() as c:
-        return _run(c)
+        return _run(c, owns=True)
 
 
 # A chunk whose host is named verbatim in the query gets this added to its cosine score.
