@@ -9,6 +9,7 @@ Command the campaign: scope-gated recon to report.
 ![Kali](https://img.shields.io/badge/Kali_Linux-ready-9b1c1c?style=for-the-badge&labelColor=170505&logo=kalilinux&logoColor=e0b063)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE_ATT%26CK-mapped-c0352f?style=for-the-badge&labelColor=170505)
 ![Tools](https://img.shields.io/badge/Kali_tools-115-c08a3e?style=for-the-badge&labelColor=170505)
+[![CI](https://img.shields.io/github/actions/workflow/status/cnmoseman/Hannibal/tests.yml?style=for-the-badge&labelColor=170505&logo=githubactions&logoColor=e0b063&label=CI)](https://github.com/cnmoseman/Hannibal/actions/workflows/tests.yml)
 
 <img src="docs/assets/hannibal-ui.png" alt="Hannibal — Autonomous Engagement workspace" width="860">
 
@@ -18,6 +19,31 @@ A complete offensive-security cockpit, packaged as a single **FastAPI** app with
 **React** UI: scope enforcement on every command, multi-agent orchestration, an
 autonomous engagement mode, OSINT collection, identity attack-path analysis, encrypted
 credential storage, real-time command streaming, and a full audit trail.
+
+**Who it's for:** penetration testers and red teams who need to move fast from scope to
+report without ever losing the paper trail that keeps an engagement authorized.
+
+### Why Hannibal
+
+- **Authorization is enforced, not promised.** The scope gate runs server-side before
+  every command, and the autonomous engine has no flag to bypass it.
+- **Every action is on the record.** An immutable audit trail captures command, target,
+  operator, source IP, and time, so the whole engagement stays reviewable.
+- **One cockpit, recon to report.** OSINT, attribution, a staged active-recon funnel,
+  graded autonomy, and two-audience reporting in one FastAPI + React app.
+
+### Contents
+
+- [Authorization-gated by design](#authorization-gated-by-design)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick start](#quick-start-fresh-kali-linux)
+- [Configuration](#configuration)
+- [Adding a tool](#adding-a-tool)
+- [Project layout](#project-layout)
+- [Documentation](#documentation)
+- [Tests](#tests)
+- [Legal notice](#legal-notice)
 
 ---
 
@@ -72,24 +98,49 @@ these.
 
 ## Features
 
+Grouped by what they do. **Safety & control** is expanded; open the rest as needed.
+
+<details open>
+<summary><b>Safety &amp; control</b></summary>
+
 - **Scope gating**: every command is validated against the engagement's authorized targets before execution. Unconditional for agent-issued (autonomous) commands; an operator can disable it for their own command tab in Settings (with a persistent warning banner), and it stays server-side and fully audited regardless.
 - **Immutable audit log**: every executed command is recorded with its resolved target, operator, source IP, and timestamp, giving a complete, reviewable trail of everything that ran during an engagement.
 - **Encrypted credentials + per-session vault**: API keys (LLM and OSINT) are stored Fernet-encrypted at rest and unlocked once per session from a full-screen Unlock screen. The operator passphrase stays in memory and is never written to disk. The vault is fail-closed: with no passphrase in effect, it refuses to encrypt or decrypt rather than fall back to plaintext. A `HANNIBAL_SECRET` environment variable is the headless/CI fallback.
 - **Sudo password popup**: privileged tools (`sudo masscan …`) prompt for the sudo password in the UI; it's fed to `sudo -S` over stdin, cached briefly in memory, never logged.
 - **Reference-only tools**: Windows-native tools (e.g. mimikatz) are discussable by the assistant but never runnable on the Linux host.
+
+</details>
+
+<details>
+<summary><b>Recon &amp; OSINT</b></summary>
+
 - **OSINT suite**: passive and active recon (theHarvester, subfinder, dnstwist, nuclei, gowitness screenshots, s3scanner + cloud-enum cloud-asset discovery), Google dorks, breach lookups, DNS maps.
 - **Owner attribution & verification** (ATTRIB tab): from a target organization's name, Hannibal generates owned-domain candidates and verifies each against RDAP/WHOIS records, with a web-enabled AI judge issuing the primary keep/drop verdict.
 - **Active-recon funnel** (Active tab): a staged pipeline that carries a cohort through passive discovery → DNS resolution → liveness → screenshots → fingerprinting → selection. Selection is the funnel's terminal stage: a judgment gate where you hand-pick the targets that get loud attention. No cohort stage ever contacts a target loudly on its own. Eliminated hosts drop to a review bucket rather than vanishing.
 - **Per-host Scan panel**: expand any host to run loud, AI-tailored scan commands against just that host (each one is scope-checked and lint-flagged before it appears). Results persist per host, the tools that ran fold onto the row as tags, and a hybrid enrichment pass (deterministic parsers with an AI fallback) lifts findings and the detected server/stack onto the host row. In-Select stat tiles summarize the cohort and jump to a host when clicked. Scans send a browser User-Agent (wpscan/curl/wget/sqlmap), nmap runs with `-n`, and WPScan uses a configured API token when one is set.
 - **Surus**: loud, sequenced web-application and vulnerability testing (webapp and vuln modes) for the phase after quiet recon.
+
+</details>
+
+<details>
+<summary><b>Analysis &amp; reporting</b></summary>
+
 - **Two-report deliverables**: a client-facing **Findings Report** (narrative, section-picker, AI-Scribe inline editor) and an internal **Technical Report** (deep data dump plus an offline bundle).
 - **Four engagement types**: Web App Test, Penetration Test, Vulnerability Assessment, and Red Team. Each type selects a methodology template that Hannibal fills from the engagement's scope, objectives, and bounds to build the engagement-specific plan it follows.
-- **Autonomous mode**: a graded-autonomy engine can run an engagement end-to-end (recon → exploitation → reporting) behind a human-approved methodology gate, with the autonomy tier capped by engagement type.
 - **Attack-path parsing**: ingest identity and directory-graph dumps → ranked targets, attack-path graph, posture analysis, and ATT&CK mapping.
+
+</details>
+
+<details>
+<summary><b>Autonomy &amp; platform</b></summary>
+
+- **Autonomous mode**: a graded-autonomy engine can run an engagement end-to-end (recon → exploitation → reporting) behind a human-approved methodology gate, with the autonomy tier capped by engagement type.
 - **Multi-agent LangGraph**: an orchestrator routes to Recon, Exploitation, Scripting, and Reporting specialists.
 - **MITRE ATT&CK**: bundled Enterprise taxonomy; agents cite technique IDs.
 - **Hot-loading tool registry**: 115 Kali tools defined in `tools/*.yaml`; drop in a new YAML and it loads within seconds, without a restart.
 - **Pluggable LLM**: OpenAI, Anthropic, or any OpenAI-compatible endpoint (Ollama, vLLM) for fully offline ops.
+
+</details>
 
 ---
 
