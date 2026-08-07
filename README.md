@@ -55,6 +55,16 @@ Three gates stand between intent and execution:
 Everything that runs lands in an immutable **audit trail**: command, resolved
 target, operator, source IP, and timestamp.
 
+**Hardened boundaries.** The surfaces that handle untrusted input are locked down beyond
+the gates. The API allows cross-origin requests only from loopback, not from any origin.
+Target strings are validated before they reach a spawned tool, so a hostname can't smuggle
+extra `nmap` or `whois` arguments, and the scope gate reads compressed IPv6 and bare
+internal hostnames, not only dotted names. Uploaded scan files and archives are size- and
+entity-bounded, so a decompression or XML-expansion bomb can't exhaust memory. Report and
+panel output is escaped so a target-derived value can't inject script, and outbound
+integrations verify TLS and keep secrets out of request URLs. The test suite covers each of
+these.
+
 <!-- TODO(Phase II): add docs/assets/auth-gate.png — screenshot of a scope-gate
      rejection and the methodology approval step — then embed it above this line. -->
 
@@ -64,7 +74,7 @@ target, operator, source IP, and timestamp.
 
 - **Scope gating**: every command is validated against the engagement's authorized targets before execution. Unconditional for agent-issued (autonomous) commands; an operator can disable it for their own command tab in Settings (with a persistent warning banner), and it stays server-side and fully audited regardless.
 - **Immutable audit log**: every executed command is recorded with its resolved target, operator, source IP, and timestamp, giving a complete, reviewable trail of everything that ran during an engagement.
-- **Encrypted credentials at rest**: OSINT API keys are stored Fernet-encrypted, keyed from a master passphrase (`HANNIBAL_SECRET`); never written to disk in plaintext.
+- **Encrypted credentials + per-session vault**: API keys (LLM and OSINT) are stored Fernet-encrypted at rest and unlocked once per session from a full-screen Unlock screen. The operator passphrase stays in memory and is never written to disk. The vault is fail-closed: with no passphrase in effect, it refuses to encrypt or decrypt rather than fall back to plaintext. A `HANNIBAL_SECRET` environment variable is the headless/CI fallback.
 - **Sudo password popup**: privileged tools (`sudo masscan …`) prompt for the sudo password in the UI; it's fed to `sudo -S` over stdin, cached briefly in memory, never logged.
 - **Reference-only tools**: Windows-native tools (e.g. mimikatz) are discussable by the assistant but never runnable on the Linux host.
 - **OSINT suite**: passive and active recon (theHarvester, subfinder, dnstwist, nuclei, gowitness screenshots, s3scanner + cloud-enum cloud-asset discovery), Google dorks, breach lookups, DNS maps.
@@ -176,11 +186,17 @@ llm:
   api_key_env: OLLAMA_API_KEY      # can be unset
 ```
 
-### `HANNIBAL_SECRET`
+### Vault passphrase & `HANNIBAL_SECRET`
 
-Required to save API credentials through the UI (they're encrypted with it).
-`setup.sh` sets it; back up your `.env`, because **a lost secret is not recoverable**
-and means re-entering every stored key.
+Stored API keys are encrypted at rest. In normal interactive use you unlock them once
+per session from the Unlock screen: on first run you create an operator passphrase and
+confirm it, and on later runs you enter it. The passphrase lives in memory and is never
+written to disk, so **a forgotten passphrase is not recoverable** and means re-entering
+every stored key.
+
+`HANNIBAL_SECRET` is the headless/CI fallback for the same encryption, used when no
+operator is present to type a passphrase (`setup.sh` can set it). Back up whichever one
+you rely on.
 
 ### Command execution
 
