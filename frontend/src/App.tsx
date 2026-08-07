@@ -19,6 +19,7 @@ import { Splash, shouldShowSplash } from './components/Splash';
 import { ToastHost } from './components/ToastHost';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { TourOverlay } from './components/TourOverlay';
+import { VaultGate } from './components/VaultGate';
 import { ResizeHandle } from './components/ResizeHandle';
 import { useAppEvent } from './appEvents';
 import { subscribeBadges, getBadges, clearBadge } from './tabBadges';
@@ -471,6 +472,7 @@ export default function App() {
       </aside>
     </div>
     <ToastHost />
+    <VaultGate />
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
     {ackOpen && (
       <div role="dialog" aria-modal="true" aria-label="Secret unlocked" onClick={() => setAckOpen(false)}

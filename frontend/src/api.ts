@@ -1959,3 +1959,32 @@ export async function updateOperatorSettings(name: string): Promise<OperatorSett
   }
   return r.json();
 }
+
+// ── Vault: per-session passphrase unlock for encrypted credentials ────────────
+export interface VaultStatus { initialized: boolean; unlocked: boolean; }
+
+export async function getVaultStatus(): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault`);
+  if (!r.ok) throw new Error('Could not read vault status');
+  return r.json();
+}
+
+// First call (uninitialized) creates the passphrase; later calls validate it.
+export async function unlockVault(passphrase: string): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault/unlock`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passphrase }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Unlock failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export async function lockVault(): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault/lock`, { method: 'POST' });
+  if (!r.ok) throw new Error('Could not lock vault');
+  return r.json();
+}

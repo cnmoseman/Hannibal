@@ -522,7 +522,7 @@ async def save_credentials(body: CredentialsRequest):
     if not secrets.secret_available():
         raise HTTPException(
             status_code=400,
-            detail="Set HANNIBAL_SECRET to store credentials securely.",
+            detail="Vault is locked — unlock with your operator passphrase to store credentials.",
         )
 
     known = all_field_keys()
@@ -530,8 +530,22 @@ async def save_credentials(body: CredentialsRequest):
     legacy_path = Path("./data/credentials.json")
     enc_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # _load_creds() reads the encrypted store and migrates any legacy plaintext.
-    existing: dict = _load_creds()
+    # Load current creds. If an encrypted store exists but can't be decrypted with the
+    # passphrase in effect, ABORT — otherwise we'd rebuild from {} and overwrite it with
+    # only the new field, silently destroying every previously-saved key.
+    existing: dict
+    if enc_path.exists():
+        try:
+            existing = secrets.decrypt(enc_path.read_bytes())
+        except secrets.SecretsError:
+            raise HTTPException(
+                status_code=409,
+                detail="Existing credentials can't be decrypted with the current passphrase — "
+                       "unlock with the correct one before saving (saving now would erase them).",
+            )
+    else:
+        # No encrypted store yet: _load_creds() migrates any legacy plaintext.
+        existing = _load_creds()
 
     saved = 0
     for field, raw in (body.fields or {}).items():

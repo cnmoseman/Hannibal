@@ -1,26 +1,35 @@
-"""Encryption-at-rest for stored API credentials.
+"""Encryption-at-rest for stored API credentials, unlocked by a per-session passphrase.
 
-Credentials saved through the OSINT page used to land in `data/credentials.json`
-as plaintext. This module encrypts that blob with Fernet (AES-128-CBC + HMAC)
-using a key derived from a master passphrase in the `HANNIBAL_SECRET` env var.
+Credentials (OSINT keys, the LLM API key) are encrypted with Fernet
+(AES-128-CBC + HMAC) using a key derived from the operator's passphrase.
 
-Design:
-  • Key = scrypt(passphrase, per-file random salt). A fresh salt is generated on
-    every write, so re-saving never reuses a key stream.
-  • On-disk format is a small JSON envelope: {"v":1,"salt":<b64>,"ct":<b64>}.
-    The salt travels with the ciphertext so decrypt can re-derive the key.
-  • No passphrase → storage is disabled (SecretsError), never a silent plaintext
-    fallback. Reads still fall back to env vars upstream.
+Passphrase model — PER-SESSION UNLOCK:
+  • The passphrase is held IN MEMORY for the process lifetime only; it is NEVER
+    written to disk. The operator supplies it by unlocking through the API
+    (`set_session_passphrase` / `unlock`), or — for headless/CI use — via the
+    `HANNIBAL_SECRET` env var.
+  • With no passphrase in effect, encryption/decryption FAIL CLOSED (SecretsError).
+    There is no on-disk key and no plaintext fallback.
+  • A small verifier file (`data/.vault_check`) holds a known marker encrypted
+    under the passphrase, so a wrong passphrase is detected on unlock and the same
+    passphrase is required to unlock across restarts.
 
-`load_dotenv()` is invoked on import so `HANNIBAL_SECRET` (and the existing OSINT
-`*_API_KEY` env fallbacks) are populated from `.env` — the app never called it
-before, so `.env` was effectively dead.
+Crypto:
+  • Key = scrypt(passphrase, per-file random salt); a fresh salt per write.
+  • On-disk envelope: {"v":1,"salt":<b64>,"ct":<b64>} — salt travels with the
+    ciphertext so decrypt can re-derive the key.
+
+`load_dotenv()` runs on import so `HANNIBAL_SECRET` (and OSINT `*_API_KEY`
+fallbacks) are populated from `.env` for headless runs.
 """
 from __future__ import annotations
 
 import base64
 import json
 import os
+import stat
+from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -34,26 +43,94 @@ _SCRYPT_N = 2 ** 15
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 
+# Verifier: a known marker encrypted under the passphrase. Lets unlock validate a
+# candidate passphrase and enforces the same passphrase across restarts.
+_VERIFIER = Path("./data/.vault_check")
+_VERIFIER_MARKER = "hannibal-vault-v1"
+
+# In-memory, per-process passphrase set by unlocking. NEVER persisted to disk.
+_session_passphrase: Optional[str] = None
+
 
 class SecretsError(RuntimeError):
-    """Raised when encryption/decryption can't proceed (missing/incorrect secret)."""
+    """Raised when encryption/decryption can't proceed (locked/missing/incorrect passphrase)."""
+
+
+# ── Session passphrase (in-memory) ───────────────────────────────────────────
+def set_session_passphrase(passphrase: str) -> None:
+    """Hold `passphrase` in memory for this process. Empty clears it."""
+    global _session_passphrase
+    _session_passphrase = (passphrase or "").strip() or None
+
+
+def clear_session_passphrase() -> None:
+    """Lock the vault: drop the in-memory passphrase."""
+    global _session_passphrase
+    _session_passphrase = None
+
+
+def _current_passphrase() -> Optional[str]:
+    """The passphrase in effect: in-memory session unlock, else HANNIBAL_SECRET env."""
+    if _session_passphrase:
+        return _session_passphrase
+    env = (os.environ.get(_SECRET_ENV) or "").strip()
+    return env or None
 
 
 def secret_available() -> bool:
-    """True when a non-empty HANNIBAL_SECRET is set in the environment."""
-    return bool((os.environ.get(_SECRET_ENV) or "").strip())
+    """True when a passphrase is in effect (session unlock or HANNIBAL_SECRET env),
+    i.e. the vault is unlocked and encryption/decryption can proceed."""
+    return _current_passphrase() is not None
 
 
 def _passphrase() -> str:
-    pw = (os.environ.get(_SECRET_ENV) or "").strip()
+    pw = _current_passphrase()
     if not pw:
         raise SecretsError(
-            f"{_SECRET_ENV} is not set — cannot encrypt/decrypt credentials. "
-            "Set it in .env or the environment, then retry."
+            f"Vault is locked — unlock with the operator passphrase or set {_SECRET_ENV}."
         )
     return pw
 
 
+# ── Vault init / unlock (verifier-backed) ─────────────────────────────────────
+def is_initialized() -> bool:
+    """True once a passphrase has been established (the verifier file exists)."""
+    return _VERIFIER.exists()
+
+
+def initialize_vault(passphrase: str) -> None:
+    """Establish a NEW passphrase: write the verifier and set the session passphrase.
+    Use on first run when no vault exists yet."""
+    passphrase = (passphrase or "").strip()
+    if not passphrase:
+        raise SecretsError("passphrase must not be empty")
+    _VERIFIER.parent.mkdir(parents=True, exist_ok=True)
+    _VERIFIER.write_bytes(_encrypt({"marker": _VERIFIER_MARKER}, passphrase))
+    try:
+        _VERIFIER.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600; best-effort on non-POSIX
+    except OSError:
+        pass
+    set_session_passphrase(passphrase)
+
+
+def unlock(passphrase: str) -> None:
+    """Validate `passphrase` against the verifier and set it for this session.
+    Raises SecretsError on an empty/incorrect passphrase or an uninitialized vault."""
+    passphrase = (passphrase or "").strip()
+    if not passphrase:
+        raise SecretsError("passphrase must not be empty")
+    if not is_initialized():
+        raise SecretsError("vault not initialized — create a passphrase first")
+    try:
+        data = _decrypt(_VERIFIER.read_bytes(), passphrase)
+    except SecretsError as exc:
+        raise SecretsError("incorrect passphrase") from exc
+    if data.get("marker") != _VERIFIER_MARKER:
+        raise SecretsError("verifier mismatch")
+    set_session_passphrase(passphrase)
+
+
+# ── Crypto core ───────────────────────────────────────────────────────────────
 def _derive_key(passphrase: str, salt: bytes) -> bytes:
     """Derive a urlsafe-b64 Fernet key from passphrase + salt via scrypt."""
     from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
@@ -78,12 +155,11 @@ def is_encrypted_envelope(raw: str) -> bool:
     )
 
 
-def encrypt(data: dict) -> bytes:
-    """Encrypt a credentials dict to envelope bytes ready to write to disk."""
+def _encrypt(data: dict, passphrase: str) -> bytes:
     from cryptography.fernet import Fernet
 
     salt = os.urandom(_SALT_BYTES)
-    key = _derive_key(_passphrase(), salt)
+    key = _derive_key(passphrase, salt)
     token = Fernet(key).encrypt(json.dumps(data).encode("utf-8"))
     envelope = {
         "v": _ENVELOPE_VERSION,
@@ -93,11 +169,7 @@ def encrypt(data: dict) -> bytes:
     return json.dumps(envelope, indent=2).encode("utf-8")
 
 
-def decrypt(blob: bytes) -> dict:
-    """Decrypt envelope bytes back into a credentials dict.
-
-    Raises SecretsError on a missing passphrase, malformed envelope, or a
-    wrong passphrase (Fernet auth failure)."""
+def _decrypt(blob: bytes, passphrase: str) -> dict:
     from cryptography.fernet import Fernet, InvalidToken
 
     try:
@@ -107,11 +179,19 @@ def decrypt(blob: bytes) -> dict:
     except Exception as exc:  # malformed / not our envelope
         raise SecretsError(f"credentials store is not a valid envelope: {exc}") from exc
 
-    key = _derive_key(_passphrase(), salt)
+    key = _derive_key(passphrase, salt)
     try:
         plain = Fernet(key).decrypt(token)
     except InvalidToken as exc:
-        raise SecretsError(
-            f"could not decrypt credentials — wrong {_SECRET_ENV}?"
-        ) from exc
+        raise SecretsError("could not decrypt — wrong passphrase?") from exc
     return json.loads(plain)
+
+
+def encrypt(data: dict) -> bytes:
+    """Encrypt a dict to envelope bytes under the passphrase in effect (fail-closed)."""
+    return _encrypt(data, _passphrase())
+
+
+def decrypt(blob: bytes) -> dict:
+    """Decrypt envelope bytes under the passphrase in effect (fail-closed)."""
+    return _decrypt(blob, _passphrase())

@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from src.config import get_config
+from src.safeguards import secrets
 
 log = logging.getLogger(__name__)
 
@@ -62,7 +63,8 @@ class LLMSettingsUpdate(BaseModel):
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
     compact_context: Optional[bool] = None
-    # Secret. Never written to disk; sets os.environ for the running process.
+    # Secret. Sets os.environ for the running process AND is persisted encrypted at
+    # rest (data/llm_key.enc) so it survives restarts — never written to config.yaml.
     api_key: Optional[str] = None
 
 
@@ -172,11 +174,21 @@ async def update_llm_settings(payload: LLMSettingsUpdate) -> LLMSettings:
         yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
     tmp.replace(_CONFIG_PATH)
 
-    # Set the secret in-process so the next chat turn can authenticate.
+    # Set the secret in-process so the next chat turn can authenticate. Persist it
+    # encrypted at rest ONLY when the vault is unlocked; if locked, it still works
+    # for this session but the operator must unlock to make it survive a restart.
     if payload.api_key is not None and payload.api_key.strip():
         env_name = llm.get("api_key_env") or "ANTHROPIC_API_KEY"
-        os.environ[env_name] = payload.api_key.strip()
-        log.info("LLM API key set in-process for env var %s", env_name)
+        secret_val = payload.api_key.strip()
+        os.environ[env_name] = secret_val
+        if secrets.secret_available():
+            from src.safeguards import llm_secret
+            llm_secret.save_llm_key(env_name, secret_val)
+            llm_secret.mark_applied(env_name)   # so /vault/lock revokes it too
+            log.info("LLM API key set in-process and persisted for env var %s", env_name)
+        else:
+            log.warning("LLM API key set in-process only for %s — vault locked, not persisted",
+                        env_name)
 
     return await get_llm_settings()
 
@@ -369,3 +381,68 @@ async def refresh_user_agents() -> dict:
     count = http_client.reload_personas()
     return {"ok": True, "count": count, "updated": payload.get("updated"),
             "source": payload.get("source"), "sample": payload.get("user_agents", [])[:4]}
+
+
+# ── Vault: per-session passphrase unlock for encrypted credentials ────────────
+# The operator passphrase is held in memory only (never written to disk). It must
+# be entered once per session to unlock the LLM key + OSINT credentials, which are
+# encrypted at rest under it. First run CREATES the passphrase; later runs UNLOCK.
+class VaultStatus(BaseModel):
+    initialized: bool   # a passphrase has been established (verifier exists)
+    unlocked: bool      # a passphrase is in effect this session
+
+
+class VaultUnlock(BaseModel):
+    passphrase: str
+
+
+@router.get("/vault", response_model=VaultStatus)
+async def vault_status() -> VaultStatus:
+    return VaultStatus(initialized=secrets.is_initialized(),
+                       unlocked=secrets.secret_available())
+
+
+@router.post("/vault/unlock", response_model=VaultStatus)
+async def vault_unlock(body: VaultUnlock) -> VaultStatus:
+    """Unlock (or, on first run, create) the vault with the operator passphrase.
+    On success, load any persisted LLM key into the environment for this session."""
+    pw = (body.passphrase or "").strip()
+    if not pw:
+        raise HTTPException(status_code=400, detail="Passphrase must not be empty.")
+    try:
+        if secrets.is_initialized():
+            secrets.unlock(pw)
+        else:
+            # Upgrade/mismatch guard: if encrypted stores already exist but there is no
+            # verifier, a fresh passphrase would orphan them (can never decrypt). Refuse
+            # rather than silently lock the operator out of their existing keys.
+            orphan = [p for p in ("data/credentials.json.enc", "data/llm_key.enc")
+                      if Path(p).exists()]
+            if orphan:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Encrypted data already exists without a passphrase verifier "
+                           "(likely an older build or a different HANNIBAL_SECRET). Set "
+                           "HANNIBAL_SECRET to the original passphrase, or remove "
+                           f"{', '.join(orphan)} to start fresh.",
+                )
+            secrets.initialize_vault(pw)
+    except secrets.SecretsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    from src.safeguards import llm_secret
+    llm_secret.apply_persisted_llm_key(get_config().llm.api_key_env)
+    return VaultStatus(initialized=secrets.is_initialized(),
+                       unlocked=secrets.secret_available())
+
+
+@router.post("/vault/lock", response_model=VaultStatus)
+async def vault_lock() -> VaultStatus:
+    """Lock the vault: drop the in-memory passphrase AND revoke any vault-injected
+    API key from the process environment (the encrypted store stays on disk and
+    returns on the next unlock). Keys from the real env / .env are left untouched."""
+    from src.safeguards import llm_secret
+    llm_secret.revoke_applied_keys()
+    secrets.clear_session_passphrase()
+    return VaultStatus(initialized=secrets.is_initialized(),
+                       unlocked=secrets.secret_available())

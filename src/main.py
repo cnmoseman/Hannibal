@@ -225,6 +225,13 @@ def create_app() -> FastAPI:
 
     # Serve built React frontend if available
     cfg = get_config()
+
+    # Restore a GUI-saved LLM API key (encrypted at rest) into the environment so
+    # the operator doesn't re-enter it every restart. Real env / .env still wins,
+    # and it's scoped to the configured provider's env var.
+    from src.safeguards import llm_secret
+    llm_secret.apply_persisted_llm_key(cfg.llm.api_key_env)
+
     static_dir = Path(cfg.server.static_dir)
     assets_dir = static_dir / "assets"
     if static_dir.exists() and assets_dir.exists():

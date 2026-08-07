@@ -32,6 +32,9 @@ data/user_agents.json
 # Checked-in app data such as data/attack_enterprise.json and wordlists stays tracked.
 data/credentials.json
 data/credentials.json.enc
+data/llm_key.enc
+data/.vault_check
+data/.hannibal_key
 data/engagements/
 data/screenshots/
 data/wordlists/
