@@ -322,7 +322,7 @@ export default function App() {
           <div className="app-title-row">
             <span className={`logo ${glitch ? 'glitching' : ''}`} data-text="ĦΔΠΠΙΒΔŁ" role="img" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</span>
           </div>
-          <span className="status-text">OFFEΠSΙVE SECURΙTY ΔSSΙSTΔΠT · v1.25.8</span>
+          <span className="status-text">OFFEΠSΙVE SECURΙTY ΔSSΙSTΔΠT · v1.25.9</span>
         </div>
       </header>
       {/* Left: Engagement Panel (collapsible + resizable) */}
@@ -472,7 +472,7 @@ export default function App() {
       </aside>
     </div>
     <ToastHost />
-    <VaultGate />
+    <VaultGate paused={showSplash} />
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
     {ackOpen && (
       <div role="dialog" aria-modal="true" aria-label="Secret unlocked" onClick={() => setAckOpen(false)}

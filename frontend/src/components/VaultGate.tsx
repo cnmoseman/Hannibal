@@ -1,17 +1,22 @@
-import { useState, useEffect, useCallback, type CSSProperties } from 'react';
-import { Modal, Button, Alert } from './ui';
+import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
+import { Meander } from './Phalanx';
+import { Button, Alert } from './ui';
 import { getVaultStatus, unlockVault, type VaultStatus } from '../api';
 import { toast } from '../toast';
 
 /**
- * Per-session vault gate. Credentials (LLM key + OSINT keys) are encrypted at rest
- * under an operator passphrase held in memory only. On load, if the vault is locked
- * we prompt to CREATE a passphrase (first run) or UNLOCK it. Dismissable — an
- * operator using a keyless provider (e.g. claude_code) can skip — but reopenable via
- * the `vault:open` window event (e.g. from Settings) and it returns next launch.
+ * Vault entry gate. Credentials (LLM key + OSINT keys) are encrypted at rest under
+ * an operator passphrase held in memory only. Presented as Hannibal's full-screen
+ * unlock surface: on launch, if the vault is locked we prompt to CREATE a passphrase
+ * (first run) or UNLOCK it. It is NOT a hard wall — an operator on a keyless provider
+ * (e.g. claude_code) can continue without a vault — but it returns next launch and is
+ * reopenable via the `vault:open` window event (e.g. from Settings).
+ *
+ * `paused` (set while the intro splash is playing) holds the gate back so the splash
+ * lands first, then the gate fades in.
  */
 const inputStyle: CSSProperties = {
-  width: '100%', padding: '8px 10px', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)',
+  width: '100%', padding: '9px 11px', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)',
   background: 'var(--bg-black)', color: 'var(--text-primary)',
   border: '1px solid var(--border)', borderRadius: 4, boxSizing: 'border-box', marginTop: 6,
 };
@@ -23,7 +28,7 @@ const labelStyle: CSSProperties = {
 
 const MIN_LEN = 8;
 
-export function VaultGate({ onUnlocked }: { onUnlocked?: () => void }) {
+export function VaultGate({ paused = false, onUnlocked }: { paused?: boolean; onUnlocked?: () => void }) {
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [passphrase, setPassphrase] = useState('');
@@ -51,20 +56,48 @@ export function VaultGate({ onUnlocked }: { onUnlocked?: () => void }) {
     return () => window.removeEventListener('vault:open', onOpen);
   }, [refresh]);
 
-  if (!status || status.unlocked || !open) return null;
+  // Continue without unlocking — clear the typed secret from component state.
+  const skip = useCallback(() => {
+    setOpen(false);
+    setPassphrase('');
+    setConfirm('');
+    setError(null);
+  }, []);
+
+  const gateRef = useRef<HTMLDivElement>(null);
+
+  // While the gate is up it is a modal surface. aria-modal alone is a false
+  // promise without a focus trap — Tab would still reach the app mounted behind
+  // it — so we contain focus inside the gate and let Escape dismiss to "continue
+  // without unlocking" (which clears the typed secret), restoring the prior modal.
+  // Held back while the splash plays (paused) so the intro lands first.
+  const visible = !(paused || !status || status.unlocked || !open);
+  useEffect(() => {
+    if (!visible) return;
+    function onKey(e: KeyboardEvent) {
+      // Consume Escape so it can't leak to a layer behind the gate (e.g. the
+      // first-run tour); only dismiss when we're not mid-request.
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!busy) skip(); return; }
+      if (e.key !== 'Tab') return;
+      const root = gateRef.current;
+      if (!root) return;
+      const f = root.querySelectorAll<HTMLElement>(
+        'input, button, [href], select, textarea, [tabindex]:not([tabindex="-1"])');
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [visible, busy, skip]);
+
+  if (!visible || !status) return null;
 
   const creating = !status.initialized;
   const tooShort = passphrase.length > 0 && passphrase.length < MIN_LEN;
   const mismatch = creating && confirm.length > 0 && passphrase !== confirm;
   const canSubmit = passphrase.length >= MIN_LEN && !busy && (!creating || passphrase === confirm);
-
-  function close() {
-    // Don't leave the typed secret resident in component state after dismiss.
-    setOpen(false);
-    setPassphrase('');
-    setConfirm('');
-    setError(null);
-  }
 
   async function submit() {
     if (!canSubmit) return;
@@ -86,75 +119,80 @@ export function VaultGate({ onUnlocked }: { onUnlocked?: () => void }) {
   }
 
   return (
-    <Modal
-      onClose={close}
-      ariaLabel={creating ? 'Create operator passphrase' : 'Unlock vault'}
-      maxWidth={440}
-      dismissable={!busy}
-      overlay={{ zIndex: 10001 }}   // sit above the first-run guided tour (z 10000)
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div>
-          <div style={{ fontSize: 'var(--text-lg)', fontWeight: 600, color: 'var(--text-primary)' }}>
-            {creating ? 'Create your operator passphrase' : 'Unlock the vault'}
-          </div>
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>
-            {creating
-              ? 'Your API keys (LLM + OSINT) are encrypted at rest under this passphrase. It is held in memory only — never written to disk — so you enter it once per session. Choose something you can reproduce; there is no recovery if you forget it.'
-              : 'Enter your operator passphrase to decrypt your saved API keys for this session.'}
-          </div>
+    <div ref={gateRef} className="vault-gate" role="dialog" aria-modal="true"
+      aria-label={creating ? 'Create operator passphrase' : 'Unlock Hannibal'}>
+      <div className="header-frieze left vault-gate__frieze" aria-hidden="true"><Meander /></div>
+      <div className="header-frieze right vault-gate__frieze" aria-hidden="true"><Meander /></div>
+
+      <div className="vault-gate__card">
+        <div className="vault-gate__brand">
+          <span className="vault-gate__logo" role="img" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</span>
+          <span className="vault-gate__tagline">OFFENSIVE SECURITY ASSISTANT</span>
         </div>
 
-        {error && <Alert tone="error">{error}</Alert>}
-
-        <label style={labelStyle}>
-          Passphrase
-          <input
-            type="password"
-            autoFocus
-            value={passphrase}
-            onChange={e => setPassphrase(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && !creating) void submit(); }}
-            placeholder={creating ? `At least ${MIN_LEN} characters` : 'Your operator passphrase'}
-            style={inputStyle}
-            autoComplete="off"
-          />
-        </label>
-        {tooShort && (
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger, #e5484d)' }}>
-            Use at least {MIN_LEN} characters.
+        <div className="vault-gate__panel">
+          <div>
+            <div className="vault-gate__heading">
+              {creating ? 'Create your operator passphrase' : 'Enter your passphrase'}
+            </div>
+            <div className="vault-gate__sub">
+              {creating
+                ? 'Your API keys (LLM + OSINT) are encrypted at rest under this passphrase. It is held in memory only — never written to disk — so you enter it once per session. Choose something you can reproduce; there is no recovery if you forget it.'
+                : 'Unlock Hannibal to decrypt your saved API keys for this session.'}
+            </div>
           </div>
-        )}
 
-        {creating && (
+          {error && <Alert tone="error">{error}</Alert>}
+
           <label style={labelStyle}>
-            Confirm passphrase
+            Passphrase
             <input
               type="password"
-              value={confirm}
-              onChange={e => setConfirm(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') void submit(); }}
-              placeholder="Re-enter to confirm"
+              autoFocus
+              value={passphrase}
+              onChange={e => setPassphrase(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && !creating) void submit(); }}
+              placeholder={creating ? `At least ${MIN_LEN} characters` : 'Your operator passphrase'}
               style={inputStyle}
               autoComplete="off"
             />
           </label>
-        )}
-        {mismatch && (
-          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger, #e5484d)' }}>
-            Passphrases do not match.
-          </div>
-        )}
+          {tooShort && (
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger, #e5484d)' }}>
+              Use at least {MIN_LEN} characters.
+            </div>
+          )}
 
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
-          <Button variant="ghost" onClick={close} disabled={busy}>
-            Skip for now
-          </Button>
-          <Button variant="primary" onClick={() => void submit()} disabled={!canSubmit}>
+          {creating && (
+            <label style={labelStyle}>
+              Confirm passphrase
+              <input
+                type="password"
+                value={confirm}
+                onChange={e => setConfirm(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') void submit(); }}
+                placeholder="Re-enter to confirm"
+                style={inputStyle}
+                autoComplete="off"
+              />
+            </label>
+          )}
+          {mismatch && (
+            <div style={{ fontSize: 'var(--text-xs)', color: 'var(--danger, #e5484d)' }}>
+              Passphrases do not match.
+            </div>
+          )}
+
+          <Button variant="primary" onClick={() => void submit()} disabled={!canSubmit}
+            style={{ marginTop: 4, width: '100%', justifyContent: 'center' }}>
             {busy ? 'Working…' : creating ? 'Create & unlock' : 'Unlock'}
           </Button>
         </div>
+
+        <button type="button" className="vault-gate__skip" onClick={skip} disabled={busy}>
+          {creating ? 'Continue without a vault →' : 'Continue without unlocking →'}
+        </button>
       </div>
-    </Modal>
+    </div>
   );
 }

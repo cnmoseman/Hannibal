@@ -1625,6 +1625,114 @@ body.af-codex-open .center-watermark { display: none; }
    so it can carry the full Carthage motif. Skippable; reduced-motion collapses
    the animations to an instant hold via the global rule.
    ────────────────────────────────────────────────────────────────────────── */
+/* ── Vault entry gate — full-screen unlock / "login" surface ─────────────────
+   Sits above the app and the first-run tour (z 10000) so it's the first thing
+   after the splash. The wordmark is the app identity; the panel is the action. */
+.vault-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(1100px 560px at 50% -8%,
+      color-mix(in srgb, var(--purple) 12%, transparent) 0%, transparent 68%),
+    var(--bg-black);
+  animation: vaultGateIn 0.42s var(--ease-out, ease) both;
+}
+@keyframes vaultGateIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.vault-gate__frieze {
+  position: absolute;
+  top: 0;
+  width: 34%;
+  max-width: 460px;
+  opacity: 0.5;
+  color: var(--purple);
+}
+.vault-gate__card {
+  position: relative;
+  z-index: 1;
+  width: min(440px, calc(100vw - 40px));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  animation: vaultCardIn 0.5s var(--ease-out, ease) 0.06s both;
+}
+@keyframes vaultCardIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: none; }
+}
+.vault-gate__brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.vault-gate__logo {
+  font-family: 'Cinzel', 'Trajan Pro', Georgia, 'Times New Roman', serif;
+  font-size: 42px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  line-height: 1;
+  user-select: none;
+  background: linear-gradient(135deg,
+    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  background: linear-gradient(135deg in oklab,
+    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  filter: drop-shadow(0 1px 10px color-mix(in srgb, var(--purple) 35%, transparent));
+}
+.vault-gate__tagline {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.vault-gate__panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.vault-gate__heading {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.vault-gate__sub {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+  margin-top: 6px;
+}
+.vault-gate__skip {
+  align-self: center;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px 8px;
+  transition: color 0.15s var(--ease-out, ease);
+}
+.vault-gate__skip:hover:not(:disabled) { color: var(--text-secondary); }
+.vault-gate__skip:disabled { opacity: 0.5; cursor: default; }
+
 .splash {
   position: fixed;
   inset: 0;
