@@ -26,8 +26,11 @@ log = logging.getLogger(__name__)
 
 # A hostname or IPv4 literal we'll pass to nmap as an argument. Anything else
 # (spaces, flags, shell metacharacters) is rejected so a target string can never
-# smuggle extra nmap arguments.
-_SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+# smuggle extra nmap arguments. The first char MUST be alphanumeric: a real host/IP
+# never starts with '-', and allowing a leading '-' let flag-shaped targets ('-oN',
+# '-A', '--script') pass and be parsed by nmap as OPTIONS — including under sudo in
+# nmap_deep_scan. See audit finding M8.
+_SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 
 # Registered domains whose public suffix is two labels (so the registrable domain
 # is three). Not exhaustive — the common ccTLD second-levels — good enough to keep

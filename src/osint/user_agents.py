@@ -39,6 +39,12 @@ def is_valid_ua(ua: str) -> bool:
     Firefox UA missing its `Gecko/…` build token."""
     if not isinstance(ua, str) or len(ua) < 40 or not _MOZILLA.match(ua):
         return False
+    # Reject shell-dangerous characters. UAs are injected into scanner command strings
+    # (executor `-H "User-Agent: …"`, nmap `http.useragent='…'`), so a quote/backtick/
+    # dollar/backslash could break out of the quoting and execute. Real browser UAs never
+    # contain any of these (they use only letters, digits and `.()/;,:_ -`). Audit L2.
+    if any(c in ua for c in "\"'`$\\\n\r"):
+        return False
     if "AppleWebKit" in ua and "(KHTML, like Gecko)" not in ua:
         return False
     if "Firefox/" in ua and "Gecko/" not in ua:

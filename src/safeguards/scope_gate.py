@@ -11,13 +11,14 @@ from datetime import datetime, timezone
 from typing import Optional
 
 
-# Regex to extract IPv4/IPv6 addresses and hostnames from a command string
-_IP_RE = re.compile(
-    r"\b(?:"
-    r"(?:\d{1,3}\.){3}\d{1,3}"           # IPv4
-    r"|(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}"  # IPv6 (simplified)
-    r")\b"
-)
+# IPv4 literal. IPv6 is handled separately (below) because the old single regex only
+# matched fully-expanded IPv6 and silently missed every "::"-compressed address — a
+# scope-gate bypass for the whole compressed-IPv6 space (audit H5).
+_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+# IPv6 CANDIDATE: a run of hex groups joined by colons, with at least two colons so a
+# bare "host:port" isn't nominated. The regex only nominates; ipaddress.ip_address()
+# decides — so compressed ("::"), bracketed, and full forms are all validated uniformly.
+_IPV6_RE = re.compile(r"\[?([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})\]?")
 # Hostname pattern (domain-like tokens that are not flags)
 _HOST_RE = re.compile(
     r"\b(?![-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}\b"
@@ -199,6 +200,18 @@ def extract_targets(command: str) -> list[str]:
             continue
         if ip not in targets:
             targets.append(ip)
+
+    # IPv6: nominate colon-hex runs, then let ipaddress validate — this catches the
+    # "::"-compressed forms the old pattern missed (audit H5).
+    for m in _IPV6_RE.finditer(stripped):
+        cand = m.group(1)
+        try:
+            if ipaddress.ip_address(cand).version != 6:
+                continue
+        except ValueError:
+            continue
+        if cand not in targets:
+            targets.append(cand)
 
     for m in _HOST_RE.finditer(stripped):
         host = m.group(0).lower()

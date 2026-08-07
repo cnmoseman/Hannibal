@@ -101,6 +101,30 @@ class TestExtractTargets:
         # Guard against over-stripping: a genuine bare-IP target is still captured.
         assert extract_targets("nmap -sV 203.0.113.7") == ["203.0.113.7"]
 
+    def test_extracts_ipv6_compressed(self):
+        # The "::"-compressed form the old regex silently missed (audit H5).
+        assert "2606:4700::1111" in extract_targets("nmap -6 2606:4700::1111")
+
+    def test_extracts_ipv6_loopback_and_full(self):
+        assert "::1" in extract_targets("ping6 ::1")
+        assert "2001:db8:0:0:0:0:0:1" in extract_targets("nmap 2001:db8:0:0:0:0:0:1")
+
+    def test_non_ipv6_colon_tokens_not_extracted(self):
+        # host:port and MAC-like tokens must not be nominated as IPv6 targets.
+        targets = extract_targets("nmap 00:11:22:33:44:55 example.com:8080")
+        assert "00:11:22:33:44:55" not in targets
+
+    def test_ipv6_out_of_scope_blocked(self):
+        # H5 core: an out-of-scope compressed IPv6 target must be BLOCKED, not allowed.
+        scope = {"cidrs": ["2001:db8::/32"], "ips": [], "domains": []}
+        res = check_scope("nmap -6 2606:4700::1111", scope)
+        assert res.allowed is False
+        assert "2606:4700::1111" in res.blocked_targets
+
+    def test_ipv6_in_scope_allowed(self):
+        scope = {"cidrs": ["2001:db8::/32"], "ips": [], "domains": []}
+        assert check_scope("nmap -6 2001:db8::5", scope).allowed is True
+
 
 class TestScopeFacets:
     """Discovered facets of an authorized domain (subdomains + resolved IP) are in-scope."""

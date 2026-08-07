@@ -250,12 +250,18 @@ async def _default_whois(domain: str) -> dict:
     the binary is absent. The old HTTP-only path was rate-limited (~50/day), so a big batch
     silently ran dry and every later domain came back NEEDS REVIEW even when whois shows the org."""
     binary = shutil.which("whois")
-    if binary:
+    safe_domain = (domain or "").strip()
+    # A domain/nameserver reaching here can be third-party-controlled (RDAP nameservers,
+    # reverse-WHOIS API responses). A leading '-' would be read by the `whois` binary as
+    # an option — e.g. `-hEVIL.com` redirects the query to an attacker's WHOIS server. A
+    # real domain starts alphanumeric; anything else skips the binary and uses the safe
+    # HTTP fallback below. See audit finding M7.
+    if binary and safe_domain and safe_domain[0].isalnum():
         proc = None
         try:
             from src.osint import audit_exec
             proc = await audit_exec.create_subprocess_exec(
-                binary, domain, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                binary, safe_domain, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             out, _ = await asyncio.wait_for(proc.communicate(), timeout=20.0)
             raw = out.decode("utf-8", "replace")
             if raw.strip():
