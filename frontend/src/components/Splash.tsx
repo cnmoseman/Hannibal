@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Meander } from './Phalanx';
 
-const SPLASH_KEY = 'redteam.splashSeen';
-
-// Ships as designed: the intro plays once ever per browser (first visit), then
-// stays out of the way. `?intro=<variant>` still forces a replay for testing, and
-// `?intro=off` skips it. Set true only to preview the intro on every refresh.
-const ALWAYS_SHOW = false;
-
 // ── Landing → tool transition TRIALS ────────────────────────────────────────
 // Pick the default here, or switch live in the browser with a query param —
 // no rebuild needed:  ?intro=boot | forge | zoom | cinematic
@@ -44,17 +37,15 @@ function resolveVariant(): Variant {
 const INTRO_OFF_VALUES = new Set(['off', 'no', '0', 'false', 'none', 'skip']);
 
 /**
- * First-run intro plays once ever per browser. `?intro=<variant>` (or any other
- * non-off value) forces a replay; `?intro=off` (or no/0/false/none/skip) skips it,
- * overriding even the ALWAYS_SHOW testing flag.
+ * The intro is a load screen: it runs every time the operator passes the vault gate
+ * (enters a passphrase, or continues without one). `?intro=off` (or no/0/false/none/
+ * skip) is the only opt-out; `?intro=<variant>` still selects/forces a variant.
  */
 export function shouldShowSplash(): boolean {
   try {
     const intro = new URLSearchParams(window.location.search).get('intro');
     if (intro !== null && INTRO_OFF_VALUES.has(intro.toLowerCase())) return false;
-    if (ALWAYS_SHOW) return true;
-    if (intro !== null) return true;   // any non-off value forces a replay
-    return localStorage.getItem(SPLASH_KEY) !== '1';
+    return true;
   } catch {
     return false;
   }
@@ -87,7 +78,6 @@ export function Splash({ onDone }: { onDone: () => void }) {
       if (doneRef.current) return;
       doneRef.current = true;
       setLeaving(true);
-      try { localStorage.setItem(SPLASH_KEY, '1'); } catch { /* ignore */ }
       // Leave (transition-into-tool) durations — kept in sync with the CSS below.
       const out = variant === 'zoom' ? 640 : variant === 'forge' ? 580 : variant === 'boot' ? 460 : 420;
       window.setTimeout(onDone, out);

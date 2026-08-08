@@ -1733,6 +1733,15 @@ body.af-codex-open .center-watermark { display: none; }
 .vault-gate__skip:hover:not(:disabled) { color: var(--text-secondary); }
 .vault-gate__skip:disabled { opacity: 0.5; cursor: default; }
 
+/* Opaque cover shown before the vault gate paints, so the app never flashes behind
+   the async vault-status probe. Sits below the gate (10001) and splash (--z-splash). */
+.boot-cover {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-splash) - 1);
+  background: var(--bg-black);
+}
+
 .splash {
   position: fixed;
   inset: 0;

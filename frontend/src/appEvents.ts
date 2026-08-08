@@ -6,7 +6,8 @@ import { useEffect, useRef } from 'react';
 export type AppEvent =
   | 'osint-credentials-changed'   // an OSINT API key was saved (grey-out / configured flags move)
   | 'tools-changed'               // a tool's global enabled state changed
-  | 'start-tour';                 // request to (re)launch the guided tour
+  | 'start-tour'                  // request to (re)launch the guided tour
+  | 'replay-intro';               // request to replay the intro splash in place
 
 const bus = new EventTarget();
 

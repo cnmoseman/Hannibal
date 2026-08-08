@@ -12,8 +12,10 @@ import { toast } from '../toast';
  * (e.g. claude_code) can continue without a vault — but it returns next launch and is
  * reopenable via the `vault:open` window event (e.g. from Settings).
  *
- * `paused` (set while the intro splash is playing) holds the gate back so the splash
- * lands first, then the gate fades in.
+ * The gate now comes FIRST on launch. `onSettled` fires exactly once, when the
+ * initial gate resolves — the operator unlocks, continues without a passphrase, the
+ * vault is already unlocked, or the backend is unreachable — which is the cue for the
+ * caller to play the intro splash. Later reopens (from Settings) never re-fire it.
  */
 const inputStyle: CSSProperties = {
   width: '100%', padding: '9px 11px', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)',
@@ -28,7 +30,7 @@ const labelStyle: CSSProperties = {
 
 const MIN_LEN = 8;
 
-export function VaultGate({ paused = false, onUnlocked }: { paused?: boolean; onUnlocked?: () => void }) {
+export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; onUnlocked?: () => void }) {
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [passphrase, setPassphrase] = useState('');
@@ -36,16 +38,30 @@ export function VaultGate({ paused = false, onUnlocked }: { paused?: boolean; on
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Fire `onSettled` once, when the INITIAL gate resolves — the cue to play the
+  // intro splash. Kept behind a ref so a fresh `onSettled` prop each render never
+  // destabilises `refresh` (which the mount effect depends on).
+  const onSettledRef = useRef(onSettled);
+  useEffect(() => { onSettledRef.current = onSettled; }, [onSettled]);
+  const settledRef = useRef(false);
+  const settle = useCallback(() => {
+    if (settledRef.current) return;
+    settledRef.current = true;
+    onSettledRef.current?.();
+  }, []);
+
   const refresh = useCallback(async () => {
     try {
       const s = await getVaultStatus();
       setStatus(s);
       setOpen(!s.unlocked);   // prompt whenever the vault is locked
+      if (s.unlocked) settle();   // already unlocked → no gate → release the intro
     } catch {
       // Backend unreachable / older build without the vault route — stay silent,
-      // never block the app on a status probe.
+      // never block the app on a status probe, and don't hold the intro back.
+      settle();
     }
-  }, []);
+  }, [settle]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -62,7 +78,8 @@ export function VaultGate({ paused = false, onUnlocked }: { paused?: boolean; on
     setPassphrase('');
     setConfirm('');
     setError(null);
-  }, []);
+    settle();   // continued without a passphrase → release the intro
+  }, [settle]);
 
   const gateRef = useRef<HTMLDivElement>(null);
 
@@ -70,8 +87,7 @@ export function VaultGate({ paused = false, onUnlocked }: { paused?: boolean; on
   // promise without a focus trap — Tab would still reach the app mounted behind
   // it — so we contain focus inside the gate and let Escape dismiss to "continue
   // without unlocking" (which clears the typed secret), restoring the prior modal.
-  // Held back while the splash plays (paused) so the intro lands first.
-  const visible = !(paused || !status || status.unlocked || !open);
+  const visible = !(!status || status.unlocked || !open);
   useEffect(() => {
     if (!visible) return;
     function onKey(e: KeyboardEvent) {
@@ -110,6 +126,7 @@ export function VaultGate({ paused = false, onUnlocked }: { paused?: boolean; on
         setPassphrase(''); setConfirm('');
         toast.success(creating ? 'Vault created and unlocked' : 'Vault unlocked');
         onUnlocked?.();
+        settle();   // unlocked → release the intro
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unlock failed');

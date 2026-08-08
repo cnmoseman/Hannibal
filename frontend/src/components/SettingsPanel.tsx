@@ -452,7 +452,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
               size="sm"
               style={{ fontSize: 'var(--text-xs)' }}
               title="Play the selected intro again"
-              onClick={() => { try { localStorage.removeItem('redteam.splashSeen'); } catch { /* ignore */ } location.reload(); }}
+              onClick={() => emitAppEvent('replay-intro')}
             >Replay intro</Button>
           </div>
 

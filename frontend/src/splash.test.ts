@@ -1,23 +1,20 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { shouldShowSplash } from './components/Splash';
 
-// shouldShowSplash reads window.location.search + localStorage; stub both (node env).
-function withIntro(search: string, splashSeen = false): boolean {
+// shouldShowSplash reads only window.location.search now (the once-per-browser
+// localStorage gate was removed — the intro plays every time the vault gate is
+// passed). Stub the search string; `?intro=off` is the sole opt-out.
+function withIntro(search: string): boolean {
   (globalThis as unknown as { window: unknown }).window = { location: { search } };
-  (globalThis as unknown as { localStorage: unknown }).localStorage = {
-    getItem: (k: string) => (k === 'redteam.splashSeen' && splashSeen ? '1' : null),
-    setItem: () => {}, removeItem: () => {}, clear: () => {}, key: () => null, length: 0,
-  };
   return shouldShowSplash();
 }
 
 afterEach(() => {
   delete (globalThis as unknown as { window?: unknown }).window;
-  delete (globalThis as unknown as { localStorage?: unknown }).localStorage;
 });
 
 describe('shouldShowSplash — ?intro= off-switch', () => {
-  it('skips the intro for off-values (overriding the ALWAYS_SHOW testing flag)', () => {
+  it('skips the intro only for off-values', () => {
     for (const v of ['off', 'no', '0', 'false', 'none', 'skip']) {
       expect(withIntro(`?intro=${v}`)).toBe(false);
     }
@@ -28,9 +25,19 @@ describe('shouldShowSplash — ?intro= off-switch', () => {
     expect(withIntro('?intro=No')).toBe(false);
   });
 
-  it('still shows the intro for a real variant or any other value', () => {
+  it('shows the intro for a real variant or any other value', () => {
     expect(withIntro('?intro=boot')).toBe(true);
     expect(withIntro('?intro=yes')).toBe(true);
     expect(withIntro('?intro=anything')).toBe(true);
+  });
+});
+
+describe('shouldShowSplash — plays every time the gate is passed', () => {
+  it('plays with no ?intro param (no once-per-browser gate)', () => {
+    expect(withIntro('')).toBe(true);
+  });
+
+  it('plays with unrelated query params present', () => {
+    expect(withIntro('?foo=bar')).toBe(true);
   });
 });

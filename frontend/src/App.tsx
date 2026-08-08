@@ -121,7 +121,23 @@ export default function App() {
   });
   const [auditOpen, setAuditOpen] = useState(false);
   const [glitch, setGlitch] = useState(false);
-  const [showSplash, setShowSplash] = useState(shouldShowSplash);
+  // The intro splash now plays AFTER the vault gate clears (unlock, or "continue
+  // without a passphrase"), not before it. Decide once at mount whether it's
+  // pending (lazily — the value never changes); the gate arms it via onGateSettled
+  // once the operator is through.
+  const splashPendingRef = useRef<boolean>();
+  if (splashPendingRef.current === undefined) splashPendingRef.current = shouldShowSplash();
+  const [showSplash, setShowSplash] = useState(false);
+  // Until the gate resolves, an opaque boot cover masks the app so its content can't
+  // flash (or take focus) behind the async vault-status probe, before the gate paints.
+  const [gateSettled, setGateSettled] = useState(false);
+  const onGateSettled = useCallback(() => {
+    setGateSettled(true);
+    if (splashPendingRef.current) {
+      splashPendingRef.current = false;
+      setShowSplash(true);
+    }
+  }, []);
 
   // Easter egg — the Konami code (↑↑↓↓←→←→ B A) unlocks the hidden beige mode.
   const konamiRef = useRef(0);
@@ -146,14 +162,18 @@ export default function App() {
   // Guided tour: relaunch on request (Settings button), and auto-offer once on first run
   // after the splash clears — the demo engagements make it a live walkthrough.
   useAppEvent('start-tour', () => setTourOpen(true));
+  // "Replay intro" (Settings) plays the splash again in place — no reload, so it
+  // works regardless of vault state or a lingering ?intro=off in the URL.
+  useAppEvent('replay-intro', () => setShowSplash(true));
   useEffect(() => {
-    if (showSplash) return;
+    // Wait for the whole intro to clear: the gate first, then the splash.
+    if (!gateSettled || showSplash) return;
     let seen = true;
     try { seen = localStorage.getItem('hannibal.tourSeen') === '1'; } catch { /* ignore */ }
     if (seen) return;
     const t = setTimeout(() => setTourOpen(true), 700);
     return () => clearTimeout(t);
-  }, [showSplash]);
+  }, [gateSettled, showSplash]);
   const closeTour = useCallback(() => {
     setTourOpen(false);
     try { localStorage.setItem('hannibal.tourSeen', '1'); } catch { /* ignore */ }
@@ -323,6 +343,7 @@ export default function App() {
 
   return (
     <>
+      {!gateSettled && <div className="boot-cover" aria-hidden="true" />}
       {showSplash && <Splash onDone={() => setShowSplash(false)} />}
       {tourOpen && <TourOverlay setTab={(t) => setCenterTab(t as TabId)} setLeftCollapsed={setLeftCollapsed} onClose={closeTour} />}
     <div className={`app-layout ${auditOpen ? '' : 'audit-collapsed'} ${leftCollapsed ? 'left-collapsed' : ''}`}
@@ -485,7 +506,7 @@ export default function App() {
       </aside>
     </div>
     <ToastHost />
-    <VaultGate paused={showSplash} />
+    <VaultGate onSettled={onGateSettled} />
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
     {ackOpen && (
       <div role="dialog" aria-modal="true" aria-label="Secret unlocked" onClick={() => setAckOpen(false)}
