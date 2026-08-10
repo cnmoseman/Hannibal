@@ -1,0 +1,162 @@
+# Command Post prototype — full mTLS topology. Aggregate-first, data-only push.
+# The server NEVER runs offensive tools; operators execute locally and push
+# findings up over mTLS. nginx terminates TLS + enforces client certs; the app
+# is plain HTTP behind it. cert-init mints every cert + trust.json before any
+# consumer starts.
+#
+#   step-ca ──▶ cert-init ──▶ /certs (root_ca, command-post.{crt,key},
+#                              alice/bob.{crt,key}, trust.json)
+#   postgres ─(healthy)─▶ command-post ◀─(proxy)─ nginx:8443 ◀─(mTLS)─ operators
+name: hannibal-command-post
+
+services:
+  # ── Durable aggregate store. Schema applied on first init. ────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hannibal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      POSTGRES_DB: ${POSTGRES_DB:-command_post}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hannibal} -d ${POSTGRES_DB:-command_post}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [cp-net]
+
+  # ── Team CA. Auto-inits (DOCKER_STEPCA_INIT_*) with a FIXED provisioner ────
+  #    password so cert-init can issue certs non-interactively. Root lands on
+  #    the stepca volume; cert-init reads it (ro) to bootstrap trust.
+  step-ca:
+    image: smallstep/step-ca:latest
+    environment:
+      DOCKER_STEPCA_INIT_NAME: ${CA_NAME:-Hannibal Command Post CA}
+      DOCKER_STEPCA_INIT_DNS_NAMES: step-ca,localhost
+      DOCKER_STEPCA_INIT_PROVISIONER_NAME: ${CA_PROVISIONER:-admin@team}
+      DOCKER_STEPCA_INIT_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
+    volumes:
+      - stepca:/home/step
+      - certs:/certs:ro
+    networks: [cp-net]
+
+  # ── One-shot: mint server + operator leaf certs, write /certs/trust.json. ──
+  #    Ships the `step` CLI (same image as the CA). Exits 0 when done;
+  #    everything downstream waits on service_completed_successfully.
+  cert-init:
+    image: smallstep/step-ca:latest
+    restart: "no"
+    # The shared `certs` named volume is root-owned; the image's default `step`
+    # user (UID 1000) can't write it. cert-init is a throwaway one-shot that only
+    # mints certs into /certs, so run it as root. Downstream consumers read the
+    # root-owned certs fine (nginx's master loads its key as root before forking).
+    user: "root"
+    entrypoint: ["/bin/sh", "/step-init/cert-init.sh"]
+    environment:
+      CA_URL: https://step-ca:9000
+      CA_HOME: /stepca
+      OUT_DIR: /certs
+      PROVISIONER: ${CA_PROVISIONER:-admin@team}
+      STEPCA_INIT_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
+      ENGAGEMENT_ID: ${ENGAGEMENT_ID:-eng-1}
+    volumes:
+      - certs:/certs                 # rw — cert-init is the sole writer
+      - stepca:/stepca:ro            # ro — read the CA root to bootstrap trust
+      - ./infra/step-ca:/step-init:ro
+    depends_on:
+      step-ca:
+        condition: service_started
+    networks: [cp-net]
+
+  # ── mTLS front door. Terminates TLS on :8443, verifies client certs against ─
+  #    the team root, forwards verify/DN/escaped-PEM headers to the app.
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "8443:8443"
+    volumes:
+      - certs:/certs:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
+      command-post:
+        condition: service_started
+    networks: [cp-net]
+
+  # ── Aggregation server. Thin FastAPI wiring over core/. Plain HTTP :8000 ───
+  #    behind nginx. Postgres-durable; trust/RBAC from /certs/trust.json.
+  command-post:
+    build:
+      context: .
+      dockerfile: command_post/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hannibal}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-command_post}
+      COMMAND_POST_TRUST_FILE: /certs/trust.json
+    volumes:
+      - certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      postgres:
+        condition: service_healthy
+      cert-init:
+        condition: service_completed_successfully
+    networks: [cp-net]
+
+  # ── Two operator agents. Each presents its client leaf and pushes a small ──
+  #    deterministic sample batch (eng-1) over mTLS, then exits. Offline-first,
+  #    one-way: findings go UP, nothing offensive runs here.
+  operator-alice:
+    build:
+      context: .
+      dockerfile: operator_agent/Dockerfile
+    environment:
+      OPERATOR_ID: alice
+      ENGAGEMENT_ID: ${ENGAGEMENT_ID:-eng-1}
+      COMMAND_POST_URL: https://nginx:8443
+      CLIENT_CERT: /certs/alice.crt
+      CLIENT_KEY: /certs/alice.key
+      CA_ROOT: /certs/root_ca.crt
+    volumes:
+      - certs:/certs:ro
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
+      nginx:
+        condition: service_started
+    networks: [cp-net]
+
+  operator-bob:
+    build:
+      context: .
+      dockerfile: operator_agent/Dockerfile
+    environment:
+      OPERATOR_ID: bob
+      ENGAGEMENT_ID: ${ENGAGEMENT_ID:-eng-1}
+      COMMAND_POST_URL: https://nginx:8443
+      CLIENT_CERT: /certs/bob.crt
+      CLIENT_KEY: /certs/bob.key
+      CA_ROOT: /certs/root_ca.crt
+    volumes:
+      - certs:/certs:ro
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
+      nginx:
+        condition: service_started
+    networks: [cp-net]
+
+networks:
+  cp-net:
+    driver: bridge
+
+volumes:
+  pgdata:
+  stepca:
+  certs:

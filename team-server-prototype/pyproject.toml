@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hannibal-command-post"
+version = "0.0.1"
+description = "Hannibal Command Post — team-server prototype (aggregate-first, data-only sync)"
+requires-python = ">=3.10"
+# core/ + tests/ are stdlib-only; server/agent extras are optional and lazy.
+dependencies = []
+
+[project.optional-dependencies]
+server = ["fastapi", "uvicorn[standard]", "psycopg[binary]"]
+agent = ["httpx"]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["core", "command_post", "operator_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+# pythonpath deliberately NOT set — tests/conftest.py puts the prototype
+# root on sys.path so `import core` works when pytest runs from here.

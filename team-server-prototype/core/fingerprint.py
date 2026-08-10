@@ -1,0 +1,173 @@
+"""Cross-operator finding reconciliation.
+
+Mirrors Hannibal's src/findings_store.py dedup model: a finding's identity is
+its deterministic ``fingerprint`` (sha256 over engagement_id + source + identity
+parts). The same finding — rescanned or seen by a different operator — carries
+the same fingerprint. The Command Post's aggregate merge key is
+``(engagement_id, fingerprint)``: two operators reporting the same fingerprint
+collapse to ONE aggregate row whose ``reported_by`` is the UNION of operator ids.
+
+Identity (engagement_id, source, fingerprint) is immutable. Mutable display
+fields (severity, title, asset, last_seen, data) refresh "freshest wins" — the
+report with the newest ``last_seen`` supplies them. ``first_seen`` is the min.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Iterable
+
+
+# last_seen/first_seen are client-supplied and NOT assumed to be normalized, so we
+# never compare them as raw strings: mixed UTC offsets (e.g. "...10:00+05:00" vs
+# "...09:00Z") make lexical order disagree with chronological order. parse_instant
+# + _newer below decide freshness on the actual instant.
+
+
+def parse_instant(ts: str) -> datetime | None:
+    """Parse an ISO-8601 timestamp to an aware UTC datetime, or None if unparseable.
+
+    Unparseable / empty input returns None; callers treat that as "oldest" so
+    garbage can never win freshest-wins.
+    """
+    if not isinstance(ts, str) or not ts.strip():
+        return None
+    s = ts.strip()
+    if s.endswith(("Z", "z")):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _newer(a: str, b: str) -> bool:
+    """True iff last_seen ``a`` is STRICTLY chronologically newer than ``b``.
+
+    Unparseable ``a`` never wins; unparseable ``b`` always loses to a parseable ``a``.
+    """
+    ia, ib = parse_instant(a), parse_instant(b)
+    if ia is None:
+        return False
+    if ib is None:
+        return True
+    return ia > ib
+
+@dataclass(frozen=True)
+class Finding:
+    """One operator's report of one finding at one point in time (immutable)."""
+    engagement_id: str
+    fingerprint: str
+    source: str
+    severity: str
+    title: str
+    asset: str
+    operator_id: str
+    last_seen: str
+    data: dict = field(default_factory=dict)
+
+
+@dataclass
+class AggFinding:
+    """Reconciled cross-operator row keyed by (engagement_id, fingerprint)."""
+    engagement_id: str
+    fingerprint: str
+    source: str
+    severity: str
+    title: str
+    asset: str
+    reported_by: set[str]
+    first_seen: str
+    last_seen: str
+    data: dict
+
+
+def compute_fingerprint(engagement_id: str, source: str, *identity_parts: str) -> str:
+    """Deterministic finding identity (mirrors Hannibal's field-separated sha256).
+
+    Kept here so the prototype can synthesize fingerprints for tests/fixtures the
+    same way the app does; production findings already arrive pre-fingerprinted.
+    """
+    sep = "\x1f"
+    raw = sep.join([engagement_id, source, *[str(p) for p in identity_parts]])
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def agg_key(x) -> tuple[str, str]:
+    """Merge key for both Finding and AggFinding: (engagement_id, fingerprint)."""
+    return (x.engagement_id, x.fingerprint)
+
+
+def _clone(agg: AggFinding) -> AggFinding:
+    # Copy-on-write so we never mutate the caller's existing aggregate map.
+    return AggFinding(
+        engagement_id=agg.engagement_id,
+        fingerprint=agg.fingerprint,
+        source=agg.source,
+        severity=agg.severity,
+        title=agg.title,
+        asset=agg.asset,
+        reported_by=set(agg.reported_by),
+        first_seen=agg.first_seen,
+        last_seen=agg.last_seen,
+        data=dict(agg.data),
+    )
+
+
+def merge(existing: dict[tuple, AggFinding],
+          incoming: Iterable[Finding]) -> tuple[dict[tuple, AggFinding], dict]:
+    """Fold ``incoming`` findings into a copy of ``existing``.
+
+    Returns ``(new_aggregate_map, delta)`` where
+    ``delta = {"new", "updated", "operators_added"}``. Freshest ``last_seen``
+    wins for mutable display fields; ``reported_by`` unions; ``first_seen`` mins.
+    The input map is never mutated.
+    """
+    result: dict[tuple, AggFinding] = {k: _clone(v) for k, v in existing.items()}
+    delta = {"new": 0, "updated": 0, "operators_added": 0}
+
+    for f in incoming:
+        key = agg_key(f)
+        agg = result.get(key)
+        if agg is None:
+            result[key] = AggFinding(
+                engagement_id=f.engagement_id,
+                fingerprint=f.fingerprint,
+                source=f.source,
+                severity=f.severity,
+                title=f.title,
+                asset=f.asset,
+                reported_by={f.operator_id},
+                first_seen=f.last_seen,
+                last_seen=f.last_seen,
+                data=dict(f.data),
+            )
+            delta["new"] += 1
+            delta["operators_added"] += 1
+            continue
+
+        # Existing aggregate: touch => counts as an update.
+        delta["updated"] += 1
+        if f.operator_id not in agg.reported_by:
+            agg.reported_by.add(f.operator_id)
+            delta["operators_added"] += 1
+
+        # Freshest wins for mutable display fields (strictly newer INSTANT only).
+        if _newer(f.last_seen, agg.last_seen):
+            agg.last_seen = f.last_seen
+            agg.source = f.source
+            agg.severity = f.severity
+            agg.title = f.title
+            agg.asset = f.asset
+            agg.data = dict(f.data)
+
+        # Oldest sighting wins for first_seen (again by instant, not string order).
+        if _newer(agg.first_seen, f.last_seen):
+            agg.first_seen = f.last_seen
+
+    return result, delta

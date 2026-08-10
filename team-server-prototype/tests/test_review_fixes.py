@@ -1,0 +1,101 @@
+"""Regression tests for the code-review findings on the P0 wiring.
+
+  #1 HIGH  a client-injected X-SSL-Client-Fingerprint must NOT override the real
+           PEM-derived fingerprint (trust-anchor bypass).
+  #3 MED   GET /v1/pull enforces cert-trust + engagement RBAC (not just push).
+  #4 LOW   a malformed cursor is a clean 400, not a 500.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from urllib.parse import quote
+
+import pytest
+
+from command_post import mtls
+
+
+# ── #1: PEM-derived fingerprint is authoritative over the injectable header ─────
+
+class _Headers(dict):
+    def get(self, key, default=None):  # case-insensitive, like Starlette Headers
+        for k, v in self.items():
+            if k.lower() == key.lower():
+                return v
+        return default
+
+
+class _Req:
+    def __init__(self, headers: dict) -> None:
+        self.headers = _Headers(headers)
+        self.scope = {}
+
+
+# _fingerprint_from_pem sha256s the DER decoded from the PEM body — any base64
+# body works for the test (no real cert needed). "QUJDRA==" -> b"ABCD".
+_FAKE_PEM = "-----BEGIN CERTIFICATE-----\nQUJDRA==\n-----END CERTIFICATE-----\n"
+_PEM_FP = hashlib.sha256(base64.b64decode("QUJDRA==")).hexdigest()
+
+
+def test_pem_fingerprint_beats_injected_header():
+    # A valid forwarded PEM AND a spoofed fingerprint header both present.
+    req = _Req({
+        "X-SSL-Client-Cert": quote(_FAKE_PEM),
+        "X-SSL-Client-Fingerprint": "deadbeefspoofed",
+    })
+    _subject, fp = mtls.client_identity(req)
+    assert fp == _PEM_FP, "the real PEM must win"
+    assert fp != "deadbeefspoofed", "the injected header must NOT be trusted"
+
+
+def test_fingerprint_header_only_used_without_a_cert():
+    # No PEM/TLS-ext present -> the header is the last-resort fallback (a proxy that
+    # forwards a fingerprint and strips client-supplied ones). nginx clears it in prod.
+    req = _Req({"X-SSL-Client-Fingerprint": "AABB"})
+    _subject, fp = mtls.client_identity(req)
+    assert fp == "aabb"
+
+
+# ── #3 + #4: pull enforces trust/RBAC and rejects a bad cursor ─────────────────
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+import importlib  # noqa: E402
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+_ALICE = {"x-ssl-client-fingerprint": "AABB", "x-ssl-client-s-dn": "CN=operator:alice"}
+
+
+def _client(monkeypatch) -> TestClient:
+    monkeypatch.setenv("COMMAND_POST_TRUSTED_FPS", "aabb")
+    monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1|eng-2,bob:eng-2")
+    return TestClient(importlib.import_module("command_post.app").create_app())
+
+
+def test_pull_rejects_untrusted(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.get("/v1/pull", params={"engagement_id": "eng-1"})  # no client identity
+    assert r.status_code == 403, r.text
+
+
+def test_pull_enforces_engagement_rbac(monkeypatch):
+    c = _client(monkeypatch)
+    # alice IS trusted but NOT enrolled in eng-9 -> 403 (no cross-engagement read).
+    r = c.get("/v1/pull", headers=_ALICE, params={"engagement_id": "eng-9"})
+    assert r.status_code == 403, r.text
+
+
+def test_pull_allows_enrolled(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.get("/v1/pull", headers=_ALICE, params={"engagement_id": "eng-1"})
+    assert r.status_code == 200, r.text
+
+
+def test_pull_malformed_cursor_is_400(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.get("/v1/pull", headers=_ALICE,
+              params={"engagement_id": "eng-1", "cursor": "@@@not-base64@@@"})
+    assert r.status_code == 400, r.text

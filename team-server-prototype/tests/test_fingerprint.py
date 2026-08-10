@@ -1,0 +1,111 @@
+"""Cross-operator reconciliation: dedup, union of reporters, freshest-wins."""
+
+from core.fingerprint import (
+    Finding, AggFinding, agg_key, merge, compute_fingerprint,
+)
+
+
+def _f(**kw):
+    base = dict(
+        engagement_id="eng1", fingerprint="fp1", source="nuclei",
+        severity="high", title="RCE", asset="10.0.0.5",
+        operator_id="alice", last_seen="2026-08-10T10:00:00Z", data={},
+    )
+    base.update(kw)
+    return Finding(**base)
+
+
+def test_agg_key_is_engagement_and_fingerprint():
+    f = _f()
+    assert agg_key(f) == ("eng1", "fp1")
+    agg = merge({}, [f])[0][("eng1", "fp1")]
+    assert agg_key(agg) == ("eng1", "fp1")
+
+
+def test_compute_fingerprint_deterministic_and_identity_sensitive():
+    a = compute_fingerprint("eng1", "nuclei", "10.0.0.5", "CVE-1")
+    b = compute_fingerprint("eng1", "nuclei", "10.0.0.5", "CVE-1")
+    c = compute_fingerprint("eng1", "nuclei", "10.0.0.6", "CVE-1")
+    assert a == b and len(a) == 64
+    assert a != c
+
+
+def test_single_finding_creates_new_row():
+    result, delta = merge({}, [_f()])
+    assert delta == {"new": 1, "updated": 0, "operators_added": 1}
+    agg = result[("eng1", "fp1")]
+    assert agg.reported_by == {"alice"}
+    assert agg.first_seen == agg.last_seen == "2026-08-10T10:00:00Z"
+
+
+def test_two_operators_same_fingerprint_collapse_to_one_row():
+    """The core cross-operator claim: same fp from alice+bob => ONE aggregate."""
+    alice = _f(operator_id="alice", last_seen="2026-08-10T10:00:00Z")
+    bob = _f(operator_id="bob", last_seen="2026-08-10T12:00:00Z",
+             severity="critical", title="RCE (confirmed)")
+    result, delta = merge({}, [alice, bob])
+
+    assert len(result) == 1
+    agg = result[("eng1", "fp1")]
+    assert agg.reported_by == {"alice", "bob"}          # unioned
+    assert agg.last_seen == "2026-08-10T12:00:00Z"       # freshest wins
+    assert agg.severity == "critical"                    # from freshest report
+    assert agg.title == "RCE (confirmed)"
+    assert agg.first_seen == "2026-08-10T10:00:00Z"      # min
+    assert delta["new"] == 1 and delta["operators_added"] == 2
+
+
+def test_freshest_wins_regardless_of_arrival_order():
+    older = _f(last_seen="2026-08-10T09:00:00Z", severity="low", title="old")
+    newer = _f(last_seen="2026-08-10T15:00:00Z", severity="high", title="new")
+    # newer arrives first, older second — order must not change the winner.
+    result, _ = merge({}, [newer, older])
+    agg = result[("eng1", "fp1")]
+    assert agg.severity == "high" and agg.title == "new"
+    assert agg.last_seen == "2026-08-10T15:00:00Z"
+    assert agg.first_seen == "2026-08-10T09:00:00Z"
+
+
+def test_stale_report_does_not_overwrite_display_fields():
+    result, _ = merge({}, [_f(last_seen="2026-08-10T15:00:00Z", severity="high")])
+    result, delta = merge(result, [_f(operator_id="bob",
+                                      last_seen="2026-08-10T08:00:00Z",
+                                      severity="low", title="stale")])
+    agg = result[("eng1", "fp1")]
+    assert agg.severity == "high"                # stale did not win
+    assert agg.last_seen == "2026-08-10T15:00:00Z"
+    assert agg.first_seen == "2026-08-10T08:00:00Z"   # but pushed first_seen back
+    assert "bob" in agg.reported_by
+    assert delta == {"new": 0, "updated": 1, "operators_added": 1}
+
+
+def test_different_engagements_never_merge():
+    a = _f(engagement_id="eng1")
+    b = _f(engagement_id="eng2")
+    result, _ = merge({}, [a, b])
+    assert len(result) == 2
+    assert ("eng1", "fp1") in result and ("eng2", "fp1") in result
+
+
+def test_merge_does_not_mutate_existing_input_map():
+    seed, _ = merge({}, [_f(operator_id="alice")])
+    snapshot_reporters = set(seed[("eng1", "fp1")].reported_by)
+    snapshot_last = seed[("eng1", "fp1")].last_seen
+
+    merge(seed, [_f(operator_id="bob", last_seen="2026-08-11T00:00:00Z")])
+
+    # The original map handed in must be untouched (copy-on-write).
+    assert seed[("eng1", "fp1")].reported_by == snapshot_reporters
+    assert seed[("eng1", "fp1")].last_seen == snapshot_last
+
+
+def test_same_operator_rescan_adds_no_operator():
+    result, _ = merge({}, [_f(operator_id="alice",
+                              last_seen="2026-08-10T10:00:00Z")])
+    result, delta = merge(result, [_f(operator_id="alice",
+                                      last_seen="2026-08-10T11:00:00Z",
+                                      severity="critical")])
+    agg = result[("eng1", "fp1")]
+    assert agg.reported_by == {"alice"}
+    assert agg.severity == "critical"
+    assert delta == {"new": 0, "updated": 1, "operators_added": 0}
