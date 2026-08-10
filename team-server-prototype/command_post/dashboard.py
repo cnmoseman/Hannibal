@@ -16,8 +16,28 @@ from __future__ import annotations
 from typing import Iterable
 
 
+def _key_row(y: int = 17, h: int = 16, step: int = 18, width: int = 600) -> str:
+    """Greek-key (meander) path — ported verbatim from the app's Phalanx keyRow so
+    the Command Post header friezes match Hannibal's exactly."""
+    w = step - 4
+    n = width // step + 2
+    return " ".join(
+        f"M{i*step} {y+h} V{y} H{i*step+w} V{y+h-4} H{i*step+4} V{y+4} H{i*step+w-4}"
+        for i in range(n))
+
+
+_MEANDER_SVG = (
+    '<svg viewBox="0 0 600 50" fill="none" preserveAspectRatio="xMinYMid meet" '
+    'aria-hidden="true" focusable="false" style="height:46px;width:100%;display:block">'
+    f'<path d="{_key_row()}" stroke="currentColor" stroke-width="1.5"/>'
+    '<line x1="0" y1="9" x2="600" y2="9" stroke="currentColor" stroke-width="1.5"/>'
+    '<line x1="0" y1="43" x2="600" y2="43" stroke="currentColor" stroke-width="1.5"/>'
+    '</svg>'
+)
+
+
 def render(aggregates: Iterable) -> str:  # noqa: ARG001 (data comes from /v1/metrics)
-    return _PAGE
+    return _PAGE.replace("__MEANDER__", _MEANDER_SVG)
 
 
 _PAGE = r"""<!doctype html>
@@ -25,6 +45,9 @@ _PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Command Post · Hannibal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&display=swap">
 <style>
   :root {
     --bg-black:#161618; --bg-panel:#1c1c1e; --bg-surface:#242427; --bg-elevated:#2c2c2f;
@@ -37,25 +60,46 @@ _PAGE = r"""<!doctype html>
     --ease-out:cubic-bezier(0.23,1,0.32,1);
     --font-sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Inter','Segoe UI','Helvetica Neue',Arial,sans-serif;
     --font-mono:'JetBrains Mono','SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
+    --font-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif;
   }
   *{box-sizing:border-box;} html,body{margin:0;}
   body{background:var(--bg-black);color:var(--text-primary);font-family:var(--font-sans);
     font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;}
-  .wrap{max-width:1240px;margin:0 auto;padding:26px 24px 72px;}
+  .wrap{max-width:1240px;margin:0 auto;padding:20px 24px 72px;}
   a{color:inherit;}
   .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
 
-  /* top bar */
-  .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:22px;flex-wrap:wrap;}
-  .brand{display:flex;align-items:center;gap:12px;}
-  .mark{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;flex:0 0 auto;
-    background:linear-gradient(160deg,rgba(224,176,99,0.20),rgba(192,138,62,0.06));
-    border:1px solid rgba(192,138,62,0.45);box-shadow:inset 0 1px 0 rgba(255,255,255,0.06);
-    color:var(--bronze-bright);font-weight:600;font-size:18px;}
-  .wordmark{display:flex;flex-direction:column;line-height:1.1;}
-  .wordmark b{font-weight:600;font-size:17px;letter-spacing:-0.02em;}
-  .wordmark span{font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:var(--bronze);font-weight:600;}
-  .controls{display:flex;align-items:center;gap:14px;}
+  /* branded header — matches the Hannibal app (meander friezes + Cinzel wordmark) */
+  .cp-header{position:relative;overflow:hidden;min-height:100px;padding:22px 24px 20px;
+    display:flex;align-items:center;justify-content:center;
+    background:color-mix(in srgb, var(--bg-panel) 80%, transparent);
+    -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
+    border-bottom:1px solid var(--border);}
+  .cp-header::before{content:'';position:absolute;top:50%;left:50%;width:480px;height:320px;
+    transform:translate(-50%,-50%);pointer-events:none;
+    background:radial-gradient(ellipse at center, color-mix(in srgb,var(--bronze) 18%,transparent), transparent 70%);}
+  .cp-header::after{content:'';position:absolute;left:0;right:0;bottom:0;height:1px;
+    background:linear-gradient(90deg,transparent,var(--bronze),transparent);opacity:0.55;}
+  .frieze{position:absolute;top:0;bottom:0;width:40%;max-width:460px;display:flex;align-items:center;
+    color:var(--bronze);opacity:0.5;pointer-events:none;}
+  .frieze svg{height:46px;width:100%;display:block;}
+  .frieze.left{left:0;padding-left:22px;
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14%,#000 52%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 14%,#000 52%,transparent 100%);}
+  .frieze.right{right:0;padding-left:22px;transform:scaleX(-1);
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14%,#000 52%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 14%,#000 52%,transparent 100%);}
+  @media(max-width:900px){.frieze{display:none;}}
+  .cp-title{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;}
+  .logo{font-family:var(--font-display);font-size:30px;font-weight:600;letter-spacing:0.09em;line-height:1;user-select:none;
+    background:linear-gradient(135deg,var(--bronze-bright) 0%,var(--bronze) 52%,var(--bronze-bright) 100%);
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;
+    filter:drop-shadow(0 1px 8px color-mix(in srgb,var(--bronze) 35%,transparent));}
+  .status-text{font-size:11px;letter-spacing:0.13em;color:var(--text-muted);font-weight:500;}
+
+  /* thin controls strip below the header */
+  .subbar{border-bottom:1px solid var(--border);background:var(--bg-black);}
+  .subbar-in{max-width:1240px;margin:0 auto;padding:9px 24px;display:flex;align-items:center;justify-content:flex-end;gap:14px;}
   select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
     border-radius:var(--radius-sm);padding:6px 10px;font-family:var(--font-sans);font-size:12px;}
   .live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);white-space:nowrap;}
@@ -144,16 +188,20 @@ _PAGE = r"""<!doctype html>
   .muted{color:var(--text-muted);}
 </style></head>
 <body>
-<div class="wrap">
-  <div class="topbar">
-    <div class="brand"><div class="mark">&#294;</div>
-      <div class="wordmark"><b>Hannibal</b><span>Command Post</span></div></div>
-    <div class="controls">
-      <select id="picker" style="display:none"></select>
-      <div class="live"><span class="dot"></span><span id="livetext">Live</span></div>
-    </div>
+<header class="cp-header">
+  <div class="frieze left" aria-hidden>__MEANDER__</div>
+  <div class="frieze right" aria-hidden>__MEANDER__</div>
+  <div class="cp-title">
+    <div class="logo" data-text="&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;" role="img" aria-label="Hannibal">&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;</div>
+    <div class="status-text">OFFE&#928;S&#921;VE SECUR&#921;TY &#916;SS&#921;ST&#916;&#928;T &middot; COMM&#916;&#928;D POST</div>
   </div>
-  <div id="app"><div class="empty"><div class="big">Loading engagement…</div></div></div>
+</header>
+<div class="subbar"><div class="subbar-in">
+  <select id="picker" style="display:none"></select>
+  <div class="live"><span class="dot"></span><span id="livetext">Live</span></div>
+</div></div>
+<div class="wrap">
+  <div id="app"><div class="empty"><div class="big">Loading engagement&hellip;</div></div></div>
   <div class="foot">Aggregate view &middot; data-only, cross-operator &middot; refreshes every 8s</div>
 </div>
 <script>
@@ -165,6 +213,12 @@ const TSHORT={'Reconnaissance':'Recon','Resource Development':'Resource Dev','In
 // value in a single-quoted or unquoted attribute, also escape ' or it becomes injectable.
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const n=x=>Number(x||0).toLocaleString();
+// Brand cipher (matches src/greekify.ts): ALL-CAPS chrome labels get the wordmark
+// letterforms. DATA (assets, CVEs, agents, engagement ids, numbers) is never ciphered.
+const GKMAP={A:'Δ',N:'Π',B:'Β',I:'Ι',H:'Ħ',L:'Ł'};
+const gk=s=>String(s==null?'':s).replace(/[ANBIHL]/g,c=>GKMAP[c]);
+const GK=s=>esc(gk(String(s==null?'':s).toUpperCase()));
+const H2=(t,hint)=>`<h2>${GK(t)}${hint?`<span class="hint">${hint}</span>`:''}</h2>`;
 
 function donut(parts,total){
   const size=132,sw=15,r=(size-sw)/2,cx=size/2,C=2*Math.PI*r;let off=0,arcs='';
@@ -172,14 +226,14 @@ function donut(parts,total){
   parts.forEach(p=>{const len=p.count/tt*C;arcs+=`<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${p.color}" stroke-width="${sw}" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cx} ${cx})"/>`;off+=len;});
   return `<div class="donut"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
     <circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="var(--bg-surface)" stroke-width="${sw}"/>${arcs}</svg>
-    <div class="center"><div><div class="n">${n(total)}</div><div class="l">Findings</div></div></div></div>`;
+    <div class="center"><div><div class="n">${n(total)}</div><div class="l">${GK(arguments[2]||'Findings')}</div></div></div></div>`;
 }
 function bars(items,opts){opts=opts||{};const max=Math.max(1,...items.map(i=>i.count));
   return `<div class="bars">`+items.map(i=>{const pc=i.count/max*100;const bc=i.color||'var(--bronze)';
     const lb=opts.mono?`<span class="lb mono" title="${esc(i.label)}">${esc(i.label)}</span>`:`<span class="lb" title="${esc(i.label)}">${esc(i.label)}</span>`;
     return `<div class="bar">${lb}<span class="v">${n(i.count)}${i.suffix||''}</span><div class="track"><i style="width:${pc}%;background:${bc}"></i></div></div>`;}).join('')+`</div>`;}
 
-function kpi(v,l,sub,accent,val){return `<div class="kpi" style="${accent?`--accent:${accent};`:''}${val?`--val:${val};`:''}"><div class="n">${n(v)}</div><div class="l">${esc(l)}</div>${sub?`<div class="sub">${sub}</div>`:''}</div>`;}
+function kpi(v,l,sub,accent,val){return `<div class="kpi" style="${accent?`--accent:${accent};`:''}${val?`--val:${val};`:''}"><div class="n">${n(v)}</div><div class="l">${GK(l)}</div>${sub?`<div class="sub">${esc(sub)}</div>`:''}</div>`;}
 
 function render(m){
   const k=m.kpis||{};
@@ -195,48 +249,48 @@ function render(m){
 
   // severity donut
   const sev=(m.severity||[]).map(s=>({name:s.name,count:s.count,color:SC[s.name]||'var(--text-muted)'}));
-  const sevLegend=sev.map(s=>`<div class="row"><i style="background:${s.color}"></i><span class="nm">${esc(s.name)}</span><b>${n(s.count)}</b></div>`).join('')||'<span class="muted">no findings</span>';
-  const donutPanel=`<div class="panel col-4"><h2>Severity</h2><div class="donut-wrap">${donut(sev,k.findings)}<div class="legend">${sevLegend}</div></div></div>`;
+  const sevLegend=sev.map(s=>`<div class="row"><i style="background:${s.color}"></i><span class="nm">${GK(s.name)}</span><b>${n(s.count)}</b></div>`).join('')||'<span class="muted">no findings</span>';
+  const donutPanel=`<div class="panel col-4">${H2('Severity')}<div class="donut-wrap">${donut(sev,k.findings)}<div class="legend">${sevLegend}</div></div></div>`;
 
   // ATT&CK kill-chain (ordered tactics; covered = bronze, else greyed)
   const cover={};(m.attack||[]).forEach(a=>cover[a.tactic]=a);
   const chain=TACTICS.map(t=>{const c=cover[t];const on=!!c;
     const tip=on?esc(t+': '+(c.labels||c.techniques||[]).join(', ')):esc(t+': not exercised');
-    return `<div class="stage ${on?'':'off'}" title="${tip}"><div class="node">${on?c.count:'&middot;'}</div><div class="tn">${esc(TSHORT[t]||t)}</div></div>`;}).join('');
-  const chainPanel=`<div class="panel col-8"><h2>MITRE ATT&CK Kill-Chain Coverage<span class="hint">${k.techniques} techniques &middot; ${k.tactics}/14 tactics</span></h2><div class="chain">${chain}</div></div>`;
+    return `<div class="stage ${on?'':'off'}" title="${tip}"><div class="node">${on?c.count:'&middot;'}</div><div class="tn">${GK(TSHORT[t]||t)}</div></div>`;}).join('');
+  const chainPanel=`<div class="panel col-8">${H2('MITRE ATT&CK Kill-Chain Coverage',`${k.techniques} techniques &middot; ${k.tactics}/14 tactics`)}<div class="chain">${chain}</div></div>`;
 
   // top assets (blast radius)
   const assets=(m.top_assets||[]).map(a=>({label:a.asset,count:a.count,color:SC[a.worst]||'var(--bronze)'}));
-  const assetPanel=`<div class="panel col-6"><h2>Top Assets<span class="hint">by finding count, worst-severity colored</span></h2>${assets.length?bars(assets,{mono:true}):'<span class="muted">—</span>'}</div>`;
+  const assetPanel=`<div class="panel col-6">${H2('Top Assets','by finding count, worst-severity colored')}${assets.length?bars(assets,{mono:true}):'<span class="muted">—</span>'}</div>`;
 
   // tool mix
   const tools=(m.by_tool||[]).map(t=>({label:t.tool,count:t.count}));
-  const toolPanel=`<div class="panel col-6"><h2>Findings by Tool<span class="hint">source coverage</span></h2>${tools.length?bars(tools,{mono:true}):'<span class="muted">—</span>'}</div>`;
+  const toolPanel=`<div class="panel col-6">${H2('Findings by Tool','source coverage')}${tools.length?bars(tools,{mono:true}):'<span class="muted">—</span>'}</div>`;
 
   // command tempo
   const cm=m.commands||{total:0,ok:0,blocked:0,by_agent:[]};
-  const tempoMeter=donut([{count:cm.ok,color:'var(--green)'},{count:cm.blocked,color:'var(--red)'}],cm.total);
+  const tempoMeter=donut([{count:cm.ok,color:'var(--green)'},{count:cm.blocked,color:'var(--red)'}],cm.total,'Cmds');
   const agents=(cm.by_agent||[]).map(a=>({label:a.agent,count:a.count,color:'var(--bronze)'}));
-  const cmdPanel=`<div class="panel col-6"><h2>Command Tempo<span class="hint">${n(cm.ok)} ok &middot; ${n(cm.blocked)} blocked/failed</span></h2>
-    <div class="tempo"><div class="meter">${tempoMeter.replace('Findings','Cmds')}</div><div style="flex:1;min-width:180px">${agents.length?bars(agents):'<span class="muted">no commands pushed</span>'}</div></div></div>`;
+  const cmdPanel=`<div class="panel col-6">${H2('Command Tempo',`${n(cm.ok)} ok &middot; ${n(cm.blocked)} blocked/failed`)}
+    <div class="tempo"><div class="meter">${tempoMeter}</div><div style="flex:1;min-width:180px">${agents.length?bars(agents):'<span class="muted">no commands pushed</span>'}</div></div></div>`;
 
   // CVE / KEV
   const cve=m.cve||{count:0,kev:0,top:[]};
   const cveChips=(cve.top||[]).map(c=>`<span class="chip ${c.kev?'kev':''}" title="${c.kev?'CISA KEV':''}"><b>${esc(c.id)}</b>${c.kev?' KEV':''}</span>`).join('')||'<span class="muted">no CVEs</span>';
-  const cvePanel=`<div class="panel col-6"><h2>CVE / Exploitability<span class="hint">${n(cve.count)} CVEs &middot; ${n(cve.kev)} known-exploited</span></h2><div class="chips">${cveChips}</div></div>`;
+  const cvePanel=`<div class="panel col-6">${H2('CVE / Exploitability',`${n(cve.count)} CVEs &middot; ${n(cve.kev)} known-exploited`)}<div class="chips">${cveChips}</div></div>`;
 
   // timeline
   const tl=m.timeline||[];const tmax=Math.max(1,...tl.map(d=>Math.max(d.findings,d.commands)));
   const spark=tl.length?`<div class="spark">`+tl.map(d=>`<div class="col" title="${esc(d.day)}: ${d.findings} findings, ${d.commands} commands"><div class="f" style="height:${d.findings/tmax*56}px"></div><div class="c" style="height:${d.commands/tmax*56}px"></div><div class="d">${esc((d.day||'').slice(5))}</div></div>`).join('')+`</div>`:'<span class="muted">—</span>';
-  const tlPanel=`<div class="panel col-5"><h2>Discovery Timeline<span class="hint"><i style="display:inline-block;width:8px;height:8px;background:var(--bronze);border-radius:2px"></i> findings &nbsp;<i style="display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px"></i> commands</span></h2>${spark}</div>`;
+  const tlPanel=`<div class="panel col-5">${H2('Discovery Timeline',`<i style="display:inline-block;width:8px;height:8px;background:var(--bronze);border-radius:2px"></i> findings &nbsp;<i style="display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px"></i> commands`)}${spark}</div>`;
 
   // operators
   const ops=(m.operators||[]).map(o=>({label:o.id,count:o.findings,color:'var(--bronze)'}));
-  const opPanel=`<div class="panel col-4"><h2>Operators<span class="hint">findings contributed</span></h2>${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
+  const opPanel=`<div class="panel col-4">${H2('Operators','findings contributed')}${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
 
   // audit integrity
   const ok=m.audit_ok;
-  const integ=`<div class="panel col-3"><h2>Audit Integrity</h2><div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified')}</b>hash-chained, off-box</div></div></div>`;
+  const integ=`<div class="panel col-3">${H2('Audit Integrity')}<div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${GK(ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified'))}</b>hash-chained, off-box</div></div></div>`;
 
   document.getElementById('app').innerHTML =
     `<div class="kpis">${kpis}</div><div class="grid">${donutPanel}${chainPanel}${assetPanel}${toolPanel}${cmdPanel}${cvePanel}${tlPanel}${opPanel}${integ}</div>`;
