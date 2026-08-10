@@ -469,7 +469,7 @@ export default function App() {
               <ReportPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'teamserver' ? 'active' : ''}`}>
+          <div className={`tab-panel scroll ${centerTab === 'teamserver' ? 'active' : ''}`}>
             <PanelBoundary label="Team Server">
               <TeamServerPanel engagement={activeEngagement} />
             </PanelBoundary>
