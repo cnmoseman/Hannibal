@@ -124,7 +124,10 @@ class PushClient:
             idempotency_key=key,
             count=len(batch),
             delta=data.get("delta", data),
-            replayed=bool(data.get("replayed")),
+            # The server signals a recognized retry with `idempotent_replay` (app.py);
+            # accept `replayed` too for forward-compat. Reading only the wrong key made
+            # every push look non-replayed and broke replay accounting downstream.
+            replayed=bool(data.get("idempotent_replay") or data.get("replayed")),
             status_code=resp.status_code,
         )
 

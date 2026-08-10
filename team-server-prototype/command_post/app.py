@@ -178,16 +178,22 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
     different operator (forged attribution / reported_by) or engagement (per-finding
     RBAC bypass). Only descriptive fields come from the wire.
     """
+    fp = d.get("fingerprint")
+    if not isinstance(fp, str) or not fp:
+        raise KeyError("fingerprint")  # missing OR explicit null/empty -> 400, not 500
+    # `x or default` (not get-with-default) so an explicit JSON null still coerces to
+    # a valid value — findings_agg's text columns are NOT NULL and a None would raise
+    # an IntegrityError (unhandled 500) on the Postgres path.
     return Finding(
         engagement_id=engagement_id,
-        fingerprint=d["fingerprint"],
-        source=d.get("source", ""),
-        severity=d.get("severity", "unknown"),
-        title=d.get("title", ""),
-        asset=d.get("asset", ""),
+        fingerprint=fp,
+        source=d.get("source") or "",
+        severity=d.get("severity") or "unknown",
+        title=d.get("title") or "",
+        asset=d.get("asset") or "",
         operator_id=operator_id,
-        last_seen=_clamp_future(d.get("last_seen", _now())),
-        data=d.get("data", {}) or {},
+        last_seen=_clamp_future(d.get("last_seen") or _now()),
+        data=d.get("data") or {},
     )
 
 

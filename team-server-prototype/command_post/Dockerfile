@@ -18,4 +18,7 @@ COPY . .
 EXPOSE 8000
 
 # App reads DATABASE_URL / COMMAND_POST_TRUST_FILE from env at boot.
-CMD ["uvicorn", "command_post.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# --workers 1 is REQUIRED, not incidental: PgStore is one connection under an
+# RLock (see db.py) and concurrent workers would race on audit_chain.seq and lose
+# merges. Pin it explicitly so a default change can't silently break correctness.
+CMD ["uvicorn", "command_post.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

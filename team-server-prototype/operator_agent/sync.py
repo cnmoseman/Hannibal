@@ -186,7 +186,10 @@ class SyncAgent:
             res.batches += 1
             res.pushed += pr.count
             if pr.replayed:
+                # A replay applied NOTHING new server-side; its delta is the original
+                # push's, so accumulating it here would double-count on a retry.
                 res.replayed += pr.count
+                continue
             for k in ("new", "updated", "operators_added"):
                 if k in pr.delta:
                     res.delta[k] = res.delta.get(k, 0) + (pr.delta.get(k) or 0)

@@ -99,3 +99,53 @@ def test_pull_malformed_cursor_is_400(monkeypatch):
     r = c.get("/v1/pull", headers=_ALICE,
               params={"engagement_id": "eng-1", "cursor": "@@@not-base64@@@"})
     assert r.status_code == 400, r.text
+
+
+# ── #1: PushClient maps the server's actual replay key ─────────────────────────
+
+def test_pushclient_maps_idempotent_replay():
+    from core.fingerprint import Finding
+    from operator_agent.client import PushClient
+
+    class _Resp:
+        status_code = 200
+        content = b"{}"
+        def raise_for_status(self):  # noqa: E301
+            pass
+        def json(self):  # noqa: E301
+            return {"delta": {"new": 0}, "idempotent_replay": True}
+
+    class _FakeHttp:
+        def post(self, *a, **k):
+            return _Resp()
+
+    client = PushClient("https://x")           # no cert -> no ssl context / httpx import
+    client._client = _FakeHttp()               # inject: push() uses this, no network
+    f = Finding(engagement_id="eng-1", fingerprint="fp", source="s", severity="low",
+                title="t", asset="a", operator_id="alice", last_seen="2026-01-01T00:00:00+00:00")
+    pr = client.push("alice", "eng-1", [f])
+    assert pr.replayed is True, "server's idempotent_replay must map to PushResult.replayed"
+
+
+# ── #4: explicit null on NOT NULL fields coerces; null fingerprint -> 400 ───────
+
+def test_finding_from_dict_coerces_explicit_null():
+    appmod = importlib.import_module("command_post.app")
+    f = appmod._finding_from_dict("eng-1", "alice",
+                                  {"fingerprint": "x", "severity": None, "source": None,
+                                   "title": None, "asset": None})
+    assert f.severity == "unknown" and f.source == "" and f.title == "" and f.asset == ""
+
+
+def test_finding_from_dict_null_fingerprint_raises():
+    appmod = importlib.import_module("command_post.app")
+    for bad in ({"fingerprint": None}, {}, {"fingerprint": ""}):
+        with pytest.raises(KeyError):
+            appmod._finding_from_dict("eng-1", "alice", bad)
+
+
+def test_push_null_fingerprint_is_400_not_500(monkeypatch):
+    c = _client(monkeypatch)
+    body = {"engagement_id": "eng-1", "findings": [{"fingerprint": None, "severity": "low"}]}
+    r = c.post("/v1/push", headers=_ALICE, json=body)
+    assert r.status_code == 400, r.text
