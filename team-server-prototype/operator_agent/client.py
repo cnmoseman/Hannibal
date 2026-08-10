@@ -131,6 +131,20 @@ class PushClient:
             status_code=resp.status_code,
         )
 
+    def push_activity(self, operator_id: str, engagement_id: str,
+                      commands: list) -> int:
+        """POST the local command log (Hannibal audit_log) to /v1/activity. Deduped
+        server-side per command, so a retry or a second operator is harmless. Returns
+        the count the server accepted."""
+        if not commands:
+            return 0
+        resp = self._ensure_client().post("/v1/activity", json={
+            "operator_id": operator_id, "engagement_id": engagement_id,
+            "commands": commands})
+        resp.raise_for_status()
+        data = resp.json() if resp.content else {}
+        return int(data.get("accepted", len(commands)))
+
     def pull(self, engagement_id: str, cursor: str | None = None,
              limit: int = 500) -> PullPage:
         """GET one cursor page from /v1/pull. `cursor=None` starts from the head of the log."""

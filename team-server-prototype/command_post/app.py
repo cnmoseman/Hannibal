@@ -29,7 +29,8 @@ from core import audit_chain as audit
 from core import certs
 from core import cursor as cursor_mod
 from core import idempotency as idem
-from core.fingerprint import Finding, merge
+from core import metrics as metrics_mod
+from core.fingerprint import Finding, compute_fingerprint, merge
 
 from . import config, dashboard, mtls
 
@@ -68,6 +69,7 @@ class MemoryStore:
         self.events: list[Event] = []
         self.audit: list[audit.AuditEntry] = []
         self.ledger = idem.IdempotencyLedger()
+        self.commands: dict[tuple, dict] = {}
         self._seq = 0
 
     def next_seq(self) -> int:
@@ -113,6 +115,22 @@ class MemoryStore:
             return None
         a.promoted = promoted
         return a
+
+    def add_commands(self, rows: list[dict]) -> int:
+        for r in rows:
+            key = (r["engagement_id"], r["fingerprint"])
+            existing = self.commands.get(key)
+            if existing:
+                existing["reported_by"] = sorted(
+                    set(existing.get("reported_by") or []) | set(r.get("reported_by") or []))
+            else:
+                self.commands[key] = dict(r)
+        return len(rows)
+
+    def commands_for(self, engagement_id: str) -> list[dict]:
+        out = [dict(v) for k, v in self.commands.items() if k[0] == engagement_id]
+        out.sort(key=lambda c: c.get("ts") or "")
+        return out
 
 
 # --------------------------------------------------------------------------- #
@@ -383,6 +401,53 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "finding not found"}, 404)
         updated = store.set_promoted(engagement_id, fingerprint, bool(promoted))
         return JSONResponse(_agg_to_dict(updated))
+
+    # -- P2 command log (operator write: mTLS + RBAC) -----------------------
+    @app.post("/v1/activity")
+    async def activity(request: Request) -> JSONResponse:
+        body = await request.json()
+        engagement_id = body.get("engagement_id")
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        rows = []
+        for c in (body.get("commands") or []):
+            ts = c.get("ts") or _now()
+            agent = c.get("agent_name") or ""
+            cmd = c.get("command") or ""
+            tgt = c.get("target") or ""
+            ec = c.get("exit_code")
+            # Deduped per command so two operators syncing the same audit log collapse.
+            fp = compute_fingerprint(engagement_id, "command", ts, agent, cmd, tgt)
+            rows.append({
+                "engagement_id": engagement_id, "fingerprint": fp, "ts": ts,
+                "agent_name": agent, "command": cmd, "target": tgt, "exit_code": ec,
+                "blocked": bool(c.get("blocked")) or (ec is not None and ec != 0),
+                "reported_by": [operator_id],
+            })
+        store.add_commands(rows)
+        return JSONResponse({"engagement_id": engagement_id, "accepted": len(rows)}, 200)
+
+    # -- P2 metrics (viewer Basic auth) — the ops-dashboard data source ------
+    @app.get("/v1/metrics")
+    async def get_metrics(engagement_id: str | None = None,
+                          _viewer: str = Depends(require_viewer)) -> JSONResponse:
+        if not engagement_id:
+            # No engagement selected -> the picker list (id + finding count).
+            counts: dict[str, int] = {}
+            for a in store.list_findings():
+                counts[a.engagement_id] = counts.get(a.engagement_id, 0) + 1
+            engs = sorted(({"id": e, "findings": n} for e, n in counts.items()),
+                          key=lambda r: (-r["findings"], r["id"]))
+            return JSONResponse({"engagements": engs})
+        findings = [_agg_to_dict(a) for a in store.list_findings(engagement_id=engagement_id)]
+        commands = store.commands_for(engagement_id)
+        try:
+            audit_ok = audit.verify_chain(store.audit)
+        except Exception:
+            audit_ok = None
+        return JSONResponse(metrics_mod.compute_metrics(
+            findings, commands, engagement_id=engagement_id, audit_ok=audit_ok))
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_viewer: str = Depends(require_viewer)) -> HTMLResponse:

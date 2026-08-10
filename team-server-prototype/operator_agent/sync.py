@@ -24,7 +24,7 @@ from operator_agent.client import PushClient
 # the display fields the Command Post merges (severity/title/asset/last_seen) come first-class.
 _SELECT = (
     "SELECT fingerprint, source, severity, title, asset, endpoint, category, "
-    "cve_ids, last_seen, data_json "
+    "cve_ids, attack_technique_id, cvss, created_at, last_seen, data_json "
     "FROM findings "
     "WHERE engagement_id = ? AND active = 1 AND false_positive = 0 AND out_of_scope = 0 "
     "ORDER BY last_seen ASC, id ASC"
@@ -32,8 +32,9 @@ _SELECT = (
 
 
 def _row_data(row) -> dict:
-    """Fold the non-identity/context columns into the Finding.data blob (endpoint, category,
-    parsed cve_ids, plus whatever the store stashed in data_json)."""
+    """Fold the non-identity/context columns into the Finding.data blob so the Command
+    Post's metrics can read them: endpoint, category, cve_ids, the MITRE technique,
+    CVSS, discovery time, plus whatever the store stashed in data_json (e.g. kev)."""
     data: dict = {}
     raw = row["data_json"]
     if raw:
@@ -52,6 +53,12 @@ def _row_data(row) -> dict:
             data.setdefault("cve_ids", json.loads(row["cve_ids"]))
         except (ValueError, TypeError):
             data.setdefault("cve_ids", row["cve_ids"])
+    if row["attack_technique_id"]:
+        data.setdefault("technique", row["attack_technique_id"])
+    if row["cvss"] is not None:
+        data.setdefault("cvss", row["cvss"])
+    if row["created_at"]:
+        data.setdefault("created_at", row["created_at"])
     return data
 
 
@@ -73,11 +80,27 @@ def read_findings(db_path: str, engagement_id: str, operator_id: str, *, conn=No
         if own:
             conn.close()
 
+    from core.fingerprint import compute_fingerprint
+
     out: list[Finding] = []
     for r in rows:
+        # Real Hannibal rows can carry a NULL fingerprint (e.g. manual findings in
+        # the demo seed). The Command Post keys dedup/merge on a non-empty
+        # fingerprint, so synthesize a stable one from identity fields — normalized
+        # (strip+lower) to match findings_store._fp — a row without one still
+        # reconciles instead of being dropped or rejected (server 400s empty fps).
+        fp = (r["fingerprint"] or "").strip()
+        if not fp:
+            # Normalize EVERY identity part (incl. engagement_id) to fully mirror
+            # findings_store._fp, so the synthesized fp reconciles across operators.
+            fp = compute_fingerprint(
+                (engagement_id or "").strip().lower(),
+                (r["source"] or "manual").strip().lower(),
+                (r["asset"] or "").strip().lower(),
+                (r["title"] or "").strip().lower())
         out.append(Finding(
             engagement_id=engagement_id,
-            fingerprint=r["fingerprint"],
+            fingerprint=fp,
             source=r["source"] or "",
             severity=r["severity"] or "info",
             title=r["title"] or "",
@@ -87,6 +110,40 @@ def read_findings(db_path: str, engagement_id: str, operator_id: str, *, conn=No
             data=_row_data(r),
         ))
     return out
+
+
+_CMD_SELECT = (
+    "SELECT event_type, agent_name, command, target, exit_code, timestamp "
+    "FROM audit_log WHERE engagement_id = ? ORDER BY timestamp ASC"
+)
+
+
+def read_commands(db_path: str, engagement_id: str, *, conn=None) -> list[dict]:
+    """Commands the operator ran locally, from Hannibal's audit_log — the 'commands
+    run' feed for the Command Post ops dashboard. Read-only; tolerant of an older
+    Hannibal DB that has no audit_log table (returns [])."""
+    import sqlite3  # lazy: importing this module must not require a DB file
+
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(f"file:{os.fspath(db_path)}?mode=ro", uri=True)
+    try:
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(_CMD_SELECT, (engagement_id,)).fetchall()
+        except sqlite3.OperationalError:
+            return []  # no audit_log table on this Hannibal
+    finally:
+        if own:
+            conn.close()
+    return [{
+        "ts": r["timestamp"] or "",
+        "agent_name": r["agent_name"] or "",
+        "command": r["command"] or "",
+        "target": r["target"] or "",
+        "exit_code": r["exit_code"],
+        "blocked": (r["event_type"] or "") == "blocked",
+    } for r in rows]
 
 
 @dataclass
@@ -276,10 +333,14 @@ def sample_findings(engagement_id: str, operator_id: str) -> list[Finding]:
 
 
 def push_sample(*, print_fn=print) -> int:
-    """Read the operator env, wait for the Command Post, push the sample batch over mTLS.
+    """Read the operator env, wait for the Command Post, push a batch over mTLS.
+
+    Batch source: if LOCAL_DB_PATH is set, read REAL findings from that Hannibal
+    SQLite (the actual product integration); otherwise synthesize a deterministic
+    sample (the zero-dependency e2e default).
 
     Env: OPERATOR_ID, COMMAND_POST_URL (https://nginx:8443), CLIENT_CERT, CLIENT_KEY, CA_ROOT,
-    optional ENGAGEMENT_ID (default eng-1), READY_TIMEOUT (seconds, default 90).
+    optional ENGAGEMENT_ID (default eng-1), LOCAL_DB_PATH, READY_TIMEOUT (default 90).
     Returns a process exit code: 0 on a successful push, 1 on any transport/HTTP failure.
     """
     operator_id = os.environ.get("OPERATOR_ID", "operator")
@@ -304,7 +365,18 @@ def push_sample(*, print_fn=print) -> int:
             print_fn(f"{tag} FAIL: {base_url} not ready after {ready_timeout:.0f}s")
             return 1
 
-        findings = sample_findings(engagement_id, operator_id)
+        db_path = os.environ.get("LOCAL_DB_PATH")
+        try:
+            if db_path:
+                findings = read_findings(db_path, engagement_id, operator_id)
+                print_fn(f"{tag} read {len(findings)} findings from {db_path} "
+                         f"(engagement {engagement_id})")
+            else:
+                findings = sample_findings(engagement_id, operator_id)
+        except Exception as exc:  # unreadable/missing/corrupt DB -> clean exit, not a traceback
+            print_fn(f"{tag} FAIL: could not read findings from "
+                     f"{db_path or 'sample'}: {exc!r}")
+            return 1
         try:
             res = client.push(operator_id, engagement_id, findings)
         except Exception as exc:  # transport error / non-2xx (raise_for_status) — surface + fail
@@ -315,6 +387,16 @@ def push_sample(*, print_fn=print) -> int:
             f"{tag} push -> HTTP {res.status_code} key={res.idempotency_key[:12]}… "
             f"count={res.count} replayed={res.replayed} delta={res.delta}"
         )
+
+        # Also push the local command log (audit_log) for the ops dashboard. Auxiliary
+        # to the findings sync — a failure here must never fail the run.
+        if db_path:
+            try:
+                commands = read_commands(db_path, engagement_id)
+                sent = client.push_activity(operator_id, engagement_id, commands)
+                print_fn(f"{tag} pushed {sent} commands from the audit log")
+            except Exception as exc:
+                print_fn(f"{tag} WARN: activity push skipped: {exc!r}")
         return 0
     finally:
         client.close()

@@ -38,6 +38,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+echo "== clean slate (wipe any prior volumes so certs/trust/data don't leak in) =="
+$COMPOSE down -v >/dev/null 2>&1 || true
+
 echo "== bringing up topology (build) =="
 $COMPOSE up -d --build
 

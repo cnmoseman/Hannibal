@@ -1,0 +1,36 @@
+# Live-data overlay: point the operator agents at a REAL Hannibal findings SQLite
+# instead of the synthetic sample, to exercise the actual product integration.
+#
+# Usage (set the DB path + the engagement id that has findings):
+#   HANNIBAL_DB=/home/testone/Hannibal-dev/hannibal.db ENGAGEMENT_ID=demo-cannae-barca \
+#     docker compose -f docker-compose.yml -f docker-compose.livedata.yml up -d --build
+#
+# ENGAGEMENT_ID flows to cert-init (which enrolls alice+bob in it via trust.json)
+# AND to the operators (which read+push that engagement's findings). Both operators
+# read the SAME engagement, so their findings reconcile cross-operator
+# (reported_by = {alice,bob}) on real data. The DB is mounted READ-ONLY and the
+# operator opens it mode=ro — it never writes to your Hannibal database.
+#
+# WAL CAVEAT: this mounts only the single .db file. Hannibal runs SQLite in WAL
+# mode, so against a LIVE, actively-writing instance any findings still in the
+# hannibal.db-wal sidecar (not yet checkpointed) would be invisible to a lone-file
+# read. Point this at an idle/checkpointed DB (the demo seed is checkpointed), or
+# checkpoint first: sqlite3 hannibal.db 'PRAGMA wal_checkpoint(TRUNCATE);'
+#
+# Also publishes the dashboard on loopback: http://localhost:8000 (admin/changeme).
+services:
+  command-post:
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  operator-alice:
+    environment:
+      LOCAL_DB_PATH: /hannibal/hannibal.db
+    volumes:
+      - ${HANNIBAL_DB:?set HANNIBAL_DB to your Hannibal sqlite path}:/hannibal/hannibal.db:ro
+
+  operator-bob:
+    environment:
+      LOCAL_DB_PATH: /hannibal/hannibal.db
+    volumes:
+      - ${HANNIBAL_DB:?set HANNIBAL_DB to your Hannibal sqlite path}:/hannibal/hannibal.db:ro

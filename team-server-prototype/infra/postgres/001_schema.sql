@@ -79,4 +79,23 @@ CREATE TABLE IF NOT EXISTS idempotency (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Command log (P2). Operators push their local Hannibal audit_log (commands run)
+-- to POST /v1/activity for the ops dashboard's tempo/coverage metrics. Deduped on
+-- a per-command fingerprint so two operators syncing the same engagement log
+-- collapse to one row (reported_by unions), like findings. The server never runs
+-- these commands — it only aggregates the record of them.
+CREATE TABLE IF NOT EXISTS command_log (
+    engagement_id  TEXT NOT NULL,
+    fingerprint    TEXT NOT NULL,   -- sha256(engagement+ts+agent+command+target)
+    ts             TIMESTAMPTZ NOT NULL,
+    agent_name     TEXT NOT NULL DEFAULT '',
+    command        TEXT NOT NULL DEFAULT '',
+    target         TEXT NOT NULL DEFAULT '',
+    exit_code      INTEGER,
+    blocked        BOOLEAN NOT NULL DEFAULT false,
+    reported_by    TEXT[] NOT NULL DEFAULT '{}',
+    PRIMARY KEY (engagement_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS ix_command_log_eng_ts ON command_log (engagement_id, ts);
+
 COMMIT;
