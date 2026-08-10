@@ -239,7 +239,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
                           style={{ fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer', border: 'none',
                             background: f.exploitable === true ? 'rgba(255,69,58,0.18)' : 'transparent',
                             color: f.exploitable === true ? 'var(--red)' : 'var(--text-muted)',
-                            fontWeight: f.exploitable === true ? 600 : 400 }}>⚡ Exploitable</button>
+                            fontWeight: f.exploitable === true ? 600 : 400 }}>Exploitable</button>
                         <button onClick={() => setExploit(f, false)} title="Mark NOT exploitable"
                           style={{ fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer',
                             border: 'none', borderLeft: '1px solid var(--border)',
