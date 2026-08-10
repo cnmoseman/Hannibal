@@ -45,6 +45,7 @@ from src.api.routes import (
     surus as surus_route,
     findings as findings_route,
     doctor as doctor_route,
+    team_server as team_server_route,
 )
 from src.api.websocket import chat_websocket, autopilot_websocket
 
@@ -222,6 +223,7 @@ def create_app() -> FastAPI:
     app.include_router(surus_route.router)
     app.include_router(findings_route.router)
     app.include_router(doctor_route.router)
+    app.include_router(team_server_route.router)
 
     # WebSocket chat endpoint
     @app.websocket("/ws/chat")

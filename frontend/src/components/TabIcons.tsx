@@ -12,6 +12,7 @@ import type { ReactNode } from 'react';
  *   Vulcan  (hammer/anvil) → Tools      — the forge
  *   Apollo  (lyre)         → Report     — light, truth, the record
  *   Neptune (trident)      → Autopilot  — the deep autonomous voyage
+ *   Janus   (two faces)    → Team Server — gates, connections, duality
  *
  * Hand-drawn vector paths (not font glyphs) so they render identically in every
  * browser/font — no tofu — and inherit the active tab colour via currentColor.
@@ -19,7 +20,7 @@ import type { ReactNode } from 'react';
 
 export type GodName =
   | 'laurel' | 'jupiter' | 'mercury' | 'diana' | 'mars'
-  | 'ceres' | 'vulcan' | 'apollo' | 'neptune';
+  | 'ceres' | 'vulcan' | 'apollo' | 'neptune' | 'janus';
 
 const PATHS: Record<GodName, ReactNode> = {
   laurel: (
@@ -107,6 +108,16 @@ const PATHS: Record<GodName, ReactNode> = {
       <path d="M10 20.5H14" />
     </>
   ),
+  janus: (
+    <>
+      <path d="M12 3V21" />
+      <path d="M12 6C9.5 6 7.5 7.5 7.5 10C7.5 12.5 9.5 14 12 14" />
+      <path d="M12 6C14.5 6 16.5 7.5 16.5 10C16.5 12.5 14.5 14 12 14" />
+      <path d="M7.5 10H5M9 7 7.5 5.5M9 13 7.5 14.5" />
+      <path d="M16.5 10H19M15 7 16.5 5.5M15 13 16.5 14.5" />
+      <path d="M9.5 17H14.5" />
+    </>
+  ),
 };
 
 /**
@@ -127,6 +138,7 @@ const NORM: Record<GodName, { s: number; tx: number; ty: number }> = {
   vulcan:  { s: 1.189, tx: -0.07, ty: -1.2 },
   apollo:  { s: 1.104, tx: -1.25, ty: -1.69 },
   neptune: { s: 0.904, tx: 1.15,  ty: 1.97 },
+  janus:   { s: 1.0,   tx: 0,     ty: 0 },
 };
 
 export default function TabIcon({ name, size = 15 }: { name: GodName; size?: number }) {

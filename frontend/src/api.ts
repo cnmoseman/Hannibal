@@ -1996,3 +1996,74 @@ export async function lockVault(): Promise<VaultStatus> {
   if (!r.ok) throw new Error('Could not lock vault');
   return r.json();
 }
+
+// ── Team Server (Command Post) ──────────────────────────────────────────────
+export interface TsStatus { enabled: boolean; operators: number }
+export interface TsOperator { id: string; name: string; enrolled_at: string }
+export interface TsFinding {
+  engagement_id: string; fingerprint: string; source: string; severity: string;
+  title: string; asset: string; reported_by: string[]; first_seen: string;
+  last_seen: string; promoted: boolean; exploitable: number | null;
+}
+export interface TsMetrics {
+  total_findings: number; severity: Record<string, number>;
+  operators: string[]; operator_count: number;
+  exploitable: { yes: number; no: number; unassessed: number };
+  top_assets: { asset: string; count: number }[];
+  command_count: number;
+}
+
+export async function tsGetStatus(): Promise<TsStatus> {
+  const r = await fetch(`${BASE}/team-server/status`);
+  if (!r.ok) throw new Error(`Team server status failed: ${r.status}`);
+  return r.json();
+}
+
+export async function tsEnable(): Promise<{ enabled: boolean }> {
+  const r = await fetch(`${BASE}/team-server/enable`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Enable failed: ${r.status}`);
+  return r.json();
+}
+
+export async function tsDisable(): Promise<{ enabled: boolean }> {
+  const r = await fetch(`${BASE}/team-server/disable`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Disable failed: ${r.status}`);
+  return r.json();
+}
+
+export async function tsListOperators(): Promise<TsOperator[]> {
+  const r = await fetch(`${BASE}/team-server/operators`);
+  if (!r.ok) throw new Error(`Operators fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function tsEnrollOperator(name: string): Promise<TsOperator & { api_key: string }> {
+  const r = await fetch(`${BASE}/team-server/operators`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Enroll failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export async function tsRevokeOperator(id: string): Promise<void> {
+  const r = await fetch(`${BASE}/team-server/operators/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!r.ok) throw new Error(`Revoke failed: ${r.status}`);
+}
+
+export async function tsListFindings(engagementId?: string): Promise<TsFinding[]> {
+  const q = engagementId ? `?engagement_id=${encodeURIComponent(engagementId)}` : '';
+  const r = await fetch(`${BASE}/team-server/findings${q}`);
+  if (!r.ok) throw new Error(`Findings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function tsGetMetrics(engagementId?: string): Promise<TsMetrics> {
+  const q = engagementId ? `?engagement_id=${encodeURIComponent(engagementId)}` : '';
+  const r = await fetch(`${BASE}/team-server/metrics${q}`);
+  if (!r.ok) throw new Error(`Metrics fetch failed: ${r.status}`);
+  return r.json();
+}

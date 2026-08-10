@@ -14,6 +14,7 @@ import { ToolsPanel } from './components/ToolsPanel';
 import { ReportPanel } from './components/ReportPanel';
 import { ParserPanel } from './components/ParserPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { TeamServerPanel } from './components/TeamServerPanel';
 import { Meander } from './components/Phalanx';
 import { Splash, shouldShowSplash } from './components/Splash';
 import { ToastHost } from './components/ToastHost';
@@ -31,7 +32,7 @@ import { scrubErrorTurns, pruneOrphanThreads, migrateMsgIds } from './chatThread
 import { toast } from './toast';
 import { applyTheme, loadSavedTheme, applyMode, loadSavedMode, saveMode, isBeigeUnlocked, unlockBeige, type Mode } from './themes';
 
-type TabId = 'hannibal' | 'command' | 'osint' | 'active' | 'surus' | 'parser' | 'tools' | 'report' | 'settings' | 'autopilot';
+type TabId = 'hannibal' | 'command' | 'osint' | 'active' | 'surus' | 'parser' | 'tools' | 'report' | 'teamserver' | 'settings' | 'autopilot';
 
 // The legacy autonomous-pentest console is hidden by default (repositioned away from
 // "auto-pentest"). Set localStorage 'redteam.showAutopilot'='1' to bring it back.
@@ -40,13 +41,13 @@ const SHOW_AUTOPILOT = (() => {
 })();
 // Order matters: Alt+1..8 map to TAB_IDS[0..7] (Ctrl/Cmd+number is browser-reserved).
 const TAB_IDS: TabId[] = [
-  'hannibal', 'command', 'osint', 'active', 'surus', 'parser', 'tools', 'report', 'settings',
+  'hannibal', 'command', 'osint', 'active', 'surus', 'parser', 'tools', 'report', 'teamserver', 'settings',
   ...(SHOW_AUTOPILOT ? ['autopilot' as TabId] : []),
 ];
 const TAB_LABELS: Record<TabId, string> = {
   hannibal: 'ĦΔΠΠΙΒΔŁ', command: 'Commands', osint: 'OSINT', active: 'Active', surus: 'Surus',
-  parser: 'Parser', tools: 'Tools', report: 'Report', settings: 'Settings',
-  autopilot: 'Autopilot',
+  parser: 'Parser', tools: 'Tools', report: 'Report', teamserver: 'Team Server',
+  settings: 'Settings', autopilot: 'Autopilot',
 };
 const TAB_KEY = 'redteam.activeTab';
 const ENG_KEY = 'redteam.activeEngagement';
@@ -392,6 +393,7 @@ export default function App() {
           <button type="button" role="tab" data-tour="tab-parser" aria-selected={centerTab === 'parser'} className={`tab ${centerTab === 'parser' ? 'active' : ''}`} onClick={() => setCenterTab('parser')}><span className="tab-ico"><TabIcon name="ceres" /></span>PARSER</button>
           <button type="button" role="tab" data-tour="tab-tools" aria-selected={centerTab === 'tools'} className={`tab ${centerTab === 'tools' ? 'active' : ''}`} onClick={() => setCenterTab('tools')}><span className="tab-ico"><TabIcon name="vulcan" /></span>TOOLS</button>
           <button type="button" role="tab" data-tour="tab-report" aria-selected={centerTab === 'report'} className={`tab ${centerTab === 'report' ? 'active' : ''}`} onClick={() => setCenterTab('report')}><span className="tab-ico"><TabIcon name="apollo" /></span>REPORT</button>
+          <button type="button" role="tab" data-tour="tab-teamserver" aria-selected={centerTab === 'teamserver'} className={`tab ${centerTab === 'teamserver' ? 'active' : ''}`} onClick={() => setCenterTab('teamserver')}><span className="tab-ico"><TabIcon name="janus" /></span>TEΔM</button>
           {SHOW_AUTOPILOT && (
             <button type="button" role="tab" aria-selected={centerTab === 'autopilot'} className={`tab ${centerTab === 'autopilot' ? 'active' : ''}`} onClick={() => setCenterTab('autopilot')}><span className="tab-ico"><TabIcon name="neptune" /></span>AUTOPILOT</button>
           )}
@@ -465,6 +467,11 @@ export default function App() {
           <div className={`tab-panel scroll ${centerTab === 'report' ? 'active' : ''}`}>
             <PanelBoundary label="Report">
               <ReportPanel engagement={activeEngagement} />
+            </PanelBoundary>
+          </div>
+          <div className={`tab-panel ${centerTab === 'teamserver' ? 'active' : ''}`}>
+            <PanelBoundary label="Team Server">
+              <TeamServerPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
           <div className={`tab-panel ${centerTab === 'settings' ? 'active' : ''}`}>

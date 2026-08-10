@@ -187,6 +187,61 @@ CREATE TABLE IF NOT EXISTS active_funnel_state (
     updated_at      TEXT,
     FOREIGN KEY (engagement_id) REFERENCES engagements(id)
 );
+
+-- Team Server (Command Post): multi-operator aggregation hub.
+CREATE TABLE IF NOT EXISTS ts_config (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ts_operators (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL UNIQUE,
+    api_key_hash TEXT NOT NULL,
+    enrolled_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ts_findings (
+    engagement_id TEXT NOT NULL,
+    fingerprint   TEXT NOT NULL,
+    source        TEXT,
+    severity      TEXT,
+    title         TEXT NOT NULL,
+    asset         TEXT,
+    reported_by   TEXT NOT NULL DEFAULT '[]',
+    first_seen    TEXT,
+    last_seen     TEXT,
+    data_json     TEXT DEFAULT '{}',
+    promoted      INTEGER NOT NULL DEFAULT 0,
+    exploitable   INTEGER,
+    updated_at    TEXT NOT NULL,
+    PRIMARY KEY (engagement_id, fingerprint)
+);
+
+CREATE TABLE IF NOT EXISTS ts_activity (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    engagement_id TEXT NOT NULL,
+    operator_id   TEXT NOT NULL,
+    command       TEXT NOT NULL,
+    target        TEXT,
+    timestamp     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ts_audit_chain (
+    seq           INTEGER PRIMARY KEY,
+    ts            TEXT NOT NULL,
+    operator_id   TEXT NOT NULL,
+    action        TEXT NOT NULL,
+    payload_hash  TEXT NOT NULL,
+    prev_hash     TEXT NOT NULL,
+    entry_hash    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ts_idempotency (
+    key_hash    TEXT PRIMARY KEY,
+    result_json TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
 """
 
 
