@@ -157,6 +157,12 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
     cve_rows.sort(key=lambda r: (not r["kev"], _SEV_RANK.get(r["sev"], 99), r["id"]))
     cve = {"count": len(cve_ids), "kev": kev, "top": cve_rows[:8]}
 
+    # ── exploitability triage (operator-marked in Hannibal: True/False/unassessed) ─
+    ex_yes = sum(1 for f in findings if (f.get("data") or {}).get("exploitable") is True)
+    ex_no = sum(1 for f in findings if (f.get("data") or {}).get("exploitable") is False)
+    exploitability = {"exploitable": ex_yes, "not_exploitable": ex_no,
+                      "unassessed": len(findings) - ex_yes - ex_no}
+
     # ── operator contribution (findings; commands aren't operator-attributed) ──
     op_find: Counter = Counter()
     for f in findings:
@@ -199,12 +205,14 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
             "techniques": len(tech_ids),
             "tactics": sum(1 for t in tac_tech if t in _TACTIC_ORDER),
             "promoted": sum(1 for f in findings if f.get("promoted")),
+            "exploitable": ex_yes,
         },
         "severity": severity,
         "attack": attack,
         "top_assets": top_assets,
         "by_tool": by_tool,
         "cve": cve,
+        "exploitability": exploitability,
         "operators": operators,
         "commands": commands_m,
         "timeline": timeline,

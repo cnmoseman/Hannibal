@@ -15,7 +15,7 @@ _DDL = """
 CREATE TABLE findings (
     id INTEGER PRIMARY KEY, engagement_id TEXT, fingerprint TEXT, source TEXT,
     severity TEXT, title TEXT, asset TEXT, endpoint TEXT, category TEXT,
-    cve_ids TEXT, attack_technique_id TEXT, cvss REAL, created_at TEXT,
+    cve_ids TEXT, attack_technique_id TEXT, cvss REAL, exploitable INTEGER, created_at TEXT,
     last_seen TEXT, data_json TEXT,
     active INT, false_positive INT, out_of_scope INT
 )

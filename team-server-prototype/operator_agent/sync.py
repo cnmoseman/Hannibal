@@ -24,7 +24,7 @@ from operator_agent.client import PushClient
 # the display fields the Command Post merges (severity/title/asset/last_seen) come first-class.
 _SELECT = (
     "SELECT fingerprint, source, severity, title, asset, endpoint, category, "
-    "cve_ids, attack_technique_id, cvss, created_at, last_seen, data_json "
+    "cve_ids, attack_technique_id, cvss, exploitable, created_at, last_seen, data_json "
     "FROM findings "
     "WHERE engagement_id = ? AND active = 1 AND false_positive = 0 AND out_of_scope = 0 "
     "ORDER BY last_seen ASC, id ASC"
@@ -57,6 +57,8 @@ def _row_data(row) -> dict:
         data.setdefault("technique", row["attack_technique_id"])
     if row["cvss"] is not None:
         data.setdefault("cvss", row["cvss"])
+    if "exploitable" in row.keys() and row["exploitable"] is not None:  # tri-state triage
+        data.setdefault("exploitable", bool(row["exploitable"]))
     if row["created_at"]:
         data.setdefault("created_at", row["created_at"])
     return data
@@ -75,7 +77,11 @@ def read_findings(db_path: str, engagement_id: str, operator_id: str, *, conn=No
         conn = sqlite3.connect(uri, uri=True)
     try:
         conn.row_factory = sqlite3.Row
-        rows = conn.execute(_SELECT, (engagement_id,)).fetchall()
+        # `exploitable` is a newer Hannibal column — tolerate an un-migrated DB so an
+        # older instance still syncs (the finding just has no exploitability mark).
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(findings)")}
+        sql = _SELECT if "exploitable" in cols else _SELECT.replace("exploitable, ", "")
+        rows = conn.execute(sql, (engagement_id,)).fetchall()
     finally:
         if own:
             conn.close()

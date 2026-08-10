@@ -67,6 +67,15 @@ def test_cve_kev_and_command_tempo():
         or (m["commands"]["total"] == 3 and m["commands"]["ok"] == 2 and m["commands"]["blocked"] == 1)
 
 
+def test_exploitability_tristate():
+    m = M.compute_metrics([
+        _f("critical", exploitable=True), _f("high", exploitable=True),
+        _f("medium", exploitable=False), _f("low"),  # low = unassessed (no key)
+    ], [])
+    assert m["kpis"]["exploitable"] == 2
+    assert m["exploitability"] == {"exploitable": 2, "not_exploitable": 1, "unassessed": 1}
+
+
 def test_timeline_buckets_by_day():
     m = M.compute_metrics([_f("low", created_at="2026-07-14T01:00:00Z")],
                           [_c(ts="2026-07-14T02:00:00Z"), _c(ts="2026-08-06T02:00:00Z")])

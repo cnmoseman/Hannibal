@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { Engagement } from '../types';
 import {
-  collectFindings, listFindings, promoteFindings, flagFinding, addManualFinding,
+  collectFindings, listFindings, promoteFindings, flagFinding, setExploitable, addManualFinding,
   type Finding, type FindingsRollup,
 } from '../api';
 import { toast } from '../toast';
@@ -73,6 +73,15 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
     if (!ids.length) return;
     setFindings(fs => fs.map(x => ({ ...x, promoted })));
     try { await promoteFindings(engId, ids, promoted); } catch { await load(); }
+  }
+
+  // Exploitability is tri-state: click a button to set it, click the active one again to clear
+  // (back to unassessed). Optimistic with rollback on failure.
+  async function setExploit(f: Finding, value: boolean) {
+    const next = f.exploitable === value ? null : value;
+    setFindings(fs => fs.map(x => x.id === f.id ? { ...x, exploitable: next } : x));
+    try { await setExploitable(engId, f.id, next); }
+    catch { setFindings(fs => fs.map(x => x.id === f.id ? { ...x, exploitable: f.exploitable } : x)); }
   }
 
   async function flag(f: Finding, name: string) {
@@ -223,6 +232,20 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
                         <b>{f.title}</b>
                         {f.asset && <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontFamily: MONO, fontSize: 'var(--text-sm)' }}>{f.asset}</span>}
                         {f.cvss != null && <span style={{ color: 'var(--text-muted)', marginLeft: 6, fontFamily: MONO, fontSize: 'var(--text-xs)' }}>CVSS {f.cvss}</span>}
+                      </div>
+                      <div style={{ display: 'flex', flexShrink: 0, border: '1px solid var(--border)',
+                        borderRadius: 'var(--radius-xs)', overflow: 'hidden' }} title="Mark exploitability">
+                        <button onClick={() => setExploit(f, true)} title="Mark exploitable"
+                          style={{ fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer', border: 'none',
+                            background: f.exploitable === true ? 'rgba(255,69,58,0.18)' : 'transparent',
+                            color: f.exploitable === true ? 'var(--red)' : 'var(--text-muted)',
+                            fontWeight: f.exploitable === true ? 600 : 400 }}>⚡ Exploitable</button>
+                        <button onClick={() => setExploit(f, false)} title="Mark NOT exploitable"
+                          style={{ fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer',
+                            border: 'none', borderLeft: '1px solid var(--border)',
+                            background: f.exploitable === false ? 'rgba(255,255,255,0.07)' : 'transparent',
+                            color: f.exploitable === false ? 'var(--text-secondary)' : 'var(--text-muted)',
+                            fontWeight: f.exploitable === false ? 600 : 400 }}>Not</button>
                       </div>
                       <Button size="sm" title="Mark false positive (hides it)" onClick={() => flag(f, 'false_positive')}
                         style={{ fontSize: 'var(--text-xs)', padding: '1px 6px', flexShrink: 0 }}>✕ FP</Button>

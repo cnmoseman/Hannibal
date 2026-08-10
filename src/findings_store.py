@@ -294,6 +294,10 @@ def _row_to_finding(r) -> dict:
     for k in _STATUS_FLAGS:
         if k in d:
             d[k] = bool(d[k])
+    # exploitable is TRI-STATE (NULL=unassessed / 1=exploitable / 0=not) — keep None
+    # distinct from False so the UI can show "unassessed" vs an explicit "not exploitable".
+    if "exploitable" in d and d["exploitable"] is not None:
+        d["exploitable"] = bool(d["exploitable"])
     return d
 
 

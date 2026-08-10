@@ -148,17 +148,6 @@ _PAGE = r"""<!doctype html>
   .bar .track{grid-column:1/-1;height:7px;border-radius:999px;background:var(--bg-surface);overflow:hidden;}
   .bar .track i{display:block;height:100%;border-radius:999px;background:var(--bc,var(--bronze));}
 
-  /* ATT&CK kill-chain */
-  .chain{display:flex;gap:0;overflow-x:auto;padding-bottom:2px;}
-  .stage{flex:1 1 0;min-width:48px;position:relative;padding:0 2px;text-align:center;}
-  .stage:not(:last-child)::after{content:"";position:absolute;top:17px;right:-1px;width:8px;height:2px;background:var(--border);}
-  .stage .node{width:34px;height:34px;margin:0 auto 7px;border-radius:10px;display:grid;place-items:center;
-    font-family:var(--font-mono);font-size:14px;font-weight:600;
-    background:var(--bronze-bg);border:1px solid rgba(192,138,62,0.45);color:var(--bronze-bright);}
-  .stage.off .node{background:var(--bg-surface);border-color:var(--border);color:var(--text-muted);}
-  .stage .tn{font-size:9.5px;color:var(--text-secondary);line-height:1.22;}
-  .stage.off .tn{color:var(--text-muted);}
-
   /* command tempo */
   .tempo{display:flex;gap:18px;align-items:center;flex-wrap:wrap;}
   .meter{flex:0 0 auto;}
@@ -166,6 +155,12 @@ _PAGE = r"""<!doctype html>
   .chip{font-size:11px;padding:3px 9px;border-radius:999px;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-secondary);}
   .chip b{color:var(--text-primary);font-family:var(--font-mono);}
   .chip.kev{background:rgba(255,69,58,0.12);border-color:rgba(255,69,58,0.4);color:#ff8a82;}
+  .exrow{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:14px;}
+  .exstat{flex:1 1 96px;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:11px 13px;}
+  .exstat .n{font-family:var(--font-mono);font-size:22px;font-weight:600;line-height:1;font-variant-numeric:tabular-nums;}
+  .exstat .l{font-size:10px;letter-spacing:0.05em;text-transform:uppercase;color:var(--text-muted);margin-top:5px;}
+  .exstat.ex-yes{border-color:rgba(255,69,58,0.4);} .exstat.ex-yes .n{color:var(--red);}
+  .exstat.ex-no .n{color:var(--text-secondary);} .exstat.ex-un .n{color:var(--text-muted);}
 
   /* timeline */
   .spark{display:flex;align-items:flex-end;gap:6px;height:76px;}
@@ -206,8 +201,6 @@ _PAGE = r"""<!doctype html>
 </div>
 <script>
 const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
-const TACTICS=['Reconnaissance','Resource Development','Initial Access','Execution','Persistence','Privilege Escalation','Defense Evasion','Credential Access','Discovery','Lateral Movement','Collection','Command and Control','Exfiltration','Impact'];
-const TSHORT={'Reconnaissance':'Recon','Resource Development':'Resource Dev','Initial Access':'Initial Access','Execution':'Execution','Persistence':'Persistence','Privilege Escalation':'Priv Esc','Defense Evasion':'Defense Evasion','Credential Access':'Cred Access','Discovery':'Discovery','Lateral Movement':'Lateral Move','Collection':'Collection','Command and Control':'C2','Exfiltration':'Exfil','Impact':'Impact'};
 // esc escapes & < > " — sufficient because operator-supplied values only ever land
 // in HTML text content or DOUBLE-quoted attributes here. If you ever place such a
 // value in a single-quoted or unquoted attribute, also escape ' or it becomes injectable.
@@ -243,7 +236,7 @@ function render(m){
     kpi(k.kev,'Known-Exploited','CISA KEV — act now',k.kev>0?'var(--red)':'var(--border)',k.kev>0?'var(--red)':null),
     kpi(k.assets,'Assets Affected'),
     kpi(k.commands,'Commands Run','operational tempo','var(--bronze)'),
-    kpi(k.techniques,'ATT&CK Techniques',(k.tactics||0)+' of 14 tactics','var(--bronze)','var(--bronze-bright)'),
+    kpi(k.exploitable,'Exploitable','operator-confirmed',k.exploitable>0?'var(--red)':'var(--border)',k.exploitable>0?'var(--red)':null),
     kpi(k.promoted,'Report-Ready','promoted findings',k.promoted>0?'var(--green)':'var(--border)',k.promoted>0?'var(--green)':null),
   ].join('');
 
@@ -251,13 +244,6 @@ function render(m){
   const sev=(m.severity||[]).map(s=>({name:s.name,count:s.count,color:SC[s.name]||'var(--text-muted)'}));
   const sevLegend=sev.map(s=>`<div class="row"><i style="background:${s.color}"></i><span class="nm">${GK(s.name)}</span><b>${n(s.count)}</b></div>`).join('')||'<span class="muted">no findings</span>';
   const donutPanel=`<div class="panel col-4">${H2('Severity')}<div class="donut-wrap">${donut(sev,k.findings)}<div class="legend">${sevLegend}</div></div></div>`;
-
-  // ATT&CK kill-chain (ordered tactics; covered = bronze, else greyed)
-  const cover={};(m.attack||[]).forEach(a=>cover[a.tactic]=a);
-  const chain=TACTICS.map(t=>{const c=cover[t];const on=!!c;
-    const tip=on?esc(t+': '+(c.labels||c.techniques||[]).join(', ')):esc(t+': not exercised');
-    return `<div class="stage ${on?'':'off'}" title="${tip}"><div class="node">${on?c.count:'&middot;'}</div><div class="tn">${GK(TSHORT[t]||t)}</div></div>`;}).join('');
-  const chainPanel=`<div class="panel col-8">${H2('MITRE ATT&CK Kill-Chain Coverage',`${k.techniques} techniques &middot; ${k.tactics}/14 tactics`)}<div class="chain">${chain}</div></div>`;
 
   // top assets (blast radius)
   const assets=(m.top_assets||[]).map(a=>({label:a.asset,count:a.count,color:SC[a.worst]||'var(--bronze)'}));
@@ -274,26 +260,33 @@ function render(m){
   const cmdPanel=`<div class="panel col-6">${H2('Command Tempo',`${n(cm.ok)} ok &middot; ${n(cm.blocked)} blocked/failed`)}
     <div class="tempo"><div class="meter">${tempoMeter}</div><div style="flex:1;min-width:180px">${agents.length?bars(agents):'<span class="muted">no commands pushed</span>'}</div></div></div>`;
 
-  // CVE / KEV
+  // exploitability + CVE
   const cve=m.cve||{count:0,kev:0,top:[]};
+  const ex=m.exploitability||{exploitable:0,not_exploitable:0,unassessed:0};
   const cveChips=(cve.top||[]).map(c=>`<span class="chip ${c.kev?'kev':''}" title="${c.kev?'CISA KEV':''}"><b>${esc(c.id)}</b>${c.kev?' KEV':''}</span>`).join('')||'<span class="muted">no CVEs</span>';
-  const cvePanel=`<div class="panel col-6">${H2('CVE / Exploitability',`${n(cve.count)} CVEs &middot; ${n(cve.kev)} known-exploited`)}<div class="chips">${cveChips}</div></div>`;
+  const cvePanel=`<div class="panel col-8">${H2('Exploitability & CVEs',`${n(cve.count)} CVEs &middot; ${n(cve.kev)} known-exploited`)}
+    <div class="exrow">
+      <div class="exstat ex-yes"><div class="n">${n(ex.exploitable)}</div><div class="l">${GK('Exploitable')}</div></div>
+      <div class="exstat ex-no"><div class="n">${n(ex.not_exploitable)}</div><div class="l">${GK('Not Exploitable')}</div></div>
+      <div class="exstat ex-un"><div class="n">${n(ex.unassessed)}</div><div class="l">${GK('Unassessed')}</div></div>
+    </div>
+    <div class="chips">${cveChips}</div></div>`;
 
   // timeline
   const tl=m.timeline||[];const tmax=Math.max(1,...tl.map(d=>Math.max(d.findings,d.commands)));
   const spark=tl.length?`<div class="spark">`+tl.map(d=>`<div class="col" title="${esc(d.day)}: ${d.findings} findings, ${d.commands} commands"><div class="f" style="height:${d.findings/tmax*56}px"></div><div class="c" style="height:${d.commands/tmax*56}px"></div><div class="d">${esc((d.day||'').slice(5))}</div></div>`).join('')+`</div>`:'<span class="muted">—</span>';
-  const tlPanel=`<div class="panel col-5">${H2('Discovery Timeline',`<i style="display:inline-block;width:8px;height:8px;background:var(--bronze);border-radius:2px"></i> findings &nbsp;<i style="display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px"></i> commands`)}${spark}</div>`;
+  const tlPanel=`<div class="panel col-6">${H2('Discovery Timeline',`<i style="display:inline-block;width:8px;height:8px;background:var(--bronze);border-radius:2px"></i> findings &nbsp;<i style="display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px"></i> commands`)}${spark}</div>`;
 
   // operators
   const ops=(m.operators||[]).map(o=>({label:o.id,count:o.findings,color:'var(--bronze)'}));
-  const opPanel=`<div class="panel col-4">${H2('Operators','findings contributed')}${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
+  const opPanel=`<div class="panel col-8">${H2('Operators','findings contributed')}${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
 
   // audit integrity
   const ok=m.audit_ok;
-  const integ=`<div class="panel col-3">${H2('Audit Integrity')}<div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${GK(ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified'))}</b>hash-chained, off-box</div></div></div>`;
+  const integ=`<div class="panel col-4">${H2('Audit Integrity')}<div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${GK(ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified'))}</b>hash-chained, off-box</div></div></div>`;
 
   document.getElementById('app').innerHTML =
-    `<div class="kpis">${kpis}</div><div class="grid">${donutPanel}${chainPanel}${assetPanel}${toolPanel}${cmdPanel}${cvePanel}${tlPanel}${opPanel}${integ}</div>`;
+    `<div class="kpis">${kpis}</div><div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
 }
 
 let ENG=null, ENGS=[];

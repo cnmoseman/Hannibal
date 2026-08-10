@@ -243,6 +243,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("out_of_scope", "INTEGER NOT NULL DEFAULT 0"),
         ("do_not_reactivate", "INTEGER NOT NULL DEFAULT 0"),
         ("promoted", "INTEGER NOT NULL DEFAULT 0"),   # explicit "promote to report" gate
+        ("exploitable", "INTEGER"),                    # tri-state triage: NULL=unassessed, 1=exploitable, 0=not
         ("first_seen", "TEXT"),
         ("last_seen", "TEXT"),
         ("closed_at", "TEXT"),

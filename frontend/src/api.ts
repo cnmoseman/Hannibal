@@ -663,6 +663,7 @@ export interface Finding {
   asset?: string; endpoint?: string; description?: string; remediation?: string;
   cvss?: number | null; cve_ids?: string[]; promoted?: boolean; verified?: boolean;
   false_positive?: boolean; risk_accepted?: boolean; mitigated?: boolean;
+  exploitable?: boolean | null;   // tri-state: true / false / null (unassessed)
 }
 export interface FindingsRollup { counts: Record<string, number>; worst: string | null; total: number }
 export interface FindingsDelta { new: number; updated: number; reactivated: number; candidates: number; total: number }
@@ -695,6 +696,13 @@ export async function promoteFindings(eid: string, ids: number[], promoted: bool
   if (!r.ok) throw new Error(`promote failed: ${r.status}`);
   return r.json();
 }
+export async function setExploitable(eid: string, id: number, exploitable: boolean | null): Promise<void> {
+  const r = await fetch(`${BASE}/findings/${eid}/exploitable`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, exploitable }),
+  });
+  if (!r.ok) throw new Error(`exploitable failed: ${r.status}`);
+}
+
 export async function flagFinding(eid: string, id: number, flag: string, value: boolean): Promise<void> {
   const r = await fetch(`${BASE}/findings/${eid}/flag`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, flag, value }),

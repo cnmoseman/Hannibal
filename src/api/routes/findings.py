@@ -42,6 +42,12 @@ class FlagRequest(BaseModel):
     value: bool = True
 
 
+class ExploitableRequest(BaseModel):
+    id: int
+    # tri-state: True = exploitable, False = not exploitable, None = clear/unassessed.
+    exploitable: bool | None = None
+
+
 def _require_engagement(conn, engagement_id: str) -> None:
     if not conn.execute("SELECT id FROM engagements WHERE id=?", (engagement_id,)).fetchone():
         raise HTTPException(status_code=404, detail="Engagement not found")
@@ -121,3 +127,20 @@ async def flag_finding(engagement_id: str, body: FlagRequest):
         if not cur.rowcount:
             raise HTTPException(status_code=404, detail="Finding not found")
     return {"id": body.id, "flag": body.flag, "value": body.value}
+
+
+@router.post("/{engagement_id}/exploitable")
+async def set_exploitable(engagement_id: str, body: ExploitableRequest):
+    """Mark a CVE/finding as exploitable (true), not exploitable (false), or clear the
+    assessment (null). Tri-state and sticky across re-collects (not in _MUTABLE), so a
+    re-collect never overwrites the operator's exploitability call."""
+    val = None if body.exploitable is None else (1 if body.exploitable else 0)
+    with get_conn() as conn:
+        _require_engagement(conn, engagement_id)
+        cur = conn.execute(
+            "UPDATE findings SET exploitable=? WHERE engagement_id=? AND id=?",
+            (val, engagement_id, body.id))
+        if not cur.rowcount:
+            raise HTTPException(status_code=404, detail="Finding not found")
+    _schedule_intel_reindex(engagement_id)
+    return {"id": body.id, "exploitable": body.exploitable}
