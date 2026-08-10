@@ -17,13 +17,13 @@ Postgres-durable — with the push handler unchanged.
 
 from __future__ import annotations
 
-import json
-import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from core import audit_chain as audit
 from core import certs
@@ -31,7 +31,10 @@ from core import cursor as cursor_mod
 from core import idempotency as idem
 from core.fingerprint import Finding, merge
 
-from . import dashboard, mtls
+from . import config, dashboard, mtls
+
+# Severity ordering for list responses (highest first); unknown bands sort last.
+_SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknown": 5}
 
 
 # --------------------------------------------------------------------------- #
@@ -82,70 +85,43 @@ class MemoryStore:
             return [e for e in self.events if e.engagement_id == engagement_id]
         return list(self.events)
 
+    # -- P1 read/triage queries (mirrored by PgStore) -----------------------
+    def list_findings(self, engagement_id: str | None = None,
+                      severity: str | None = None,
+                      promoted: bool | None = None) -> list[Any]:
+        out = list(self.aggregates.values())
+        if engagement_id is not None:
+            out = [a for a in out if a.engagement_id == engagement_id]
+        if severity is not None:
+            out = [a for a in out if (a.severity or "").lower() == severity.lower()]
+        if promoted is not None:
+            out = [a for a in out if bool(a.promoted) is promoted]
+        out.sort(key=lambda a: (_SEV_RANK.get((a.severity or "").lower(), 99),
+                                a.engagement_id, a.fingerprint))
+        return out
+
+    def get_finding(self, engagement_id: str, fingerprint: str) -> Any | None:
+        # Keyed on the full identity (engagement_id, fingerprint) — the same string
+        # can exist under two engagements, so a bare-fingerprint lookup would leak
+        # across the engagement boundary. aggregates is already keyed this way.
+        return self.aggregates.get((engagement_id, fingerprint))
+
+    def set_promoted(self, engagement_id: str, fingerprint: str,
+                     promoted: bool) -> Any | None:
+        a = self.get_finding(engagement_id, fingerprint)
+        if a is None:
+            return None
+        a.promoted = promoted
+        return a
+
 
 # --------------------------------------------------------------------------- #
-# Trust / RBAC config. Seeded from env for P0; replace with db.py reads in prod.
+# Store factory. All env reads (trust/RBAC, DSN, viewer auth) live in config.py.
 # --------------------------------------------------------------------------- #
-def _load_trust() -> tuple[set[str], dict[str, set[str]]]:
-    """Return (trusted_fingerprints, rbac).
-
-    Env format (P0 convenience):
-      COMMAND_POST_TRUSTED_FPS = "fp1,fp2"
-      COMMAND_POST_RBAC        = "alice:eng-1|eng-2,bob:eng-1"
-    """
-    fps = {
-        fp.strip().lower()
-        for fp in os.environ.get("COMMAND_POST_TRUSTED_FPS", "").split(",")
-        if fp.strip()
-    }
-    rbac: dict[str, set[str]] = {}
-    raw = os.environ.get("COMMAND_POST_RBAC", "")
-    for entry in raw.split(","):
-        entry = entry.strip()
-        if not entry or ":" not in entry:
-            continue
-        op, _, engs = entry.partition(":")
-        rbac[op.strip()] = {e.strip() for e in engs.split("|") if e.strip()}
-    return fps, rbac
-
-
-def _load_trust_file(path: str) -> tuple[set[str], dict[str, set[str]]] | None:
-    """Load trust/RBAC from cert-init's /certs/trust.json — the SINGLE source of
-    truth once the mTLS stack is up. Schema:
-      {"operators": {"alice": {"fp": "<sha256-hex>", "engagements": ["eng-1"]}}}
-    fp is `step certificate fingerprint <op>.crt` (sha256 of DER), matched
-    lower-hex against the fingerprint mtls.py derives from the peer PEM.
-    Returns (trusted_fps, rbac), or None if the file is absent/unreadable so the
-    caller can fall back to the env loader.
-    """
-    if not path or not os.path.isfile(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            doc = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    fps: set[str] = set()
-    rbac: dict[str, set[str]] = {}
-    for op, info in (doc.get("operators") or {}).items():
-        fp = (info.get("fp") or "").strip().lower()
-        if fp:
-            fps.add(fp)
-        rbac[op] = {e for e in (info.get("engagements") or []) if e}
-    return fps, rbac
-
-
-def _resolve_trust() -> tuple[set[str], dict[str, set[str]]]:
-    """Prefer the trust file (mTLS deployment); else the env loader (P0/tests)."""
-    path = os.environ.get("COMMAND_POST_TRUST_FILE", "/certs/trust.json")
-    from_file = _load_trust_file(path)
-    return from_file if from_file is not None else _load_trust()
-
-
 def _make_store() -> Any:
     """PgStore when DATABASE_URL is set (Postgres durability), else MemoryStore.
     The db import stays lazy so the pure-core suite imports without psycopg."""
-    dsn = os.environ.get("DATABASE_URL")
+    dsn = config.database_url()
     if dsn:
         from .db import PgStore
 
@@ -197,17 +173,70 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
     )
 
 
+def _agg_to_dict(a: Any) -> dict:
+    """JSON-able view of an AggFinding for the read API (reported_by set -> sorted list)."""
+    return {
+        "engagement_id": a.engagement_id,
+        "fingerprint": a.fingerprint,
+        "source": a.source,
+        "severity": a.severity,
+        "title": a.title,
+        "asset": a.asset,
+        "reported_by": sorted(a.reported_by),
+        "first_seen": a.first_seen,
+        "last_seen": a.last_seen,
+        "promoted": bool(a.promoted),
+        "data": a.data,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # App factory
 # --------------------------------------------------------------------------- #
 def create_app() -> FastAPI:
     app = FastAPI(title="Hannibal Command Post", version="0.1.0")
     store = _make_store()
-    trusted, rbac = _resolve_trust()
+    trusted, rbac = config.resolve_trust()
+    viewer = config.viewer_auth()
 
     app.state.store = store
     app.state.trusted = trusted
     app.state.rbac = rbac
+    app.state.viewer = viewer
+
+    # HTTP Basic gate for the human/viewer surface (dashboard + read APIs). The
+    # operator write surface (push/pull/promote) is mTLS-only and does NOT use this.
+    _basic = HTTPBasic(auto_error=False)
+
+    def require_viewer(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
+        if not viewer.enabled:
+            return "anonymous"  # blank password => viewer auth explicitly disabled
+        # Compare as bytes: secrets.compare_digest raises TypeError on a non-ASCII
+        # str, which would surface as a 500 instead of a clean 401.
+        ok = creds is not None and \
+            secrets.compare_digest(creds.username.encode(), viewer.user.encode()) and \
+            secrets.compare_digest(creds.password.encode(), viewer.password.encode())
+        if not ok:
+            raise HTTPException(status_code=401, detail="viewer auth required",
+                                headers={"WWW-Authenticate": "Basic"})
+        return creds.username
+
+    def _operator(request: Request, engagement_id: str | None) -> tuple[str, JSONResponse | None]:
+        """Resolve + authorize the mTLS operator for a write. Returns
+        (operator_id, error_response); error_response is None when authorized."""
+        subject, fingerprint = mtls.client_identity(request)
+        if not certs.is_trusted(fingerprint or "", app.state.trusted):
+            return "", JSONResponse({"error": "untrusted client certificate"}, 403)
+        operator_id = certs.operator_id_from_subject(subject)
+        if not operator_id:
+            return "", JSONResponse(
+                {"error": "client certificate carries no operator identity"}, 403)
+        if not engagement_id:
+            return operator_id, JSONResponse({"error": "engagement_id required"}, 400)
+        if not certs.authorize(operator_id, engagement_id, app.state.rbac):
+            return operator_id, JSONResponse(
+                {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
+        return operator_id, None
 
     @app.post("/v1/push")
     async def push(request: Request) -> JSONResponse:
@@ -316,8 +345,47 @@ def create_app() -> FastAPI:
             "count": len(rows),
         })
 
+    # -- P1 read API (viewer Basic auth) ------------------------------------
+    @app.get("/v1/findings")
+    async def list_findings(engagement_id: str | None = None,
+                            severity: str | None = None,
+                            promoted: bool | None = None,
+                            _viewer: str = Depends(require_viewer)) -> JSONResponse:
+        rows = store.list_findings(engagement_id=engagement_id, severity=severity,
+                                   promoted=promoted)
+        return JSONResponse({"findings": [_agg_to_dict(a) for a in rows],
+                             "count": len(rows)})
+
+    @app.get("/v1/findings/{fingerprint}")
+    async def get_finding(fingerprint: str, engagement_id: str | None = None,
+                          _viewer: str = Depends(require_viewer)) -> JSONResponse:
+        # engagement_id is REQUIRED: (engagement_id, fingerprint) is the identity;
+        # a bare fingerprint is not unique across engagements.
+        if not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+        a = store.get_finding(engagement_id, fingerprint)
+        if a is None:
+            return JSONResponse({"error": "finding not found"}, 404)
+        return JSONResponse(_agg_to_dict(a))
+
+    # -- P1 promote (operator write: mTLS, RBAC on the caller-named engagement) ----
+    @app.post("/v1/findings/{fingerprint}/promote")
+    async def promote(fingerprint: str, request: Request,
+                      engagement_id: str | None = None,
+                      promoted: bool = True) -> JSONResponse:
+        # Authorize on the engagement the caller names, THEN act only on that
+        # engagement's row — never on every engagement sharing the fingerprint.
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        target = store.get_finding(engagement_id, fingerprint)
+        if target is None:
+            return JSONResponse({"error": "finding not found"}, 404)
+        updated = store.set_promoted(engagement_id, fingerprint, bool(promoted))
+        return JSONResponse(_agg_to_dict(updated))
+
     @app.get("/", response_class=HTMLResponse)
-    async def index() -> HTMLResponse:
+    async def index(_viewer: str = Depends(require_viewer)) -> HTMLResponse:
         return HTMLResponse(dashboard.render(store.aggregates.values()))
 
     @app.get("/healthz")

@@ -85,6 +85,10 @@ class AggFinding:
     first_seen: str
     last_seen: str
     data: dict
+    # Operator triage: a finding enters reports only when explicitly promoted. STICKY
+    # across re-pushes (a re-collect must never clobber a human decision), so merge
+    # preserves it and set_promoted is the only thing that flips it.
+    promoted: bool = False
 
 
 def compute_fingerprint(engagement_id: str, source: str, *identity_parts: str) -> str:
@@ -116,6 +120,7 @@ def _clone(agg: AggFinding) -> AggFinding:
         first_seen=agg.first_seen,
         last_seen=agg.last_seen,
         data=dict(agg.data),
+        promoted=agg.promoted,  # sticky triage survives the copy-on-write merge
     )
 
 

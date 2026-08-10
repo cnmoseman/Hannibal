@@ -166,25 +166,31 @@ class PgStore:
                 self._conn.close()
 
     # -- aggregates: read reconstructs the core map; write upserts it --------
+    _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
+                 "reported_by, first_seen, last_seen, data, promoted")
+
+    @staticmethod
+    def _row_to_agg(r: dict) -> AggFinding:
+        return AggFinding(
+            engagement_id=r["engagement_id"],
+            fingerprint=r["fingerprint"],
+            source=r["source"],
+            severity=r["severity"],
+            title=r["title"],
+            asset=r["asset"],
+            reported_by=set(r["reported_by"] or []),
+            first_seen=_iso(r["first_seen"]),
+            last_seen=_iso(r["last_seen"]),
+            data=r["data"] or {},
+            promoted=bool(r.get("promoted")),
+        )
+
     @property
     def aggregates(self) -> dict[tuple, AggFinding]:
-        rows = self._all(
-            "SELECT engagement_id, fingerprint, source, severity, title, asset, "
-            "reported_by, first_seen, last_seen, data FROM findings_agg")
+        rows = self._all(f"SELECT {self._AGG_COLS} FROM findings_agg")
         out: dict[tuple, AggFinding] = {}
         for r in rows:
-            agg = AggFinding(
-                engagement_id=r["engagement_id"],
-                fingerprint=r["fingerprint"],
-                source=r["source"],
-                severity=r["severity"],
-                title=r["title"],
-                asset=r["asset"],
-                reported_by=set(r["reported_by"] or []),
-                first_seen=_iso(r["first_seen"]),
-                last_seen=_iso(r["last_seen"]),
-                data=r["data"] or {},
-            )
+            agg = self._row_to_agg(r)
             out[(agg.engagement_id, agg.fingerprint)] = agg
         return out
 
@@ -197,11 +203,13 @@ class PgStore:
             self._upsert_agg(agg)
 
     def _upsert_agg(self, agg: AggFinding) -> None:
+        # `promoted` is written on INSERT only; the ON CONFLICT SET omits it so a
+        # re-push never clobbers sticky operator triage (set_promoted owns it).
         self._run(
             "INSERT INTO findings_agg "
             "(engagement_id, fingerprint, source, severity, title, asset, "
-            " reported_by, first_seen, last_seen, data) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            " reported_by, first_seen, last_seen, data, promoted) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (engagement_id, fingerprint) DO UPDATE SET "
             "  source = EXCLUDED.source, severity = EXCLUDED.severity, "
             "  title = EXCLUDED.title, asset = EXCLUDED.asset, data = EXCLUDED.data, "
@@ -211,8 +219,51 @@ class PgStore:
             "     findings_agg.reported_by || EXCLUDED.reported_by))",
             (agg.engagement_id, agg.fingerprint, agg.source, agg.severity,
              agg.title, agg.asset, sorted(agg.reported_by), agg.first_seen,
-             agg.last_seen, self._json(agg.data)),
+             agg.last_seen, self._json(agg.data), bool(agg.promoted)),
         )
+
+    # -- P1 read/triage queries (mirror MemoryStore) ------------------------
+    def list_findings(self, engagement_id: str | None = None,
+                      severity: str | None = None,
+                      promoted: bool | None = None) -> list[AggFinding]:
+        where, params = [], []
+        if engagement_id is not None:
+            where.append("engagement_id = %s"); params.append(engagement_id)
+        if severity is not None:
+            where.append("lower(severity) = lower(%s)"); params.append(severity)
+        if promoted is not None:
+            where.append("promoted = %s"); params.append(promoted)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        # Rank matches MemoryStore's _SEV_RANK exactly (unknown=5, unmapped bands=99)
+        # so the two stores order identically.
+        rows = self._all(
+            f"SELECT {self._AGG_COLS} FROM findings_agg{clause} "
+            "ORDER BY CASE lower(severity) WHEN 'critical' THEN 0 WHEN 'high' THEN 1 "
+            "WHEN 'medium' THEN 2 WHEN 'low' THEN 3 WHEN 'info' THEN 4 "
+            "WHEN 'unknown' THEN 5 ELSE 99 END, "
+            "engagement_id, fingerprint",
+            tuple(params))
+        return [self._row_to_agg(r) for r in rows]
+
+    def get_finding(self, engagement_id: str, fingerprint: str) -> AggFinding | None:
+        # Keyed on the FULL identity (engagement_id, fingerprint) — the PK and merge
+        # key. Fingerprint alone is not unique: it is operator-supplied and the same
+        # string can exist under two engagements, so a bare-fingerprint lookup would
+        # cross the engagement boundary.
+        rows = self._all(
+            f"SELECT {self._AGG_COLS} FROM findings_agg "
+            "WHERE engagement_id = %s AND fingerprint = %s",
+            (engagement_id, fingerprint))
+        return self._row_to_agg(rows[0]) if rows else None
+
+    def set_promoted(self, engagement_id: str, fingerprint: str,
+                     promoted: bool) -> AggFinding | None:
+        rows = self._all(
+            "UPDATE findings_agg SET promoted = %s "
+            "WHERE engagement_id = %s AND fingerprint = %s "
+            f"RETURNING {self._AGG_COLS}",
+            (bool(promoted), engagement_id, fingerprint))
+        return self._row_to_agg(rows[0]) if rows else None
 
     # -- audit: preloaded list subclass whose .append persists --------------
     @property

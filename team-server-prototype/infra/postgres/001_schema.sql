@@ -51,8 +51,11 @@ CREATE TABLE IF NOT EXISTS findings_agg (
     first_seen     TIMESTAMPTZ NOT NULL,
     last_seen      TIMESTAMPTZ NOT NULL,
     data           JSONB NOT NULL DEFAULT '{}'::jsonb,
+    promoted       BOOLEAN NOT NULL DEFAULT false, -- sticky operator triage (P1)
     PRIMARY KEY (engagement_id, fingerprint)
 );
+CREATE INDEX IF NOT EXISTS ix_findings_agg_promoted
+    ON findings_agg (engagement_id, promoted);
 CREATE INDEX IF NOT EXISTS ix_findings_agg_severity
     ON findings_agg (engagement_id, severity);
 
