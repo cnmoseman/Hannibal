@@ -70,7 +70,7 @@ _PAGE = r"""<!doctype html>
   .num{font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
 
   /* branded header — matches the Hannibal app (meander friezes + Cinzel wordmark) */
-  .cp-header{position:relative;overflow:hidden;min-height:100px;padding:22px 24px 20px;
+  .cp-header{position:relative;overflow:hidden;padding:6px 24px;
     display:flex;align-items:center;justify-content:center;
     background:color-mix(in srgb, var(--bg-panel) 80%, transparent);
     -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
@@ -91,7 +91,7 @@ _PAGE = r"""<!doctype html>
     mask-image:linear-gradient(90deg,transparent 0,#000 14%,#000 52%,transparent 100%);}
   @media(max-width:900px){.frieze{display:none;}}
   .cp-title{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;}
-  .logo{font-family:var(--font-display);font-size:30px;font-weight:600;letter-spacing:0.09em;line-height:1;user-select:none;
+  .logo{font-family:var(--font-display);font-size:27px;font-weight:600;letter-spacing:0.09em;line-height:1;user-select:none;
     background:linear-gradient(135deg,var(--bronze-bright) 0%,var(--bronze) 52%,var(--bronze-bright) 100%);
     -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;
     filter:drop-shadow(0 1px 8px color-mix(in srgb,var(--bronze) 35%,transparent));}
