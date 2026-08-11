@@ -70,6 +70,30 @@ def resolve_trust() -> tuple[set[str], dict[str, set[str]]]:
     return from_file if from_file is not None else _load_trust_env()
 
 
+def resolve_operators() -> list[tuple[str, str, set[str]]] | None:
+    """Structured operator roster (operator_id, fingerprint, engagements) from
+    trust.json — used to BOOTSTRAP the DB trust store on first boot so a Postgres
+    deployment keeps working after cert-init writes trust.json. Fingerprints are
+    lower-cased to match mtls.py. Returns None when there is no trust file (the
+    env-only path, which loses the fp<->operator mapping and cannot seed a DB)."""
+    path = os.environ.get("COMMAND_POST_TRUST_FILE", "/certs/trust.json")
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    roster: list[tuple[str, str, set[str]]] = []
+    for op, info in (doc.get("operators") or {}).items():
+        fp = (info.get("fp") or "").strip().lower()
+        if not op or not fp:
+            continue
+        engs = {e for e in (info.get("engagements") or []) if e}
+        roster.append((op, fp, engs))
+    return roster
+
+
 # --------------------------------------------------------------------------- #
 # Viewer (dashboard + read API) HTTP Basic auth.
 # --------------------------------------------------------------------------- #

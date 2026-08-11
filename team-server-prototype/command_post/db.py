@@ -29,6 +29,7 @@ pure-core test suite imports `command_post` with nothing installed.
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 from typing import Any
 
 from core.audit_chain import AuditEntry
@@ -160,10 +161,108 @@ class PgStore:
             with self._cursor() as cur:
                 cur.execute(sql, params)
 
+    @contextmanager
+    def _transaction(self):
+        """Run several statements atomically. The connection is autocommit, so
+        psycopg's transaction() issues an explicit BEGIN/COMMIT (ROLLBACK on error)
+        around the block — used by multi-write ops like add_operator."""
+        with self._lock:
+            with self._conn.transaction():
+                with self._cursor() as cur:
+                    yield cur
+
     def close(self) -> None:
         with self._lock:
             if not self._conn.closed:
                 self._conn.close()
+
+    # -- trust store: queried LIVE per request (the MemoryStore twin holds sets) --
+    # A fingerprint is trusted iff it has a non-revoked operator_certs row AND the
+    # owning operator is active; enrollment is an engagement_enrollment membership.
+    # Reading straight from the tables means a lead's runtime add/revoke is visible
+    # on the very next request with no app restart.
+    def is_trusted_fingerprint(self, fingerprint: str) -> bool:
+        fp = (fingerprint or "").strip().lower()
+        if not fp:
+            return False
+        rows = self._all(
+            "SELECT 1 FROM operator_certs c "
+            "JOIN operators o ON o.id = c.operator_id "
+            "WHERE c.fingerprint = %s AND c.revoked_at IS NULL "
+            "AND o.status = 'active' LIMIT 1",
+            (fp,))
+        return bool(rows)
+
+    def is_enrolled(self, operator_id: str, engagement_id: str) -> bool:
+        if not operator_id or not engagement_id:
+            return False
+        rows = self._all(
+            "SELECT 1 FROM engagement_enrollment "
+            "WHERE operator_id = %s AND engagement_id = %s LIMIT 1",
+            (operator_id, engagement_id))
+        return bool(rows)
+
+    def add_operator(self, operator_id: str, fingerprint: str,
+                     engagements: list[str] | None = None,
+                     display_name: str = "") -> None:
+        """Enroll (or re-activate) an operator + cert + engagements, ATOMICALLY.
+
+        The seam the lead's 'Add operator' flow builds on. All writes run in one
+        transaction, so a mid-sequence failure rolls back rather than leaving a
+        half-enrolled operator (trusted cert but no engagements, or vice versa).
+
+        PRECONDITION (the future enrollment endpoint validates this before calling,
+        returning a clean 409): the fingerprint is not already LIVE under a
+        DIFFERENT operator. A fingerprint is one operator's identity; a cross-
+        operator collision violates the partial-unique live-fp index (or the legacy
+        operators.cert_fingerprint UNIQUE) and rolls the whole call back — trust is
+        never left corrupt. Re-seeding the same operator, or rotating in a second
+        cert for the same operator, is fine."""
+        fp = (fingerprint or "").strip().lower()
+        engs = [e for e in (engagements or []) if e]
+        with self._transaction() as cur:
+            # Keep the legacy single-cert column in sync so it can't go stale; the
+            # authoritative trust source is operator_certs below.
+            cur.execute(
+                "INSERT INTO operators (id, cert_fingerprint, display_name, status) "
+                "VALUES (%s, %s, %s, 'active') "
+                "ON CONFLICT (id) DO UPDATE SET status = 'active', "
+                "  cert_fingerprint = EXCLUDED.cert_fingerprint, "
+                "  display_name = COALESCE(NULLIF(EXCLUDED.display_name, ''), "
+                "                          operators.display_name)",
+                (operator_id, fp, display_name))
+            cur.execute(
+                "INSERT INTO operator_certs (operator_id, fingerprint) VALUES (%s, %s) "
+                "ON CONFLICT (operator_id, fingerprint) DO UPDATE SET revoked_at = NULL",
+                (operator_id, fp))
+            for eng in engs:
+                cur.execute(
+                    "INSERT INTO engagement_enrollment (operator_id, engagement_id) "
+                    "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                    (operator_id, eng))
+
+    def seed_operators(self, roster: list[tuple[str, str, set[str]]]) -> int:
+        """One-time bootstrap of the trust store from trust.json (config.resolve_
+        operators). No-op if ANY operator already exists, so it seeds only a fresh
+        DB and never resurrects an operator a lead revoked at runtime once the DB is
+        authoritative. Returns the number of operators seeded (0 when skipped)."""
+        if self._all("SELECT 1 FROM operators LIMIT 1"):
+            return 0
+        n = 0
+        for operator_id, fp, engs in roster:
+            self.add_operator(operator_id, fp, sorted(engs))
+            n += 1
+        return n
+
+    def revoke_fingerprint(self, fingerprint: str) -> bool:
+        """Revoke a single cert (tombstone, not delete — history stays auditable).
+        Returns True if a live cert was revoked."""
+        fp = (fingerprint or "").strip().lower()
+        rows = self._all(
+            "UPDATE operator_certs SET revoked_at = now() "
+            "WHERE fingerprint = %s AND revoked_at IS NULL RETURNING operator_id",
+            (fp,))
+        return bool(rows)
 
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "

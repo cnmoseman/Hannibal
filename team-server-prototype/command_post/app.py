@@ -64,13 +64,52 @@ class Event:
 
 
 class MemoryStore:
-    def __init__(self) -> None:
+    def __init__(self, trusted: set[str] | None = None,
+                 rbac: dict[str, set[str]] | None = None) -> None:
         self.aggregates: dict[tuple, Any] = {}
         self.events: list[Event] = []
         self.audit: list[audit.AuditEntry] = []
         self.ledger = idem.IdempotencyLedger()
         self.commands: dict[tuple, dict] = {}
         self._seq = 0
+        # Live trust state. The push/pull/promote handlers consult these on EVERY
+        # request (not a frozen app.state snapshot), so a runtime add_operator /
+        # revoke_fingerprint takes effect immediately. The PgStore twin implements
+        # the same FOUR-METHOD contract (is_trusted_fingerprint / is_enrolled /
+        # add_operator / revoke_fingerprint) over operator_certs +
+        # engagement_enrollment; PgStore additionally has an operator-level 'status'
+        # column reserved for whole-operator revoke (an endpoint-level feature that
+        # neither store exposes yet).
+        self._trusted: set[str] = {(fp or "").lower() for fp in (trusted or set())}
+        self._rbac: dict[str, set[str]] = {
+            op: set(engs) for op, engs in (rbac or {}).items()
+        }
+
+    # -- trust store (live-read; delegates trust logic to the pure core.certs) --
+    def is_trusted_fingerprint(self, fingerprint: str) -> bool:
+        return certs.is_trusted((fingerprint or "").lower(), self._trusted)
+
+    def is_enrolled(self, operator_id: str, engagement_id: str) -> bool:
+        return certs.authorize(operator_id, engagement_id, self._rbac)
+
+    def add_operator(self, operator_id: str, fingerprint: str,
+                     engagements: list[str] | None = None,
+                     display_name: str = "") -> None:
+        """Enroll a cert + its engagements into the live trust set (seam for the
+        lead's 'Add operator' flow; here it just mutates the in-memory state)."""
+        fp = (fingerprint or "").lower()
+        if fp:
+            self._trusted.add(fp)
+        if operator_id:
+            self._rbac.setdefault(operator_id, set()).update(engagements or [])
+
+    def revoke_fingerprint(self, fingerprint: str) -> bool:
+        """Drop a fingerprint from trust. Returns True if it was present."""
+        fp = (fingerprint or "").lower()
+        if fp in self._trusted:
+            self._trusted.discard(fp)
+            return True
+        return False
 
     def next_seq(self) -> int:
         self._seq += 1
@@ -143,8 +182,18 @@ def _make_store() -> Any:
     if dsn:
         from .db import PgStore
 
-        return PgStore(dsn)
-    return MemoryStore()
+        # PgStore owns trust in the DB (operator_certs / engagement_enrollment).
+        # Bootstrap it from trust.json on FIRST boot (empty DB) so a cert-init'd
+        # deployment keeps working; seed_operators is a no-op once the DB is
+        # populated, so it never resurrects a later runtime revoke.
+        store = PgStore(dsn)
+        roster = config.resolve_operators()
+        if roster:
+            store.seed_operators(roster)
+        return store
+    # In-memory: seed the live trust set from the same trust.json / env source.
+    trusted, rbac = config.resolve_trust()
+    return MemoryStore(trusted=trusted, rbac=rbac)
 
 
 def _now() -> str:
@@ -214,12 +263,11 @@ def _agg_to_dict(a: Any) -> dict:
 def create_app() -> FastAPI:
     app = FastAPI(title="Hannibal Command Post", version="0.1.0")
     store = _make_store()
-    trusted, rbac = config.resolve_trust()
     viewer = config.viewer_auth()
 
+    # Trust/RBAC now live IN the store and are read live per request; there is no
+    # app.state trust snapshot to go stale between an add/revoke and the next call.
     app.state.store = store
-    app.state.trusted = trusted
-    app.state.rbac = rbac
     app.state.viewer = viewer
 
     # HTTP Basic gate for the human/viewer surface (dashboard + read APIs). The
@@ -243,7 +291,7 @@ def create_app() -> FastAPI:
         """Resolve + authorize the mTLS operator for a write. Returns
         (operator_id, error_response); error_response is None when authorized."""
         subject, fingerprint = mtls.client_identity(request)
-        if not certs.is_trusted(fingerprint or "", app.state.trusted):
+        if not store.is_trusted_fingerprint(fingerprint or ""):
             return "", JSONResponse({"error": "untrusted client certificate"}, 403)
         operator_id = certs.operator_id_from_subject(subject)
         if not operator_id:
@@ -251,7 +299,7 @@ def create_app() -> FastAPI:
                 {"error": "client certificate carries no operator identity"}, 403)
         if not engagement_id:
             return operator_id, JSONResponse({"error": "engagement_id required"}, 400)
-        if not certs.authorize(operator_id, engagement_id, app.state.rbac):
+        if not store.is_enrolled(operator_id, engagement_id):
             return operator_id, JSONResponse(
                 {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
         return operator_id, None
@@ -260,7 +308,7 @@ def create_app() -> FastAPI:
     async def push(request: Request) -> JSONResponse:
         # 1. Transport identity → app-layer trust decision (core.certs).
         subject, fingerprint = mtls.client_identity(request)
-        if not certs.is_trusted(fingerprint or "", app.state.trusted):
+        if not store.is_trusted_fingerprint(fingerprint or ""):
             return JSONResponse({"error": "untrusted client certificate"}, 403)
 
         body = await request.json()
@@ -282,7 +330,7 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "engagement_id required"}, 400)
 
         # 2. Engagement-scoped RBAC.
-        if not certs.authorize(operator_id, engagement_id, app.state.rbac):
+        if not store.is_enrolled(operator_id, engagement_id):
             return JSONResponse(
                 {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403
             )
@@ -339,7 +387,7 @@ def create_app() -> FastAPI:
         # Reads are engagement-scoped too: without this an operator could pull the
         # event log of an engagement it is not enrolled in. Same gates as push.
         subject, fingerprint = mtls.client_identity(request)
-        if not certs.is_trusted(fingerprint or "", app.state.trusted):
+        if not store.is_trusted_fingerprint(fingerprint or ""):
             return JSONResponse({"error": "untrusted client certificate"}, 403)
         operator_id = certs.operator_id_from_subject(subject)
         if not operator_id:
@@ -347,7 +395,7 @@ def create_app() -> FastAPI:
                 {"error": "client certificate carries no operator identity"}, 403)
         if not engagement_id:
             return JSONResponse({"error": "engagement_id required"}, 400)
-        if not certs.authorize(operator_id, engagement_id, app.state.rbac):
+        if not store.is_enrolled(operator_id, engagement_id):
             return JSONResponse(
                 {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
 

@@ -20,6 +20,7 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./infra/postgres/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./infra/postgres/002_operator_certs.sql:/docker-entrypoint-initdb.d/002_operator_certs.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hannibal} -d ${POSTGRES_DB:-command_post}"]
       interval: 5s
