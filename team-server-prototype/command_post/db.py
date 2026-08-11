@@ -330,6 +330,75 @@ class PgStore:
         return [{"id": r["id"], "status": r["status"],
                  "engagements": sorted(r["engagements"] or [])} for r in rows]
 
+    def operator_exists(self, operator_id: str) -> bool:
+        return bool(self._all(
+            "SELECT 1 FROM operators WHERE id = %s LIMIT 1", (operator_id,)))
+
+    def grant_engagement(self, operator_id: str, engagement_id: str) -> bool:
+        """Grant an operator access to an engagement (lead action). Idempotent."""
+        if not operator_id or not engagement_id:
+            return False
+        self._run(
+            "INSERT INTO engagement_enrollment (operator_id, engagement_id) "
+            "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+            (operator_id, engagement_id))
+        return True
+
+    def revoke_operator(self, operator_id: str) -> bool:
+        """Fully revoke: flip the operator to 'revoked' (is_trusted_fingerprint gates
+        on 'active') and tombstone all their live certs. True if the operator existed."""
+        rows = self._all(
+            "UPDATE operators SET status = 'revoked' WHERE id = %s RETURNING id",
+            (operator_id,))
+        if not rows:
+            return False
+        self._run(
+            "UPDATE operator_certs SET revoked_at = now() "
+            "WHERE operator_id = %s AND revoked_at IS NULL",
+            (operator_id,))
+        return True
+
+    # -- assignments (mirror MemoryStore) -----------------------------------
+    _ASSIGN_COLS = ("id, engagement_id, operator_id, target_type, target_value, "
+                    "note, status, assigned_by")
+
+    @staticmethod
+    def _assign_row(r: dict) -> dict:
+        return {"id": int(r["id"]), "engagement_id": r["engagement_id"],
+                "operator_id": r["operator_id"], "target_type": r["target_type"],
+                "target_value": r["target_value"], "note": r["note"],
+                "status": r["status"], "assigned_by": r["assigned_by"]}
+
+    def create_assignment(self, engagement_id: str, operator_id: str, target_type: str,
+                          target_value: str, note: str = "", assigned_by: str = "") -> dict:
+        rows = self._all(
+            "INSERT INTO assignments "
+            "(engagement_id, operator_id, target_type, target_value, note, assigned_by) "
+            f"VALUES (%s,%s,%s,%s,%s,%s) RETURNING {self._ASSIGN_COLS}",
+            (engagement_id, operator_id, target_type, target_value, note, assigned_by))
+        return self._assign_row(rows[0])
+
+    def list_assignments(self, engagement_id: str | None = None,
+                         operator_id: str | None = None) -> list[dict]:
+        where, params = [], []
+        if engagement_id is not None:
+            where.append("engagement_id = %s"); params.append(engagement_id)
+        if operator_id is not None:
+            where.append("operator_id = %s"); params.append(operator_id)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        rows = self._all(
+            f"SELECT {self._ASSIGN_COLS} FROM assignments{clause} ORDER BY id",
+            tuple(params))
+        return [self._assign_row(r) for r in rows]
+
+    def update_assignment_status(self, assignment_id: int, operator_id: str,
+                                 status: str) -> dict | None:
+        rows = self._all(
+            "UPDATE assignments SET status = %s, updated_at = now() "
+            f"WHERE id = %s AND operator_id = %s RETURNING {self._ASSIGN_COLS}",
+            (status, assignment_id, operator_id))
+        return self._assign_row(rows[0]) if rows else None
+
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
                  "reported_by, first_seen, last_seen, data, promoted")

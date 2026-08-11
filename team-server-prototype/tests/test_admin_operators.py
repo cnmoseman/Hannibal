@@ -80,6 +80,62 @@ def test_issue_token_validates_operator_id_and_engagements(monkeypatch):
                   auth=_LEAD).status_code == 400
 
 
+def test_dashboard_hosts_operators_tab(monkeypatch):
+    # Operators is a TAB in the main dashboard, not a separate page. One lead login
+    # gates the whole surface (require_viewer now also accepts a lead credential).
+    c = _client(monkeypatch)
+    assert c.get("/").status_code == 401                       # dashboard needs a login
+    r = c.get("/", auth=_LEAD)                                  # the lead login works
+    assert r.status_code == 200
+    assert "Invite an operator" in r.text and "/admin/operators" in r.text
+    assert 'onclick="showTab(\'operators\')"' in r.text
+
+
+def test_grant_engagement_to_existing_operator(monkeypatch):
+    c = _client(monkeypatch)
+    store = c.app.state.store
+    store.add_operator("carol", "aabb", ["eng-1"])
+    assert store.is_enrolled("carol", "eng-2") is False
+    r = c.post("/admin/operators/carol/grant", json={"engagement_id": "eng-2"}, auth=_LEAD)
+    assert r.status_code == 200, r.text
+    assert store.is_enrolled("carol", "eng-2") is True          # live, no re-enroll
+    assert store.is_enrolled("carol", "eng-1") is True          # keeps the old one
+
+
+def test_grant_requires_lead_and_engagement(monkeypatch):
+    c = _client(monkeypatch)
+    assert c.post("/admin/operators/carol/grant",
+                  json={"engagement_id": "eng-2"}).status_code == 401
+    assert c.post("/admin/operators/carol/grant", json={}, auth=_LEAD).status_code == 400
+
+
+def test_grant_rejects_unknown_and_invalid_operator(monkeypatch):
+    c = _client(monkeypatch)
+    # unknown operator -> 404 (no phantom RBAC-only operator)
+    assert c.post("/admin/operators/ghost/grant",
+                  json={"engagement_id": "eng-2"}, auth=_LEAD).status_code == 404
+    # a single-quote in the id (would break out of the dashboard onclick) -> 400
+    assert c.post("/admin/operators/o'xss/grant",
+                  json={"engagement_id": "eng-2"}, auth=_LEAD).status_code == 400
+
+
+def test_revoke_operator_untrusts_and_disenrolls(monkeypatch):
+    c = _client(monkeypatch)
+    store = c.app.state.store
+    store.add_operator("carol", "aabb", ["eng-1"])
+    assert store.is_trusted_fingerprint("aabb") is True
+    r = c.post("/admin/operators/carol/revoke", auth=_LEAD)
+    assert r.status_code == 200 and r.json()["revoked"] is True
+    assert store.is_trusted_fingerprint("aabb") is False        # cert untrusted, live
+    assert store.is_enrolled("carol", "eng-1") is False         # access dropped
+
+
+def test_revoke_requires_lead_and_404s_unknown(monkeypatch):
+    c = _client(monkeypatch)
+    assert c.post("/admin/operators/carol/revoke").status_code == 401
+    assert c.post("/admin/operators/nobody/revoke", auth=_LEAD).status_code == 404
+
+
 def test_roster_lists_enrolled_operators(monkeypatch):
     c = _client(monkeypatch)
     # Nobody yet.

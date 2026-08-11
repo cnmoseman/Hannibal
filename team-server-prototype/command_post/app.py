@@ -17,7 +17,9 @@ Postgres-durable — with the push handler unchanged.
 
 from __future__ import annotations
 
+import hashlib
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -40,6 +42,13 @@ from .signer_client import SignerClient, SignerError
 
 # Severity ordering for list responses (highest first); unknown bands sort last.
 _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknown": 5}
+
+# Assignment vocab.
+_TARGET_TYPES = {"host", "ip", "cve", "asset"}
+_ASSIGN_STATUSES = {"assigned", "in_progress", "done"}
+# Statuses an OPERATOR may set on their own item: they can advance (or reopen) but
+# never move it back to 'assigned' (only the lead's create sets that).
+_OPERATOR_STATUSES = {"in_progress", "done"}
 
 
 # --------------------------------------------------------------------------- #
@@ -92,6 +101,13 @@ class MemoryStore:
         self._tokens: dict[str, dict] = {}
         # Named lead accounts: username -> password_hash (salted PBKDF2).
         self._leads: dict[str, str] = {}
+        # operator_id -> {fingerprints}, so a revoke can untrust all of an
+        # operator's certs (PgStore does this via the operator_certs table).
+        self._operator_fps: dict[str, set[str]] = {}
+        # Assignments (lead -> operator work items). PgStore twins via the
+        # assignments table.
+        self._assignments: list[dict] = []
+        self._assignment_seq = 0
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -108,8 +124,60 @@ class MemoryStore:
         fp = (fingerprint or "").lower()
         if fp:
             self._trusted.add(fp)
+            if operator_id:
+                self._operator_fps.setdefault(operator_id, set()).add(fp)
         if operator_id:
             self._rbac.setdefault(operator_id, set()).update(engagements or [])
+
+    def operator_exists(self, operator_id: str) -> bool:
+        """True if the operator is known (enrolled). PgStore checks the operators
+        table; here it is any operator with RBAC or a recorded cert."""
+        return operator_id in self._rbac or operator_id in self._operator_fps
+
+    def grant_engagement(self, operator_id: str, engagement_id: str) -> bool:
+        """Add an engagement to an operator's RBAC (lead action). True on success."""
+        if not operator_id or not engagement_id:
+            return False
+        self._rbac.setdefault(operator_id, set()).add(engagement_id)
+        return True
+
+    def revoke_operator(self, operator_id: str) -> bool:
+        """Fully revoke an operator: untrust every cert of theirs and drop all their
+        engagement access. True if the operator was known."""
+        known = operator_id in self._operator_fps or operator_id in self._rbac
+        for fp in self._operator_fps.pop(operator_id, set()):
+            self._trusted.discard(fp)
+        self._rbac.pop(operator_id, None)
+        return known
+
+    # -- assignments (lead directs -> operator sees) ------------------------
+    def create_assignment(self, engagement_id: str, operator_id: str, target_type: str,
+                          target_value: str, note: str = "", assigned_by: str = "") -> dict:
+        self._assignment_seq += 1
+        a = {"id": self._assignment_seq, "engagement_id": engagement_id,
+             "operator_id": operator_id, "target_type": target_type,
+             "target_value": target_value, "note": note, "status": "assigned",
+             "assigned_by": assigned_by}
+        self._assignments.append(a)
+        return dict(a)
+
+    def list_assignments(self, engagement_id: str | None = None,
+                         operator_id: str | None = None) -> list[dict]:
+        out = [dict(a) for a in self._assignments
+               if (engagement_id is None or a["engagement_id"] == engagement_id)
+               and (operator_id is None or a["operator_id"] == operator_id)]
+        out.sort(key=lambda a: a["id"])
+        return out
+
+    def update_assignment_status(self, assignment_id: int, operator_id: str,
+                                 status: str) -> dict | None:
+        """Status-only update, scoped to the OWNING operator (they can advance their
+        own work but never reassign or touch someone else's). None if not theirs."""
+        for a in self._assignments:
+            if a["id"] == assignment_id and a["operator_id"] == operator_id:
+                a["status"] = status
+                return dict(a)
+        return None
 
     def revoke_fingerprint(self, fingerprint: str) -> bool:
         """Drop a fingerprint from trust. Returns True if it was present."""
@@ -352,18 +420,41 @@ def create_app() -> FastAPI:
         raise HTTPException(status_code=401, detail="lead auth required",
                             headers={"WWW-Authenticate": "Basic"})
 
+    # Short in-process cache of verified LEAD creds so the dashboard's 8s poll does
+    # not re-run 600k-iteration PBKDF2 on every request. Keyed on a hash of the
+    # presented creds; only SUCCESSFUL verifications are cached (wrong creds never
+    # populate it), TTL 60s. Closure-local => per-app-instance (test isolation).
+    _lead_cache: dict[str, float] = {}
+
+    def _lead_ok(username: str, password: str) -> bool:
+        key = hashlib.sha256(f"{username}\x00{password}".encode()).hexdigest()
+        now = time.monotonic()
+        if _lead_cache.get(key, 0.0) > now:
+            return True
+        rec = store.find_lead(username)
+        ok = bool(rec and leads.verify_password(password, rec["password_hash"]))
+        if ok:
+            _lead_cache[key] = now + 60.0
+        return ok
+
     def require_viewer(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
-        if not viewer.enabled:
-            return "anonymous"  # blank password => viewer auth explicitly disabled
-        # Compare as bytes: secrets.compare_digest raises TypeError on a non-ASCII
-        # str, which would surface as a 500 instead of a clean 401.
-        ok = creds is not None and \
-            secrets.compare_digest(creds.username.encode(), viewer.user.encode()) and \
-            secrets.compare_digest(creds.password.encode(), viewer.password.encode())
-        if not ok:
-            raise HTTPException(status_code=401, detail="viewer auth required",
-                                headers={"WWW-Authenticate": "Basic"})
-        return creds.username
+        # Cheap viewer compare FIRST (no PBKDF2 for the read-only cred), THEN the
+        # lead credential (cached). A lead is always at least a viewer, so the single
+        # dashboard login (which hosts the Operators tab) works; management calls it
+        # makes are still separately lead-gated by require_lead. Compare as bytes so
+        # a non-ASCII value yields 401, not a 500 from compare_digest.
+        if not viewer.enabled:  # blank viewer password => read is open
+            if creds is not None and _lead_ok(creds.username, creds.password):
+                return creds.username
+            return "anonymous"
+        if creds is not None and \
+                secrets.compare_digest(creds.username.encode(), viewer.user.encode()) and \
+                secrets.compare_digest(creds.password.encode(), viewer.password.encode()):
+            return creds.username
+        if creds is not None and _lead_ok(creds.username, creds.password):
+            return creds.username
+        raise HTTPException(status_code=401, detail="viewer auth required",
+                            headers={"WWW-Authenticate": "Basic"})
 
     def _operator(request: Request, engagement_id: str | None) -> tuple[str, JSONResponse | None]:
         """Resolve + authorize the mTLS operator for a write. Returns
@@ -603,6 +694,143 @@ def create_app() -> FastAPI:
     @app.get("/admin/operators")
     async def list_operators_admin(lead: str = Depends(require_lead)) -> JSONResponse:
         return JSONResponse({"operators": store.list_operators()})
+
+    @app.post("/admin/operators/{operator_id}/grant")
+    async def grant_engagement(operator_id: str, request: Request,
+                               lead: str = Depends(require_lead)) -> JSONResponse:
+        """Grant an existing operator access to another engagement (no re-enrollment,
+        no new cert). Fills the 'add an operator to a new engagement' gap."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        engagement_id = (body or {}).get("engagement_id") if isinstance(body, dict) else None
+        # Validate the path operator_id (charset-safe: also blocks a stored id that
+        # would break out of the dashboard's onclick handlers).
+        if not certs.valid_operator_id(operator_id):
+            return JSONResponse({"error": "invalid operator_id"}, 400)
+        if not isinstance(engagement_id, str) or not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+        # Grant only to a KNOWN operator — otherwise MemoryStore invents a phantom
+        # RBAC-only operator and PgStore's FK insert 500s.
+        if not store.operator_exists(operator_id):
+            return JSONResponse({"error": "operator not found"}, 404)
+        store.grant_engagement(operator_id, engagement_id)
+        audit.append(store.audit, _now(), lead, "grant_engagement", {
+            "operator_id": operator_id, "engagement_id": engagement_id,
+        })
+        return JSONResponse({"operator_id": operator_id, "engagement_id": engagement_id,
+                             "granted": True})
+
+    @app.post("/admin/operators/{operator_id}/revoke")
+    async def revoke_operator(operator_id: str,
+                              lead: str = Depends(require_lead)) -> JSONResponse:
+        """Fully revoke an operator: untrust their certs + drop engagement access,
+        live. Their pushes stop being accepted on the next request."""
+        if not certs.valid_operator_id(operator_id):
+            return JSONResponse({"error": "invalid operator_id"}, 400)
+        revoked = store.revoke_operator(operator_id)
+        if not revoked:
+            return JSONResponse({"error": "operator not found"}, 404)
+        audit.append(store.audit, _now(), lead, "revoke_operator", {
+            "operator_id": operator_id,
+        })
+        return JSONResponse({"operator_id": operator_id, "revoked": True})
+
+    # -- admin: assignments (lead directs an operator to a target) ----------
+    @app.post("/admin/assignments")
+    async def create_assignment(request: Request,
+                                lead: str = Depends(require_lead)) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        operator_id = body.get("operator_id")
+        engagement_id = body.get("engagement_id")
+        target_type = body.get("target_type")
+        target_value = body.get("target_value")
+        note = body.get("note") or ""
+        if not certs.valid_operator_id(operator_id):
+            return JSONResponse({"error": "valid operator_id required"}, 400)
+        if not isinstance(engagement_id, str) or not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+        if target_type not in _TARGET_TYPES:
+            return JSONResponse(
+                {"error": f"target_type must be one of {sorted(_TARGET_TYPES)}"}, 400)
+        if not isinstance(target_value, str) or not target_value.strip():
+            return JSONResponse({"error": "target_value required"}, 400)
+        # The operator must be enrolled in the engagement, or the work is
+        # un-completable (their push/promote for it would 403). Make the lead grant
+        # it first rather than assign into a dead engagement.
+        if not store.is_enrolled(operator_id, engagement_id):
+            return JSONResponse(
+                {"error": f"{operator_id} is not enrolled in {engagement_id}; "
+                          "grant the engagement first"}, 409)
+        a = store.create_assignment(engagement_id, operator_id, target_type,
+                                    target_value.strip(), str(note)[:2000],
+                                    assigned_by=lead)
+        audit.append(store.audit, _now(), lead, "assign", {
+            "operator_id": operator_id, "engagement_id": engagement_id,
+            "target_type": target_type, "target_value": target_value.strip(),
+        })
+        return JSONResponse(a, 201)
+
+    @app.get("/admin/assignments")
+    async def list_assignments_admin(engagement_id: str | None = None,
+                                     operator_id: str | None = None,
+                                     lead: str = Depends(require_lead)) -> JSONResponse:
+        return JSONResponse({"assignments": store.list_assignments(
+            engagement_id=engagement_id, operator_id=operator_id)})
+
+    # -- operator assignments (mTLS, scoped to the calling operator) --------
+    def _cert_operator(request: Request) -> tuple[str, JSONResponse | None]:
+        """Resolve the mTLS operator for a self-scoped read/patch (trust + identity,
+        no engagement gate). Returns (operator_id, error)."""
+        subject, fingerprint = mtls.client_identity(request)
+        if not store.is_trusted_fingerprint(fingerprint or ""):
+            return "", JSONResponse({"error": "untrusted client certificate"}, 403)
+        operator_id = certs.operator_id_from_subject(subject)
+        if not operator_id:
+            return "", JSONResponse(
+                {"error": "client certificate carries no operator identity"}, 403)
+        return operator_id, None
+
+    @app.get("/v1/assignments")
+    async def my_assignments(request: Request,
+                             engagement_id: str | None = None) -> JSONResponse:
+        """An operator's OWN assignments (never anyone else's). Optional engagement
+        filter. Identity is the client cert, so 'mine' needs no operator param."""
+        operator_id, err = _cert_operator(request)
+        if err is not None:
+            return err
+        return JSONResponse({"assignments": store.list_assignments(
+            engagement_id=engagement_id, operator_id=operator_id)})
+
+    @app.patch("/v1/assignments/{assignment_id}")
+    async def update_my_assignment(assignment_id: str, request: Request) -> JSONResponse:
+        """Advance an assignment's status. Status-only, and only on the caller's OWN
+        assignments (the store scopes the update to operator_id)."""
+        operator_id, err = _cert_operator(request)
+        if err is not None:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        status = (body or {}).get("status") if isinstance(body, dict) else None
+        if status not in _OPERATOR_STATUSES:
+            return JSONResponse(
+                {"error": f"status must be one of {sorted(_OPERATOR_STATUSES)}"}, 400)
+        try:
+            aid = int(assignment_id)
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "assignment id must be an integer"}, 400)
+        updated = store.update_assignment_status(aid, operator_id, status)
+        if updated is None:
+            return JSONResponse({"error": "assignment not found"}, 404)
+        return JSONResponse(updated)
 
     # -- P1 read API (viewer Basic auth) ------------------------------------
     @app.get("/v1/findings")

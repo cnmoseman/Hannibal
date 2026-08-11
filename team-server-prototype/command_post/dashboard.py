@@ -13,31 +13,120 @@ real data comes from the metrics endpoint the client fetches on load.
 
 from __future__ import annotations
 
+import random
 from typing import Iterable
 
 
-def _key_row(y: int = 17, h: int = 16, step: int = 18, width: int = 600) -> str:
-    """Greek-key (meander) path — ported verbatim from the app's Phalanx keyRow so
-    the Command Post header friezes match Hannibal's exactly."""
+# ── frieze — ported VERBATIM from the Hannibal app's Phalanx.tsx so the Command
+#    Post header ornaments are the exact same art (same four variants + rotation).
+_W = 600
+
+
+def _ceil(step: int) -> int:
+    """Math.ceil(W/step) + 1 — the tile count Phalanx uses."""
+    return -(-_W // step) + 1
+
+
+def _rules(*ys: int) -> str:
+    lines = "".join(f'<line x1="0" y1="{y}" x2="{_W}" y2="{y}"/>' for y in ys)
+    return f'<g stroke="currentColor" stroke-width="1.5">{lines}</g>'
+
+
+def _key_row(y: int, h: int, step: int = 18) -> str:
     w = step - 4
-    n = width // step + 2
     return " ".join(
         f"M{i*step} {y+h} V{y} H{i*step+w} V{y+h-4} H{i*step+4} V{y+4} H{i*step+w-4}"
-        for i in range(n))
+        for i in range(_ceil(step))).strip()
 
 
-_MEANDER_SVG = (
-    '<svg viewBox="0 0 600 50" fill="none" preserveAspectRatio="xMinYMid meet" '
-    'aria-hidden="true" focusable="false" style="height:46px;width:100%;display:block">'
-    f'<path d="{_key_row()}" stroke="currentColor" stroke-width="1.5"/>'
-    '<line x1="0" y1="9" x2="600" y2="9" stroke="currentColor" stroke-width="1.5"/>'
-    '<line x1="0" y1="43" x2="600" y2="43" stroke="currentColor" stroke-width="1.5"/>'
-    '</svg>'
-)
+def _wave_row(y: float, amp: float, step: int = 24) -> str:
+    d = f"M0 {y}"
+    for _ in range(_ceil(step)):
+        d += f" q {step/4} {-amp} {step/2} 0 q {step/4} {amp} {step/2} 0"
+    return d
+
+
+def _smooth_wave(y: float, amp: float, step: int, phase: bool) -> str:
+    d, up = f"M0 {y}", phase
+    for _ in range(_ceil(step)):
+        d += f" q {step/2} {-amp if up else amp} {step} 0"
+        up = not up
+    return d
+
+
+def _battlement(y_top: int, y_bot: int, step: int, m_w: int) -> str:
+    d = f"M0 {y_bot}"
+    for i in range(_ceil(step)):
+        x = i * step
+        d += f" V{y_top} H{x+m_w} V{y_bot} H{x+step}"
+    return d
+
+
+def _egg_and_dart() -> str:
+    step, bead_step = 30, 12
+    ell = "".join(f'<ellipse cx="{i*step+step/2}" cy="14" rx="8.5" ry="9.5"/>'
+                  for i in range(_ceil(step)))
+    darts = "".join(f'<path d="M{i*step-2.5} 5 L{i*step+2.5} 5 L{i*step} 17 Z"/>'
+                    for i in range(_ceil(step) + 1))
+    beads = "".join(
+        (f'<circle cx="{i*bead_step+6}" cy="37" r="3.1"/>' if i % 2 == 0
+         else f'<ellipse cx="{i*bead_step+6}" cy="37" rx="1.6" ry="5"/>')
+        for i in range(_ceil(bead_step)))
+    return (_rules(2, 26, 47)
+            + f'<g stroke="currentColor" fill="none" stroke-width="1.5">{ell}</g>'
+            + f'<g fill="currentColor">{darts}</g>'
+            + f'<g fill="currentColor">{beads}</g>')
+
+
+def _stepped_fret() -> str:
+    sq = ('stroke="currentColor" fill="none" stroke-width="1.5" '
+          'stroke-linejoin="miter" stroke-linecap="square"')
+    return (_rules(2, 26, 47)
+            + f'<path d="{_battlement(7, 21, 26, 13)}" {sq}/>'
+            + f'<path d="{_key_row(30, 14, 20)}" {sq}/>')
+
+
+def _guilloche_dentils() -> str:
+    dent_step = 16
+    rects = "".join(f'<rect x="{i*dent_step+3}" y="31" width="9" height="10" rx="1"/>'
+                    for i in range(_ceil(dent_step)))
+    return (_rules(2, 26, 47)
+            + '<g stroke="currentColor" fill="none" stroke-width="1.5" '
+              'stroke-linecap="round" stroke-linejoin="round">'
+            + f'<path d="{_smooth_wave(14, 7, 26, True)}"/>'
+            + f'<path d="{_smooth_wave(14, 7, 26, False)}"/></g>'
+            + f'<g fill="currentColor">{rects}</g>')
+
+
+def _greek_key() -> str:
+    bead_step = 13
+    dots = "".join(f'<circle cx="{i*bead_step+4}" cy="48" r="1.5"/>'
+                   for i in range(_ceil(bead_step)))
+    return ('<g stroke="currentColor" fill="none" stroke-width="1.5" '
+            'stroke-linecap="square" stroke-linejoin="miter">'
+            + f'<line x1="0" y1="2" x2="{_W}" y2="2"/>'
+            + f'<path d="{_key_row(6, 16)}"/>'
+            + f'<line x1="0" y1="26" x2="{_W}" y2="26"/>'
+            + f'<path d="{_wave_row(37, 4.5)}"/>'
+            + f'<line x1="0" y1="48" x2="{_W}" y2="48"/></g>'
+            + f'<g fill="currentColor">{dots}</g>')
+
+
+_VARIANTS = [_egg_and_dart, _stepped_fret, _guilloche_dentils, _greek_key]
+
+
+def _meander_svg() -> str:
+    # A random variant per load (like Phalanx's rotation) with no shared mutable
+    # state — render() stays side-effect free and thread-safe.
+    variant = random.choice(_VARIANTS)
+    return ('<svg viewBox="0 0 600 50" fill="none" preserveAspectRatio="xMinYMid meet" '
+            'aria-hidden="true" focusable="false" style="height:46px;width:100%;display:block">'
+            f'{variant()}</svg>')
 
 
 def render(aggregates: Iterable) -> str:  # noqa: ARG001 (data comes from /v1/metrics)
-    return _PAGE.replace("__MEANDER__", _MEANDER_SVG)
+    # One variant per load, used for BOTH friezes (like the app's ACTIVE).
+    return _PAGE.replace("__MEANDER__", _meander_svg())
 
 
 _PAGE = r"""<!doctype html>
@@ -201,6 +290,43 @@ _PAGE = r"""<!doctype html>
   /* Visually-hidden but exposed to assistive tech (heading outline + labels). */
   .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
     clip:rect(0 0 0 0);white-space:nowrap;border:0;}
+  /* view tabs */
+  .tabs{display:flex;gap:4px;margin-right:auto;}
+  .tab{background:transparent;border:1px solid transparent;color:var(--text-muted);cursor:pointer;
+    font-family:var(--font-sans);font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;
+    padding:5px 12px;border-radius:8px;}
+  .tab:hover{color:var(--text-secondary);}
+  .tab.active{color:var(--bronze-bright);background:var(--bronze-bg);border-color:rgba(192,138,62,0.3);}
+  /* operators tab */
+  .opcard{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:20px;}
+  .opcard h2{font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);margin:0 0 14px;font-weight:600;}
+  .oprow{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;align-items:end;}
+  .oprow label,.opact input{display:flex;flex-direction:column;gap:4px;font-size:11px;text-transform:uppercase;
+    letter-spacing:0.06em;color:var(--text-muted);}
+  .opcard input,.opcard select{background:var(--bg-surface);border:1px solid var(--border);border-radius:7px;color:var(--text-primary);
+    font-family:var(--font-mono);font-size:13px;padding:7px 9px;text-transform:none;letter-spacing:0;}
+  .opcard button{background:var(--bronze);color:#161618;border:0;border-radius:7px;font-weight:600;font-size:13px;
+    padding:8px 14px;cursor:pointer;font-family:var(--font-sans);}
+  .opcard button.ghost{background:transparent;color:var(--text-secondary);border:1px solid var(--border);}
+  .opcard button.danger{background:transparent;color:var(--red);border:1px solid rgba(255,69,58,0.4);}
+  .opcard button:disabled{opacity:0.5;cursor:default;}
+  .optable{width:100%;border-collapse:collapse;}
+  .optable th,.optable td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border);vertical-align:middle;}
+  .optable th{font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;}
+  .optable .id{font-family:var(--font-mono);color:var(--text-primary);}
+  .opbadge{display:inline-block;font-family:var(--font-mono);font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--border);}
+  .opbadge.active{color:var(--green);border-color:rgba(48,209,88,0.35);}
+  .opbadge.revoked{color:var(--red);border-color:rgba(255,69,58,0.35);}
+  .opchip{display:inline-block;font-family:var(--font-mono);font-size:11px;color:var(--bronze-bright);
+    background:var(--bronze-bg);border-radius:6px;padding:1px 7px;margin:2px 3px 2px 0;}
+  .optoken{font-family:var(--font-mono);font-size:13px;color:var(--bronze-bright);background:var(--bronze-bg);
+    border:1px solid rgba(192,138,62,0.4);border-radius:7px;padding:10px 12px;margin-top:12px;word-break:break-all;display:none;}
+  .optoken.show{display:block;}
+  .opmsg{font-size:12px;margin-top:8px;min-height:16px;}
+  .opmsg.err{color:var(--red);} .opmsg.ok{color:var(--green);}
+  .opact{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
+  .opact input{width:130px;}
+  .opempty{color:var(--text-muted);padding:16px 8px;}
 </style></head>
 <body>
 <header>
@@ -214,20 +340,57 @@ _PAGE = r"""<!doctype html>
     </div>
   </div>
   <div class="subbar"><div class="subbar-in">
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button class="tab active" id="tab-overview" role="tab" aria-selected="true" onclick="showTab('overview')">Overview</button>
+      <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
+    </nav>
     <select id="picker" aria-label="Engagement" style="display:none"></select>
     <div class="live" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="livetext">Live</span></div>
   </div></div>
 </header>
 <main class="wrap">
   <div id="app"><div class="empty"><div class="big">Loading engagement&hellip;</div></div></div>
+  <div id="operators" hidden>
+    <section class="opcard">
+      <h2>Invite an operator</h2>
+      <div class="oprow">
+        <label>Operator ID<input id="op_id" placeholder="e.g. dana" autocomplete="off"></label>
+        <label>Engagements (comma-separated)<input id="op_engs" placeholder="eng-1, demo-cannae-barca"></label>
+        <button id="op_issue" onclick="opIssue()">Issue join token</button>
+      </div>
+      <div id="op_msg" class="opmsg"></div>
+      <div id="op_token" class="optoken"></div>
+    </section>
+    <section class="opcard">
+      <h2>Roster</h2>
+      <div id="op_rmsg" class="opmsg"></div>
+      <table class="optable"><thead><tr><th>Operator</th><th>Status</th><th>Engagements</th><th>Actions</th></tr></thead>
+        <tbody id="op_roster"><tr><td colspan="4" class="opempty">Loading&hellip;</td></tr></tbody></table>
+    </section>
+    <section class="opcard">
+      <h2>Assign work</h2>
+      <div class="oprow">
+        <label>Operator<input id="as_op" placeholder="operator id"></label>
+        <label>Engagement<input id="as_eng" placeholder="eng-1"></label>
+        <label>Type<select id="as_type" class="opsel"><option>cve</option><option>host</option><option>ip</option><option>asset</option></select></label>
+        <label>Target<input id="as_val" placeholder="CVE-2021-26855"></label>
+        <label>Note<input id="as_note" placeholder="optional"></label>
+        <button id="as_btn" onclick="opAssign()">Assign</button>
+      </div>
+      <div id="as_msg" class="opmsg"></div>
+      <table class="optable"><thead><tr><th>Operator</th><th>Target</th><th>Note</th><th>Status</th></tr></thead>
+        <tbody id="as_list"><tr><td colspan="4" class="opempty">No assignments yet.</td></tr></tbody></table>
+    </section>
+  </div>
 </main>
 <footer class="foot">Aggregate view &middot; data-only, cross-operator &middot; refreshes every 8s</footer>
 <script>
 const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
-// esc escapes & < > " — sufficient because operator-supplied values only ever land
-// in HTML text content or DOUBLE-quoted attributes here. If you ever place such a
-// value in a single-quoted or unquoted attribute, also escape ' or it becomes injectable.
-const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// esc escapes & < > " AND ' — so a value is safe in HTML text and in either
+// single- or double-quoted attributes (the operators tab interpolates ids into
+// single-quoted onclick handlers). Operator ids are also charset-validated
+// server-side; this is defense in depth.
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const n=x=>Number(x||0).toLocaleString();
 // Brand cipher (matches src/greekify.ts): ALL-CAPS chrome labels get the wordmark
 // letterforms. DATA (assets, CVEs, agents, engagement ids, numbers) is never ciphered.
@@ -361,6 +524,94 @@ async function refresh(){
     }
     else{document.getElementById('livetext').textContent='Paused';}
   }catch(e){if(seq===SEQ)document.getElementById('livetext').textContent='Offline';}
+}
+// ── tabs + operator management (one lead login gates the whole surface) ───────
+function showTab(name){
+  const ov=name==='overview';
+  document.getElementById('app').hidden=!ov;
+  document.getElementById('operators').hidden=ov;
+  const pk=document.getElementById('picker');
+  pk.style.display=(ov && pk.options.length>1)?'':'none';
+  const to=document.getElementById('tab-overview'), tp=document.getElementById('tab-operators');
+  to.classList.toggle('active',ov); to.setAttribute('aria-selected',ov);
+  tp.classList.toggle('active',!ov); tp.setAttribute('aria-selected',!ov);
+  if(!ov){ loadOperators(); loadAssignments(); }
+}
+async function opApi(method,path,body){
+  const opt={method,headers:{}};
+  if(body){opt.headers['Content-Type']='application/json';opt.body=JSON.stringify(body);}
+  const r=await fetch(path,opt); let j={}; try{j=await r.json();}catch(e){}
+  if(!r.ok) throw new Error(j.error||j.detail||('HTTP '+r.status));
+  return j;
+}
+async function loadOperators(){
+  const tb=document.getElementById('op_roster'), msg=document.getElementById('op_rmsg'); msg.textContent='';
+  try{
+    const {operators}=await opApi('GET','/admin/operators');
+    if(!operators.length){tb.innerHTML='<tr><td colspan="4" class="opempty">No operators yet &mdash; invite one above.</td></tr>';return;}
+    tb.innerHTML=operators.map(o=>{
+      const chips=(o.engagements||[]).map(e=>`<span class="opchip">${esc(e)}</span>`).join('')||'<span class="opchip" style="opacity:.6">none</span>';
+      const badge=`<span class="opbadge ${o.status==='revoked'?'revoked':'active'}">${esc(o.status)}</span>`;
+      const id=esc(o.id);  // operator ids are charset-validated server-side (no quotes)
+      return `<tr><td><span class="id">${id}</span></td><td>${badge}</td><td>${chips}</td>
+        <td><div class="opact"><input placeholder="engagement" id="opg_${id}">
+        <button class="ghost" onclick="opGrant('${id}')">Grant</button>
+        <button class="danger" onclick="opRevoke('${id}')">Revoke</button></div></td></tr>`;
+    }).join('');
+  }catch(e){msg.className='opmsg err';msg.textContent=e.message;
+    tb.innerHTML='<tr><td colspan="4" class="opempty">Could not load roster.</td></tr>';}
+}
+async function opIssue(){
+  const op=document.getElementById('op_id').value.trim();
+  const engs=document.getElementById('op_engs').value.split(',').map(s=>s.trim()).filter(Boolean);
+  const m=document.getElementById('op_msg'); m.className='opmsg'; m.textContent='';
+  const tok=document.getElementById('op_token'); tok.className='optoken';
+  if(!op){m.className='opmsg err';m.textContent='Operator ID required';return;}
+  document.getElementById('op_issue').disabled=true;
+  try{
+    const r=await opApi('POST','/admin/operators',{operator_id:op,engagements:engs});
+    m.className='opmsg ok';m.textContent='Token issued — copy it now, it is shown only once:';
+    tok.className='optoken show';tok.textContent=r.token;
+    document.getElementById('op_id').value='';document.getElementById('op_engs').value='';
+    loadOperators();
+  }catch(e){m.className='opmsg err';m.textContent=e.message;}
+  finally{document.getElementById('op_issue').disabled=false;}
+}
+async function opGrant(op){
+  const eng=(document.getElementById('opg_'+op)?.value||'').trim(); if(!eng)return;
+  try{await opApi('POST','/admin/operators/'+encodeURIComponent(op)+'/grant',{engagement_id:eng});loadOperators();}
+  catch(e){const m=document.getElementById('op_rmsg');m.className='opmsg err';m.textContent=e.message;}
+}
+async function opRevoke(op){
+  if(!confirm('Revoke '+op+'? Their certs stop being trusted immediately.'))return;
+  try{await opApi('POST','/admin/operators/'+encodeURIComponent(op)+'/revoke');loadOperators();}
+  catch(e){const m=document.getElementById('op_rmsg');m.className='opmsg err';m.textContent=e.message;}
+}
+async function loadAssignments(){
+  const tb=document.getElementById('as_list');
+  try{
+    const {assignments}=await opApi('GET','/admin/assignments');
+    if(!assignments.length){tb.innerHTML='<tr><td colspan="4" class="opempty">No assignments yet.</td></tr>';return;}
+    tb.innerHTML=assignments.map(a=>`<tr><td><span class="id">${esc(a.operator_id)}</span></td>
+      <td><span class="opchip">${esc(a.target_type)}</span> <span class="id">${esc(a.target_value)}</span></td>
+      <td>${esc(a.note||'')}</td>
+      <td><span class="opbadge ${a.status==='done'?'active':''}">${esc(a.status)}</span></td></tr>`).join('');
+  }catch(e){/* roster msg already surfaces auth errors */}
+}
+async function opAssign(){
+  const op=document.getElementById('as_op').value.trim(), eng=document.getElementById('as_eng').value.trim();
+  const type=document.getElementById('as_type').value, val=document.getElementById('as_val').value.trim();
+  const note=document.getElementById('as_note').value.trim();
+  const m=document.getElementById('as_msg'); m.className='opmsg'; m.textContent='';
+  if(!op||!eng||!val){m.className='opmsg err';m.textContent='Operator, engagement and target are required';return;}
+  document.getElementById('as_btn').disabled=true;
+  try{
+    await opApi('POST','/admin/assignments',{operator_id:op,engagement_id:eng,target_type:type,target_value:val,note:note});
+    m.className='opmsg ok';m.textContent='Assigned.';
+    document.getElementById('as_val').value='';document.getElementById('as_note').value='';
+    loadAssignments();
+  }catch(e){m.className='opmsg err';m.textContent=e.message;}
+  finally{document.getElementById('as_btn').disabled=false;}
 }
 (async()=>{try{await loadEngagements();}catch(e){document.getElementById('livetext').textContent='Offline';}await refresh();})();
 setInterval(async()=>{try{if(!ENG)await loadEngagements();}catch(e){}await refresh();},8000);

@@ -23,6 +23,7 @@ services:
       - ./infra/postgres/002_operator_certs.sql:/docker-entrypoint-initdb.d/002_operator_certs.sql:ro
       - ./infra/postgres/003_enrollment_tokens.sql:/docker-entrypoint-initdb.d/003_enrollment_tokens.sql:ro
       - ./infra/postgres/004_lead_accounts.sql:/docker-entrypoint-initdb.d/004_lead_accounts.sql:ro
+      - ./infra/postgres/005_assignments.sql:/docker-entrypoint-initdb.d/005_assignments.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hannibal} -d ${POSTGRES_DB:-command_post}"]
       interval: 5s
