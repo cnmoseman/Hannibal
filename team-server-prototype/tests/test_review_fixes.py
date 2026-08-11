@@ -149,3 +149,66 @@ def test_push_null_fingerprint_is_400_not_500(monkeypatch):
     body = {"engagement_id": "eng-1", "findings": [{"fingerprint": None, "severity": "low"}]}
     r = c.post("/v1/push", headers=_ALICE, json=body)
     assert r.status_code == 400, r.text
+
+
+# ── coverage-metrics pass review fixes ─────────────────────────────────────────
+
+def test_push_malformed_body_is_400_not_500(monkeypatch):
+    # A trusted client sending a non-JSON body OR a top-level array -> clean 400
+    # (body.get() would otherwise 500 on a list / the json() call would raise).
+    c = _client(monkeypatch)
+    assert c.post("/v1/push", headers=_ALICE, content="not json").status_code == 400
+    assert c.post("/v1/push", headers=_ALICE, json=[1, 2, 3]).status_code == 400
+
+
+def test_activity_malformed_body_is_400_not_500(monkeypatch):
+    c = _client(monkeypatch)
+    assert c.post("/v1/activity", headers=_ALICE, content="not json").status_code == 400
+    assert c.post("/v1/activity", headers=_ALICE, json=[1, 2, 3]).status_code == 400
+
+
+_SYNC_DDL = """
+CREATE TABLE findings (
+    id INTEGER PRIMARY KEY, engagement_id TEXT, fingerprint TEXT, source TEXT,
+    severity TEXT, title TEXT, asset TEXT, endpoint TEXT, category TEXT,
+    cve_ids TEXT, attack_technique_id TEXT, cvss REAL, exploitable INTEGER, created_at TEXT,
+    last_seen TEXT, data_json TEXT, active INT, false_positive INT, out_of_scope INT
+)
+"""
+
+
+class _StubResult:
+    def __init__(self, count: int, replayed: bool) -> None:
+        self.count = count
+        self.replayed = replayed
+        self.delta = {"new": count}
+
+
+class _StubClient:
+    def __init__(self, replayed: bool) -> None:
+        self._replayed = replayed
+
+    def push(self, operator_id, engagement_id, batch):
+        return _StubResult(len(batch), self._replayed)
+
+
+def test_sync_pushed_excludes_replayed_batches():
+    # SyncResult.pushed must count only findings the server NEWLY applied; a replayed
+    # (idempotent) batch is `replayed`, never also `pushed` — else a retry double-counts.
+    import sqlite3
+
+    from operator_agent.sync import AgentConfig, SyncAgent
+
+    con = sqlite3.connect(":memory:")
+    con.execute(_SYNC_DDL)
+    con.execute(
+        "INSERT INTO findings (engagement_id, fingerprint, source, severity, title, "
+        "asset, active, false_positive, out_of_scope) VALUES ('e','fp','nuclei','low','t','a',1,0,0)")
+    con.commit()
+    cfg = AgentConfig(operator_id="alice", engagement_id="e", db_path=":memory:", base_url="https://x")
+
+    replay = SyncAgent(cfg, client=_StubClient(replayed=True)).run_once(conn=con, pull=False)
+    assert replay.pushed == 0 and replay.replayed == 1  # replay counts once, as replayed
+
+    fresh = SyncAgent(cfg, client=_StubClient(replayed=False)).run_once(conn=con, pull=False)
+    assert fresh.pushed == 1 and fresh.replayed == 0    # a real push counts under pushed

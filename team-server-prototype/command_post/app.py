@@ -18,6 +18,7 @@ Postgres-durable — with the push handler unchanged.
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
@@ -39,6 +40,8 @@ from core.fingerprint import Finding, compute_fingerprint, merge
 
 from . import config, dashboard, mtls
 from .signer_client import SignerClient, SignerError
+
+_log = logging.getLogger(__name__)
 
 # Severity ordering for list responses (highest first); unknown bands sort last.
 _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknown": 5}
@@ -480,7 +483,14 @@ def create_app() -> FastAPI:
         if not store.is_trusted_fingerprint(fingerprint or ""):
             return JSONResponse({"error": "untrusted client certificate"}, 403)
 
-        body = await request.json()
+        # A malformed or non-object body is a clean 400, not an unhandled 500 (matches
+        # the /v1/enroll and /admin/* validation) — body.get() below assumes a dict.
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
         engagement_id = body.get("engagement_id")
 
         # Identity is bound to the client certificate — NEVER taken from the body.
@@ -554,19 +564,12 @@ def create_app() -> FastAPI:
     async def pull(request: Request, cursor: str | None = None,
                    engagement_id: str | None = None, limit: int = 100) -> JSONResponse:
         # Reads are engagement-scoped too: without this an operator could pull the
-        # event log of an engagement it is not enrolled in. Same gates as push.
-        subject, fingerprint = mtls.client_identity(request)
-        if not store.is_trusted_fingerprint(fingerprint or ""):
-            return JSONResponse({"error": "untrusted client certificate"}, 403)
-        operator_id = certs.operator_id_from_subject(subject)
-        if not operator_id:
-            return JSONResponse(
-                {"error": "client certificate carries no operator identity"}, 403)
-        if not engagement_id:
-            return JSONResponse({"error": "engagement_id required"}, 400)
-        if not store.is_enrolled(operator_id, engagement_id):
-            return JSONResponse(
-                {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
+        # event log of an engagement it is not enrolled in. Same trust + identity +
+        # enrollment gate as a write, via the shared _operator helper (one source of
+        # truth for the authorization ladder).
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
 
         limit = max(1, min(int(limit), 1000))
         events = sorted(store.events_for(engagement_id), key=lambda e: e.seq)
@@ -638,17 +641,32 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "signer returned an unusable certificate"}, 502)
 
         # Trust the freshly-issued cert + enroll the operator's engagements, live.
-        # If recording fails, RELEASE the token so a one-time token is not burned
-        # with nothing to show for it (the lead would otherwise have to reissue).
+        # add_operator is the durable, security-critical write and runs in ONE
+        # transaction (PgStore), so on failure NOTHING is committed: RELEASE the token
+        # so it is not burned with nothing to show for it and let the operator retry.
         try:
             store.add_operator(operator_id, fingerprint, engagements)
+        except Exception:
+            store.release_enrollment_token(token_hash)
+            return JSONResponse({"error": "enrollment could not be recorded"}, 500)
+        # The cert is durably trusted from here on. A failure of the SECONDARY audit
+        # write must NOT un-enroll the operator or withhold the cert — otherwise a
+        # retry would mint a second trusted cert under a new fingerprint while the
+        # first stays trusted-but-undelivered. Record it best-effort (the enrollment
+        # itself is already durable in operator_certs) and still return the leaf.
+        try:
             audit.append(store.audit, now, operator_id, "enroll", {
                 "engagements": engagements,
                 "fingerprint": fingerprint,
             })
         except Exception:
-            store.release_enrollment_token(token_hash)
-            return JSONResponse({"error": "enrollment could not be recorded"}, 500)
+            # Don't fail the enrollment (the cert is already durable), but never drop
+            # this silently: a missing entry in the tamper-evident chain must be visible
+            # to operators/monitoring so the gap can be reconciled.
+            _log.exception(
+                "enroll succeeded but the audit-chain write failed for operator %s "
+                "(fingerprint %s); enrollment is durable but this event is unrecorded",
+                operator_id, fingerprint)
         return JSONResponse(
             {"cert": signed.cert_pem, "ca": signed.ca_pem, "operator_id": operator_id}, 200)
 
@@ -874,7 +892,12 @@ def create_app() -> FastAPI:
     # -- P2 command log (operator write: mTLS + RBAC) -----------------------
     @app.post("/v1/activity")
     async def activity(request: Request) -> JSONResponse:
-        body = await request.json()
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
         engagement_id = body.get("engagement_id")
         operator_id, err = _operator(request, engagement_id)
         if err is not None:

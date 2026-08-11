@@ -247,12 +247,13 @@ class SyncAgent:
         for batch in _chunk(findings, self.cfg.batch_size):
             pr = client.push(self.cfg.operator_id, eng, batch)
             res.batches += 1
-            res.pushed += pr.count
             if pr.replayed:
                 # A replay applied NOTHING new server-side; its delta is the original
-                # push's, so accumulating it here would double-count on a retry.
+                # push's, so counting it under `pushed` OR accumulating its delta here
+                # would double-count the original push on a retry. It is `replayed` only.
                 res.replayed += pr.count
                 continue
+            res.pushed += pr.count
             for k in ("new", "updated", "operators_added"):
                 if k in pr.delta:
                     res.delta[k] = res.delta.get(k, 0) + (pr.delta.get(k) or 0)

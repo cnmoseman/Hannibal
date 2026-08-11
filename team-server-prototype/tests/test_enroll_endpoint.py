@@ -113,3 +113,27 @@ def test_enroll_signer_failure_releases_token_for_retry(monkeypatch):
     # ...and the one-time token was released, so a retry (signer back up) still works.
     c.app.state.signer = _FakeSigner(fail=False)
     assert c.post("/v1/enroll", json={"token": "join-abc", "csr": _CSR}).status_code == 200
+
+
+def test_enroll_audit_failure_still_delivers_cert(monkeypatch):
+    # Review fix: once add_operator has durably trusted the cert, a failure of the
+    # SECONDARY audit write must NOT withhold the cert or release the token — else a
+    # retry mints a second trusted cert under a new fingerprint while the first stays
+    # trusted-but-undelivered. The audit is best-effort; the enrollment still succeeds.
+    c = _client(monkeypatch)
+    _seed_token(c, "join-abc", "carol", ["eng-1"])
+    appmod = importlib.import_module("command_post.app")
+
+    def _boom(*a, **k):
+        raise RuntimeError("audit chain write failed")
+
+    monkeypatch.setattr(appmod.audit, "append", _boom)
+    r = c.post("/v1/enroll", json={"token": "join-abc", "csr": _CSR})
+    assert r.status_code == 200, r.text
+    assert r.json()["cert"] == _FAKE_CERT
+    store = c.app.state.store
+    assert store.is_trusted_fingerprint(_EXPECTED_FP) is True
+    assert store.is_enrolled("carol", "eng-1") is True
+    # The one-time token was CONSUMED (not released), so it cannot be redeemed again.
+    monkeypatch.undo()
+    assert c.post("/v1/enroll", json={"token": "join-abc", "csr": _CSR}).status_code in (403, 409)
