@@ -556,9 +556,19 @@ def create_app() -> FastAPI:
         new_map, delta = merge(store.aggregates, findings)
         store.aggregates = new_map
 
-        # 5. Append-only event log (one row per finding) for pull-sync.
+        # 5. Append-only event log for pull-sync — one row per finding the merge
+        # ACTUALLY changed (new or updated), NOT one per finding in the batch. A
+        # partial-change sync (most findings byte-identical to what's already stored)
+        # must not emit an event for every unchanged finding, or /v1/pull consumers
+        # replay duplicates and event_log grows O(batch) on every re-push. merge hands
+        # back delta["changed"] as the authoritative set of changed fingerprints; map
+        # each back to its pushed Finding for the event payload.
         ts = _now()
-        for f in findings:
+        by_fp = {f.fingerprint: f for f in findings}
+        for fp in delta.get("changed", []):
+            f = by_fp.get(fp)
+            if f is None:
+                continue
             store.append_event(ts, f.operator_id, f.engagement_id, "finding", {
                 "fingerprint": f.fingerprint, "source": f.source,
                 "severity": f.severity, "title": f.title, "asset": f.asset,

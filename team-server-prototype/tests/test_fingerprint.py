@@ -32,7 +32,8 @@ def test_compute_fingerprint_deterministic_and_identity_sensitive():
 
 def test_single_finding_creates_new_row():
     result, delta = merge({}, [_f()])
-    assert delta == {"new": 1, "updated": 0, "operators_added": 1}
+    assert delta == {"new": 1, "updated": 0, "operators_added": 1,
+                     "changed": ["fp1"]}
     agg = result[("eng1", "fp1")]
     assert agg.reported_by == {"alice"}
     assert agg.first_seen == agg.last_seen == "2026-08-10T10:00:00Z"
@@ -76,7 +77,8 @@ def test_stale_report_does_not_overwrite_display_fields():
     assert agg.last_seen == "2026-08-10T15:00:00Z"
     assert agg.first_seen == "2026-08-10T08:00:00Z"   # but pushed first_seen back
     assert "bob" in agg.reported_by
-    assert delta == {"new": 0, "updated": 1, "operators_added": 1}
+    assert delta == {"new": 0, "updated": 1, "operators_added": 1,
+                     "changed": ["fp1"]}
 
 
 def test_different_engagements_never_merge():
@@ -108,4 +110,43 @@ def test_same_operator_rescan_adds_no_operator():
     agg = result[("eng1", "fp1")]
     assert agg.reported_by == {"alice"}
     assert agg.severity == "critical"
-    assert delta == {"new": 0, "updated": 1, "operators_added": 0}
+    assert delta == {"new": 0, "updated": 1, "operators_added": 0,
+                     "changed": ["fp1"]}
+
+
+def test_identical_re_merge_is_not_an_update_and_changed_is_empty():
+    """FINDING #4: a re-push byte-identical to what is already stored (same
+    operator, same last_seen, same display fields) must NOT count as updated and
+    must report an empty changed set — the aggregate is untouched, so it is not
+    "activity". Without this, every idempotent-ish re-collect inflates `updated`
+    and (via app.py) emits a duplicate pull event per finding."""
+    seed, _ = merge({}, [_f(operator_id="alice", last_seen="2026-08-10T10:00:00Z")])
+    # Re-merge the exact same finding: nothing about the stored aggregate changes.
+    result, delta = merge(seed, [_f(operator_id="alice",
+                                    last_seen="2026-08-10T10:00:00Z")])
+    assert delta == {"new": 0, "updated": 0, "operators_added": 0, "changed": []}
+    # And the aggregate is genuinely unchanged.
+    assert result[("eng1", "fp1")].last_seen == "2026-08-10T10:00:00Z"
+    assert result[("eng1", "fp1")].reported_by == {"alice"}
+
+
+def test_changed_lists_new_and_updated_fingerprints():
+    """merge reports a fingerprint in `changed` for a real new OR updated finding:
+    a brand-new fp (created) and an existing fp that a fresher report mutates both
+    appear; app.py uses exactly this set to decide which findings get an event row."""
+    # New finding => appears in changed.
+    seed, delta_new = merge({}, [_f(fingerprint="fp1")])
+    assert delta_new["changed"] == ["fp1"]
+
+    # A genuinely updating report on an existing fp (newer last_seen + new operator)
+    # AND an untouched fp in the same batch => only the changed one is reported.
+    result, delta = merge(seed, [
+        _f(fingerprint="fp1", operator_id="bob",
+           last_seen="2026-08-10T12:00:00Z", severity="critical"),
+        _f(fingerprint="fp1", operator_id="bob",  # duplicate fp in-batch => deduped
+           last_seen="2026-08-10T12:00:00Z", severity="critical"),
+    ])
+    assert delta["new"] == 0 and delta["updated"] == 1
+    assert delta["changed"] == ["fp1"]  # deduped, listed once
+    assert result[("eng1", "fp1")].reported_by == {"alice", "bob"}
+    assert result[("eng1", "fp1")].severity == "critical"

@@ -129,12 +129,23 @@ def merge(existing: dict[tuple, AggFinding],
     """Fold ``incoming`` findings into a copy of ``existing``.
 
     Returns ``(new_aggregate_map, delta)`` where
-    ``delta = {"new", "updated", "operators_added"}``. Freshest ``last_seen``
-    wins for mutable display fields; ``reported_by`` unions; ``first_seen`` mins.
-    The input map is never mutated.
+    ``delta = {"new", "updated", "operators_added", "changed"}``. Freshest
+    ``last_seen`` wins for mutable display fields; ``reported_by`` unions;
+    ``first_seen`` mins. The input map is never mutated.
+
+    ``delta["new"]``/``["updated"]`` stay integer counts; ``delta["changed"]``
+    is the list of fingerprints this batch NEW-created or actually mutated. It
+    is the authoritative "what really changed" set: a re-push of byte-identical
+    findings leaves the aggregate untouched, so it neither counts as updated nor
+    appears in ``changed``. app.py's push handler pulls it out to append event-log
+    rows ONLY for findings that changed (not one per finding in the whole batch).
     """
     result: dict[tuple, AggFinding] = {k: _clone(v) for k, v in existing.items()}
     delta = {"new": 0, "updated": 0, "operators_added": 0}
+    # Fingerprints that were new-created or genuinely mutated by this batch. A dict
+    # (over a set) both dedups a fingerprint that recurs within one batch AND keeps
+    # first-touch order stable, which the tests read back deterministically.
+    changed: dict[str, None] = {}
 
     for f in incoming:
         key = agg_key(f)
@@ -154,13 +165,18 @@ def merge(existing: dict[tuple, AggFinding],
             )
             delta["new"] += 1
             delta["operators_added"] += 1
+            changed[f.fingerprint] = None
             continue
 
-        # Existing aggregate: touch => counts as an update.
-        delta["updated"] += 1
+        # Existing aggregate: only count it as an update if a field ACTUALLY changes.
+        # A re-push identical to what is already stored (same operator, no fresher
+        # last_seen, no earlier first_seen) must leave the aggregate — and the delta —
+        # untouched, so "updated" reflects real activity, not merely touched rows.
+        mutated = False
         if f.operator_id not in agg.reported_by:
             agg.reported_by.add(f.operator_id)
             delta["operators_added"] += 1
+            mutated = True
 
         # Freshest wins for mutable display fields (strictly newer INSTANT only).
         if _newer(f.last_seen, agg.last_seen):
@@ -170,9 +186,16 @@ def merge(existing: dict[tuple, AggFinding],
             agg.title = f.title
             agg.asset = f.asset
             agg.data = dict(f.data)
+            mutated = True
 
         # Oldest sighting wins for first_seen (again by instant, not string order).
         if _newer(agg.first_seen, f.last_seen):
             agg.first_seen = f.last_seen
+            mutated = True
 
+        if mutated:
+            delta["updated"] += 1
+            changed[f.fingerprint] = None
+
+    delta["changed"] = list(changed)
     return result, delta
