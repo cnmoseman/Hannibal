@@ -51,11 +51,34 @@ PASS_FILE="$(mktemp)"; export PASS_FILE
 printf '%s' "${PROV_PASS}" > "${PASS_FILE}"
 trap 'rm -f "${PASS_FILE}"' EXIT
 
+# 3.5 Constrained ENROLLMENT provisioner. The signer uses a DEDICATED provisioner
+# for /v1/enroll -- capped to short-lived certs (--x509-max-dur) and isolated from
+# the admin provisioner that mints server/bootstrap certs. Defense in depth beneath
+# the signer's in-code CN/SAN policy. Needs the CA's remote admin API
+# (DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT=true). Idempotent + non-fatal: if it can't
+# be created the signer falls back to the admin provisioner (SIGNER_PROVISIONER).
+if ! step ca provisioner list 2>/dev/null | grep -q '"enroll@team"'; then
+  echo "[cert-init] adding constrained enroll@team provisioner ..."
+  if step ca provisioner add enroll@team --type JWK --create \
+        --password-file "${PASS_FILE}" \
+        --admin-subject "${CA_ADMIN_SUBJECT:-step}" \
+        --admin-provisioner "${PROVISIONER}" \
+        --admin-password-file "${PASS_FILE}" \
+        --x509-max-dur 24h >/dev/null 2>&1; then
+    echo "[cert-init]   enroll@team added (client leaves, <=24h)"
+  else
+    echo "[cert-init]   WARN: enroll@team add failed; signer will use ${PROVISIONER}" >&2
+  fi
+fi
+
 # 4. Mint via the cert-issuance helpers (sourced, not executed).
 # shellcheck source=bootstrap.sh
 . "${SCRIPT_DIR}/bootstrap.sh"
+# Server SANs: the in-network names, plus an optional public FQDN (SERVER_FQDN) so
+# a remote operator verifying TLS against the team CA succeeds. Unset -> lab only.
+# shellcheck disable=SC2086
 issue_server_cert   "command-post" "${OUT_DIR}/command-post.crt" "${OUT_DIR}/command-post.key" \
-                    command-post nginx localhost
+                    command-post nginx localhost ${SERVER_FQDN:+$SERVER_FQDN}
 issue_operator_cert "alice" "${OUT_DIR}/alice.crt" "${OUT_DIR}/alice.key" "alice@team"
 issue_operator_cert "bob"   "${OUT_DIR}/bob.crt"   "${OUT_DIR}/bob.key"   "bob@team"
 

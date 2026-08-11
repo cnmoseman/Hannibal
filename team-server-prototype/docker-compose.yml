@@ -40,6 +40,9 @@ services:
       DOCKER_STEPCA_INIT_DNS_NAMES: step-ca,localhost
       DOCKER_STEPCA_INIT_PROVISIONER_NAME: ${CA_PROVISIONER:-admin@team}
       DOCKER_STEPCA_INIT_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
+      # Remote admin API — lets cert-init add the constrained enroll provisioner
+      # over the API instead of editing ca.json + restarting the CA.
+      DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT: "true"
     volumes:
       - stepca:/home/step
       - certs:/certs:ro
@@ -64,6 +67,9 @@ services:
       PROVISIONER: ${CA_PROVISIONER:-admin@team}
       STEPCA_INIT_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
       ENGAGEMENT_ID: ${ENGAGEMENT_ID:-eng-1}
+      # Public hostname for the server cert SANs (remote operators verify against
+      # the team CA). Empty = in-network names only (lab). See docs/deploy-aws.md.
+      SERVER_FQDN: ${SERVER_FQDN:-}
     volumes:
       - certs:/certs                 # rw — cert-init is the sole writer
       - stepca:/stepca:ro            # ro — read the CA root to bootstrap trust
@@ -130,10 +136,10 @@ services:
     environment:
       SIGNER_TOKEN: ${SIGNER_TOKEN:-changeit-signer-dev-only}
       CA_URL: https://step-ca:9000
-      # Reuses the admin provisioner for the prototype; the signer's own CN/SAN
-      # policy is the identity gate. A dedicated constrained provisioner (operator:*
-      # client, short TTL) is the hardening follow-up.
-      SIGNER_PROVISIONER: ${CA_PROVISIONER:-admin@team}
+      # Dedicated CONSTRAINED provisioner created by cert-init (short-lived certs,
+      # isolated from the admin provisioner). The signer's own CN/SAN policy remains
+      # the identity gate; this caps lifetime + blast radius at the CA level too.
+      SIGNER_PROVISIONER: ${SIGNER_PROVISIONER:-enroll@team}
       SIGNER_PROV_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
       SIGNER_PASS_FILE: /tmp/signer/prov-pass
       CA_ROOT: /certs/root_ca.crt
