@@ -44,6 +44,42 @@ def touched_targets(findings: Iterable[Any]) -> tuple[set[str], set[str]]:
     return assets, cves
 
 
+def deconfliction(assignments: Iterable[dict]) -> list[dict]:
+    """Group assignments by target so a lead or operator can see who is on what and
+    spot collisions — a target two or more DISTINCT operators are assigned. Grouping
+    is per engagement and per normalized (case/space-folded) target value, so the same
+    IP under two engagements is never a false collision. Rows sort collisions first,
+    then by how many operators are on the target, then by value.
+
+    Each row: {engagement_id, value, types[], operators[{operator,status}], collision}.
+    """
+    groups: dict[tuple, dict] = {}
+    for a in assignments:
+        tval = (a.get("target_value") or "").strip()
+        op = a.get("operator_id") or ""
+        if not tval or not op:
+            continue
+        eng = a.get("engagement_id") or ""
+        key = (eng, tval.lower())
+        g = groups.setdefault(key, {"engagement_id": eng, "value": tval,
+                                    "types": set(), "operators": {}})
+        ttype = (a.get("target_type") or "").strip().lower()
+        if ttype:
+            g["types"].add(ttype)
+        # Last write wins per operator (an operator has at most one live status on a
+        # target); keep whatever the store returned last for them.
+        g["operators"][op] = (a.get("status") or "assigned").lower()
+    rows: list[dict] = []
+    for g in groups.values():
+        ops = [{"operator": op, "status": g["operators"][op]} for op in sorted(g["operators"])]
+        rows.append({"engagement_id": g["engagement_id"], "value": g["value"],
+                     "types": sorted(g["types"]), "operators": ops,
+                     "collision": len(ops) > 1})
+    rows.sort(key=lambda r: (not r["collision"], -len(r["operators"]),
+                             r["engagement_id"], r["value"].lower()))
+    return rows
+
+
 def assignments_to_advance(assignments: Iterable[dict], assets: set[str],
                            cves: set[str]) -> list[int]:
     """Ids of the assignments a push should auto-advance: those currently `assigned`

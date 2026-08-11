@@ -845,8 +845,14 @@ def create_app() -> FastAPI:
     async def list_assignments_admin(engagement_id: str | None = None,
                                      operator_id: str | None = None,
                                      lead: str = Depends(require_lead)) -> JSONResponse:
-        return JSONResponse({"assignments": store.list_assignments(
-            engagement_id=engagement_id, operator_id=operator_id)})
+        rows = store.list_assignments(engagement_id=engagement_id, operator_id=operator_id)
+        # The deconfliction map always spans ALL operators (never the operator_id
+        # filter) — a collision is only visible when both sides of it are present. When
+        # there is no operator filter (the dashboard's default load), `rows` already IS
+        # that full set, so reuse it instead of a second identical query.
+        team = rows if operator_id is None else store.list_assignments(engagement_id=engagement_id)
+        return JSONResponse({"assignments": rows,
+                             "deconfliction": assignments_mod.deconfliction(team)})
 
     # -- operator assignments (mTLS, scoped to the calling operator) --------
     def _cert_operator(request: Request) -> tuple[str, JSONResponse | None]:
@@ -871,6 +877,21 @@ def create_app() -> FastAPI:
             return err
         return JSONResponse({"assignments": store.list_assignments(
             engagement_id=engagement_id, operator_id=operator_id)})
+
+    @app.get("/v1/assignments/team")
+    async def team_assignments(request: Request,
+                               engagement_id: str | None = None) -> JSONResponse:
+        """Read-only deconfliction map for an engagement the caller is enrolled in: ALL
+        operators' assignments grouped by target, collisions flagged, so an operator can
+        see who is on what and not double-work a target. Enrollment-gated exactly like
+        /v1/pull (the shared _operator gate) — the team map is visible only for
+        engagements the caller is in, and it is read-only."""
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        rows = store.list_assignments(engagement_id=engagement_id)
+        return JSONResponse({"engagement_id": engagement_id,
+                             "targets": assignments_mod.deconfliction(rows)})
 
     @app.patch("/v1/assignments/{assignment_id}")
     async def update_my_assignment(assignment_id: str, request: Request) -> JSONResponse:

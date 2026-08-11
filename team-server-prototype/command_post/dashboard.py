@@ -348,6 +348,17 @@ _PAGE = r"""<!doctype html>
   .opact{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
   .opact input{width:130px;}
   .opempty{color:var(--text-muted);padding:16px 8px;}
+  /* deconfliction — who's on what, collisions surfaced */
+  .decon-sub{font-size:12px;color:var(--text-muted);margin:-6px 0 14px;}
+  .deconlist{display:flex;flex-direction:column;gap:8px;}
+  .deconrow{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 12px;
+    border:1px solid var(--border);border-radius:9px;background:var(--bg-surface);}
+  .deconrow.hot{border-color:rgba(255,159,10,0.5);background:rgba(255,159,10,0.08);}
+  .deconval{font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary);margin-right:auto;}
+  .deconval .eng{color:var(--text-muted);font-size:11px;margin-left:7px;}
+  .deconops{display:flex;flex-wrap:wrap;gap:5px;}
+  .decontag{font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.06em;
+    color:var(--orange);border:1px solid rgba(255,159,10,0.5);border-radius:4px;padding:2px 6px;white-space:nowrap;}
 </style></head>
 <body>
 <header>
@@ -401,6 +412,11 @@ _PAGE = r"""<!doctype html>
       <div id="as_msg" class="opmsg"></div>
       <table class="optable"><thead><tr><th>Operator</th><th>Target</th><th>Note</th><th>Status</th></tr></thead>
         <tbody id="as_list"><tr><td colspan="4" class="opempty">No assignments yet.</td></tr></tbody></table>
+    </section>
+    <section class="opcard">
+      <h2>Deconfliction</h2>
+      <div class="decon-sub">Who&rsquo;s on what, per target &middot; collisions first &mdash; so nobody double-works a host.</div>
+      <div id="decon_list"><div class="opempty">Loading&hellip;</div></div>
     </section>
   </div>
 </main>
@@ -638,15 +654,32 @@ async function opRevoke(op){
   try{await opApi('POST','/admin/operators/'+encodeURIComponent(op)+'/revoke');loadOperators();}
   catch(e){const m=document.getElementById('op_rmsg');m.className='opmsg err';m.textContent=e.message;}
 }
+// assignment-status colour, shared by the deconfliction map (mirrors the coverage
+// panel: assigned=muted, in_progress=blue, done=green).
+const ASTAT={assigned:'var(--text-muted)',in_progress:'var(--blue)',done:'var(--green)'};
+const statusCol=s=>ASTAT[s]||'var(--text-secondary)';
+function renderDecon(decon){
+  const de=document.getElementById('decon_list');
+  if(!de) return;
+  if(!decon||!decon.length){de.innerHTML='<div class="opempty">No assignments yet.</div>';return;}
+  de.innerHTML='<div class="deconlist">'+decon.map(t=>{
+    const chips=(t.operators||[]).map(o=>`<span class="covchip" title="${esc(o.status)}" style="border-color:${statusCol(o.status)};color:${statusCol(o.status)}">${esc(o.operator)}</span>`).join('');
+    const eng=t.engagement_id?`<span class="eng">${esc(t.engagement_id)}</span>`:'';
+    const tag=t.collision?`<span class="decontag">COLLISION &middot; ${(t.operators||[]).length}</span>`:'';
+    return `<div class="deconrow${t.collision?' hot':''}"><span class="deconval">${esc(t.value)}${eng}</span><span class="deconops">${chips}</span>${tag}</div>`;
+  }).join('')+'</div>';
+}
 async function loadAssignments(){
   const tb=document.getElementById('as_list');
   try{
-    const {assignments}=await opApi('GET','/admin/assignments');
-    if(!assignments.length){tb.innerHTML='<tr><td colspan="4" class="opempty">No assignments yet.</td></tr>';return;}
-    tb.innerHTML=assignments.map(a=>`<tr><td><span class="id">${esc(a.operator_id)}</span></td>
+    const resp=await opApi('GET','/admin/assignments');
+    const assignments=resp.assignments||[];
+    tb.innerHTML=assignments.length?assignments.map(a=>`<tr><td><span class="id">${esc(a.operator_id)}</span></td>
       <td><span class="opchip">${esc(a.target_type)}</span> <span class="id">${esc(a.target_value)}</span></td>
       <td>${esc(a.note||'')}</td>
-      <td><span class="opbadge ${a.status==='done'?'active':''}">${esc(a.status)}</span></td></tr>`).join('');
+      <td><span class="opbadge ${a.status==='done'?'active':''}">${esc(a.status)}</span></td></tr>`).join('')
+      :'<tr><td colspan="4" class="opempty">No assignments yet.</td></tr>';
+    renderDecon(resp.deconfliction);
   }catch(e){/* roster msg already surfaces auth errors */}
 }
 async function opAssign(){

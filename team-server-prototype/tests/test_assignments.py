@@ -220,3 +220,65 @@ def test_push_with_non_dict_finding_data_still_advances(monkeypatch):
          "source": "nuclei", "data": ["not", "a", "dict"]}]})
     assert r.status_code == 200 and r.json()["advanced_assignments"] == [aid]
     assert c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_LEAD).status_code == 200
+
+
+# ── deconfliction map (Phase 4: who's on what, collisions) ────────────────────
+
+def _d(operator_id, value, *, engagement_id="e", target_type="ip", status="assigned"):
+    return {"engagement_id": engagement_id, "operator_id": operator_id,
+            "target_type": target_type, "target_value": value, "status": status}
+
+
+def test_deconfliction_groups_and_flags_collisions():
+    rows = [_d("alice", "8.8.8.8"), _d("bob", "8.8.8.8", status="in_progress"),
+            _d("alice", "solo", target_type="host", status="done")]
+    d = A.deconfliction(rows)
+    assert d[0]["value"] == "8.8.8.8" and d[0]["collision"] is True   # collision sorts first
+    assert {o["operator"] for o in d[0]["operators"]} == {"alice", "bob"}
+    assert d[1]["value"] == "solo" and d[1]["collision"] is False
+
+
+def test_deconfliction_scopes_collision_per_engagement():
+    # The same IP under two engagements is NOT a collision.
+    rows = [_d("alice", "1.1.1.1", engagement_id="e1"),
+            _d("bob", "1.1.1.1", engagement_id="e2")]
+    d = A.deconfliction(rows)
+    assert len(d) == 2 and all(not r["collision"] for r in d)
+
+
+def test_deconfliction_case_folds_and_skips_blank_targets():
+    rows = [_d("alice", "Web-01", target_type="host"),
+            _d("bob", "web-01", target_type="host"),
+            _d("cara", "   ", target_type="host")]  # blank -> not a target
+    d = A.deconfliction(rows)
+    assert len(d) == 1 and d[0]["collision"] is True and len(d[0]["operators"]) == 2
+
+
+def test_admin_assignments_includes_deconfliction(monkeypatch):
+    c = _client(monkeypatch)
+    _assign(c, operator_id="alice", target_type="ip", target_value="8.8.8.8")
+    _assign(c, operator_id="bob", target_type="ip", target_value="8.8.8.8")
+    d = c.get("/admin/assignments", auth=_LEAD).json()
+    assert "deconfliction" in d
+    assert d["deconfliction"][0]["value"] == "8.8.8.8" and d["deconfliction"][0]["collision"] is True
+
+
+def test_team_deconfliction_map_visible_to_enrolled_operator(monkeypatch):
+    c = _client(monkeypatch)
+    _assign(c, operator_id="alice", target_type="ip", target_value="8.8.8.8")
+    _assign(c, operator_id="bob", target_type="ip", target_value="8.8.8.8")
+    # an enrolled operator sees the WHOLE team map (all operators), read-only.
+    r = c.get("/v1/assignments/team", headers=_ALICE, params={"engagement_id": "eng-1"})
+    assert r.status_code == 200
+    top = r.json()["targets"][0]
+    assert top["value"] == "8.8.8.8" and top["collision"] is True
+    assert {o["operator"] for o in top["operators"]} == {"alice", "bob"}
+
+
+def test_team_deconfliction_requires_trust_and_enrollment(monkeypatch):
+    c = _client(monkeypatch)
+    assert c.get("/v1/assignments/team", params={"engagement_id": "eng-1"}).status_code == 403  # no cert
+    assert c.get("/v1/assignments/team", headers=_EVE, params={"engagement_id": "eng-1"}).status_code == 403  # untrusted
+    assert c.get("/v1/assignments/team", headers=_ALICE).status_code == 400  # engagement required
+    # alice is enrolled in eng-1, not eng-9 -> no cross-engagement peek.
+    assert c.get("/v1/assignments/team", headers=_ALICE, params={"engagement_id": "eng-9"}).status_code == 403
