@@ -62,8 +62,10 @@ def _post_enroll(base_url: str, payload: dict, ca_pem: str | None,
                  verify_tls: bool, transport) -> tuple[int, dict]:
     """POST the enroll payload; returns (status, json). transport is injected in
     tests. The real path verifies the CP's TLS against the provided CA PEM when
-    given (the secure default); without a CA it only proceeds when verify_tls is
-    explicitly disabled (trust-on-first-use), never silently."""
+    given (the secure default). Without a CA it proceeds only when verify_tls is
+    explicitly disabled, which performs NO server-certificate verification at all
+    (it is NOT trust-on-first-use — there is no cert pinning); use only in a
+    trusted lab."""
     if transport is not None:
         return transport(f"{base_url.rstrip('/')}/v1/enroll", payload)
 
@@ -74,15 +76,15 @@ def _post_enroll(base_url: str, payload: dict, ca_pem: str | None,
 
     verify: object = True
     tmp_ca_path: str | None = None
-    if ca_pem:
-        fh = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False)
-        fh.write(ca_pem)
-        fh.close()
-        tmp_ca_path = fh.name
-        verify = tmp_ca_path
-    elif not verify_tls:
-        verify = False
     try:
+        if ca_pem:
+            # Create + write inside the try so cleanup always covers it.
+            fd, tmp_ca_path = tempfile.mkstemp(suffix=".pem")
+            with os.fdopen(fd, "w") as fh:
+                fh.write(ca_pem)
+            verify = tmp_ca_path
+        elif not verify_tls:
+            verify = False
         resp = httpx.post(f"{base_url.rstrip('/')}/v1/enroll", json=payload,
                           verify=verify, timeout=30.0)
         try:
@@ -113,6 +115,11 @@ def join_command_post(base_url: str, operator_id: str, token: str, *,
     """
     if not base_url:
         raise JoinError("Command Post URL is required")
+    if not base_url.lower().startswith("https://"):
+        # The one-time token is a bearer credential; it must never cross the wire
+        # in cleartext, so http:// is refused regardless of the verify_tls setting.
+        raise JoinError("Command Post URL must use https:// (the join token must "
+                        "not travel in cleartext)")
     if not token:
         raise JoinError("a join token is required")
     key_pem, csr_pem = build_csr(operator_id)

@@ -144,27 +144,38 @@ def join(req: JoinRequest) -> CommandPostSettings:
     except JoinError as e:
         raise HTTPException(400, str(e))
 
+    # SECURITY: name files from the VALIDATED request id, never the CP-supplied
+    # result.operator_id (a hostile/MITM'd CP could return "../.." for an arbitrary
+    # file write). A CP that echoes a different id is misbehaving -> refuse.
+    if result.operator_id and result.operator_id != req.operator_id:
+        raise HTTPException(400, "Command Post returned a different operator id")
+    op = req.operator_id
+
     _CERT_DIR.mkdir(parents=True, exist_ok=True)
-    key_path = _CERT_DIR / f"{result.operator_id}.key"
-    cert_path = _CERT_DIR / f"{result.operator_id}.crt"
-    ca_path = _CERT_DIR / f"{result.operator_id}-ca.crt"
-    key_path.write_bytes(result.key_pem)
-    try:
-        os.chmod(key_path, 0o600)  # the private key is a secret
-    except OSError:
-        pass
+    key_path = _CERT_DIR / f"{op}.key"
+    cert_path = _CERT_DIR / f"{op}.crt"
+    ca_path = _CERT_DIR / f"{op}-ca.crt"
+    # Create the private key 0600 from the start — no world-readable window.
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(result.key_pem)
     cert_path.write_text(result.cert_pem, encoding="utf-8")
     if result.ca_pem:
         ca_path.write_text(result.ca_pem, encoding="utf-8")
 
+    # If we have a CA to check against, verification MUST stay on for future pushes,
+    # or a pasted CA would be silently ignored (client.py disables verify when
+    # verify_tls is False). Only allow unverified when there is genuinely no CA.
+    stored_verify = True if result.ca_pem else req.verify_tls
+
     _persist_cp({
         "enabled": True,
         "base_url": req.base_url.rstrip("/"),
-        "operator_id": result.operator_id,
+        "operator_id": op,
         "client_cert": str(cert_path),
         "client_key": str(key_path),
         "ca_cert": str(ca_path) if result.ca_pem else "",
-        "verify_tls": req.verify_tls,
+        "verify_tls": stored_verify,
     })
     return _current()
 

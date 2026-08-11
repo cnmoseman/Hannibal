@@ -54,6 +54,34 @@ def test_join_route_rejects_unsafe_operator_id():
     assert e.value.status_code == 400
 
 
+def test_join_route_refuses_cp_returned_mismatched_id(tmp_path, monkeypatch):
+    # A hostile/MITM'd CP echoes a traversal id; the route must refuse and never
+    # build a filename from it (path-traversal / arbitrary write defense).
+    monkeypatch.setattr(ts, "_CERT_DIR", tmp_path / "cp_certs")
+    monkeypatch.setattr(ts, "join_command_post", lambda base_url, operator_id, token, **kw: JoinResult(
+        operator_id="../../../../etc/evil", key_pem=b"k", cert_pem="c", ca_pem="ca"))
+    monkeypatch.setattr(ts, "_persist_cp", lambda updates: None)
+    with pytest.raises(HTTPException) as e:
+        ts.join(ts.JoinRequest(base_url="https://cp:8443", operator_id="carol", token="t"))
+    assert e.value.status_code == 400
+
+
+def test_join_route_forces_verify_tls_when_ca_present(tmp_path, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(ts, "_CERT_DIR", tmp_path / "cp_certs")
+    monkeypatch.setattr(ts, "join_command_post", lambda base_url, operator_id, token, **kw: JoinResult(
+        operator_id="carol",
+        key_pem=b"-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----\n",
+        cert_pem="leaf", ca_pem="ca-pem"))
+    monkeypatch.setattr(ts, "_persist_cp", lambda updates: captured.update(updates))
+    monkeypatch.setattr(ts, "_current", lambda: ts.CommandPostSettings())
+    # Operator unchecked Verify TLS, but a CA was obtained -> stored verify is forced on.
+    ts.join(ts.JoinRequest(base_url="https://cp:8443", operator_id="carol", token="t",
+                           ca_cert="", verify_tls=False))
+    assert captured["verify_tls"] is True
+    assert captured["ca_cert"].endswith("carol-ca.crt")
+
+
 def test_join_route_requires_base_url_and_token():
     with pytest.raises(HTTPException):
         ts.join(ts.JoinRequest(base_url="", operator_id="carol", token="t"))

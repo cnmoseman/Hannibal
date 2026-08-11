@@ -66,6 +66,13 @@ def test_join_raises_on_rejection():
         join_command_post("https://cp.example:8443", "carol", "bad", transport=transport)
 
 
+def test_join_rejects_non_https_url():
+    # The one-time token must not cross the wire in cleartext.
+    with pytest.raises(JoinError):
+        join_command_post("http://cp.example:8443", "carol", "tok",
+                          transport=lambda url, payload: (200, {}))
+
+
 def test_join_raises_when_no_cert_returned():
     def transport(url, payload):
         return 200, {"ca": "x", "operator_id": "carol"}   # missing cert
