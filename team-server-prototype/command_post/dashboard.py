@@ -2,10 +2,10 @@
 
 Styled to match the Hannibal app (dark Apple-grays, bronze war-elephant accent,
 SF-Pro/Inter sans, semantic severity colors). Server-rendered shell that hydrates
-from GET /v1/metrics and refreshes in place (no reload) — KPI scorecard, severity
-donut, MITRE ATT&CK kill-chain coverage, blast-radius assets, tool mix, command
-tempo, CVE/KEV exposure, discovery timeline, operator contribution, and off-box
-audit integrity. All charts are hand-drawn SVG (no external libraries, CSP-safe).
+from GET /v1/metrics and refreshes in place (no reload): KPI scorecard, severity
+donut, exploitability + CVE/KEV exposure, blast-radius assets, tool mix, command
+tempo, discovery timeline, operator contribution, and off-box audit integrity. All
+charts are hand-drawn SVG (no external libraries, CSP-safe).
 
 render() takes the aggregates only to keep the app-factory call site unchanged; the
 real data comes from the metrics endpoint the client fetches on load.
@@ -179,26 +179,32 @@ _PAGE = r"""<!doctype html>
   .integrity .t b{color:var(--text-primary);display:block;}
   .empty{padding:60px 20px;text-align:center;color:var(--text-muted);}
   .empty .big{font-size:15px;color:var(--text-secondary);margin-bottom:6px;}
-  .foot{margin-top:16px;font-size:11px;color:var(--text-muted);text-align:center;}
+  .foot{margin:16px 0 40px;font-size:11px;color:var(--text-muted);text-align:center;}
   .muted{color:var(--text-muted);}
+  /* Visually-hidden but exposed to assistive tech (heading outline + labels). */
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+    clip:rect(0 0 0 0);white-space:nowrap;border:0;}
 </style></head>
 <body>
-<header class="cp-header">
-  <div class="frieze left" aria-hidden>__MEANDER__</div>
-  <div class="frieze right" aria-hidden>__MEANDER__</div>
-  <div class="cp-title">
-    <div class="logo" data-text="&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;" role="img" aria-label="Hannibal">&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;</div>
-    <div class="status-text">OFFE&#928;S&#921;VE SECUR&#921;TY &#916;SS&#921;ST&#916;&#928;T &middot; COMM&#916;&#928;D POST</div>
+<header>
+  <h1 class="sr-only">Hannibal Command Post</h1>
+  <div class="cp-header">
+    <div class="frieze left" aria-hidden>__MEANDER__</div>
+    <div class="frieze right" aria-hidden>__MEANDER__</div>
+    <div class="cp-title">
+      <div class="logo" data-text="&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;" role="img" aria-label="Hannibal">&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;</div>
+      <div class="status-text">OFFE&#928;S&#921;VE SECUR&#921;TY &#916;SS&#921;ST&#916;&#928;T &middot; COMM&#916;&#928;D POST</div>
+    </div>
   </div>
+  <div class="subbar"><div class="subbar-in">
+    <select id="picker" aria-label="Engagement" style="display:none"></select>
+    <div class="live" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="livetext">Live</span></div>
+  </div></div>
 </header>
-<div class="subbar"><div class="subbar-in">
-  <select id="picker" style="display:none"></select>
-  <div class="live"><span class="dot"></span><span id="livetext">Live</span></div>
-</div></div>
-<div class="wrap">
+<main class="wrap">
   <div id="app"><div class="empty"><div class="big">Loading engagement&hellip;</div></div></div>
-  <div class="foot">Aggregate view &middot; data-only, cross-operator &middot; refreshes every 8s</div>
-</div>
+</main>
+<footer class="foot">Aggregate view &middot; data-only, cross-operator &middot; refreshes every 8s</footer>
 <script>
 const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 // esc escapes & < > " — sufficient because operator-supplied values only ever land
@@ -217,7 +223,7 @@ function donut(parts,total){
   const size=132,sw=15,r=(size-sw)/2,cx=size/2,C=2*Math.PI*r;let off=0,arcs='';
   const tt=parts.reduce((a,p)=>a+p.count,0)||1;
   parts.forEach(p=>{const len=p.count/tt*C;arcs+=`<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${p.color}" stroke-width="${sw}" stroke-dasharray="${len} ${C-len}" stroke-dashoffset="${-off}" transform="rotate(-90 ${cx} ${cx})"/>`;off+=len;});
-  return `<div class="donut"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
+  return `<div class="donut"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true" focusable="false">
     <circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="var(--bg-surface)" stroke-width="${sw}"/>${arcs}</svg>
     <div class="center"><div><div class="n">${n(total)}</div><div class="l">${GK(arguments[2]||'Findings')}</div></div></div></div>`;
 }
@@ -289,24 +295,36 @@ function render(m){
     `<div class="kpis">${kpis}</div><div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
 }
 
-let ENG=null, ENGS=[];
+let ENG=null, ENGS=[], LAST='', SEQ=0;
 async function loadEngagements(){
   const r=await fetch('/v1/metrics',{headers:{'Accept':'application/json'}});
   if(!r.ok) throw new Error('auth');
   const d=await r.json(); ENGS=d.engagements||[];
   const pick=document.getElementById('picker');
   if(ENGS.length>1){pick.style.display='';pick.innerHTML=ENGS.map(e=>`<option value="${esc(e.id)}">${esc(e.id)} (${e.findings})</option>`).join('');
-    pick.onchange=()=>{ENG=pick.value;refresh();};}
+    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();};}
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
   if(pick.value!==ENG && ENG) pick.value=ENG;
 }
 async function refresh(){
-  if(!ENG){document.getElementById('app').innerHTML='<div class="empty"><div class="big">No engagements yet</div>Operators haven\'t synced findings to this Command Post.</div>';return;}
+  if(!ENG){document.getElementById('app').innerHTML='<div class="empty"><div class="big">No engagements yet</div>Operators haven\'t synced findings to this Command Post.</div>';LAST='';return;}
+  const seq=++SEQ;  // supersede any in-flight refresh (engagement switch or overlapping heartbeat)
   try{
     const r=await fetch('/v1/metrics?engagement_id='+encodeURIComponent(ENG),{headers:{'Accept':'application/json'}});
-    if(r.ok){render(await r.json());document.getElementById('livetext').textContent='Live';}
+    if(seq!==SEQ) return;                       // a newer refresh started while we awaited — drop this one
+    if(r.ok){
+      const t=await r.text();
+      if(seq!==SEQ) return;
+      // Only re-render when the payload actually changed — the 8s heartbeat is usually a
+      // no-op, and a full innerHTML rebuild would drop focus + in-panel scroll. Depends on
+      // /v1/metrics being byte-deterministic for identical data (compute_metrics has no
+      // timestamp/random field); a volatile field would just disable the skip, never break.
+      // Render BEFORE caching so a parse/render failure doesn't poison LAST and wedge the view.
+      if(t!==LAST){render(JSON.parse(t));LAST=t;}
+      document.getElementById('livetext').textContent='Live';
+    }
     else{document.getElementById('livetext').textContent='Paused';}
-  }catch(e){document.getElementById('livetext').textContent='Offline';}
+  }catch(e){if(seq===SEQ)document.getElementById('livetext').textContent='Offline';}
 }
 (async()=>{try{await loadEngagements();}catch(e){document.getElementById('livetext').textContent='Offline';}await refresh();})();
 setInterval(async()=>{try{if(!ENG)await loadEngagements();}catch(e){}await refresh();},8000);
