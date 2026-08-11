@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Engagement } from '../types';
 import {
   tsGetConfig, tsSaveConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
@@ -55,13 +55,17 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   // The team deconfliction map is per-engagement (the CP requires the engagement id),
   // so it loads only when an engagement is selected — unlike My Assignments, which the
   // CP scopes to our own cert across all engagements.
+  // Drop out-of-order responses: switching engagements fires overlapping fetches, and a
+  // slow response for the previous engagement must not overwrite the current one's map.
+  const deconReq = useRef(0);
   const loadDeconfliction = useCallback(() => {
     if (!cfg.enabled || !cfg.base_url || !engagement) { setDeconfliction([]); setDeconflictErr(null); return; }
+    const seq = ++deconReq.current;
     tsGetDeconfliction(engagement.id)
-      .then(t => { setDeconfliction(t); setDeconflictErr(null); })
+      .then(t => { if (seq === deconReq.current) { setDeconfliction(t); setDeconflictErr(null); } })
       // Surface the CP's message (e.g. "not enrolled in this engagement") rather than
       // silently showing an empty map, which is indistinguishable from a real failure.
-      .catch(e => { setDeconfliction([]); setDeconflictErr(e instanceof Error ? e.message : String(e)); });
+      .catch(e => { if (seq === deconReq.current) { setDeconfliction([]); setDeconflictErr(e instanceof Error ? e.message : String(e)); } });
   }, [cfg.enabled, cfg.base_url, engagement?.id]);
   useEffect(() => { loadDeconfliction(); }, [loadDeconfliction]);
 
@@ -69,6 +73,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     try {
       const updated = await tsSetAssignmentStatus(id, status);
       setAssignments(a => a.map(x => (x.id === id ? updated : x)));
+      loadDeconfliction();  // the team map carries this operator's status too — keep it in sync
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
