@@ -243,9 +243,13 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
         if isinstance(ids, str):
             ids = [ids]
         for cid in ids:
-            if cid and cid not in cve_ids:
-                cve_ids.add(cid)
-                cve_rows.append({"id": cid, "sev": _sev(f.get("severity")),
+            # Normalize identity (strip + upper) so a mixed-case duplicate of the same
+            # CVE is not double-counted — the same rule assignment coverage matching
+            # uses, so the CVE count and the cve-typed badge agree on identity.
+            cu = str(cid).strip().upper()
+            if cu and cu not in cve_ids:
+                cve_ids.add(cu)
+                cve_rows.append({"id": cu, "sev": _sev(f.get("severity")),
                                  "kev": bool(d.get("kev"))})
         if d.get("kev"):
             kev += 1
@@ -268,7 +272,10 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
 
     # ── command tempo ─────────────────────────────────────────────────────────
     cmd_total = len(commands)
-    cmd_blocked = sum(1 for c in commands if c.get("blocked") or (c.get("exit_code") not in (0, None) and c.get("exit_code") != 0))
+    # Trust the `blocked` flag the ingest path already computed (app.activity derives it
+    # from exit_code once, at /v1/activity) — a single source of truth, so the tempo can
+    # never drift from what was recorded.
+    cmd_blocked = sum(1 for c in commands if c.get("blocked"))
     cmd_ok = cmd_total - cmd_blocked
     cmd_by_agent = Counter((c.get("agent_name") or "unknown") for c in commands)
     commands_m = {

@@ -67,6 +67,22 @@ def test_cve_kev_and_command_tempo():
         or (m["commands"]["total"] == 3 and m["commands"]["ok"] == 2 and m["commands"]["blocked"] == 1)
 
 
+def test_cve_ids_case_normalized_for_dedup():
+    # The same CVE in mixed case is ONE CVE (identity normalized upper), consistent
+    # with the coverage/auto-advance matching rule.
+    m = M.compute_metrics([_f("high", cve_ids=["CVE-2021-1234"]),
+                           _f("high", cve_ids=["cve-2021-1234"])], [])
+    assert m["cve"]["count"] == 1
+    assert m["cve"]["top"][0]["id"] == "CVE-2021-1234"
+
+
+def test_command_blocked_trusts_stored_flag():
+    # metrics trusts the ingest-computed `blocked` (single source of truth) and does
+    # NOT re-derive it from exit_code — a command explicitly blocked=False is counted ok.
+    m = M.compute_metrics([], [_c(exit_code=7, blocked=False)])
+    assert m["commands"]["blocked"] == 0 and m["commands"]["ok"] == 1
+
+
 def test_exploitability_tristate():
     m = M.compute_metrics([
         _f("critical", exploitable=True), _f("high", exploitable=True),
