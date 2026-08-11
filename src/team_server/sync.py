@@ -73,7 +73,14 @@ def _finding_to_wire(row: dict, engagement_id: str, operator_id: str) -> dict:
         "title": row.get("title") or "",
         "asset": row.get("asset") or "",
         "operator_id": operator_id,
-        "last_seen": row.get("last_seen") or row.get("created_at") or _now(),
+        # last_seen is folded into the CP idempotency key (wire.idempotency_key), so it
+        # MUST be stable across syncs of an unchanged finding. A real timestamp (last_seen
+        # or created_at) is stable; a synthesized fallback must be a FIXED value — never
+        # a per-sync _now(), which would mint a fresh key every push and make the CP
+        # re-merge the same finding forever (delta[updated]++ + a new event row each time).
+        # Empty string matches what the CP substitutes its own _now() for on display,
+        # while keeping the key deterministic (and matches the operator-agent prototype).
+        "last_seen": row.get("last_seen") or row.get("created_at") or "",
         "data": data,
     }
 

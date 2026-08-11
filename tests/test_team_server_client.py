@@ -84,6 +84,31 @@ def test_finding_to_wire_defaults_severity():
     assert w["severity"] == "info"
 
 
+def test_finding_to_wire_stable_key_for_timestampless_row():
+    # A row with NO last_seen and NO created_at must NOT be stamped with a per-sync now():
+    # last_seen is folded into the CP idempotency key, so a volatile fallback would mint a
+    # fresh key every push and the CP would re-merge (delta[updated]++, new event row) an
+    # unchanged finding forever. Two consecutive syncs of the SAME row → SAME key = replay.
+    row = {"fingerprint": "fp-nots", "source": "nuclei", "severity": "high",
+           "title": "t", "asset": "web01"}  # no last_seen, no created_at
+    w1 = sync._finding_to_wire(row, "eng", "alice")
+    w2 = sync._finding_to_wire(dict(row), "eng", "alice")  # a later, unchanged sync
+    assert w1["last_seen"] == "" and w2["last_seen"] == ""   # synthesized, not now()
+    assert (idempotency_key("alice", "eng", [w1])
+            == idempotency_key("alice", "eng", [w2]))
+
+
+def test_finding_to_wire_genuine_change_still_gets_new_key():
+    # Idempotency must not be weakened for findings that actually change: a re-scan that
+    # bumps severity (last_seen still absent) must produce a DIFFERENT key so the CP merges.
+    base = {"fingerprint": "fp-x", "source": "nuclei", "severity": "high",
+            "title": "t", "asset": "web01"}
+    w_before = sync._finding_to_wire(base, "eng", "alice")
+    w_after = sync._finding_to_wire({**base, "severity": "critical"}, "eng", "alice")
+    assert (idempotency_key("alice", "eng", [w_before])
+            != idempotency_key("alice", "eng", [w_after]))
+
+
 def test_command_to_wire_shapes_activity():
     row = {"timestamp": "2026-08-10T09:00:00Z", "agent_name": "operator",
            "command": "nmap -sV web01", "target": "web01", "exit_code": 0,
