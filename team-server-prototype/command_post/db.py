@@ -302,6 +302,34 @@ class PgStore:
             "UPDATE enrollment_tokens SET used_at = NULL WHERE token_hash = %s",
             (token_hash,))
 
+    # -- named lead accounts + operator roster (mirror MemoryStore) --------------
+    def find_lead(self, username: str) -> dict | None:
+        rows = self._all(
+            "SELECT username, password_hash FROM lead_accounts WHERE username = %s",
+            (username,))
+        if not rows:
+            return None
+        return {"username": rows[0]["username"], "password_hash": rows[0]["password_hash"]}
+
+    def create_lead(self, username: str, password_hash: str) -> bool:
+        """Insert a lead; False if the username already exists (ON CONFLICT no-op)."""
+        rows = self._all(
+            "INSERT INTO lead_accounts (username, password_hash) VALUES (%s, %s) "
+            "ON CONFLICT (username) DO NOTHING RETURNING username",
+            (username, password_hash))
+        return bool(rows)
+
+    def list_operators(self) -> list[dict]:
+        rows = self._all(
+            "SELECT o.id, o.status, "
+            "  COALESCE(array_agg(e.engagement_id) FILTER (WHERE e.engagement_id IS NOT NULL), "
+            "           '{}') AS engagements "
+            "FROM operators o "
+            "LEFT JOIN engagement_enrollment e ON e.operator_id = o.id "
+            "GROUP BY o.id, o.status ORDER BY o.id")
+        return [{"id": r["id"], "status": r["status"],
+                 "engagements": sorted(r["engagements"] or [])} for r in rows]
+
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
                  "reported_by, first_seen, last_seen, data, promoted")

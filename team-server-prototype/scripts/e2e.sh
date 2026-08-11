@@ -106,6 +106,47 @@ case "$CODE" in
   *)           pass "no-cert push rejected (HTTP/curl code $CODE)" ;;
 esac
 
+# ── enrollment: a lead issues a token, a NEW operator self-enrolls ──────────
+echo "== enrollment: lead issues token -> operator redeems =="
+# 1. Lead mints a token via the :8000 management door (from inside the CP container).
+ENROLL_TOKEN="$($COMPOSE exec -T command-post python - <<'PY' 2>/dev/null
+import os, httpx
+r = httpx.post("http://localhost:8000/admin/operators",
+               auth=(os.environ["COMMAND_POST_LEAD_USER"], os.environ["COMMAND_POST_LEAD_PASS"]),
+               json={"operator_id": "eve", "engagements": ["eng-1"]}, timeout=10)
+print(r.json().get("token", "") if r.status_code == 201 else "")
+PY
+)"
+ENROLL_TOKEN="$(printf '%s' "$ENROLL_TOKEN" | tr -d '[:space:]')"
+if [ -n "$ENROLL_TOKEN" ]; then pass "lead issued an enrollment token"; else fail "lead token issuance failed"; fi
+
+# 2. Operator generates a keypair + CN-only CSR locally. CN-only (no SANs) is the
+#    shape the signer's policy accepts and what the HC "Join" flow will produce;
+#    openssl -subj adds no auto-SAN (unlike `step certificate create`).
+openssl ecparam -name prime256v1 -genkey -noout -out /tmp/e2e_eve.key 2>/dev/null
+openssl req -new -key /tmp/e2e_eve.key -out /tmp/e2e_eve.csr -subj "/CN=operator:eve" 2>/dev/null
+
+# 3. Redeem at /v1/enroll over :8443 with NO client cert (the token is the gate).
+$COMPOSE exec -T command-post cat /certs/root_ca.crt > /tmp/e2e_root.crt 2>/dev/null
+python3 - "$ENROLL_TOKEN" > /tmp/e2e_enroll.json <<'PY'
+import json, sys
+print(json.dumps({"token": sys.argv[1], "csr": open("/tmp/e2e_eve.csr").read()}))
+PY
+ECODE="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --cacert /tmp/e2e_root.crt \
+  -X POST "https://localhost:${NGINX_PORT}/v1/enroll" \
+  -H 'Content-Type: application/json' --data @/tmp/e2e_enroll.json 2>/dev/null || echo '000')"
+if [ "$ECODE" = "200" ]; then pass "operator eve enrolled via token (HTTP 200)"; else fail "enroll returned HTTP $ECODE"; fi
+
+# 4. The freshly enrolled operator is now trusted in Postgres.
+EVE="$(psql_scalar "SELECT count(*) FROM operator_certs WHERE operator_id='eve' AND revoked_at IS NULL;")"
+EVE="${EVE:-0}"
+if [ "$EVE" -ge 1 ] 2>/dev/null; then pass "eve has a live cert in the trust store"; else fail "eve absent from operator_certs"; fi
+
+# 5. The management surface must NOT be reachable via the mTLS operator door.
+ACODE="$(curl -sk -o /dev/null -w '%{http_code}' --max-time 15 \
+  "https://localhost:${NGINX_PORT}/admin/operators" 2>/dev/null || echo '000')"
+if [ "$ACODE" = "404" ]; then pass "/admin blocked on the operator door (404)"; else fail "/admin reachable on :8443 (HTTP $ACODE)"; fi
+
 echo
 if [ "$FAILED" -eq 0 ]; then
   echo "===== E2E PASS ====="

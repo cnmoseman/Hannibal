@@ -125,3 +125,15 @@ def signer_url() -> str:
 
 def signer_token() -> str:
     return os.environ.get("COMMAND_POST_SIGNER_TOKEN", "")
+
+
+# --------------------------------------------------------------------------- #
+# Named lead accounts. An initial lead is bootstrapped from env on first boot so a
+# fresh deployment has someone who can create operators; more leads are added via
+# the admin API later. A blank password disables the bootstrap (no default lead).
+# --------------------------------------------------------------------------- #
+def lead_bootstrap() -> tuple[str, str]:
+    return (
+        os.environ.get("COMMAND_POST_LEAD_USER", "lead"),
+        os.environ.get("COMMAND_POST_LEAD_PASS", ""),
+    )

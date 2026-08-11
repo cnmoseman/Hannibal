@@ -31,6 +31,7 @@ from core import certs
 from core import cursor as cursor_mod
 from core import enrollment
 from core import idempotency as idem
+from core import leads
 from core import metrics as metrics_mod
 from core.fingerprint import Finding, compute_fingerprint, merge
 
@@ -89,6 +90,8 @@ class MemoryStore:
         }
         # One-time enrollment tokens, keyed by sha256 hash (never the plaintext).
         self._tokens: dict[str, dict] = {}
+        # Named lead accounts: username -> password_hash (salted PBKDF2).
+        self._leads: dict[str, str] = {}
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -144,6 +147,27 @@ class MemoryStore:
         rec = self._tokens.get(token_hash)
         if rec is not None:
             rec["used_at"] = None
+
+    # -- named lead accounts + operator roster (PgStore twins the same contract) --
+    def find_lead(self, username: str) -> dict | None:
+        h = self._leads.get(username)
+        return {"username": username, "password_hash": h} if h else None
+
+    def create_lead(self, username: str, password_hash: str) -> bool:
+        """Create a lead; returns False if the username already exists (no overwrite)."""
+        if not username or username in self._leads:
+            return False
+        self._leads[username] = password_hash
+        return True
+
+    def list_operators(self) -> list[dict]:
+        """Roster for the admin view: each known operator with its engagements.
+        Derived from live trust/RBAC state (MemoryStore has no status column, so
+        every listed operator is 'active')."""
+        out = [{"id": op, "status": "active", "engagements": sorted(engs)}
+               for op, engs in self._rbac.items()]
+        out.sort(key=lambda r: r["id"])
+        return out
 
     def next_seq(self) -> int:
         self._seq += 1
@@ -306,9 +330,27 @@ def create_app() -> FastAPI:
     # The CSR-signer sidecar client. On app.state so tests can inject a fake.
     app.state.signer = SignerClient(config.signer_url(), config.signer_token())
 
+    # Bootstrap the initial named lead from env on first boot (no-op if the
+    # username already exists or no password is configured), so a fresh deployment
+    # has someone who can create operators.
+    _lead_user, _lead_pass = config.lead_bootstrap()
+    if _lead_pass and store.find_lead(_lead_user) is None:
+        store.create_lead(_lead_user, leads.hash_password(_lead_pass))
+
     # HTTP Basic gate for the human/viewer surface (dashboard + read APIs). The
     # operator write surface (push/pull/promote) is mTLS-only and does NOT use this.
     _basic = HTTPBasic(auto_error=False)
+
+    def require_lead(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
+        """HTTP Basic against NAMED lead accounts (not the shared viewer cred). The
+        returned username stamps the audit's created_by, so management actions are
+        attributable to a person."""
+        if creds is not None:
+            rec = store.find_lead(creds.username)
+            if rec and leads.verify_password(creds.password, rec["password_hash"]):
+                return creds.username
+        raise HTTPException(status_code=401, detail="lead auth required",
+                            headers={"WWW-Authenticate": "Basic"})
 
     def require_viewer(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
         if not viewer.enabled:
@@ -518,6 +560,49 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "enrollment could not be recorded"}, 500)
         return JSONResponse(
             {"cert": signed.cert_pem, "ca": signed.ca_pem, "operator_id": operator_id}, 200)
+
+    # -- admin: operator management (named lead auth) -----------------------
+    @app.post("/admin/operators")
+    async def create_operator(request: Request,
+                              lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead invites an operator: mints a one-time join token for {operator_id,
+        engagements}. The plaintext token is returned ONCE (only its hash is stored)
+        for the lead to hand off; the operator redeems it at /v1/enroll."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        operator_id = body.get("operator_id")
+        engagements = body.get("engagements") or []
+        if not certs.valid_operator_id(operator_id):
+            return JSONResponse({"error": "valid operator_id required"}, 400)
+        if not isinstance(engagements, list) or not all(
+                isinstance(e, str) and e for e in engagements):
+            return JSONResponse({"error": "engagements must be a list of ids"}, 400)
+        try:
+            ttl = int(body.get("ttl_seconds") or enrollment.DEFAULT_TTL_SECONDS)
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "ttl_seconds must be an integer"}, 400)
+        ttl = max(60, min(ttl, 7 * 24 * 3600))  # 1 min .. 7 days
+
+        plaintext, token_hash = enrollment.generate_token()
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat()
+        store.create_enrollment_token(token_hash, operator_id, engagements,
+                                      expires_at, created_by=lead)
+        audit.append(store.audit, _now(), lead, "issue_token", {
+            "operator_id": operator_id, "engagements": engagements,
+        })
+        # token shown ONCE — it is not stored in plaintext and cannot be re-fetched.
+        return JSONResponse({
+            "operator_id": operator_id, "engagements": engagements,
+            "token": plaintext, "expires_at": expires_at,
+        }, 201)
+
+    @app.get("/admin/operators")
+    async def list_operators_admin(lead: str = Depends(require_lead)) -> JSONResponse:
+        return JSONResponse({"operators": store.list_operators()})
 
     # -- P1 read API (viewer Basic auth) ------------------------------------
     @app.get("/v1/findings")
