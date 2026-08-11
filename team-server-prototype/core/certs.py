@@ -9,6 +9,21 @@ rejected" test), and enforce engagement-scoped RBAC on pushes.
 
 from __future__ import annotations
 
+import re
+
+# The canonical operator-id shape — the SINGLE source of truth shared by the
+# signer's CN policy and anywhere an operator id is minted/accepted, so the two
+# can't drift (a CN the signer issues must be one operator_id_from_subject reads
+# back). Safe charset only: no ':' (would break the "operator:<id>" CN prefix) and
+# no whitespace/control that could smuggle a second RDN.
+_OPERATOR_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+def valid_operator_id(operator_id: object) -> bool:
+    """True iff operator_id is a well-formed identifier (str, safe charset, 1..64
+    chars). Non-str input is REJECTED, never raised on — this is a boundary check."""
+    return isinstance(operator_id, str) and _OPERATOR_ID_RE.match(operator_id) is not None
+
 
 def operator_id_from_subject(subject: dict) -> str | None:
     """Derive an operator id from a cert subject.
