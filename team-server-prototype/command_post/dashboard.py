@@ -108,14 +108,31 @@ _PAGE = r"""<!doctype html>
   @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(48,209,88,0.5);}70%{box-shadow:0 0 0 7px rgba(48,209,88,0);}100%{box-shadow:0 0 0 0 rgba(48,209,88,0);}}
   @media(prefers-reduced-motion:reduce){.live .dot{animation:none;}}
 
-  /* KPI scorecard */
-  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px;}
-  .kpi{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);
-    padding:14px 16px;box-shadow:var(--shadow-sm);position:relative;overflow:hidden;}
-  .kpi::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent,transparent);}
-  .kpi .n{font-family:var(--font-mono);font-size:28px;font-weight:600;letter-spacing:-0.02em;line-height:1;color:var(--val,var(--text-primary));font-variant-numeric:tabular-nums;}
-  .kpi .l{font-size:11px;letter-spacing:0.05em;text-transform:uppercase;color:var(--text-muted);margin-top:7px;}
-  .kpi .sub{font-size:11px;color:var(--text-secondary);margin-top:2px;}
+  /* Command board — one banded scoreboard with real hierarchy: a headline total,
+     an "act now" cluster (the numbers the lead acts on), then progress. No per-card
+     stripes/borders — urgency is carried by the number's own weight + color. */
+  .board{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);
+    box-shadow:var(--shadow-sm);display:flex;margin-bottom:16px;overflow:hidden;}
+  .board-lead{flex:0 0 auto;display:flex;align-items:center;gap:15px;padding:16px 24px;border-right:1px solid var(--border);}
+  .lead-n{font-family:var(--font-mono);font-size:46px;font-weight:600;line-height:0.9;letter-spacing:-0.03em;
+    color:var(--text-primary);font-variant-numeric:tabular-nums;}
+  .lead-l{font-size:12px;letter-spacing:0.07em;text-transform:uppercase;color:var(--text-secondary);}
+  .lead-sub{font-size:11px;color:var(--text-muted);margin-top:4px;}
+  .board-tier{flex:1 1 0;padding:13px 24px;border-right:1px solid var(--border);display:flex;flex-direction:column;gap:11px;justify-content:center;}
+  .board-tier:last-child{border-right:none;}
+  .tier-label{font-size:10px;letter-spacing:0.11em;text-transform:uppercase;color:var(--text-muted);}
+  .tier-label.act{color:color-mix(in srgb,var(--red) 60%,var(--text-muted));}
+  .tier-stats{display:flex;gap:26px;flex-wrap:wrap;}
+  .stat .n{font-family:var(--font-mono);font-size:25px;font-weight:600;line-height:1;letter-spacing:-0.02em;
+    font-variant-numeric:tabular-nums;color:var(--text-primary);display:flex;align-items:center;gap:6px;}
+  .stat .n .tag{font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.06em;color:var(--red);
+    border:1px solid rgba(255,69,58,0.45);border-radius:4px;padding:1px 4px;}
+  .stat .l{font-size:10px;letter-spacing:0.05em;text-transform:uppercase;color:var(--text-muted);margin-top:6px;}
+  /* Stack before the bands would get cramped — no flex-wrap on .board, so the row
+     either fits (tiers shrink to fill) or this stacks it; no mid-row wrap artifacts. */
+  @media(max-width:1000px){.board{flex-direction:column;}
+    .board-lead,.board-tier{border-right:none;border-bottom:1px solid var(--border);}
+    .board-tier:last-child{border-bottom:none;}}
 
   /* grid + panels */
   .grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;}
@@ -232,19 +249,38 @@ function bars(items,opts){opts=opts||{};const max=Math.max(1,...items.map(i=>i.c
     const lb=opts.mono?`<span class="lb mono" title="${esc(i.label)}">${esc(i.label)}</span>`:`<span class="lb" title="${esc(i.label)}">${esc(i.label)}</span>`;
     return `<div class="bar">${lb}<span class="v">${n(i.count)}${i.suffix||''}</span><div class="track"><i style="width:${pc}%;background:${bc}"></i></div></div>`;}).join('')+`</div>`;}
 
-function kpi(v,l,sub,accent,val){return `<div class="kpi" style="${accent?`--accent:${accent};`:''}${val?`--val:${val};`:''}"><div class="n">${n(v)}</div><div class="l">${GK(l)}</div>${sub?`<div class="sub">${esc(sub)}</div>`:''}</div>`;}
+// One board metric: number (optionally colored) + uppercase label, with an optional
+// small tag chip (e.g. KEV). No card chrome — the board bands these together. `val` is a
+// trusted CSS token literal (var(--…)) from the call sites, never data — do not route a
+// data-derived colour through it without escaping (it lands in an unquoted-safe attr).
+function stat(v,l,val,tag){return `<div class="stat"><div class="n"${val?` style="color:${val}"`:''}>${n(v)}${tag?`<span class="tag">${esc(tag)}</span>`:''}</div><div class="l">${GK(l)}</div></div>`;}
 
 function render(m){
   const k=m.kpis||{};
-  const kpis=[
-    kpi(k.findings,'Findings'),
-    kpi(k.critical_high,'Priority (C+H)','needs triage',k.critical_high>0?'var(--red)':'var(--border)',k.critical_high>0?'var(--orange)':null),
-    kpi(k.kev,'Known-Exploited','CISA KEV — act now',k.kev>0?'var(--red)':'var(--border)',k.kev>0?'var(--red)':null),
-    kpi(k.assets,'Assets Affected'),
-    kpi(k.commands,'Commands Run','operational tempo','var(--bronze)'),
-    kpi(k.exploitable,'Exploitable','operator-confirmed',k.exploitable>0?'var(--red)':'var(--border)',k.exploitable>0?'var(--red)':null),
-    kpi(k.promoted,'Report-Ready','promoted findings',k.promoted>0?'var(--green)':'var(--border)',k.promoted>0?'var(--green)':null),
-  ].join('');
+  const opCount=(m.operators||[]).length;
+  // Hierarchy: headline scope → the act-now cluster the lead triages → progress.
+  const board=`<div class="board">
+    <div class="board-lead">
+      <div class="lead-n">${n(k.findings)}</div>
+      <div><div class="lead-l">${GK('Findings')}</div>
+        <div class="lead-sub">across ${n(k.assets)} asset${k.assets===1?'':'s'} &middot; ${n(opCount)} operator${opCount===1?'':'s'}</div></div>
+    </div>
+    <div class="board-tier">
+      <div class="tier-label act">${GK('Act now')}</div>
+      <div class="tier-stats">
+        ${stat(k.critical_high,'Priority C+H',k.critical_high>0?'var(--orange)':null)}
+        ${stat(k.kev,'Known-Exploited',k.kev>0?'var(--red)':null,k.kev>0?'KEV':'')}
+        ${stat(k.exploitable,'Exploitable',k.exploitable>0?'var(--red)':null)}
+      </div>
+    </div>
+    <div class="board-tier">
+      <div class="tier-label">${GK('Progress')}</div>
+      <div class="tier-stats">
+        ${stat(k.commands,'Commands',k.commands>0?'var(--bronze-bright)':null)}
+        ${stat(k.promoted,'Report-Ready',k.promoted>0?'var(--green)':null)}
+      </div>
+    </div>
+  </div>`;
 
   // severity donut
   const sev=(m.severity||[]).map(s=>({name:s.name,count:s.count,color:SC[s.name]||'var(--text-muted)'}));
@@ -292,7 +328,7 @@ function render(m){
   const integ=`<div class="panel col-4">${H2('Audit Integrity')}<div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${GK(ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified'))}</b>hash-chained, off-box</div></div></div>`;
 
   document.getElementById('app').innerHTML =
-    `<div class="kpis">${kpis}</div><div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
+    `${board}<div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
 }
 
 let ENG=null, ENGS=[], LAST='', SEQ=0;
