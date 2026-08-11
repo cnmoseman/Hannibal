@@ -84,6 +84,116 @@ def test_timeline_buckets_by_day():
     assert days["2026-08-06"]["commands"] == 1
 
 
+# ── assignment coverage (Phase 3) ────────────────────────────────────────────────
+
+def _a(operator_id="bob", target_type="ip", target_value="1.1.1.1", status="assigned"):
+    return {"operator_id": operator_id, "target_type": target_type,
+            "target_value": target_value, "status": status}
+
+
+def test_coverage_badges_operator_on_named_asset():
+    findings = [_f("critical", asset="1.1.1.1"), _f("low", asset="2.2.2.2")]
+    m = M.compute_metrics(findings, [], assignments=[_a()])
+    top = {a["asset"]: a for a in m["top_assets"]}
+    assert top["1.1.1.1"]["operators"] == ["bob"]     # badged
+    assert top["2.2.2.2"]["operators"] == []          # nobody on it
+    cov = m["coverage"]
+    assert cov["assigned_assets"] == 1 and cov["total_assets"] == 2
+    assert cov["by_operator"] == [{
+        "operator": "bob",
+        "targets": [{"type": "ip", "value": "1.1.1.1", "status": "assigned"}],
+        "total": 1, "done": 0}]
+
+
+def test_coverage_case_insensitive_asset_match():
+    # a host assignment matches the asset name regardless of case.
+    m = M.compute_metrics([_f("high", asset="Web-01")],
+                          [], assignments=[_a(target_type="host", target_value="web-01")])
+    assert {a["asset"]: a["operators"] for a in m["top_assets"]}["Web-01"] == ["bob"]
+
+
+def test_coverage_cve_assignment_lands_on_every_carrying_asset():
+    findings = [_f("high", asset="web1", cve_ids=["CVE-2021-26855"]),
+                _f("high", asset="web2", cve_ids=["CVE-2021-26855"]),
+                _f("medium", asset="web3", cve_ids=["CVE-9"])]
+    # lower-case target_value proves the CVE match normalizes.
+    m = M.compute_metrics(findings, [], assignments=[
+        _a(operator_id="dana", target_type="cve", target_value="cve-2021-26855",
+           status="in_progress")])
+    top = {a["asset"]: a for a in m["top_assets"]}
+    assert top["web1"]["operators"] == ["dana"] and top["web2"]["operators"] == ["dana"]
+    assert top["web3"]["operators"] == []
+    assert m["coverage"]["assigned_assets"] == 2
+
+
+def test_coverage_unassigned_priority_gaps():
+    findings = [_f("critical", asset="crit-box"), _f("high", asset="high-box"),
+                _f("low", asset="low-box"), _f("critical", asset="covered"),
+                _f("critical", asset="(unattributed)")]  # unnamed -> never a "gap"
+    m = M.compute_metrics(findings, [], assignments=[
+        _a(target_type="asset", target_value="covered")])
+    gaps = [g["asset"] for g in m["coverage"]["unassigned_priority"]]
+    assert "crit-box" in gaps and "high-box" in gaps
+    assert "low-box" not in gaps         # not critical/high
+    assert "covered" not in gaps         # has an operator
+    assert "(unattributed)" not in gaps  # excluded
+    # the coverage ratio counts named assets only on BOTH sides — the (unattributed)
+    # bucket never inflates the denominator (4 named: crit/high/low-box + covered).
+    assert m["coverage"]["total_assets"] == 4 and m["coverage"]["assigned_assets"] == 1
+
+
+def test_coverage_groups_by_operator_and_counts_done():
+    findings = [_f("high", asset="a1"), _f("high", asset="a2")]
+    m = M.compute_metrics(findings, [], assignments=[
+        _a(target_type="asset", target_value="a1", status="done"),
+        _a(target_type="asset", target_value="a2", status="assigned")])
+    bob = m["coverage"]["by_operator"][0]
+    assert bob["operator"] == "bob" and bob["total"] == 2 and bob["done"] == 1
+
+
+def test_coverage_empty_without_assignments():
+    m = M.compute_metrics([_f("low", asset="x")], [])
+    cov = m["coverage"]
+    assert cov["by_operator"] == [] and cov["assigned_assets"] == 0
+    assert cov["unassigned_priority"] == []  # a low asset is not a priority gap
+    # top_assets still carries an (empty) operators list so the renderer can badge.
+    assert m["top_assets"][0]["operators"] == []
+
+
+def test_coverage_badges_all_case_variant_assets():
+    # Two findings-assets differing only in case must BOTH get the badge — a host
+    # assignment can't badge one and leave the other looking like an unassigned gap.
+    findings = [_f("critical", asset="web-01"), _f("critical", asset="Web-01")]
+    m = M.compute_metrics(findings, [], assignments=[
+        _a(target_type="host", target_value="WEB-01")])
+    ops = {a["asset"]: a["operators"] for a in m["top_assets"]}
+    assert ops["web-01"] == ["bob"] and ops["Web-01"] == ["bob"]
+    assert m["coverage"]["unassigned_priority"] == []          # neither variant is a gap
+    # case-variants collapse to ONE covered asset in the ratio.
+    assert m["coverage"]["total_assets"] == 1 and m["coverage"]["assigned_assets"] == 1
+
+
+def test_coverage_counts_assigned_but_unscanned_targets():
+    # A host assigned before it is ever scanned (no finding yet) still reads as covered.
+    findings = [_f("low", asset="scanned-1")]
+    m = M.compute_metrics(findings, [], assignments=[
+        _a(operator_id="bob", target_type="host", target_value="unscanned-2")])
+    cov = m["coverage"]
+    assert cov["total_assets"] == 2 and cov["assigned_assets"] == 1  # unscanned target counts
+    assert cov["by_operator"][0]["targets"][0]["value"] == "unscanned-2"
+
+
+def test_coverage_skips_blank_target_assignment():
+    findings = [_f("high", asset="a1")]
+    m = M.compute_metrics(findings, [], assignments=[
+        _a(operator_id="bob", target_type="asset", target_value="a1"),
+        _a(operator_id="bob", target_type="asset", target_value="   "),  # blank -> ignored
+    ])
+    bob = m["coverage"]["by_operator"][0]
+    assert bob["total"] == 1                                   # the blank target is not counted
+    assert [t["value"] for t in bob["targets"]] == ["a1"]      # and renders no empty chip
+
+
 # ── endpoints ───────────────────────────────────────────────────────────────────
 
 pytest.importorskip("fastapi")

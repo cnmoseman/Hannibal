@@ -277,6 +277,27 @@ _PAGE = r"""<!doctype html>
 
   .op{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:10px;font-weight:600;
     color:var(--bronze-bright);background:var(--bronze-bg);border:1px solid rgba(192,138,62,0.35);text-transform:uppercase;}
+  .op.sm{width:17px;height:17px;font-size:8.5px;}
+  /* operator badges on Top Assets — who's on this asset (Phase 3 coverage) */
+  .opstack{display:inline-flex;gap:3px;margin-right:7px;vertical-align:middle;}
+  /* coverage panel — who's on what + the priority gaps */
+  .covlist{display:flex;flex-direction:column;gap:11px;}
+  .covrow{display:grid;grid-template-columns:auto auto 1fr auto;align-items:center;gap:11px;}
+  .covop{font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary);}
+  .covtargets{display:flex;flex-wrap:wrap;gap:5px;min-width:0;}
+  .covchip{font-family:var(--font-mono);font-size:11px;padding:2px 8px;border-radius:999px;
+    border:1px solid var(--border);background:var(--bg-surface);white-space:nowrap;}
+  .covcount{color:var(--text-muted);font-size:12px;font-variant-numeric:tabular-nums;}
+  .covgaps{margin-top:14px;padding-top:13px;border-top:1px solid var(--border);}
+  .covgaps-h{font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);margin-bottom:9px;}
+  .covgaps-h .hint{text-transform:none;letter-spacing:0;opacity:0.8;margin-left:5px;}
+  .covgapwrap{display:flex;flex-wrap:wrap;gap:7px;}
+  .covgap{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:11.5px;
+    color:var(--text-secondary);border:1px solid var(--border);border-radius:7px;padding:3px 9px;}
+  .covgap i{width:7px;height:7px;border-radius:2px;display:inline-block;flex:0 0 auto;}
+  .covgap b{color:var(--text-primary);}
+  @media(max-width:700px){.covrow{grid-template-columns:auto 1fr;}
+    .covtargets{grid-column:1/-1;} .covcount{grid-column:2;justify-self:end;}}
   .integrity{display:flex;align-items:center;gap:10px;}
   .integrity .badge{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;}
   .integrity.ok .badge{background:rgba(48,209,88,0.13);border:1px solid rgba(48,209,88,0.4);color:var(--green);}
@@ -412,6 +433,18 @@ function bars(items,opts){opts=opts||{};const max=Math.max(1,...items.map(i=>i.c
     const lb=opts.mono?`<span class="lb mono" title="${esc(i.label)}">${esc(i.label)}</span>`:`<span class="lb" title="${esc(i.label)}">${esc(i.label)}</span>`;
     return `<div class="bar">${lb}<span class="v">${n(i.count)}${i.suffix||''}</span><div class="track"><i style="width:${pc}%;background:${bc}"></i></div></div>`;}).join('')+`</div>`;}
 
+// Operator initials badge (data, never ciphered). title carries the full id.
+function opBadge(id,sm){const t=String(id==null?'':id);const ini=t.replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?';
+  return `<span class="op${sm?' sm':''}" title="${esc(t)}">${esc(ini)}</span>`;}
+// Top-assets bars with an operator badge stack — the "who's on this asset" annotation.
+function assetBars(items){const max=Math.max(1,...items.map(i=>i.count));
+  return `<div class="bars">`+items.map(i=>{const pc=i.count/max*100;const bc=SC[i.worst]||'var(--bronze)';
+    const ops=i.operators||[];
+    const badges=ops.length?`<span class="opstack">${ops.map(o=>opBadge(o,true)).join('')}</span>`:'';
+    return `<div class="bar"><span class="lb mono" title="${esc(i.asset)}">${esc(i.asset)}</span>`
+      +`<span class="v">${badges}${n(i.count)}</span>`
+      +`<div class="track"><i style="width:${pc}%;background:${bc}"></i></div></div>`;}).join('')+`</div>`;}
+
 // One board metric: number (optionally colored) + uppercase label, with an optional
 // small tag chip (e.g. KEV). No card chrome — the board bands these together. `val` is a
 // trusted CSS token literal (var(--…)) from the call sites, never data — do not route a
@@ -450,9 +483,9 @@ function render(m){
   const sevLegend=sev.map(s=>`<div class="row"><i style="background:${s.color}"></i><span class="nm">${GK(s.name)}</span><b>${n(s.count)}</b></div>`).join('')||'<span class="muted">no findings</span>';
   const donutPanel=`<div class="panel col-4">${H2('Severity')}<div class="donut-wrap">${donut(sev,k.findings)}<div class="legend">${sevLegend}</div></div></div>`;
 
-  // top assets (blast radius)
-  const assets=(m.top_assets||[]).map(a=>({label:a.asset,count:a.count,color:SC[a.worst]||'var(--bronze)'}));
-  const assetPanel=`<div class="panel col-6">${H2('Top Assets','by finding count, worst-severity colored')}${assets.length?bars(assets,{mono:true}):'<span class="muted">—</span>'}</div>`;
+  // top assets (blast radius) — badged with the operators assigned to each
+  const assets=(m.top_assets||[]);
+  const assetPanel=`<div class="panel col-6">${H2('Top Assets','by finding count · operators badged')}${assets.length?assetBars(assets):'<span class="muted">—</span>'}</div>`;
 
   // tool mix
   const tools=(m.by_tool||[]).map(t=>({label:t.tool,count:t.count}));
@@ -486,12 +519,30 @@ function render(m){
   const ops=(m.operators||[]).map(o=>({label:o.id,count:o.findings,color:'var(--bronze)'}));
   const opPanel=`<div class="panel col-8">${H2('Operators','findings contributed')}${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
 
+  // coverage — who's on what, plus the unassigned priority gaps a lead triages
+  const cov=m.coverage||{by_operator:[],unassigned_priority:[],assigned_assets:0,total_assets:0};
+  const covHint=`who&rsquo;s on what &middot; ${n(cov.assigned_assets)}/${n(cov.total_assets)} assets covered`;
+  const ST={assigned:'var(--text-muted)',in_progress:'var(--blue)',done:'var(--green)'};
+  const covRows=(cov.by_operator||[]).map(o=>{
+    const chips=(o.targets||[]).map(t=>{const col=ST[t.status]||'var(--text-secondary)';
+      return `<span class="covchip" style="border-color:${col};color:${col}" title="${esc(t.type)} &middot; ${esc(t.status)}">${esc(t.value)}</span>`;}).join('');
+    return `<div class="covrow">${opBadge(o.operator)}<span class="covop">${esc(o.operator)}</span>`
+      +`<span class="covtargets">${chips}</span>`
+      +`<span class="covcount num">${n(o.done)}/${n(o.total)}</span></div>`;}).join('');
+  const gaps=(cov.unassigned_priority||[]).map(a=>{const c=SC[a.worst]||'var(--bronze)';
+    return `<span class="covgap" style="border-color:${c}"><i style="background:${c}"></i>${esc(a.asset)} <b class="num">${n(a.count)}</b></span>`;}).join('');
+  const covInner=(covRows||gaps)
+    ? `${covRows?`<div class="covlist">${covRows}</div>`:'<div class="muted">No operators assigned yet &mdash; assign work in the Operators tab.</div>'}`
+      +`${gaps?`<div class="covgaps"><div class="covgaps-h">${GK('Unassigned priority')}<span class="hint">critical &amp; high with no operator</span></div><div class="covgapwrap">${gaps}</div></div>`:''}`
+    : '<span class="muted">No assignments yet, and no unassigned critical/high assets.</span>';
+  const covPanel=`<div class="panel col-12">${H2('Coverage',covHint)}${covInner}</div>`;
+
   // audit integrity
   const ok=m.audit_ok;
   const integ=`<div class="panel col-4">${H2('Audit Integrity')}<div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${GK(ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified'))}</b>hash-chained, off-box</div></div></div>`;
 
   document.getElementById('app').innerHTML =
-    `${board}<div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
+    `${board}<div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${covPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
 }
 
 let ENG=null, ENGS=[], LAST='', SEQ=0;

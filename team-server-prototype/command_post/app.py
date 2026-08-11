@@ -911,12 +911,14 @@ def create_app() -> FastAPI:
             return JSONResponse({"engagements": engs})
         findings = [_agg_to_dict(a) for a in store.list_findings(engagement_id=engagement_id)]
         commands = store.commands_for(engagement_id)
+        assignments = store.list_assignments(engagement_id=engagement_id)
         try:
             audit_ok = audit.verify_chain(store.audit)
         except Exception:
             audit_ok = None
         return JSONResponse(metrics_mod.compute_metrics(
-            findings, commands, engagement_id=engagement_id, audit_ok=audit_ok))
+            findings, commands, assignments=assignments,
+            engagement_id=engagement_id, audit_ok=audit_ok))
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_viewer: str = Depends(require_viewer)) -> HTMLResponse:

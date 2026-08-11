@@ -108,3 +108,20 @@ def test_lead_lists_and_filters(monkeypatch):
     alice_only = c.get("/admin/assignments", params={"operator_id": "alice"}, auth=_LEAD).json()["assignments"]
     assert len(alice_only) == 1 and alice_only[0]["operator_id"] == "alice"
     assert c.get("/admin/assignments").status_code == 401
+
+
+def test_assignment_annotates_coverage_metrics(monkeypatch):
+    # End-to-end Phase 3: alice pushes a finding on 1.1.1.1, the lead assigns her to
+    # it, and /v1/metrics badges her onto the asset + reports her in coverage. (A lead
+    # is also a viewer, so _LEAD auth reaches the metrics read.)
+    c = _client(monkeypatch)
+    c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "fp1", "severity": "critical", "title": "RCE",
+         "asset": "1.1.1.1", "source": "nuclei"}]})
+    r = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1")
+    assert r.status_code == 201, r.text
+    m = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    top = {a["asset"]: a for a in m["top_assets"]}
+    assert top["1.1.1.1"]["operators"] == ["alice"]
+    assert m["coverage"]["by_operator"][0]["operator"] == "alice"
+    assert m["coverage"]["assigned_assets"] == 1
