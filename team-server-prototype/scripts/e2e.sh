@@ -21,7 +21,12 @@ PG_USER="${POSTGRES_USER:-hannibal}"
 PG_DB="${POSTGRES_DB:-command_post}"
 NGINX_PORT="${NGINX_PORT:-8443}"
 
-COMPOSE="docker compose"
+# Pin the base compose file explicitly: the acceptance gate must test the
+# committed topology, not whatever docker-compose.override.yml (auto-merged by
+# Compose) happens to sit in the dir. A stray override that points the operators
+# at a real local Hannibal DB makes them push 0 findings and silently reds the
+# gate; -f docker-compose.yml keeps this deterministic.
+COMPOSE="docker compose -f docker-compose.yml"
 OPERATORS="operator-alice operator-bob"
 
 pass() { printf '  \033[32mPASS\033[0m  %s\n' "$1"; }
