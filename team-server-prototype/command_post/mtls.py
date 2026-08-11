@@ -69,13 +69,26 @@ def _first_header(headers: Any, names: tuple[str, ...] | str) -> str | None:
 
 
 def _fingerprint_from_pem(pem: str) -> str | None:
-    """sha256 (hex) over the DER body decoded from a PEM cert block."""
+    """sha256 (hex) over the DER of the FIRST PEM cert block only.
+
+    Only the leaf is fingerprinted: nginx derives the trust fingerprint from the
+    single leaf the client presents, and /v1/enroll must match it. If the signer
+    ever returns a leaf+chain bundle, concatenating every block would yield
+    sha256(leaf||chain) and silently leave the operator untrusted — so we stop at
+    the first END marker.
+    """
     try:
-        body = "".join(
-            line for line in pem.splitlines()
-            if line and not line.startswith("-----")
-        )
-        der = base64.b64decode(body)
+        lines: list[str] = []
+        in_block = False
+        for line in pem.splitlines():
+            if line.startswith("-----BEGIN"):
+                in_block = True
+                continue
+            if line.startswith("-----END"):
+                break  # first block only
+            if in_block and line:
+                lines.append(line)
+        der = base64.b64decode("".join(lines))
         if not der:
             return None
         return hashlib.sha256(der).hexdigest()

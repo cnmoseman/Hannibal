@@ -62,18 +62,48 @@ def _normalize_sans(doc: dict) -> list[str]:
     return out
 
 
+# subjectAltName extension OID — its mere presence means the CSR carries SANs.
+_SAN_EXT_OID = "2.5.29.17"
+
+
+def _has_san_extension(doc: dict) -> bool:
+    """True if the CSR carries a subjectAltName extension at all (by OID), whatever
+    key names this step version uses for the typed SAN arrays. Lets us FAIL CLOSED:
+    if a SAN extension exists but _normalize_sans extracted nothing, the parser
+    missed it and we must refuse rather than treat 'no parsed SANs' as 'no SANs'."""
+    for key in ("Extensions", "extensions", "ExtraExtensions", "extra_extensions"):
+        for ext in (doc.get(key) or []):
+            if not isinstance(ext, dict):
+                continue
+            oid = ext.get("id") or ext.get("Id") or ext.get("oid") or ""
+            if isinstance(oid, (list, tuple)):
+                oid = ".".join(str(x) for x in oid)
+            if str(oid) == _SAN_EXT_OID:
+                return True
+    return False
+
+
+def _inspect_csr(csr_path: str):
+    """Run `step certificate inspect --format json`, trying WITHOUT --csr first
+    (step >=0.30 auto-detects a CSR and rejects the flag) and falling back to WITH
+    --csr (older step requires it), so parsing works across step versions."""
+    base = ["step", "certificate", "inspect", csr_path, "--format", "json"]
+    out = subprocess.run(base, capture_output=True, text=True, timeout=10)
+    if out.returncode != 0:
+        out = subprocess.run(base + ["--csr"], capture_output=True, text=True, timeout=10)
+    return out
+
+
 def _csr_identity(csr_pem: str) -> tuple[str, list[str]] | None:
-    """(cn, normalized_sans) parsed from the CSR via `step certificate inspect`
-    (which auto-detects a CSR), or None if unparseable (fail closed — an unreadable
-    CSR is never signed)."""
+    """(cn, normalized_sans) parsed from the CSR, or None if unparseable (fail
+    closed — an unreadable CSR is never signed). If a SAN extension is present but
+    no typed SANs were extracted, a sentinel SAN is returned so the policy REFUSES
+    (never silently allow an unparsed SAN)."""
     with tempfile.NamedTemporaryFile("w", suffix=".csr", delete=False) as fh:
         fh.write(csr_pem)
         csr_path = fh.name
     try:
-        out = subprocess.run(
-            ["step", "certificate", "inspect", csr_path, "--format", "json"],
-            capture_output=True, text=True, timeout=10,
-        )
+        out = _inspect_csr(csr_path)
         if out.returncode != 0:
             return None
         doc = json.loads(out.stdout)
@@ -88,7 +118,12 @@ def _csr_identity(csr_pem: str) -> tuple[str, list[str]] | None:
             cn = str(cn_raw[0]) if cn_raw else ""
         else:
             cn = str(cn_raw or "")
-        return cn, _normalize_sans(doc)
+        sans = _normalize_sans(doc)
+        if not sans and _has_san_extension(doc):
+            # A SAN extension exists but we normalized nothing -> parser gap. Fail
+            # closed: an unknown-kind sentinel the policy is guaranteed to reject.
+            sans = ["UNPARSED:san-extension-present"]
+        return cn, sans
     except Exception:
         return None
     finally:

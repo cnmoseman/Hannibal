@@ -24,6 +24,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from starlette.concurrency import run_in_threadpool
 
 from core import audit_chain as audit
 from core import certs
@@ -489,7 +490,11 @@ def create_app() -> FastAPI:
         operator_id = rec["operator_id"]
         engagements = rec["engagements"]
         try:
-            signed = request.app.state.signer.sign(csr, operator_id)
+            # SignerClient.sign is a blocking HTTP call; run it off the event loop
+            # so a slow/hung signer can't stall every other Command Post request
+            # (the app runs --workers 1).
+            signed = await run_in_threadpool(
+                request.app.state.signer.sign, csr, operator_id)
         except SignerError:
             store.release_enrollment_token(token_hash)  # let the operator retry
             return JSONResponse({"error": "enrollment signing failed"}, 502)
@@ -500,11 +505,17 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "signer returned an unusable certificate"}, 502)
 
         # Trust the freshly-issued cert + enroll the operator's engagements, live.
-        store.add_operator(operator_id, fingerprint, engagements)
-        audit.append(store.audit, now, operator_id, "enroll", {
-            "engagements": engagements,
-            "fingerprint": fingerprint,
-        })
+        # If recording fails, RELEASE the token so a one-time token is not burned
+        # with nothing to show for it (the lead would otherwise have to reissue).
+        try:
+            store.add_operator(operator_id, fingerprint, engagements)
+            audit.append(store.audit, now, operator_id, "enroll", {
+                "engagements": engagements,
+                "fingerprint": fingerprint,
+            })
+        except Exception:
+            store.release_enrollment_token(token_hash)
+            return JSONResponse({"error": "enrollment could not be recorded"}, 500)
         return JSONResponse(
             {"cert": signed.cert_pem, "ca": signed.ca_pem, "operator_id": operator_id}, 200)
 
