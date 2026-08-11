@@ -1,0 +1,61 @@
+"""POST /api/team-server/join — persistence + validation.
+
+Exercises the route function directly (the LocalOnly gate is a decorator dependency
+and is covered elsewhere): join_command_post and the config write are mocked so we
+assert the route writes the key/cert/CA to disk and repoints the client config.
+"""
+
+from __future__ import annotations
+
+import stat
+
+import pytest
+from fastapi import HTTPException
+
+from src.api.routes import team_server as ts
+from src.team_server.enroll import JoinResult
+
+
+def test_join_route_persists_certs_and_config(tmp_path, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(ts, "_CERT_DIR", tmp_path / "cp_certs")
+    monkeypatch.setattr(ts, "join_command_post", lambda base_url, operator_id, token, **kw: JoinResult(
+        operator_id="carol",
+        key_pem=b"-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----\n",
+        cert_pem="-----BEGIN CERTIFICATE-----\nleaf\n-----END CERTIFICATE-----\n",
+        ca_pem="-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----\n",
+    ))
+    monkeypatch.setattr(ts, "_persist_cp", lambda updates: captured.update(updates))
+    dummy = ts.CommandPostSettings(enabled=True, base_url="https://cp:8443", operator_id="carol")
+    monkeypatch.setattr(ts, "_current", lambda: dummy)
+
+    out = ts.join(ts.JoinRequest(base_url="https://cp:8443/", operator_id="carol",
+                                 token="tok", ca_cert="", verify_tls=True))
+    assert out is dummy
+
+    d = tmp_path / "cp_certs"
+    assert (d / "carol.key").read_bytes().startswith(b"-----BEGIN PRIVATE KEY")
+    assert "leaf" in (d / "carol.crt").read_text()
+    assert "ca" in (d / "carol-ca.crt").read_text()
+    # Config now points at the saved files, is enabled, base_url trimmed.
+    assert captured["enabled"] is True
+    assert captured["operator_id"] == "carol"
+    assert captured["base_url"] == "https://cp:8443"       # trailing slash stripped
+    assert captured["client_key"].endswith("carol.key")
+    assert captured["client_cert"].endswith("carol.crt")
+    assert captured["ca_cert"].endswith("carol-ca.crt")
+    # The private key is not world-readable.
+    assert not (d / "carol.key").stat().st_mode & stat.S_IROTH
+
+
+def test_join_route_rejects_unsafe_operator_id():
+    with pytest.raises(HTTPException) as e:
+        ts.join(ts.JoinRequest(base_url="https://cp:8443", operator_id="../evil", token="t"))
+    assert e.value.status_code == 400
+
+
+def test_join_route_requires_base_url_and_token():
+    with pytest.raises(HTTPException):
+        ts.join(ts.JoinRequest(base_url="", operator_id="carol", token="t"))
+    with pytest.raises(HTTPException):
+        ts.join(ts.JoinRequest(base_url="https://cp:8443", operator_id="carol", token=""))

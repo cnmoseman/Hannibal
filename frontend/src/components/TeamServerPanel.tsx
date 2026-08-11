@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Engagement } from '../types';
 import {
   tsGetConfig, tsSaveConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
+  tsJoinCommandPost,
   type CpConfig, type CpSyncStatus,
 } from '../api';
 import { toast } from '../toast';
@@ -27,6 +28,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [reach, setReach] = useState<{ ok: boolean; text: string } | null>(null);
   const [syncStatus, setSyncStatus] = useState<CpSyncStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [join, setJoin] = useState({ base_url: '', operator_id: '', token: '', ca_cert: '', verify_tls: true });
+  const [joining, setJoining] = useState(false);
 
   useEffect(() => {
     tsGetConfig()
@@ -41,6 +44,18 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   useEffect(() => { loadStatus(); }, [loadStatus]);
 
   const set = (k: keyof CpConfig, v: string | boolean) => setCfg(c => ({ ...c, [k]: v }));
+  const setJ = (k: keyof typeof join, v: string | boolean) => setJoin(j => ({ ...j, [k]: v }));
+
+  const doJoin = async () => {
+    setJoining(true); setError(null);
+    try {
+      const result = await tsJoinCommandPost(join);
+      setCfg(result);                          // enrolled: fill the connection form
+      setJoin(j => ({ ...j, token: '' }));     // one-time token is now spent
+      toast.success('Joined the Command Post — connection configured');
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setJoining(false); }
+  };
 
   const save = async () => {
     setSaving(true); setError(null);
@@ -107,6 +122,38 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         This Hannibal is a <strong style={{ color: 'var(--text-primary)' }}>client</strong>. Point it at your
         team's Command Post, then push this engagement's findings and command log up to it. Enrolling operators
         and the shared dashboard live on the Command Post itself — a separate service.
+      </div>
+
+      {/* Join */}
+      <div>
+        <SectionLabel>Join a Command Post</SectionLabel>
+        <Card padding="var(--space-4)">
+          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch', marginBottom: 'var(--space-3)' }}>
+            Have a one-time join token from your lead? Enrol in one step. A key + certificate request are
+            generated <strong style={{ color: 'var(--text-primary)' }}>on this machine</strong> (the private key never
+            leaves), redeemed at the Command Post, and the returned certificate is saved and wired into the
+            connection below.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
+            <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
+            <LabeledInput label="Your operator ID" value={join.operator_id} onChange={v => setJ('operator_id', v)} placeholder="as assigned by your lead" />
+            <LabeledInput label="Join token" value={join.token} onChange={v => setJ('token', v)} placeholder="one-time token from your lead" />
+          </div>
+          <div style={{ marginTop: 'var(--space-3)' }}>
+            <LabeledTextarea label="Team CA (PEM, from your lead)" value={join.ca_cert} onChange={v => setJ('ca_cert', v)}
+              placeholder="-----BEGIN CERTIFICATE-----&#10;paste the team CA to verify the Command Post's identity&#10;-----END CERTIFICATE-----" />
+          </div>
+          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
+            <Toggle checked={join.verify_tls} onChange={v => setJ('verify_tls', v)} label="Verify TLS"
+              description="Verify the Command Post using the team CA above. Only turn off in a trusted lab." />
+          </div>
+          <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
+            <Button variant="primary" size="sm" onClick={doJoin}
+              disabled={joining || !join.base_url || !join.operator_id || !join.token}>
+              {joining ? 'Joining…' : 'Join Command Post'}
+            </Button>
+          </div>
+        </Card>
       </div>
 
       {/* Connection */}
@@ -198,6 +245,26 @@ function LabeledInput({ label, value, onChange, placeholder }: {
         onChange={e => onChange(e.target.value)} data-nogreek
         style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
           textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)' }}
+      />
+    </label>
+  );
+}
+
+// Multi-line variant of LabeledInput for PEM blobs (the team CA). Same label
+// association + data-nogreek on the value so the pasted cert isn't ciphered.
+function LabeledTextarea({ label, value, onChange, placeholder }: {
+  label: string; value: string; onChange: (v: string) => void; placeholder?: string;
+}) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)',
+      fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
+      textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+      {label}
+      <textarea
+        value={value} placeholder={placeholder} rows={4}
+        onChange={e => onChange(e.target.value)} data-nogreek spellCheck={false}
+        style={{ fontSize: 'var(--text-sm)', padding: '6px 8px', fontFamily: MONO,
+          textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)', resize: 'vertical' }}
       />
     </label>
   );

@@ -14,6 +14,8 @@ can bind 0.0.0.0 (its default), so every route is gated to a loopback peer via
 from __future__ import annotations
 
 import ipaddress
+import os
+import re
 from pathlib import Path
 
 import yaml
@@ -23,10 +25,16 @@ from pydantic import BaseModel
 from src.config import get_config
 from src.team_server import sync
 from src.team_server.client import PushError
+from src.team_server.enroll import JoinError, join_command_post
 
 router = APIRouter(prefix="/api/team-server", tags=["team-server"])
 
 _CONFIG_PATH = Path("config.yaml")
+# Where join writes the enrolled operator's key/cert/CA. Beside config.yaml.
+_CERT_DIR = Path("command_post_certs")
+# Operator-id shape mirrors the Command Post's: safe charset, also filename-safe
+# (no path separators) so it can name the on-disk key/cert files.
+_OPERATOR_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 
 
 def _require_local(request: Request) -> None:
@@ -83,14 +91,10 @@ def get_cp_config() -> CommandPostSettings:
     return _current()
 
 
-@router.patch("/config", response_model=CommandPostSettings, dependencies=[LocalOnly])
-def update_cp_config(payload: CommandPostSettingsUpdate) -> CommandPostSettings:
-    updates = payload.model_dump(exclude_none=True)
-    if not updates:
-        return _current()
+def _persist_cp(updates: dict) -> None:
+    """Merge updates into config.yaml's command_post section (atomic tmp+replace)."""
     if not _CONFIG_PATH.exists():
         raise HTTPException(500, "config.yaml not found")
-
     with open(_CONFIG_PATH, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
     section = dict(raw.get("command_post") or {})
@@ -102,6 +106,66 @@ def update_cp_config(payload: CommandPostSettingsUpdate) -> CommandPostSettings:
     with open(tmp, "w", encoding="utf-8") as f:
         yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
     tmp.replace(_CONFIG_PATH)
+
+
+@router.patch("/config", response_model=CommandPostSettings, dependencies=[LocalOnly])
+def update_cp_config(payload: CommandPostSettingsUpdate) -> CommandPostSettings:
+    updates = payload.model_dump(exclude_none=True)
+    if not updates:
+        return _current()
+    _persist_cp(updates)
+    return _current()
+
+
+# ── join a Command Post (self-enrollment) ─────────────────────────────────────
+
+class JoinRequest(BaseModel):
+    base_url: str
+    operator_id: str
+    token: str
+    ca_cert: str = ""        # team CA PEM from the lead (verifies the CP's TLS)
+    verify_tls: bool = True
+
+
+@router.post("/join", response_model=CommandPostSettings, dependencies=[LocalOnly])
+def join(req: JoinRequest) -> CommandPostSettings:
+    """Redeem a one-time join token: build a CN-only CSR locally, enroll at the
+    Command Post's /v1/enroll, persist the returned key/cert/CA, and point the
+    client config at them. The private key is generated here and never leaves."""
+    if not req.base_url or not req.token:
+        raise HTTPException(400, "base_url and token are required")
+    if not _OPERATOR_ID_RE.match(req.operator_id or ""):
+        raise HTTPException(400, "operator_id must be 1-64 chars of [A-Za-z0-9._-]")
+
+    try:
+        result = join_command_post(
+            req.base_url, req.operator_id, req.token,
+            ca_pem=(req.ca_cert or None), verify_tls=req.verify_tls)
+    except JoinError as e:
+        raise HTTPException(400, str(e))
+
+    _CERT_DIR.mkdir(parents=True, exist_ok=True)
+    key_path = _CERT_DIR / f"{result.operator_id}.key"
+    cert_path = _CERT_DIR / f"{result.operator_id}.crt"
+    ca_path = _CERT_DIR / f"{result.operator_id}-ca.crt"
+    key_path.write_bytes(result.key_pem)
+    try:
+        os.chmod(key_path, 0o600)  # the private key is a secret
+    except OSError:
+        pass
+    cert_path.write_text(result.cert_pem, encoding="utf-8")
+    if result.ca_pem:
+        ca_path.write_text(result.ca_pem, encoding="utf-8")
+
+    _persist_cp({
+        "enabled": True,
+        "base_url": req.base_url.rstrip("/"),
+        "operator_id": result.operator_id,
+        "client_cert": str(cert_path),
+        "client_key": str(key_path),
+        "ca_cert": str(ca_path) if result.ca_pem else "",
+        "verify_tls": req.verify_tls,
+    })
     return _current()
 
 

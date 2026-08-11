@@ -2039,6 +2039,29 @@ export async function tsTestConnection(): Promise<CpTestResult> {
   return r.json();
 }
 
+export interface CpJoinRequest {
+  base_url: string;
+  operator_id: string;
+  token: string;
+  ca_cert?: string;
+  verify_tls?: boolean;
+}
+
+// Redeem a one-time join token: the backend builds a CN-only CSR locally, enrolls
+// at the Command Post, saves the returned key/cert/CA, and returns the now-
+// configured connection (which the caller uses to fill the connection form).
+export async function tsJoinCommandPost(req: CpJoinRequest): Promise<CpConfig> {
+  const r = await fetch(`${BASE}/team-server/join`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Join failed: ${r.status}`);
+  }
+  return r.json();
+}
+
 export async function tsPushSync(engagementId: string): Promise<CpSyncResult> {
   const r = await fetch(`${BASE}/team-server/push`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
