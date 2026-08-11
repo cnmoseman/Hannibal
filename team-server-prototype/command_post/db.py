@@ -399,6 +399,20 @@ class PgStore:
             (status, assignment_id, operator_id))
         return self._assign_row(rows[0]) if rows else None
 
+    def advance_assignments(self, assignment_ids: list[int], operator_id: str) -> list[int]:
+        """Auto-advance on push: ONE guarded, set-based UPDATE ('assigned' ->
+        'in_progress') scoped to the owner, returning the ids that actually moved. The
+        status='assigned' predicate keeps it atomic and race-safe — it never reopens an
+        in_progress/done item, and concurrent pushes advance each id once."""
+        ids = list(assignment_ids)
+        if not ids:
+            return []
+        rows = self._all(
+            "UPDATE assignments SET status = 'in_progress', updated_at = now() "
+            "WHERE id = ANY(%s) AND operator_id = %s AND status = 'assigned' RETURNING id",
+            (ids, operator_id))
+        return [int(r["id"]) for r in rows]
+
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
                  "reported_by, first_seen, last_seen, data, promoted")

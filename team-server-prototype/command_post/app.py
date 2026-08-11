@@ -29,6 +29,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.concurrency import run_in_threadpool
 
+from core import assignments as assignments_mod
 from core import audit_chain as audit
 from core import certs
 from core import cursor as cursor_mod
@@ -181,6 +182,20 @@ class MemoryStore:
                 a["status"] = status
                 return dict(a)
         return None
+
+    def advance_assignments(self, assignment_ids: list[int], operator_id: str) -> list[int]:
+        """Auto-advance on push: flip the operator's OWN 'assigned' items in
+        `assignment_ids` to 'in_progress' as a set, returning the ids that actually
+        moved. Items not theirs, already in_progress/done, or absent are skipped
+        (never reopened)."""
+        want = set(assignment_ids)
+        moved: list[int] = []
+        for a in self._assignments:
+            if (a["id"] in want and a["operator_id"] == operator_id
+                    and a["status"] == "assigned"):
+                a["status"] = "in_progress"
+                moved.append(a["id"])
+        return moved
 
     def revoke_fingerprint(self, fingerprint: str) -> bool:
         """Drop a fingerprint from trust. Returns True if it was present."""
@@ -356,6 +371,12 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
     # `x or default` (not get-with-default) so an explicit JSON null still coerces to
     # a valid value — findings_agg's text columns are NOT NULL and a None would raise
     # an IntegrityError (unhandled 500) on the Postgres path.
+    # `data` MUST be an object: a wire list/scalar would later break every `.get()` on
+    # it (metrics coverage, assignment auto-advance). Coerce non-dict to {} at the
+    # boundary so downstream readers can trust the shape.
+    data = d.get("data")
+    if not isinstance(data, dict):
+        data = {}
     return Finding(
         engagement_id=engagement_id,
         fingerprint=fp,
@@ -365,7 +386,7 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
         asset=d.get("asset") or "",
         operator_id=operator_id,
         last_seen=_clamp_future(d.get("last_seen") or _now()),
-        data=d.get("data") or {},
+        data=data,
     )
 
 
@@ -551,10 +572,35 @@ def create_app() -> FastAPI:
             "delta": delta,
         })
 
+        # 6b. Auto-advance the operator's OWN assignments this batch touches: a fresh
+        # finding on an assigned target moves it 'assigned' -> 'in_progress' (one
+        # guarded, set-based UPDATE), so the coverage view tracks real work with no
+        # manual step. `advanced` is what THIS push moved: it runs only on first
+        # application (an idempotent replay returned above), and the guard means a
+        # target already in_progress/done contributes nothing. Best-effort — a failure
+        # here (or in the secondary audit write) must never fail the findings push, and
+        # the advance is already durable, so it is logged, not swallowed.
+        advanced: list[int] = []
+        try:
+            assets, cves = assignments_mod.touched_targets(findings)
+            if assets or cves:
+                mine = store.list_assignments(engagement_id=engagement_id,
+                                              operator_id=operator_id)
+                to_advance = assignments_mod.assignments_to_advance(mine, assets, cves)
+                advanced = store.advance_assignments(to_advance, operator_id)
+                if advanced:
+                    audit.append(store.audit, ts, operator_id, "assignment_advance", {
+                        "engagement_id": engagement_id, "assignment_ids": advanced,
+                    })
+        except Exception:
+            _log.exception("auto-advance of assignments failed for %s in %s",
+                           operator_id, engagement_id)
+
         # 7. Record idempotent result and return the delta.
         result = {
             "delta": delta,
             "engagement_id": engagement_id,
+            "advanced_assignments": advanced,
             "cursor": cursor_mod.encode_cursor(store._seq),
         }
         store.ledger.record(key, result)

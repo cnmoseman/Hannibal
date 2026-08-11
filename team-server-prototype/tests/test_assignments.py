@@ -8,6 +8,8 @@ import importlib
 
 import pytest
 
+from core import assignments as A
+
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 from fastapi.testclient import TestClient  # noqa: E402
@@ -125,3 +127,96 @@ def test_assignment_annotates_coverage_metrics(monkeypatch):
     assert top["1.1.1.1"]["operators"] == ["alice"]
     assert m["coverage"]["by_operator"][0]["operator"] == "alice"
     assert m["coverage"]["assigned_assets"] == 1
+
+
+# ── auto-advance on push (the pure matching rule) ─────────────────────────────
+
+def test_touched_targets_extracts_assets_and_cves():
+    from core.fingerprint import Finding
+    fs = [Finding(engagement_id="e", fingerprint="f1", source="s", severity="high",
+                  title="t", asset="1.1.1.1", operator_id="alice",
+                  last_seen="2026-01-01T00:00:00+00:00", data={"cve_ids": ["cve-1"]})]
+    assets, cves = A.touched_targets(fs)
+    assert assets == {"1.1.1.1"} and cves == {"CVE-1"}  # normalized: asset lower, cve upper
+
+
+def test_assignments_to_advance_matches_and_filters():
+    rows = [
+        {"id": 1, "operator_id": "a", "target_type": "ip", "target_value": "1.1.1.1", "status": "assigned"},
+        {"id": 2, "operator_id": "a", "target_type": "cve", "target_value": "cve-1", "status": "assigned"},
+        {"id": 3, "operator_id": "a", "target_type": "host", "target_value": "other", "status": "assigned"},
+        {"id": 4, "operator_id": "a", "target_type": "ip", "target_value": "1.1.1.1", "status": "done"},
+        {"id": 5, "operator_id": "a", "target_type": "asset", "target_value": "  ", "status": "assigned"},
+    ]
+    # ip + cve match (case-insensitive); NOT #3 (no match), #4 (done, never reopened), #5 (blank).
+    assert A.assignments_to_advance(rows, {"1.1.1.1"}, {"CVE-1"}) == [1, 2]
+
+
+# ── auto-advance on push (end-to-end over the push endpoint) ──────────────────
+
+_FIND_1 = {"fingerprint": "fp1", "severity": "high", "title": "x", "asset": "1.1.1.1", "source": "nuclei"}
+
+
+def test_push_auto_advances_matching_assignment(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    r = c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [_FIND_1]})
+    assert r.status_code == 200 and r.json()["advanced_assignments"] == [aid]
+    mine = {a["id"]: a["status"] for a in c.get("/v1/assignments", headers=_ALICE).json()["assignments"]}
+    assert mine[aid] == "in_progress"
+
+
+def test_push_leaves_unrelated_assignment_assigned(monkeypatch):
+    c = _client(monkeypatch)
+    hit = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    miss = _assign(c, operator_id="alice", target_type="ip", target_value="2.2.2.2").json()["id"]
+    c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [_FIND_1]})
+    st = {a["id"]: a["status"] for a in c.get("/v1/assignments", headers=_ALICE).json()["assignments"]}
+    assert st[hit] == "in_progress" and st[miss] == "assigned"
+
+
+def test_push_does_not_advance_another_operators_assignment(monkeypatch):
+    c = _client(monkeypatch)
+    bobs = _assign(c, operator_id="bob", target_type="ip", target_value="1.1.1.1").json()["id"]
+    # alice pushes the finding; bob's assignment on the same target must NOT move.
+    r = c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [_FIND_1]})
+    assert r.json()["advanced_assignments"] == []
+    bob = {a["id"]: a["status"] for a in c.get("/v1/assignments", headers=_BOB).json()["assignments"]}
+    assert bob[bobs] == "assigned"
+
+
+def test_replay_push_does_not_re_advance(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    body = {"engagement_id": "eng-1", "findings": [_FIND_1]}
+    # Explicit Idempotency-Key so the second POST is a guaranteed replay (the finding
+    # has no last_seen, so a derived key would differ per request).
+    hdr = {**_ALICE, "Idempotency-Key": "batch-1"}
+    assert c.post("/v1/push", headers=hdr, json=body).json()["advanced_assignments"] == [aid]
+    # operator completes it, then the identical batch replays (idempotent) — status must hold.
+    c.patch(f"/v1/assignments/{aid}", json={"status": "done"}, headers=_ALICE)
+    r2 = c.post("/v1/push", headers=hdr, json=body)
+    assert r2.json().get("idempotent_replay") is True
+    mine = {a["id"]: a["status"] for a in c.get("/v1/assignments", headers=_ALICE).json()["assignments"]}
+    assert mine[aid] == "done"  # replay short-circuits before auto-advance; not reopened
+
+
+def test_touched_targets_tolerates_non_dict_data():
+    # A finding whose data is a list (malformed) must not raise — it just yields no CVEs.
+    class _F:
+        asset = "h1"
+        data = ["not-a-dict"]
+    assets, cves = A.touched_targets([_F()])
+    assert assets == {"h1"} and cves == set()
+
+
+def test_push_with_non_dict_finding_data_still_advances(monkeypatch):
+    # A malformed finding whose `data` is a list must break neither auto-advance nor
+    # the metrics read: data is coerced to {} at ingestion; the asset match still works.
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    r = c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "fp1", "severity": "high", "title": "x", "asset": "1.1.1.1",
+         "source": "nuclei", "data": ["not", "a", "dict"]}]})
+    assert r.status_code == 200 and r.json()["advanced_assignments"] == [aid]
+    assert c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_LEAD).status_code == 200
