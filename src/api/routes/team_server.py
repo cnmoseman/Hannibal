@@ -242,3 +242,15 @@ def update_assignment(assignment_id: int, payload: AssignmentStatusUpdate) -> di
         return sync.set_assignment_status(get_config().command_post, assignment_id, payload.status)
     except PushError as e:
         raise HTTPException(400, str(e))
+
+
+@router.get("/deconfliction", dependencies=[LocalOnly])
+def deconfliction(engagement_id: str | None = None) -> dict:
+    """The team deconfliction map for an engagement: who is on what across ALL
+    operators, collisions flagged, pulled from the Command Post over mTLS. Read-only —
+    it lets this operator see who else is on a target and avoid double-working it."""
+    try:
+        targets = sync.fetch_deconfliction(get_config().command_post, engagement_id)
+        return {"targets": targets}
+    except PushError as e:
+        raise HTTPException(400, str(e))

@@ -2109,3 +2109,21 @@ export async function tsSetAssignmentStatus(id: number, status: string): Promise
   }
   return r.json();
 }
+
+export interface CpDeconflictTarget {
+  engagement_id: string; value: string; types: string[];
+  operators: { operator: string; status: string }[]; collision: boolean;
+}
+
+// The team deconfliction map for an engagement: who is on what across ALL operators,
+// collisions flagged, pulled from the Command Post over mTLS (read-only). Lets this
+// operator see who else is on a target and avoid double-working it.
+export async function tsGetDeconfliction(engagementId: string): Promise<CpDeconflictTarget[]> {
+  const q = `?engagement_id=${encodeURIComponent(engagementId)}`;
+  const r = await fetch(`${BASE}/team-server/deconfliction${q}`);
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Deconfliction fetch failed: ${r.status}`);
+  }
+  return (await r.json()).targets || [];
+}

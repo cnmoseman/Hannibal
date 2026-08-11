@@ -137,6 +137,17 @@ def set_assignment_status(cfg: CommandPostConfig, assignment_id: int,
         return client.set_assignment_status(assignment_id, status)
 
 
+def fetch_deconfliction(cfg: CommandPostConfig,
+                        engagement_id: str | None = None) -> list[dict]:
+    """Pull the team deconfliction map (all operators, collisions flagged) for an
+    engagement this operator is enrolled in, from the CP over mTLS."""
+    problem = _config_problem(cfg)
+    if problem:
+        raise PushError(problem)
+    with _client_for(cfg) as client:
+        return client.pull_deconfliction(engagement_id)
+
+
 def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
     """Push this engagement's findings + command log to the CP, persist the result to
     ts_sync_state, and return it. Never raises — every failure (config, DB read, or a

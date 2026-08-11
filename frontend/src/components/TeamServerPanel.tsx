@@ -2,8 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Engagement } from '../types';
 import {
   tsGetConfig, tsSaveConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
-  tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus,
-  type CpConfig, type CpSyncStatus, type CpAssignment,
+  tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus, tsGetDeconfliction,
+  type CpConfig, type CpSyncStatus, type CpAssignment, type CpDeconflictTarget,
 } from '../api';
 import { toast } from '../toast';
 import { Button, StatTile, Alert, Card, Toggle } from './ui';
@@ -31,6 +31,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [join, setJoin] = useState({ base_url: '', operator_id: '', token: '', ca_cert: '', verify_tls: true });
   const [joining, setJoining] = useState(false);
   const [assignments, setAssignments] = useState<CpAssignment[]>([]);
+  const [deconfliction, setDeconfliction] = useState<CpDeconflictTarget[]>([]);
+  const [deconflictErr, setDeconflictErr] = useState<string | null>(null);
 
   useEffect(() => {
     tsGetConfig()
@@ -49,6 +51,19 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     tsGetAssignments().then(setAssignments).catch(() => setAssignments([]));
   }, [cfg.enabled, cfg.base_url]);
   useEffect(() => { loadAssignments(); }, [loadAssignments]);
+
+  // The team deconfliction map is per-engagement (the CP requires the engagement id),
+  // so it loads only when an engagement is selected — unlike My Assignments, which the
+  // CP scopes to our own cert across all engagements.
+  const loadDeconfliction = useCallback(() => {
+    if (!cfg.enabled || !cfg.base_url || !engagement) { setDeconfliction([]); setDeconflictErr(null); return; }
+    tsGetDeconfliction(engagement.id)
+      .then(t => { setDeconfliction(t); setDeconflictErr(null); })
+      // Surface the CP's message (e.g. "not enrolled in this engagement") rather than
+      // silently showing an empty map, which is indistinguishable from a real failure.
+      .catch(e => { setDeconfliction([]); setDeconflictErr(e instanceof Error ? e.message : String(e)); });
+  }, [cfg.enabled, cfg.base_url, engagement?.id]);
+  useEffect(() => { loadDeconfliction(); }, [loadDeconfliction]);
 
   const setAssignStatus = async (id: number, status: string) => {
     try {
@@ -271,12 +286,73 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           )}
         </Card>
       </div>
+
+      {/* Team Coverage — the deconfliction map: who's on what across ALL operators in
+          this engagement, collisions flagged, so nobody double-works a target. */}
+      <div>
+        <SectionLabel>Team Coverage</SectionLabel>
+        <Card padding="var(--space-4)">
+          {!engagement ? (
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+              Select an engagement to see who&rsquo;s on what.
+            </div>
+          ) : deconflictErr ? (
+            <div data-nogreek style={{ fontSize: 'var(--text-sm)', color: 'var(--red)' }}>{deconflictErr}</div>
+          ) : deconfliction.length === 0 ? (
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+              No team assignments for this engagement yet{cfg.enabled && cfg.base_url ? '' : ' — configure the connection first'}.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              {deconfliction.map((t, i) => (
+                <div key={`${t.value}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap',
+                  padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)',
+                  border: `1px solid ${t.collision ? 'var(--orange)' : 'var(--border)'}`,
+                  background: t.collision ? 'color-mix(in srgb, var(--orange) 8%, transparent)' : 'transparent' }}>
+                  {t.types.length > 0 && (
+                    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{t.types.join(', ')}</span>
+                  )}
+                  <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)' }}>{t.value}</span>
+                  <span style={{ flex: 1 }} />
+                  <div style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
+                    {t.operators.map(o => <OperatorChip key={o.operator} operator={o.operator} status={o.status} />)}
+                  </div>
+                  {t.collision && (
+                    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', fontWeight: 700, letterSpacing: '0.06em',
+                      color: 'var(--orange)', border: '1px solid var(--orange)', borderRadius: 'var(--radius-sm)', padding: '1px 6px' }}>
+                      COLLISION · {t.operators.length}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }
 
+// done=green, in_progress=orange, else muted — one source of truth shared by the
+// assignment badge and the deconfliction operator chips so the two never diverge.
+function statusColor(status: string): string {
+  return status === 'done' ? 'var(--green)' : status === 'in_progress' ? 'var(--orange)' : 'var(--text-muted)';
+}
+
+// One operator's chip in the deconfliction map, colored by their status on the target.
+// The id is data (never ciphered).
+function OperatorChip({ operator, status }: { operator: string; status: string }) {
+  const color = statusColor(status);
+  return (
+    <span data-nogreek title={status} style={{ fontFamily: MONO, fontSize: 'var(--text-xs)',
+      color, border: `1px solid ${color}`, borderRadius: '99px', padding: '1px 8px' }}>
+      {operator}
+    </span>
+  );
+}
+
 function StatusBadge({ status }: { status: string }) {
-  const color = status === 'done' ? 'var(--green)' : status === 'in_progress' ? 'var(--orange)' : 'var(--text-muted)';
+  const color = statusColor(status);
   return (
     <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
       letterSpacing: '0.06em', color, border: `1px solid ${color}`, borderRadius: '99px', padding: '1px 8px' }}>

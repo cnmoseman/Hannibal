@@ -154,3 +154,17 @@ class PushClient:
         except Exception as e:
             raise PushError(_friendly(e)) from e
         return resp.json() if resp.content else {}
+
+    def pull_deconfliction(self, engagement_id: str | None = None) -> list[dict]:
+        """GET the read-only team deconfliction map: EVERY operator's assignments for
+        the engagement, grouped by target with collisions flagged, so this operator can
+        see who is on what and avoid double-working a target. The CP gates visibility to
+        engagements the client cert is enrolled in (and requires the engagement id)."""
+        params = {"engagement_id": engagement_id} if engagement_id else None
+        try:
+            resp = self._ensure().get("/v1/assignments/team", params=params)
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        data = resp.json() if resp.content else {}
+        return data.get("targets", []) if isinstance(data, dict) else []

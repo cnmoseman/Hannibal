@@ -121,3 +121,30 @@ def test_update_assignment_forwards_advance_states(monkeypatch, status):
 class _Cfg:
     """Minimal stand-in so update_assignment's get_config().command_post resolves."""
     command_post = object()
+
+
+# ── GET /deconfliction — the team map, forwarded from the Command Post ─────────
+
+def test_deconfliction_route_returns_team_map(monkeypatch):
+    monkeypatch.setattr(ts, "get_config", lambda: _Cfg())
+    fake = [{"engagement_id": "e1", "value": "8.8.8.8", "types": ["ip"],
+             "operators": [{"operator": "alice", "status": "in_progress"},
+                           {"operator": "bob", "status": "assigned"}], "collision": True}]
+    captured: dict = {}
+    monkeypatch.setattr(ts.sync, "fetch_deconfliction",
+                        lambda cp, eng: captured.update(eng=eng) or fake)
+    out = ts.deconfliction(engagement_id="e1")
+    assert out == {"targets": fake}
+    assert captured["eng"] == "e1"  # the engagement is forwarded to the CP client
+
+
+def test_deconfliction_route_surfaces_cp_error(monkeypatch):
+    monkeypatch.setattr(ts, "get_config", lambda: _Cfg())
+
+    def _boom(cp, eng):
+        raise ts.PushError("carol not enrolled in e9")
+
+    monkeypatch.setattr(ts.sync, "fetch_deconfliction", _boom)
+    with pytest.raises(HTTPException) as e:
+        ts.deconfliction(engagement_id="e9")
+    assert e.value.status_code == 400 and "not enrolled" in e.value.detail
