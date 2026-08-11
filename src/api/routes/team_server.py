@@ -229,9 +229,15 @@ class AssignmentStatusUpdate(BaseModel):
 
 @router.patch("/assignments/{assignment_id}", dependencies=[LocalOnly])
 def update_assignment(assignment_id: int, payload: AssignmentStatusUpdate) -> dict:
-    """Advance one of this operator's assignments (assigned|in_progress|done)."""
-    if payload.status not in {"assigned", "in_progress", "done"}:
-        raise HTTPException(400, "status must be assigned, in_progress or done")
+    """Advance/reopen one of this operator's assignments (in_progress|done).
+
+    The accepted set MUST agree with the Command Post's operator PATCH
+    /v1/assignments/{id}, which only takes {in_progress, done}: "assigned" is the
+    lead's create state, never something an operator sets. Reject "assigned" here
+    with a clear 400 so the operator surface is consistent end to end, instead of
+    passing it through only to have the CP reject it with a confusing 400."""
+    if payload.status not in {"in_progress", "done"}:
+        raise HTTPException(400, "status must be in_progress or done")
     try:
         return sync.set_assignment_status(get_config().command_post, assignment_id, payload.status)
     except PushError as e:

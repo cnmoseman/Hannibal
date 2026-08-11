@@ -87,3 +87,37 @@ def test_join_route_requires_base_url_and_token():
         ts.join(ts.JoinRequest(base_url="", operator_id="carol", token="t"))
     with pytest.raises(HTTPException):
         ts.join(ts.JoinRequest(base_url="https://cp:8443", operator_id="carol", token=""))
+
+
+# ── PATCH /assignments/{id} — accepted set agrees with the Command Post ────────
+
+def test_update_assignment_rejects_assigned(monkeypatch):
+    # "assigned" is the lead's create state; the CP operator PATCH only takes
+    # {in_progress, done}. Reject it here so the operator surface is consistent
+    # end to end rather than forwarding a status the CP would 400 on.
+    called: dict = {}
+    monkeypatch.setattr(ts.sync, "set_assignment_status",
+                        lambda cp, aid, status: called.setdefault("status", status))
+    with pytest.raises(HTTPException) as e:
+        ts.update_assignment(1, ts.AssignmentStatusUpdate(status="assigned"))
+    assert e.value.status_code == 400
+    assert "in_progress" in e.value.detail and "done" in e.value.detail
+    # The route rejected before ever forwarding to the Command Post.
+    assert "status" not in called
+
+
+@pytest.mark.parametrize("status", ["in_progress", "done"])
+def test_update_assignment_forwards_advance_states(monkeypatch, status):
+    # Both operator-settable states pass validation and reach the CP unchanged.
+    called: dict = {}
+    monkeypatch.setattr(ts, "get_config", lambda: _Cfg())
+    monkeypatch.setattr(ts.sync, "set_assignment_status",
+                        lambda cp, aid, s: called.update(aid=aid, status=s) or {"ok": True})
+    out = ts.update_assignment(7, ts.AssignmentStatusUpdate(status=status))
+    assert out == {"ok": True}
+    assert called == {"aid": 7, "status": status}
+
+
+class _Cfg:
+    """Minimal stand-in so update_assignment's get_config().command_post resolves."""
+    command_post = object()
