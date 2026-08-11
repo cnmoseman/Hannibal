@@ -235,26 +235,37 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
 
     # ── CVE / KEV exposure ────────────────────────────────────────────────────
     cve_ids: set[str] = set()
-    kev = 0
+    # KEV is a property of a CVE, not of a finding: one known-exploited CVE seen on
+    # three assets is still ONE known-exploited CVE. Counting kev per finding made the
+    # scorecard internally inconsistent ("1 CVE, 3 known-exploited"). Track the set of
+    # KEV CVE ids on the SAME normalized (strip+upper) identity the count de-dups on —
+    # a CVE is KEV if ANY finding carrying it is marked kev — then kev is its size.
+    kev_ids: set[str] = set()
     cve_rows = []
     for f in findings:
         d = f.get("data") or {}
         ids = d.get("cve_ids") or []
         if isinstance(ids, str):
             ids = [ids]
+        is_kev = bool(d.get("kev"))
         for cid in ids:
             # Normalize identity (strip + upper) so a mixed-case duplicate of the same
             # CVE is not double-counted — the same rule assignment coverage matching
             # uses, so the CVE count and the cve-typed badge agree on identity.
             cu = str(cid).strip().upper()
-            if cu and cu not in cve_ids:
+            if not cu:
+                continue
+            if is_kev:
+                kev_ids.add(cu)  # any KEV occurrence marks the CVE known-exploited
+            if cu not in cve_ids:
                 cve_ids.add(cu)
-                cve_rows.append({"id": cu, "sev": _sev(f.get("severity")),
-                                 "kev": bool(d.get("kev"))})
-        if d.get("kev"):
-            kev += 1
+                cve_rows.append({"id": cu, "sev": _sev(f.get("severity")), "kev": False})
+    # A top row is KEV if any occurrence of that CVE was KEV — stamp from the id set so a
+    # non-KEV first occurrence followed by a KEV one still reads as known-exploited.
+    for r in cve_rows:
+        r["kev"] = r["id"] in kev_ids
     cve_rows.sort(key=lambda r: (not r["kev"], _SEV_RANK.get(r["sev"], 99), r["id"]))
-    cve = {"count": len(cve_ids), "kev": kev, "top": cve_rows[:8]}
+    cve = {"count": len(cve_ids), "kev": len(kev_ids), "top": cve_rows[:8]}
 
     # ── exploitability triage (operator-marked in Hannibal: True/False/unassessed) ─
     ex_yes = sum(1 for f in findings if (f.get("data") or {}).get("exploitable") is True)
@@ -300,7 +311,7 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
     return {
         "engagement_id": engagement_id,
         "kpis": {
-            "findings": len(findings), "critical_high": crit_high, "kev": kev,
+            "findings": len(findings), "critical_high": crit_high, "kev": cve["kev"],
             "assets": assets, "commands": cmd_total, "operators": len(operators),
             # tactics counts ONLY the 14 real ATT&CK tactics — a synthetic "Other"
             # bucket (unmapped technique id) must not push the "of 14" over 14.

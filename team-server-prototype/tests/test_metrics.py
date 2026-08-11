@@ -76,6 +76,30 @@ def test_cve_ids_case_normalized_for_dedup():
     assert m["cve"]["top"][0]["id"] == "CVE-2021-1234"
 
 
+def test_kev_counts_unique_cves_not_findings():
+    # The SAME known-exploited CVE seen on three assets is ONE known-exploited CVE, not
+    # three — kev must de-dup on the same normalized identity the CVE count uses, so the
+    # scorecard never reads an inconsistent "1 CVE, 3 known-exploited".
+    findings = [_f("critical", asset="a1", cve_ids=["CVE-2021-26855"], kev=True),
+                _f("high", asset="a2", cve_ids=["cve-2021-26855"], kev=True),
+                _f("high", asset="a3", cve_ids=["CVE-2021-26855"], kev=True)]
+    m = M.compute_metrics(findings, [])
+    assert m["cve"]["count"] == 1 and m["cve"]["kev"] == 1  # one unique KEV CVE
+    assert m["kpis"]["kev"] == 1                            # kpis mirrors the same value
+    assert [r["id"] for r in m["cve"]["top"]] == ["CVE-2021-26855"]
+    assert m["cve"]["top"][0]["kev"] is True
+
+
+def test_kev_flag_stamped_from_any_occurrence():
+    # A CVE first seen NON-KEV then later marked KEV is still known-exploited: the top
+    # row's kev must reflect ANY occurrence, not just the de-duped first one.
+    findings = [_f("high", asset="a1", cve_ids=["CVE-7"]),          # first occurrence, not KEV
+                _f("critical", asset="a2", cve_ids=["CVE-7"], kev=True)]
+    m = M.compute_metrics(findings, [])
+    assert m["cve"]["count"] == 1 and m["cve"]["kev"] == 1
+    assert m["cve"]["top"][0]["id"] == "CVE-7" and m["cve"]["top"][0]["kev"] is True
+
+
 def test_command_blocked_trusts_stored_flag():
     # metrics trusts the ingest-computed `blocked` (single source of truth) and does
     # NOT re-derive it from exit_code — a command explicitly blocked=False is counted ok.
