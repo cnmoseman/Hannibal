@@ -132,3 +132,25 @@ class PushClient:
         except Exception as e:
             raise PushError(_friendly(e)) from e
         return resp.json() if resp.content else {}
+
+    def pull_assignments(self, engagement_id: str | None = None) -> list[dict]:
+        """GET this operator's OWN assignments (the CP scopes to the client cert, so
+        no operator param is sent). Optional engagement filter."""
+        params = {"engagement_id": engagement_id} if engagement_id else None
+        try:
+            resp = self._ensure().get("/v1/assignments", params=params)
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        data = resp.json() if resp.content else {}
+        return data.get("assignments", []) if isinstance(data, dict) else []
+
+    def set_assignment_status(self, assignment_id: int, status: str) -> dict:
+        """PATCH an assignment's status (own only; assigned|in_progress|done)."""
+        try:
+            resp = self._ensure().patch(f"/v1/assignments/{assignment_id}",
+                                        json={"status": status})
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        return resp.json() if resp.content else {}

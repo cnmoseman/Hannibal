@@ -2080,3 +2080,32 @@ export async function tsGetSyncStatus(engagementId: string): Promise<CpSyncStatu
   const d = await r.json();
   return d.sync ?? null;
 }
+
+export interface CpAssignment {
+  id: number; engagement_id: string; operator_id: string;
+  target_type: string; target_value: string; note: string; status: string; assigned_by: string;
+}
+
+// This operator's assignments, pulled from the Command Post over mTLS (the CP
+// scopes to the client cert, so we only ever see our own).
+export async function tsGetAssignments(engagementId?: string): Promise<CpAssignment[]> {
+  const q = engagementId ? `?engagement_id=${encodeURIComponent(engagementId)}` : '';
+  const r = await fetch(`${BASE}/team-server/assignments${q}`);
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Assignments fetch failed: ${r.status}`);
+  }
+  return (await r.json()).assignments || [];
+}
+
+export async function tsSetAssignmentStatus(id: number, status: string): Promise<CpAssignment> {
+  const r = await fetch(`${BASE}/team-server/assignments/${id}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Update failed: ${r.status}`);
+  }
+  return r.json();
+}

@@ -280,7 +280,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   display: flex;
   align-items: center;
   color: var(--purple);
-  opacity: 0.26;
+  opacity: 0.5;                          /* match the Command Post header friezes' clarity */
   pointer-events: none;
   z-index: 0;
   overflow: hidden;

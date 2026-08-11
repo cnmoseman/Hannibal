@@ -64,6 +64,10 @@ frontend/.vite/
 /$null
 /str
 
+# Team Server client certs written by the "Join a Command Post" flow — these hold
+# the operator's PRIVATE KEY and must never be committed.
+command_post_certs/
+
 # OS
 .DS_Store
 Thumbs.db

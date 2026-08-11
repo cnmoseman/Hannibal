@@ -110,6 +110,26 @@ def test_connection(cfg: CommandPostConfig) -> dict:
         return client.healthz()
 
 
+def fetch_assignments(cfg: CommandPostConfig,
+                      engagement_id: str | None = None) -> list[dict]:
+    """Pull this operator's OWN assignments from the CP over mTLS."""
+    problem = _config_problem(cfg)
+    if problem:
+        raise PushError(problem)
+    with _client_for(cfg) as client:
+        return client.pull_assignments(engagement_id)
+
+
+def set_assignment_status(cfg: CommandPostConfig, assignment_id: int,
+                          status: str) -> dict:
+    """Advance one of this operator's assignments (assigned|in_progress|done)."""
+    problem = _config_problem(cfg)
+    if problem:
+        raise PushError(problem)
+    with _client_for(cfg) as client:
+        return client.set_assignment_status(assignment_id, status)
+
+
 def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
     """Push this engagement's findings + command log to the CP, persist the result to
     ts_sync_state, and return it. Never raises — every failure (config, DB read, or a

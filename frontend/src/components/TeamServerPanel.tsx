@@ -2,8 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Engagement } from '../types';
 import {
   tsGetConfig, tsSaveConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
-  tsJoinCommandPost,
-  type CpConfig, type CpSyncStatus,
+  tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus,
+  type CpConfig, type CpSyncStatus, type CpAssignment,
 } from '../api';
 import { toast } from '../toast';
 import { Button, StatTile, Alert, Card, Toggle } from './ui';
@@ -30,6 +30,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [error, setError] = useState<string | null>(null);
   const [join, setJoin] = useState({ base_url: '', operator_id: '', token: '', ca_cert: '', verify_tls: true });
   const [joining, setJoining] = useState(false);
+  const [assignments, setAssignments] = useState<CpAssignment[]>([]);
 
   useEffect(() => {
     tsGetConfig()
@@ -42,6 +43,19 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     tsGetSyncStatus(engagement.id).then(setSyncStatus).catch(() => { /* no prior sync */ });
   }, [engagement?.id]);
   useEffect(() => { loadStatus(); }, [loadStatus]);
+
+  const loadAssignments = useCallback(() => {
+    if (!cfg.enabled || !cfg.base_url) { setAssignments([]); return; }
+    tsGetAssignments().then(setAssignments).catch(() => setAssignments([]));
+  }, [cfg.enabled, cfg.base_url]);
+  useEffect(() => { loadAssignments(); }, [loadAssignments]);
+
+  const setAssignStatus = async (id: number, status: string) => {
+    try {
+      const updated = await tsSetAssignmentStatus(id, status);
+      setAssignments(a => a.map(x => (x.id === id ? updated : x)));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
 
   const set = (k: keyof CpConfig, v: string | boolean) => setCfg(c => ({ ...c, [k]: v }));
   const setJ = (k: keyof typeof join, v: string | boolean) => setJoin(j => ({ ...j, [k]: v }));
@@ -226,7 +240,48 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           </Card>
         )}
       </div>
+
+      {/* My Assignments — pulled from the Command Post (lead-directed work) */}
+      <div>
+        <SectionLabel>My Assignments</SectionLabel>
+        <Card padding="var(--space-4)">
+          {assignments.length === 0 ? (
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+              No assignments from the Command Post{cfg.enabled ? '' : ' — configure the connection first'}.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              {assignments.map(a => (
+                <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap',
+                  padding: 'var(--space-2) var(--space-3)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+                  <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{a.target_type}</span>
+                  <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)' }}>{a.target_value}</span>
+                  {a.note && <span data-nogreek style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{a.note}</span>}
+                  <span style={{ flex: 1 }} />
+                  <StatusBadge status={a.status} />
+                  {a.status !== 'in_progress' && a.status !== 'done' && (
+                    <Button variant="secondary" size="sm" onClick={() => setAssignStatus(a.id, 'in_progress')}>Start</Button>
+                  )}
+                  {a.status !== 'done' && (
+                    <Button variant="primary" size="sm" onClick={() => setAssignStatus(a.id, 'done')}>Done</Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const color = status === 'done' ? 'var(--green)' : status === 'in_progress' ? 'var(--orange)' : 'var(--text-muted)';
+  return (
+    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
+      letterSpacing: '0.06em', color, border: `1px solid ${color}`, borderRadius: '99px', padding: '1px 8px' }}>
+      {status.replace('_', ' ')}
+    </span>
   );
 }
 

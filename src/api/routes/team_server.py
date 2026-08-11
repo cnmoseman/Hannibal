@@ -209,3 +209,30 @@ def push(req: PushRequest) -> dict:
 def status(engagement_id: str) -> dict:
     """Last persisted sync result for an engagement (null if never synced)."""
     return {"engagement_id": engagement_id, "sync": sync.get_status(engagement_id)}
+
+
+# ── assignments (lead directs -> this operator pulls) ─────────────────────────
+
+@router.get("/assignments", dependencies=[LocalOnly])
+def assignments(engagement_id: str | None = None) -> dict:
+    """This operator's assignments, pulled from the Command Post over mTLS."""
+    try:
+        items = sync.fetch_assignments(get_config().command_post, engagement_id)
+        return {"assignments": items}
+    except PushError as e:
+        raise HTTPException(400, str(e))
+
+
+class AssignmentStatusUpdate(BaseModel):
+    status: str
+
+
+@router.patch("/assignments/{assignment_id}", dependencies=[LocalOnly])
+def update_assignment(assignment_id: int, payload: AssignmentStatusUpdate) -> dict:
+    """Advance one of this operator's assignments (assigned|in_progress|done)."""
+    if payload.status not in {"assigned", "in_progress", "done"}:
+        raise HTTPException(400, "status must be assigned, in_progress or done")
+    try:
+        return sync.set_assignment_status(get_config().command_post, assignment_id, payload.status)
+    except PushError as e:
+        raise HTTPException(400, str(e))
