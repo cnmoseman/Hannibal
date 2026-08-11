@@ -40,27 +40,22 @@ def cn_authorized(requested_cn: str, operator_id: str) -> bool:
 
 
 def sans_authorized(sans: list[str], operator_id: str) -> bool:
-    """True iff every SAN on the CSR is one this operator may hold.
+    """True iff the CSR carries NO SANs at all.
 
-    SANs are normalized "KIND:value" strings (KIND in DNS/IP/URI/EMAIL, any case).
-    Policy: reject ALL dNSName / IPAddress / URI SANs outright — those are the
-    server-cert and wildcard vectors — and allow an EMAIL SAN only when its local
-    part is exactly the operator id. An empty SAN set is fine (CN carries identity).
+    The operator's identity is the CN (operator:<id>), and the real enrollment CSR is
+    CN-only — src/team_server/enroll.build_csr adds no SANs "because the CP signer
+    requires exactly this shape". So the signer refuses EVERY SAN, of every kind:
+      * dNSName / IPAddress / URI are the server-cert and wildcard vectors, and
+      * an rfc822Name (EMAIL) SAN's DOMAIN is attacker-controllable — only its local
+        part could be tied to the operator id — so a compromised Command Post could
+        smuggle `alice@attacker.example` into the issued leaf.
+    Default-deny keeps the signer minting nothing but the CN identity it dictates; a
+    deployment that genuinely needs operator SANs must add them deliberately, with a
+    domain policy, not inherit a permissive default.
     """
     if not valid_operator_id(operator_id):
         return False
-    for entry in sans or []:
-        kind, _, value = (entry or "").partition(":")
-        kind = kind.strip().lower()
-        value = value.strip()
-        if kind == "email":
-            local = value.split("@", 1)[0]
-            if local != operator_id:
-                return False
-        else:
-            # dns, ip, uri, othername, or anything unrecognized -> refuse.
-            return False
-    return True
+    return not (sans or [])
 
 
 def csr_authorized(cn: str, sans: list[str], operator_id: str) -> bool:

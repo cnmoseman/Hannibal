@@ -52,25 +52,29 @@ def test_cn_authorized_matches_only_exact():
     assert cn_authorized("operator:alice", "bad:id") is False    # malformed operator
 
 
-def test_sans_authorized_allows_empty_and_matching_email_only():
-    assert sans_authorized([], "alice") is True                       # CN carries identity
-    assert sans_authorized(["EMAIL:alice@team"], "alice") is True      # own email ok
-    assert sans_authorized(["email:alice@corp.example"], "alice") is True  # local part matches
+def test_sans_authorized_allows_only_an_empty_san_set():
+    # Identity is the CN; the real enrollment CSR is CN-only, so ANY SAN is refused.
+    assert sans_authorized([], "alice") is True                        # CN carries identity
+    assert sans_authorized(None, "alice") is True                      # no SANs at all
+    assert sans_authorized(["EMAIL:alice@team"], "alice") is False      # the own-email path is gone
+    assert sans_authorized(["email:alice@corp.example"], "alice") is False
 
 
-def test_sans_authorized_rejects_server_and_wildcard_vectors():
-    assert sans_authorized(["DNS:*.internal"], "alice") is False       # wildcard
-    assert sans_authorized(["DNS:cp.team"], "alice") is False          # server name
+def test_sans_authorized_rejects_every_san_vector():
+    assert sans_authorized(["DNS:*.internal"], "alice") is False        # wildcard
+    assert sans_authorized(["DNS:cp.team"], "alice") is False           # server name
     assert sans_authorized(["IP:10.0.0.1"], "alice") is False
     assert sans_authorized(["URI:spiffe://team/admin"], "alice") is False
-    assert sans_authorized(["EMAIL:bob@team"], "alice") is False       # another operator
-    assert sans_authorized(["OTHER:whatever"], "alice") is False       # unknown kind -> deny
-    # One good + one bad still fails (all-or-nothing).
+    assert sans_authorized(["EMAIL:bob@team"], "alice") is False        # another operator
+    # The finding: an own-local-part email with an ATTACKER-controlled domain is refused.
+    assert sans_authorized(["EMAIL:alice@attacker.example"], "alice") is False
+    assert sans_authorized(["OTHER:whatever"], "alice") is False        # unknown kind -> deny
+    # Any SAN present is a reject — there is no "one good SAN" anymore.
     assert sans_authorized(["EMAIL:alice@team", "DNS:*.internal"], "alice") is False
 
 
-def test_csr_authorized_is_cn_and_sans_together():
+def test_csr_authorized_requires_cn_and_no_sans():
     assert csr_authorized("operator:alice", [], "alice") is True
-    assert csr_authorized("operator:alice", ["EMAIL:alice@team"], "alice") is True
+    assert csr_authorized("operator:alice", ["EMAIL:alice@team"], "alice") is False  # SANs now refused
     assert csr_authorized("operator:bob", [], "alice") is False              # bad CN
     assert csr_authorized("operator:alice", ["DNS:*.x"], "alice") is False   # bad SAN
