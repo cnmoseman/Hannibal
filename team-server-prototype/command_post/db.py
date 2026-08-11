@@ -264,6 +264,44 @@ class PgStore:
             (fp,))
         return bool(rows)
 
+    # -- enrollment tokens (one-time join tokens; hash-only, like MemoryStore) ---
+    def create_enrollment_token(self, token_hash: str, operator_id: str,
+                                engagements: list[str] | None = None,
+                                expires_at: str = "", created_by: str = "") -> None:
+        self._run(
+            "INSERT INTO enrollment_tokens "
+            "(token_hash, operator_id, engagements, created_by, expires_at) "
+            "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (token_hash) DO NOTHING",
+            (token_hash, operator_id, sorted(engagements or []), created_by, expires_at))
+
+    def find_enrollment_token(self, token_hash: str) -> dict | None:
+        rows = self._all(
+            "SELECT token_hash, operator_id, engagements, expires_at, used_at, created_by "
+            "FROM enrollment_tokens WHERE token_hash = %s", (token_hash,))
+        if not rows:
+            return None
+        r = rows[0]
+        return {
+            "token_hash": r["token_hash"], "operator_id": r["operator_id"],
+            "engagements": list(r["engagements"] or []),
+            "expires_at": _iso(r["expires_at"]),
+            "used_at": _iso(r["used_at"]) if r["used_at"] else None,
+            "created_by": r["created_by"],
+        }
+
+    def mark_enrollment_token_used(self, token_hash: str, used_at: str) -> bool:
+        """Atomic single-use claim: succeeds only while used_at IS NULL."""
+        rows = self._all(
+            "UPDATE enrollment_tokens SET used_at = %s "
+            "WHERE token_hash = %s AND used_at IS NULL RETURNING token_hash",
+            (used_at, token_hash))
+        return bool(rows)
+
+    def release_enrollment_token(self, token_hash: str) -> None:
+        self._run(
+            "UPDATE enrollment_tokens SET used_at = NULL WHERE token_hash = %s",
+            (token_hash,))
+
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
                  "reported_by, first_seen, last_seen, data, promoted")

@@ -28,11 +28,13 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from core import audit_chain as audit
 from core import certs
 from core import cursor as cursor_mod
+from core import enrollment
 from core import idempotency as idem
 from core import metrics as metrics_mod
 from core.fingerprint import Finding, compute_fingerprint, merge
 
 from . import config, dashboard, mtls
+from .signer_client import SignerClient, SignerError
 
 # Severity ordering for list responses (highest first); unknown bands sort last.
 _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknown": 5}
@@ -84,6 +86,8 @@ class MemoryStore:
         self._rbac: dict[str, set[str]] = {
             op: set(engs) for op, engs in (rbac or {}).items()
         }
+        # One-time enrollment tokens, keyed by sha256 hash (never the plaintext).
+        self._tokens: dict[str, dict] = {}
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -110,6 +114,35 @@ class MemoryStore:
             self._trusted.discard(fp)
             return True
         return False
+
+    # -- enrollment tokens (one-time join tokens; PgStore twins the same contract) --
+    def create_enrollment_token(self, token_hash: str, operator_id: str,
+                                engagements: list[str] | None = None,
+                                expires_at: str = "", created_by: str = "") -> None:
+        self._tokens[token_hash] = {
+            "token_hash": token_hash, "operator_id": operator_id,
+            "engagements": list(engagements or []), "expires_at": expires_at,
+            "used_at": None, "created_by": created_by,
+        }
+
+    def find_enrollment_token(self, token_hash: str) -> dict | None:
+        rec = self._tokens.get(token_hash)
+        return dict(rec) if rec else None
+
+    def mark_enrollment_token_used(self, token_hash: str, used_at: str) -> bool:
+        """Atomically claim an UNUSED token. Returns True iff this caller claimed it
+        (the single-use guard against a double redeem)."""
+        rec = self._tokens.get(token_hash)
+        if rec is None or rec["used_at"] is not None:
+            return False
+        rec["used_at"] = used_at
+        return True
+
+    def release_enrollment_token(self, token_hash: str) -> None:
+        """Undo a claim so a token can be retried after a downstream (signer) failure."""
+        rec = self._tokens.get(token_hash)
+        if rec is not None:
+            rec["used_at"] = None
 
     def next_seq(self) -> int:
         self._seq += 1
@@ -269,6 +302,8 @@ def create_app() -> FastAPI:
     # app.state trust snapshot to go stale between an add/revoke and the next call.
     app.state.store = store
     app.state.viewer = viewer
+    # The CSR-signer sidecar client. On app.state so tests can inject a fake.
+    app.state.signer = SignerClient(config.signer_url(), config.signer_token())
 
     # HTTP Basic gate for the human/viewer surface (dashboard + read APIs). The
     # operator write surface (push/pull/promote) is mTLS-only and does NOT use this.
@@ -410,6 +445,68 @@ def create_app() -> FastAPI:
             "next_cursor": next_cursor,
             "count": len(rows),
         })
+
+    # -- enrollment: the ONE pre-cert endpoint (token-gated, no mTLS) --------
+    @app.post("/v1/enroll")
+    async def enroll(request: Request) -> JSONResponse:
+        """Redeem a one-time join token for a signed operator cert.
+
+        No client certificate is required (the operator has none yet) — the token
+        IS the credential. Flow: validate + atomically claim the token, hand the CSR
+        to the signer sidecar (which enforces CN/SAN and holds the CA credential),
+        record the returned cert's fingerprint in the live trust store, return
+        {cert, ca}. The operator_id and engagements come from the TOKEN, never the
+        request body, so an operator can only enroll as the identity the lead
+        assigned. A signer failure releases the token so it can be retried.
+        """
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        token = body.get("token")
+        csr = body.get("csr")
+        if not isinstance(token, str) or not token or not isinstance(csr, str) or not csr:
+            return JSONResponse({"error": "token and csr required"}, 400)
+
+        token_hash = enrollment.hash_token(token)
+        rec = store.find_enrollment_token(token_hash)
+        now = _now()
+        # Opaque 403 for every not-redeemable case (unknown/expired/used) — never
+        # tell an enroller WHICH token state it hit.
+        if rec is None:
+            return JSONResponse({"error": "invalid or expired token"}, 403)
+        state = enrollment.TokenState(rec["token_hash"], rec["expires_at"], rec["used_at"])
+        ok, _reason = enrollment.redeemable(state, token, now)
+        if not ok:
+            return JSONResponse({"error": "invalid or expired token"}, 403)
+
+        # Atomically claim BEFORE signing so two concurrent redeems can't both mint.
+        if not store.mark_enrollment_token_used(token_hash, now):
+            return JSONResponse({"error": "invalid or expired token"}, 403)
+
+        operator_id = rec["operator_id"]
+        engagements = rec["engagements"]
+        try:
+            signed = request.app.state.signer.sign(csr, operator_id)
+        except SignerError:
+            store.release_enrollment_token(token_hash)  # let the operator retry
+            return JSONResponse({"error": "enrollment signing failed"}, 502)
+
+        fingerprint = mtls._fingerprint_from_pem(signed.cert_pem)
+        if not fingerprint:
+            store.release_enrollment_token(token_hash)
+            return JSONResponse({"error": "signer returned an unusable certificate"}, 502)
+
+        # Trust the freshly-issued cert + enroll the operator's engagements, live.
+        store.add_operator(operator_id, fingerprint, engagements)
+        audit.append(store.audit, now, operator_id, "enroll", {
+            "engagements": engagements,
+            "fingerprint": fingerprint,
+        })
+        return JSONResponse(
+            {"cert": signed.cert_pem, "ca": signed.ca_pem, "operator_id": operator_id}, 200)
 
     # -- P1 read API (viewer Basic auth) ------------------------------------
     @app.get("/v1/findings")

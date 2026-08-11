@@ -113,3 +113,15 @@ def viewer_auth() -> ViewerAuth:
         user=os.environ.get("COMMAND_POST_VIEWER_USER", "admin"),
         password=os.environ.get("COMMAND_POST_VIEWER_PASS", "changeme"),
     )
+
+
+# --------------------------------------------------------------------------- #
+# CSR-signer sidecar. /v1/enroll forwards CSRs here; the CA credential lives only
+# on that internal service, never on this internet-facing process.
+# --------------------------------------------------------------------------- #
+def signer_url() -> str:
+    return os.environ.get("COMMAND_POST_SIGNER_URL", "http://signer:9001")
+
+
+def signer_token() -> str:
+    return os.environ.get("COMMAND_POST_SIGNER_TOKEN", "")
