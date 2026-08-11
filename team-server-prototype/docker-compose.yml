@@ -97,6 +97,10 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-hannibal}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-command_post}
       COMMAND_POST_TRUST_FILE: /certs/trust.json
+      # /v1/enroll forwards CSRs to the internal signer; the CA credential lives
+      # only there, never on this internet-facing process.
+      COMMAND_POST_SIGNER_URL: http://signer:9001
+      COMMAND_POST_SIGNER_TOKEN: ${SIGNER_TOKEN:-changeit-signer-dev-only}
     volumes:
       - certs:/certs:ro
     healthcheck:
@@ -107,6 +111,34 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      cert-init:
+        condition: service_completed_successfully
+    networks: [cp-net]
+
+  # ── CSR-signing sidecar. Internal-only (no published port). Holds the CA ────
+  #    signing credential the internet-facing command-post must never hold; signs
+  #    only short-lived operator:* client leaves (signer.policy + step ca sign).
+  signer:
+    build:
+      context: .
+      dockerfile: signer/Dockerfile
+    environment:
+      SIGNER_TOKEN: ${SIGNER_TOKEN:-changeit-signer-dev-only}
+      CA_URL: https://step-ca:9000
+      # Reuses the admin provisioner for the prototype; the signer's own CN/SAN
+      # policy is the identity gate. A dedicated constrained provisioner (operator:*
+      # client, short TTL) is the hardening follow-up.
+      SIGNER_PROVISIONER: ${CA_PROVISIONER:-admin@team}
+      SIGNER_PROV_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
+      SIGNER_PASS_FILE: /tmp/signer/prov-pass
+      CA_ROOT: /certs/root_ca.crt
+      CERT_TTL: 23h
+      STEPPATH: /tmp/step-signer
+    volumes:
+      - certs:/certs:ro
+    depends_on:
+      step-ca:
+        condition: service_started
       cert-init:
         condition: service_completed_successfully
     networks: [cp-net]

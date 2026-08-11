@@ -15,11 +15,12 @@ WORKDIR /app
 COPY signer/requirements.txt signer/requirements.txt
 RUN pip install --no-cache-dir -r signer/requirements.txt
 
-# Build context = prototype root; the service only needs the signer/ package.
+# Build context = prototype root; the service needs the signer/ + core/ packages.
 COPY . .
+RUN chmod +x signer/entrypoint.sh
 
 EXPOSE 9001
 
-# --workers 1: signing is serial and cheap; a single worker keeps step context and
-# the provisioner password handling simple.
-CMD ["uvicorn", "signer.app:app", "--host", "0.0.0.0", "--port", "9001", "--workers", "1"]
+# The entrypoint bootstraps step-ca trust + the provisioner password, then execs
+# uvicorn (--workers 1: signing is serial and cheap).
+CMD ["/bin/sh", "signer/entrypoint.sh"]

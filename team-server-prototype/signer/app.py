@@ -37,14 +37,18 @@ def _cfg(name: str, default: str = "") -> str:
 
 
 def _normalize_sans(doc: dict) -> list[str]:
-    """Flatten a `step certificate inspect --csr --format json` doc's SANs into
-    normalized "KIND:value" strings the pure policy can judge. Covers the dNS / IP /
-    URI / email categories step emits; the policy refuses everything but a matching
-    email, and refuses ANY of these categories it does not expect, so an unfamiliar
-    entry can only tighten (never loosen) the decision."""
+    """Flatten a `step certificate inspect --format json` CSR doc's SANs into
+    normalized "KIND:value" strings the pure policy can judge. step emits the Go
+    x509.CertificateRequest struct (capitalized keys: DNSNames / IPAddresses /
+    URIs / EmailAddresses); lowercase variants are kept as a fallback for other
+    step versions. The policy refuses everything but a matching email and refuses
+    ANY category it does not expect, so an unfamiliar entry can only tighten the
+    decision. Value shape does not matter for dNS/IP/URI — mere PRESENCE rejects."""
     out: list[str] = []
-    for key, kind in (("dns_names", "DNS"), ("ip_addresses", "IP"),
-                      ("uris", "URI"), ("email_addresses", "EMAIL"),
+    for key, kind in (("DNSNames", "DNS"), ("dns_names", "DNS"),
+                      ("IPAddresses", "IP"), ("ip_addresses", "IP"),
+                      ("URIs", "URI"), ("uris", "URI"),
+                      ("EmailAddresses", "EMAIL"), ("email_addresses", "EMAIL"),
                       ("emails", "EMAIL")):
         for v in (doc.get(key) or []):
             if v:
@@ -59,20 +63,31 @@ def _normalize_sans(doc: dict) -> list[str]:
 
 
 def _csr_identity(csr_pem: str) -> tuple[str, list[str]] | None:
-    """(cn, normalized_sans) parsed from the CSR via `step certificate inspect`, or
-    None if the CSR is unparseable (fail closed — an unreadable CSR is never signed)."""
+    """(cn, normalized_sans) parsed from the CSR via `step certificate inspect`
+    (which auto-detects a CSR), or None if unparseable (fail closed — an unreadable
+    CSR is never signed)."""
     with tempfile.NamedTemporaryFile("w", suffix=".csr", delete=False) as fh:
         fh.write(csr_pem)
         csr_path = fh.name
     try:
         out = subprocess.run(
-            ["step", "certificate", "inspect", csr_path, "--format", "json", "--csr"],
+            ["step", "certificate", "inspect", csr_path, "--format", "json"],
             capture_output=True, text=True, timeout=10,
         )
         if out.returncode != 0:
             return None
         doc = json.loads(out.stdout)
-        cn = (doc.get("subject") or {}).get("common_name") or ""
+        subject = doc.get("Subject") or doc.get("subject") or {}
+        # step emits the CN as a LIST ({"common_name": ["operator:carol"]}) since a
+        # DN may carry multiple CN attributes; unwrap the first. Tolerate a plain
+        # string too (other step versions).
+        cn_raw = subject.get("CommonName")
+        if cn_raw is None:
+            cn_raw = subject.get("common_name")
+        if isinstance(cn_raw, list):
+            cn = str(cn_raw[0]) if cn_raw else ""
+        else:
+            cn = str(cn_raw or "")
         return cn, _normalize_sans(doc)
     except Exception:
         return None
