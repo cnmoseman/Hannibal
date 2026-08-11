@@ -130,3 +130,17 @@ osint:
   #     - socks5://127.0.0.1:1080
   #     - http://user:pass@proxy2.example:8080
   #   policy: per-host           # per-host (stable host→proxy) | round-robin
+
+# Command Post (team server) connection. This Hannibal is a CLIENT: it pushes its own
+# findings + command log up to a central Command Post over mTLS. It never hosts a hub or
+# enrolls operators — that's the Command Post's job (a separate service). Ask your Command
+# Post admin for a client cert/key + the team CA (minted by the team's step-ca), then set
+# the file paths below. operator_id must match your client cert's identity.
+# command_post:
+#   enabled: true
+#   base_url: https://command-post.team:8443
+#   operator_id: alice
+#   client_cert: /home/you/.hannibal/certs/alice.crt
+#   client_key:  /home/you/.hannibal/certs/alice.key
+#   ca_cert:     /home/you/.hannibal/certs/team-ca.crt
+#   verify_tls: true

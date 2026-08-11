@@ -1,0 +1,134 @@
+"""mTLS transport to a remote Command Post.
+
+Ported from the prototype operator_agent/client.py. Wraps an httpx client pinned to
+the operator's client cert + the team CA and speaks the verbs this CLIENT needs:
+`push` (findings), `push_activity` (command log), and `healthz` (readiness). Identity
+is the client cert — the Command Post derives operator_id from it, so our body
+operator_id must match the cert. Network/TLS/HTTP errors are translated into a
+`PushError` carrying a message fit for the UI.
+"""
+from __future__ import annotations
+
+import ssl
+
+import httpx
+
+from src.team_server.wire import idempotency_key
+
+
+class PushError(Exception):
+    """A push / test call failed — the message is safe to show the operator."""
+
+
+def _friendly(exc: Exception) -> str:
+    """Turn a transport/HTTP exception into a short, actionable operator message."""
+    if isinstance(exc, ssl.SSLError) or isinstance(exc, httpx.ConnectError):
+        # Client-cert rejected, CA mismatch, wrong host, or CP down.
+        return (f"Could not establish the mTLS connection: {exc}. "
+                "Check the base URL, your client cert/key, and the CA path.")
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code == 403:
+            return ("Command Post rejected the client cert (403): it is not trusted "
+                    "or the operator is not enrolled for this engagement.")
+        detail = ""
+        try:
+            detail = exc.response.json().get("detail") or exc.response.text[:200]
+        except Exception:
+            detail = exc.response.text[:200]
+        return f"Command Post returned HTTP {code}: {detail}"
+    if isinstance(exc, httpx.TimeoutException):
+        return "Command Post did not respond in time (timeout)."
+    return f"Sync failed: {exc}"
+
+
+class PushClient:
+    def __init__(self, base_url: str, *, client_cert: str, client_key: str,
+                 ca_cert: str | None = None, verify_tls: bool = True,
+                 timeout: float = 30.0) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.client_cert = client_cert
+        self.client_key = client_key
+        self.ca_cert = ca_cert or None
+        self.verify_tls = verify_tls
+        self.timeout = timeout
+        self._client: httpx.Client | None = None
+
+    def _build_ssl(self) -> ssl.SSLContext:
+        # Explicit SSLContext + load_cert_chain: httpx's cert=(crt,key) tuple does NOT
+        # present the client leaf to nginx (the mTLS handshake sends no cert → 400).
+        cafile = self.ca_cert if (self.verify_tls and self.ca_cert) else None
+        ctx = ssl.create_default_context(cafile=cafile)
+        if not self.verify_tls:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        ctx.load_cert_chain(self.client_cert, self.client_key)
+        return ctx
+
+    def _ensure(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(
+                base_url=self.base_url, verify=self._build_ssl(),
+                timeout=self.timeout, headers={"User-Agent": "hannibal-client/1"},
+            )
+        return self._client
+
+    def close(self) -> None:
+        if self._client is not None:
+            self._client.close()
+            self._client = None
+
+    def __enter__(self) -> "PushClient":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    # ── verbs ────────────────────────────────────────────────────────────────
+    def push(self, operator_id: str, engagement_id: str, findings: list[dict]) -> dict:
+        """POST one batch to /v1/push under a deterministic Idempotency-Key. Safe to
+        retry: an identical batch replays to the same key and the CP no-ops."""
+        batch = list(findings)
+        key = idempotency_key(operator_id, engagement_id, batch)
+        body = {"operator_id": operator_id, "engagement_id": engagement_id,
+                "findings": batch}
+        try:
+            resp = self._ensure().post("/v1/push", json=body,
+                                       headers={"Idempotency-Key": key})
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        data = resp.json() if resp.content else {}
+        return {
+            "idempotency_key": key,
+            "count": len(batch),
+            "delta": data.get("delta", {}),
+            # CP signals a recognized retry with `idempotent_replay`; accept `replayed` too.
+            "replayed": bool(data.get("idempotent_replay") or data.get("replayed")),
+            "status_code": resp.status_code,
+        }
+
+    def push_activity(self, operator_id: str, engagement_id: str,
+                      commands: list[dict]) -> int:
+        """POST the local command log to /v1/activity (deduped server-side)."""
+        if not commands:
+            return 0
+        try:
+            resp = self._ensure().post("/v1/activity", json={
+                "operator_id": operator_id, "engagement_id": engagement_id,
+                "commands": commands})
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        data = resp.json() if resp.content else {}
+        return int(data.get("accepted", len(commands)))
+
+    def healthz(self, path: str = "/healthz") -> dict:
+        """Probe the CP over the SAME mTLS channel push uses. Returns the healthz
+        JSON on success, raises PushError otherwise."""
+        try:
+            resp = self._ensure().get(path)
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        return resp.json() if resp.content else {}

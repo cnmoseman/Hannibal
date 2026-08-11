@@ -1997,73 +1997,63 @@ export async function lockVault(): Promise<VaultStatus> {
   return r.json();
 }
 
-// ── Team Server (Command Post) ──────────────────────────────────────────────
-export interface TsStatus { enabled: boolean; operators: number }
-export interface TsOperator { id: string; name: string; enrolled_at: string }
-export interface TsFinding {
-  engagement_id: string; fingerprint: string; source: string; severity: string;
-  title: string; asset: string; reported_by: string[]; first_seen: string;
-  last_seen: string; promoted: boolean; exploitable: number | null;
+// ── Team Server CLIENT (push this Hannibal's findings up to a remote Command Post) ──
+export interface CpConfig {
+  enabled: boolean; base_url: string; operator_id: string;
+  client_cert: string; client_key: string; ca_cert: string; verify_tls: boolean;
 }
-export interface TsMetrics {
-  total_findings: number; severity: Record<string, number>;
-  operators: string[]; operator_count: number;
-  exploitable: { yes: number; no: number; unassessed: number };
-  top_assets: { asset: string; count: number }[];
-  command_count: number;
+export interface CpSyncResult {
+  read: number; pushed: number; replayed: number; commands: number;
+  delta: { new: number; updated: number; operators_added: number };
+  ok: boolean; message: string;
+}
+export interface CpSyncStatus {
+  engagement_id: string; last_push_at: string | null; read: number; pushed: number;
+  replayed: number; delta: Record<string, number>; ok: boolean; message: string;
+}
+export interface CpTestResult {
+  reachable: boolean; healthz?: Record<string, unknown>; error?: string;
 }
 
-export async function tsGetStatus(): Promise<TsStatus> {
-  const r = await fetch(`${BASE}/team-server/status`);
-  if (!r.ok) throw new Error(`Team server status failed: ${r.status}`);
+export async function tsGetConfig(): Promise<CpConfig> {
+  const r = await fetch(`${BASE}/team-server/config`);
+  if (!r.ok) throw new Error(`Config fetch failed: ${r.status}`);
   return r.json();
 }
 
-export async function tsEnable(): Promise<{ enabled: boolean }> {
-  const r = await fetch(`${BASE}/team-server/enable`, { method: 'POST' });
-  if (!r.ok) throw new Error(`Enable failed: ${r.status}`);
-  return r.json();
-}
-
-export async function tsDisable(): Promise<{ enabled: boolean }> {
-  const r = await fetch(`${BASE}/team-server/disable`, { method: 'POST' });
-  if (!r.ok) throw new Error(`Disable failed: ${r.status}`);
-  return r.json();
-}
-
-export async function tsListOperators(): Promise<TsOperator[]> {
-  const r = await fetch(`${BASE}/team-server/operators`);
-  if (!r.ok) throw new Error(`Operators fetch failed: ${r.status}`);
-  return r.json();
-}
-
-export async function tsEnrollOperator(name: string): Promise<TsOperator & { api_key: string }> {
-  const r = await fetch(`${BASE}/team-server/operators`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+export async function tsSaveConfig(cfg: Partial<CpConfig>): Promise<CpConfig> {
+  const r = await fetch(`${BASE}/team-server/config`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(cfg),
   });
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
-    throw new Error(e.detail ?? `Enroll failed: ${r.status}`);
+    throw new Error(e.detail ?? `Save failed: ${r.status}`);
   }
   return r.json();
 }
 
-export async function tsRevokeOperator(id: string): Promise<void> {
-  const r = await fetch(`${BASE}/team-server/operators/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  if (!r.ok) throw new Error(`Revoke failed: ${r.status}`);
-}
-
-export async function tsListFindings(engagementId?: string): Promise<TsFinding[]> {
-  const q = engagementId ? `?engagement_id=${encodeURIComponent(engagementId)}` : '';
-  const r = await fetch(`${BASE}/team-server/findings${q}`);
-  if (!r.ok) throw new Error(`Findings fetch failed: ${r.status}`);
+export async function tsTestConnection(): Promise<CpTestResult> {
+  const r = await fetch(`${BASE}/team-server/test`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Test failed: ${r.status}`);
   return r.json();
 }
 
-export async function tsGetMetrics(engagementId?: string): Promise<TsMetrics> {
-  const q = engagementId ? `?engagement_id=${encodeURIComponent(engagementId)}` : '';
-  const r = await fetch(`${BASE}/team-server/metrics${q}`);
-  if (!r.ok) throw new Error(`Metrics fetch failed: ${r.status}`);
+export async function tsPushSync(engagementId: string): Promise<CpSyncResult> {
+  const r = await fetch(`${BASE}/team-server/push`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Push failed: ${r.status}`);
+  }
   return r.json();
+}
+
+export async function tsGetSyncStatus(engagementId: string): Promise<CpSyncStatus | null> {
+  const r = await fetch(`${BASE}/team-server/status?engagement_id=${encodeURIComponent(engagementId)}`);
+  if (!r.ok) throw new Error(`Status fetch failed: ${r.status}`);
+  const d = await r.json();
+  return d.sync ?? null;
 }

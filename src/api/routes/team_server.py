@@ -1,166 +1,136 @@
-"""Team Server (Command Post) API routes.
+"""Team Server CLIENT API.
 
-Turns this Hannibal instance into a multi-operator hub. Two trust zones:
+This Hannibal is a client of a remote Command Post: it pushes its own findings and
+command log up over mTLS. These routes configure that connection and trigger a push.
+They do NOT host a hub or manage a roster — enrollment/revocation live on the Command
+Post (a separate service).
 
-  * `/v1/push` is the ONLY operator-facing endpoint — remote operators reach it
-    over the network and authenticate with their per-operator API key.
-  * Everything else (enroll/revoke operators, enable/disable the server, promote
-    findings, the dashboard reads) is the host's OWN console. Those are gated by
-    `_require_local` so only the Command Post host itself can manage the team —
-    a remote operator can push findings but can never enroll themselves, revoke
-    a teammate, or shut the server down.
+These are the operator's OWN local actions, and they're sensitive: the config holds
+cert paths + operator id and the push exfiltrates findings + the command log. The app
+can bind 0.0.0.0 (its default), so every route is gated to a loopback peer via
+`_require_local` — the operator drives their client from localhost; a LAN peer gets
+403 and cannot read the config, repoint the Command Post URL, or trigger a push.
 """
 from __future__ import annotations
 
 import ipaddress
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+import yaml
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from src.team_server import store
+from src.config import get_config
+from src.team_server import sync
+from src.team_server.client import PushError
 
 router = APIRouter(prefix="/api/team-server", tags=["team-server"])
 
-
-# ── auth helpers ─────────────────────────────────────────────────────────────
-
-def _require_operator(x_operator_key: str = Header(...)) -> dict:
-    op = store.authenticate(x_operator_key)
-    if op is None:
-        raise HTTPException(403, "Invalid operator key")
-    return op
+_CONFIG_PATH = Path("config.yaml")
 
 
 def _require_local(request: Request) -> None:
-    """Restrict an endpoint to the Command Post host itself.
-
-    The host drives these actions from its own browser, which reaches the backend
-    over loopback (127.0.0.1 / ::1). Remote operators arrive on the LAN address, so
-    requiring a loopback peer cleanly separates "the command server" from everyone
-    who merely pushes to it. Access the console via localhost — not the machine's
-    LAN address — or these calls are rejected. (No reverse proxy sits in front of
-    this app; if one is ever added, it must not forward these paths.)
-
-    Locality is a network boundary, not authentication: a co-located process on the
-    host is also treated as trusted, the same as every other endpoint in this
-    single-operator app. It closes the remote-operator hole, not local abuse.
-    """
+    """Restrict a route to a loopback peer (127.0.0.1 / ::1 / ::ffff:127.*). The
+    operator opens their console on localhost; a remote peer is rejected. Fails
+    closed on missing/garbage peer info. (No reverse proxy sits in front; if one is
+    added it must not forward these paths.)"""
     peer = request.client.host if request.client else ""
     try:
         addr = ipaddress.ip_address(peer)
     except ValueError:
-        # No/garbage client info (e.g. a test client's synthetic host) → fail closed.
-        raise HTTPException(403, "Restricted to the Command Post host (open the console on localhost)")
-    # An IPv4 loopback delivered as an IPv4-mapped IPv6 (::ffff:127.0.0.1, any case
-    # or compressed form) is loopback too — unwrap via ipv4_mapped (IPv6 only; falls
-    # through to addr for plain IPv4), never string ops.
-    base = getattr(addr, "ipv4_mapped", None) or addr
+        raise HTTPException(403, "Restricted to this host (open Hannibal on localhost)")
+    base = getattr(addr, "ipv4_mapped", None) or addr  # ipv4_mapped is IPv6-only
     if not base.is_loopback:
-        raise HTTPException(403, "Restricted to the Command Post host (open the console on localhost)")
+        raise HTTPException(403, "Restricted to this host (open Hannibal on localhost)")
 
 
 LocalOnly = Depends(_require_local)
 
 
-# ── config (host only) ───────────────────────────────────────────────────────
+# ── connection config ────────────────────────────────────────────────────────
 
-@router.get("/status", dependencies=[LocalOnly])
-def status():
-    enabled = store.is_enabled()
-    operators = store.list_operators() if enabled else []
-    return {"enabled": enabled, "operators": len(operators)}
-
-
-@router.post("/enable", dependencies=[LocalOnly])
-def enable():
-    store.set_enabled(True)
-    return {"enabled": True}
+class CommandPostSettings(BaseModel):
+    enabled: bool = False
+    base_url: str = ""
+    operator_id: str = ""
+    client_cert: str = ""
+    client_key: str = ""
+    ca_cert: str = ""
+    verify_tls: bool = True
 
 
-@router.post("/disable", dependencies=[LocalOnly])
-def disable():
-    store.set_enabled(False)
-    return {"enabled": False}
+class CommandPostSettingsUpdate(BaseModel):
+    enabled: bool | None = None
+    base_url: str | None = None
+    operator_id: str | None = None
+    client_cert: str | None = None
+    client_key: str | None = None
+    ca_cert: str | None = None
+    verify_tls: bool | None = None
 
 
-# ── operator management (host only) ──────────────────────────────────────────
-
-class EnrollRequest(BaseModel):
-    name: str
-
-
-@router.get("/operators", dependencies=[LocalOnly])
-def list_operators():
-    return store.list_operators()
+def _current() -> CommandPostSettings:
+    cp = get_config().command_post
+    return CommandPostSettings(
+        enabled=cp.enabled, base_url=cp.base_url, operator_id=cp.operator_id,
+        client_cert=cp.client_cert, client_key=cp.client_key, ca_cert=cp.ca_cert,
+        verify_tls=cp.verify_tls,
+    )
 
 
-@router.post("/operators", dependencies=[LocalOnly])
-def enroll_operator(req: EnrollRequest):
-    if not req.name.strip():
-        raise HTTPException(400, "Operator name is required")
+@router.get("/config", response_model=CommandPostSettings, dependencies=[LocalOnly])
+def get_cp_config() -> CommandPostSettings:
+    return _current()
+
+
+@router.patch("/config", response_model=CommandPostSettings, dependencies=[LocalOnly])
+def update_cp_config(payload: CommandPostSettingsUpdate) -> CommandPostSettings:
+    updates = payload.model_dump(exclude_none=True)
+    if not updates:
+        return _current()
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(500, "config.yaml not found")
+
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    section = dict(raw.get("command_post") or {})
+    for k, v in updates.items():
+        section[k] = v.strip() if isinstance(v, str) else v
+    raw["command_post"] = section
+
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+    return _current()
+
+
+# ── test + push ──────────────────────────────────────────────────────────────
+
+@router.post("/test", dependencies=[LocalOnly])
+def test_connection() -> dict:
+    """Probe the Command Post's /healthz over mTLS with the saved config."""
     try:
-        return store.enroll_operator(req.name.strip())
-    except ValueError as e:
-        raise HTTPException(409, str(e))
+        health = sync.test_connection(get_config().command_post)
+        return {"reachable": True, "healthz": health}
+    except PushError as e:
+        return {"reachable": False, "error": str(e)}
 
-
-@router.delete("/operators/{op_id}", dependencies=[LocalOnly])
-def revoke_operator(op_id: str):
-    if not store.revoke_operator(op_id):
-        raise HTTPException(404, "Operator not found")
-    return {"ok": True}
-
-
-# ── ingest (operator push — the one network-facing, key-gated endpoint) ──────
 
 class PushRequest(BaseModel):
     engagement_id: str
-    findings: list[dict] = []
-    commands: list[dict] = []
 
 
-@router.post("/v1/push")
-def push(req: PushRequest, x_operator_key: str = Header(...)):
-    op = _require_operator(x_operator_key)
-    if not store.is_enabled():
-        raise HTTPException(503, "Team server is not enabled")
-
-    result: dict = {}
-    if req.findings:
-        result["findings"] = store.push_findings(
-            op["id"], req.engagement_id, req.findings,
-        )
-    if req.commands:
-        result["commands_stored"] = store.push_activity(
-            op["id"], req.engagement_id, req.commands,
-        )
-    return result
+@router.post("/push", dependencies=[LocalOnly])
+def push(req: PushRequest) -> dict:
+    """Push this engagement's findings + executed-command log to the Command Post."""
+    if not req.engagement_id:
+        raise HTTPException(400, "engagement_id is required")
+    res = sync.run_once(get_config().command_post, req.engagement_id)
+    return sync.result_payload(res)
 
 
-# ── read (dashboard — host only) ─────────────────────────────────────────────
-
-@router.get("/findings", dependencies=[LocalOnly])
-def list_findings(engagement_id: str | None = None,
-                  promoted_only: bool = False):
-    return store.list_findings(engagement_id, promoted_only)
-
-
-@router.get("/metrics", dependencies=[LocalOnly])
-def metrics(engagement_id: str | None = None):
-    return store.get_metrics(engagement_id)
-
-
-@router.get("/activity", dependencies=[LocalOnly])
-def activity(engagement_id: str | None = None, limit: int = 50):
-    return store.list_activity(engagement_id, max(1, min(limit, 200)))
-
-
-class PromoteRequest(BaseModel):
-    promoted: bool = True
-
-
-@router.post("/findings/{engagement_id}/{fingerprint}/promote", dependencies=[LocalOnly])
-def promote(engagement_id: str, fingerprint: str, req: PromoteRequest):
-    if not store.promote_finding(engagement_id, fingerprint, req.promoted):
-        raise HTTPException(404, "Finding not found")
-    return {"ok": True}
+@router.get("/status", dependencies=[LocalOnly])
+def status(engagement_id: str) -> dict:
+    """Last persisted sync result for an engagement (null if never synced)."""
+    return {"engagement_id": engagement_id, "sync": sync.get_status(engagement_id)}

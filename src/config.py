@@ -122,6 +122,24 @@ class GophishConfig(BaseModel):
     verify_tls: bool = True
 
 
+class CommandPostConfig(BaseModel):
+    """Connection to a remote Command Post (team server). This Hannibal is a CLIENT
+    that pushes its own findings up over mTLS; it never hosts a hub or manages the
+    roster (that's the Command Post's job). The cert/key/ca are file PATHS to PEMs
+    minted by the team's CA — not secrets, so they live in config.yaml. The operator
+    presents their client cert to the CP, which derives identity from it; operator_id
+    must match the cert's CN (operator:<id>) / SAN (<id>@team)."""
+    enabled: bool = False
+    base_url: str = ""             # e.g. https://command-post.team:8443
+    operator_id: str = ""          # must match the client cert identity
+    client_cert: str = ""          # path to the operator's client leaf PEM
+    client_key: str = ""           # path to the operator's client key PEM
+    ca_cert: str = ""              # path to the team CA bundle PEM
+    # Verify the CP's server cert against ca_cert. Keep True; only a trusted lab CA
+    # should ever set this False (this channel carries findings + the command log).
+    verify_tls: bool = True
+
+
 class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
@@ -133,6 +151,7 @@ class AppConfig(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     osint: OSINTConfig = Field(default_factory=OSINTConfig)
     gophish: GophishConfig = Field(default_factory=GophishConfig)
+    command_post: CommandPostConfig = Field(default_factory=CommandPostConfig)
 
     @model_validator(mode="before")
     @classmethod
