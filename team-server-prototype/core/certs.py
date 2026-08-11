@@ -25,26 +25,35 @@ def valid_operator_id(operator_id: object) -> bool:
     return isinstance(operator_id, str) and _OPERATOR_ID_RE.match(operator_id) is not None
 
 
-def operator_id_from_subject(subject: dict) -> str | None:
+def operator_id_from_subject(subject: dict) -> str:
     """Derive an operator id from a cert subject.
 
     Accepts a CN of the form ``operator:<id>`` or a SAN of the form
-    ``<id>@team``. Anything malformed (missing, empty id, wrong shape) -> None.
+    ``<id>@team``. The derived id is run back through valid_operator_id — the
+    SAME single-source-of-truth check the signer mints against — BEFORE it is
+    returned, so a subject the signer never would have issued (``operator:../..``,
+    ``operator:a b``, an over-length or junk SAN local-part) can't smuggle an
+    unvalidated id onto the read path where it would flow into RBAC lookups,
+    audit stamping, and assignment scoping. Anything that isn't a well-formed
+    operator identity (missing, empty, wrong shape, invalid charset) -> "" —
+    the not-an-operator sentinel callers already 403 on. Default-deny: a present
+    but malformed CN is rejected outright and does NOT fall through to the SAN,
+    so a valid SAN can't rescue a tampered CN.
     """
     if not isinstance(subject, dict):
-        return None
+        return ""
 
     cn = subject.get("CN") or subject.get("commonName")
     if isinstance(cn, str) and cn.startswith("operator:"):
         oid = cn.split(":", 1)[1].strip()
-        return oid or None
+        return oid if valid_operator_id(oid) else ""
 
     san = subject.get("SAN") or subject.get("subjectAltName")
     if isinstance(san, str) and "@" in san:
         oid = san.split("@", 1)[0].strip()
-        return oid or None
+        return oid if valid_operator_id(oid) else ""
 
-    return None
+    return ""
 
 
 def is_trusted(cert_fingerprint: str, trusted: set[str]) -> bool:

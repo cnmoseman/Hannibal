@@ -20,18 +20,47 @@ def test_cn_takes_precedence_over_san():
     assert operator_id_from_subject(subj) == "alice"
 
 
-def test_malformed_subjects_return_none():
-    assert operator_id_from_subject({}) is None
-    assert operator_id_from_subject({"CN": "alice"}) is None          # no prefix
-    assert operator_id_from_subject({"CN": "operator:"}) is None       # empty id
-    assert operator_id_from_subject({"SAN": "no-at-sign"}) is None
-    assert operator_id_from_subject({"O": "team"}) is None             # wrong field
-    assert operator_id_from_subject(None) is None
-    assert operator_id_from_subject("operator:alice") is None          # not a dict
+def test_malformed_subjects_return_empty():
+    # "" is the single not-an-operator sentinel (callers 403 on `not operator_id`);
+    # no path returns None, so the read side has one falsy value to check.
+    assert operator_id_from_subject({}) == ""
+    assert operator_id_from_subject({"CN": "alice"}) == ""          # no prefix
+    assert operator_id_from_subject({"CN": "operator:"}) == ""      # empty id
+    assert operator_id_from_subject({"SAN": "no-at-sign"}) == ""
+    assert operator_id_from_subject({"O": "team"}) == ""            # wrong field
+    assert operator_id_from_subject(None) == ""
+    assert operator_id_from_subject("operator:alice") == ""         # not a dict
 
 
 def test_whitespace_is_trimmed():
     assert operator_id_from_subject({"CN": "operator: dave "}) == "dave"
+
+
+def test_valid_cn_round_trips_unchanged():
+    # The single-source-of-truth read must not perturb a well-formed id: every
+    # char class the shared valid_operator_id allows survives the round trip.
+    assert operator_id_from_subject({"CN": "operator:alice-01_x.y"}) == "alice-01_x.y"
+    assert operator_id_from_subject({"SAN": "bob_2@team"}) == "bob_2"
+
+
+def test_derived_id_that_fails_validation_is_rejected():
+    # A subject the signer never would have minted must NOT yield an unvalidated
+    # id onto the read path (RBAC / audit / assignment scoping). Each of these
+    # parses to a non-empty local-part that violates the safe charset / length,
+    # so validation collapses it to the "" sentinel rather than passing it through.
+    assert operator_id_from_subject({"CN": "operator:a b"}) == ""        # internal space
+    assert operator_id_from_subject({"CN": "operator:../.."}) == ""      # path traversal
+    assert operator_id_from_subject({"CN": "operator:foo:bar"}) == ""    # embedded colon
+    assert operator_id_from_subject({"CN": "operator:" + "a" * 65}) == ""  # over length (>64)
+    assert operator_id_from_subject({"SAN": "a b@team"}) == ""           # junk SAN local-part
+    assert operator_id_from_subject({"SAN": "../x@team"}) == ""
+
+
+def test_malformed_cn_does_not_fall_through_to_valid_san():
+    # Default-deny: a present-but-invalid CN is rejected outright; a legitimate
+    # SAN alongside it must not rescue the identity (that would be a downgrade
+    # from CN-precedence into attacker-chosen SAN).
+    assert operator_id_from_subject({"CN": "operator:a b", "SAN": "alice@team"}) == ""
 
 
 # --- is_trusted (the P0 unknown-cert-rejected gate) ----------------------
