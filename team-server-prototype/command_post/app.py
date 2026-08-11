@@ -331,6 +331,13 @@ def _make_store() -> Any:
         # deployment keeps working; seed_operators is a no-op once the DB is
         # populated, so it never resurrects a later runtime revoke.
         store = PgStore(dsn)
+        # Bring an existing pgdata volume up to date BEFORE anything reads/writes the
+        # schema: initdb only runs the SQL on a fresh volume, so a new migration would
+        # otherwise be missing on an upgraded stack. Idempotent, so a fresh volume is
+        # a no-op. Fail-fast (uncaught): a half-migrated schema must not serve traffic.
+        applied = store.apply_migrations()
+        if applied:
+            _log.info("applied %d schema migration(s): %s", len(applied), ", ".join(applied))
         roster = config.resolve_operators()
         if roster:
             store.seed_operators(roster)

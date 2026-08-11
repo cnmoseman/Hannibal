@@ -176,6 +176,51 @@ class PgStore:
             if not self._conn.closed:
                 self._conn.close()
 
+    # -- schema migrations: bring an existing pgdata volume up to date -------
+    def apply_migrations(self, directory=None) -> list[str]:
+        """Apply any migration SQL the DB has not recorded, in order, recording each in
+        schema_migrations. Returns the filenames applied this run (empty when current).
+
+        MIGRATION CONTRACT — both required by how a legacy volume is handled:
+          * Every migration MUST be idempotent (CREATE TABLE IF NOT EXISTS,
+            INSERT ... ON CONFLICT DO NOTHING, ...). A pgdata volume that predates the
+            schema_migrations table has NO record, so on its first boot the runner sees
+            applied=∅ and re-executes EVERY file to guarantee the newest one lands. A
+            non-idempotent statement would then fail on that legacy volume and, because
+            app.py leaves this call uncaught (fail-fast), refuse to boot the upgraded
+            stack. Once schema_migrations exists, only genuinely new files apply.
+          * Each file runs as ONE script (no params -> simple query protocol), i.e.
+            inside a single transaction. A migration needing a NON-transactional
+            statement (CREATE INDEX CONCURRENTLY, ALTER TYPE ... ADD VALUE on old PG) is
+            NOT expressible here — extend the runner to a per-statement execute, or apply
+            it out-of-band, before adding one.
+
+        Safe on every boot: a fresh volume where initdb already ran the SQL just re-runs
+        the IF-NOT-EXISTS DDL as a no-op and records it."""
+        from pathlib import Path
+
+        from . import migrations as mig
+        directory = Path(directory) if directory else mig.migrations_dir()
+        available = mig.discover_migrations(directory)
+        if not available:
+            return []
+        with self._lock:
+            with self._cursor() as cur:
+                cur.execute(
+                    "CREATE TABLE IF NOT EXISTS schema_migrations ("
+                    "  filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
+                cur.execute("SELECT filename FROM schema_migrations")
+                applied = {r["filename"] for r in cur.fetchall()}
+                done: list[str] = []
+                for name in mig.pending_migrations(available, applied):
+                    sql = (directory / name).read_text(encoding="utf-8")
+                    cur.execute(sql)  # DDL script; carries its own BEGIN/COMMIT
+                    cur.execute(
+                        "INSERT INTO schema_migrations (filename) VALUES (%s) "
+                        "ON CONFLICT (filename) DO NOTHING", (name,))
+                    done.append(name)
+                return done
+
     # -- trust store: queried LIVE per request (the MemoryStore twin holds sets) --
     # A fingerprint is trusted iff it has a non-revoked operator_certs row AND the
     # owning operator is active; enrollment is an engagement_enrollment membership.
