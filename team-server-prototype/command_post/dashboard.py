@@ -359,6 +359,27 @@ _PAGE = r"""<!doctype html>
   .deconops{display:flex;flex-wrap:wrap;gap:5px;}
   .decontag{font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.06em;
     color:var(--orange);border:1px solid rgba(255,159,10,0.5);border-radius:4px;padding:2px 6px;white-space:nowrap;}
+  /* asset triage grid */
+  .asset-count{font-family:var(--font-sans);font-size:11px;font-weight:600;color:var(--text-muted);margin-left:10px;letter-spacing:0.04em;}
+  .asset-sub{font-family:var(--font-sans);font-size:12px;color:var(--text-muted);margin:2px 0 12px;}
+  .asset-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;}
+  .asset-search{flex:1;min-width:240px;font-family:var(--font-mono);font-size:13px;padding:8px 10px;
+    background:var(--bg-1);border:1px solid var(--line);border-radius:6px;color:var(--text-primary);}
+  .asset-search:focus{outline:none;border-color:var(--bronze);}
+  .asset-assign{display:flex;gap:8px;align-items:center;}
+  .asset-table td,.asset-table th{vertical-align:middle;}
+  .asset-table .c-sel{width:28px;text-align:center;}
+  .asset-table .c-prio{width:64px;} .asset-table .c-sev{width:74px;}
+  .asset-table tr.sel{background:rgba(196,150,74,0.10);}
+  .prio{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:12px;font-weight:700;}
+  .prio .bar{width:34px;height:5px;border-radius:3px;background:var(--bg-1);overflow:hidden;}
+  .prio .bar>i{display:block;height:100%;background:var(--bronze);}
+  .techchip{display:inline-block;font-family:var(--font-mono);font-size:10px;color:var(--text-secondary);
+    border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin:1px 3px 1px 0;white-space:nowrap;}
+  .cvechip{display:inline-block;font-family:var(--font-mono);font-size:10px;color:var(--text-secondary);margin-right:6px;}
+  .kev{color:var(--red);font-weight:700;border:1px solid rgba(255,69,58,0.5);border-radius:4px;padding:0 4px;font-size:9px;margin-left:4px;}
+  .sevdot{display:inline-block;font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.05em;
+    padding:2px 6px;border-radius:4px;text-transform:uppercase;}
 </style></head>
 <body>
 <header>
@@ -374,6 +395,7 @@ _PAGE = r"""<!doctype html>
   <div class="subbar"><div class="subbar-in">
     <nav class="tabs" role="tablist" aria-label="Views">
       <button class="tab active" id="tab-overview" role="tab" aria-selected="true" onclick="showTab('overview')">Overview</button>
+      <button class="tab" id="tab-assets" role="tab" aria-selected="false" onclick="showTab('assets')">Assets</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
     </nav>
     <select id="picker" aria-label="Engagement" style="display:none"></select>
@@ -382,6 +404,27 @@ _PAGE = r"""<!doctype html>
 </header>
 <main class="wrap">
   <div id="app"><div class="empty"><div class="big">Loading engagement&hellip;</div></div></div>
+  <div id="assets" hidden>
+    <section class="opcard">
+      <h2>Assets<span id="asset_count" class="asset-count"></span></h2>
+      <div class="asset-sub">Every host &amp; page in this engagement, worst-first &middot; filter by name, tech or CVE, select rows, and assign them to an operator.</div>
+      <div class="asset-tools">
+        <input id="asset_q" class="asset-search" placeholder="Filter&hellip; e.g. wordpress, 10.13.37, CVE-2021-26855" oninput="renderAssets()" autocomplete="off">
+        <span class="asset-assign">
+          <select id="asset_op" class="opsel"><option value="">assign selected to&hellip;</option></select>
+          <button id="asset_assign_btn" class="ghost" onclick="assignSelected()" disabled>Assign</button>
+        </span>
+      </div>
+      <div id="asset_msg" class="opmsg"></div>
+      <table class="optable asset-table">
+        <thead><tr>
+          <th class="c-sel"><input type="checkbox" id="asset_all" onclick="toggleAllAssets(this)" title="Select all shown" aria-label="Select all shown assets"></th>
+          <th>Asset</th><th class="c-prio">Prio</th><th>Type</th><th>CVEs</th><th class="c-sev">Sev</th><th>On it</th>
+        </tr></thead>
+        <tbody id="asset_rows"><tr><td colspan="7" class="opempty">Loading&hellip;</td></tr></tbody>
+      </table>
+    </section>
+  </div>
   <div id="operators" hidden>
     <section class="opcard">
       <h2>Invite an operator</h2>
@@ -568,7 +611,7 @@ async function loadEngagements(){
   const d=await r.json(); ENGS=d.engagements||[];
   const pick=document.getElementById('picker');
   if(ENGS.length>1){pick.style.display='';pick.innerHTML=ENGS.map(e=>`<option value="${esc(e.id)}">${esc(e.id)} (${e.findings})</option>`).join('');
-    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();};}
+    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();if(TAB==='assets')loadAssets();};}
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
   if(pick.value!==ENG && ENG) pick.value=ENG;
 }
@@ -593,16 +636,20 @@ async function refresh(){
   }catch(e){if(seq===SEQ)document.getElementById('livetext').textContent='Offline';}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
+const _PANELS={overview:'app',assets:'assets',operators:'operators'};
+let TAB='overview';
 function showTab(name){
-  const ov=name==='overview';
-  document.getElementById('app').hidden=!ov;
-  document.getElementById('operators').hidden=ov;
+  TAB=name;
+  for(const n in _PANELS){
+    document.getElementById(_PANELS[n]).hidden=(n!==name);
+    const b=document.getElementById('tab-'+n);
+    if(b){b.classList.toggle('active',n===name);b.setAttribute('aria-selected',n===name);}
+  }
+  // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
-  pk.style.display=(ov && pk.options.length>1)?'':'none';
-  const to=document.getElementById('tab-overview'), tp=document.getElementById('tab-operators');
-  to.classList.toggle('active',ov); to.setAttribute('aria-selected',ov);
-  tp.classList.toggle('active',!ov); tp.setAttribute('aria-selected',!ov);
-  if(!ov){ loadOperators(); loadAssignments(); }
+  pk.style.display=((name==='overview'||name==='assets') && pk.options.length>1)?'':'none';
+  if(name==='operators'){ loadOperators(); loadAssignments(); }
+  if(name==='assets'){ loadAssets(); }
 }
 async function opApi(method,path,body){
   const opt={method,headers:{}};
@@ -689,6 +736,81 @@ async function exportDecon(){
     if(btn)btn.textContent=label;
   }catch(e){ if(btn)btn.textContent='Export failed'; setTimeout(()=>{if(btn)btn.textContent=label;},1600); }
   finally{ if(btn)btn.disabled=false; }
+}
+// ── asset triage grid: search/filter -> multi-select -> bulk assign ───────────
+let ASSETS=[], ASSET_SEL=new Set();
+const SEVBG={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+async function loadAssets(){
+  const tb=document.getElementById('asset_rows');
+  if(!ENG){tb.innerHTML='<tr><td colspan="7" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
+  try{
+    const [a,ops]=await Promise.all([
+      opApi('GET','/admin/assets?engagement_id='+encodeURIComponent(ENG)),
+      opApi('GET','/admin/operators').catch(()=>({operators:[]}))]);
+    ASSETS=a.assets||[];
+    // Only operators enrolled in THIS engagement can take an assignment here.
+    const eligible=(ops.operators||[]).filter(o=>(o.engagements||[]).includes(ENG));
+    document.getElementById('asset_op').innerHTML='<option value="">assign selected to&hellip;</option>'+
+      eligible.map(o=>`<option value="${esc(o.id)}">${esc(o.id)}</option>`).join('');
+    ASSET_SEL.clear(); renderAssets();
+  }catch(e){tb.innerHTML=`<tr><td colspan="7" class="opempty">${esc(e.message)}</td></tr>`;}
+}
+function _assetMatch(r,q){
+  if(!q)return true;
+  const hay=(r.asset+' '+(r.tech||[]).join(' ')+' '+(r.cves||[]).join(' ')+' '+r.worst+(r.kev?' kev':'')).toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(tok=>hay.includes(tok));
+}
+function renderAssets(){
+  const tb=document.getElementById('asset_rows');
+  const q=(document.getElementById('asset_q').value||'').trim();
+  const shown=ASSETS.filter(r=>_assetMatch(r,q));
+  if(!shown.length){
+    tb.innerHTML='<tr><td colspan="7" class="opempty">'+(ASSETS.length?'No assets match.':'No assets yet &mdash; operators haven\'t pushed findings.')+'</td></tr>';
+  }else{
+    tb.innerHTML=shown.map(r=>{
+      const on=ASSET_SEL.has(r.asset), bar=Math.max(4,Math.min(100,r.priority));
+      const tech=(r.tech||[]).map(t=>`<span class="techchip">${esc(t)}</span>`).join('')||'<span class="muted">&mdash;</span>';
+      const cves=((r.cves||[]).slice(0,3).map(c=>`<span class="cvechip">${esc(c)}</span>`).join('')
+        +((r.cves||[]).length>3?`<span class="muted">+${r.cves.length-3}</span>`:'')
+        +(r.kev?'<span class="kev">KEV</span>':''))||'<span class="muted">&mdash;</span>';
+      const col=SEVBG[r.worst]||'var(--text-muted)';
+      const ops=(r.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
+      return `<tr class="${on?'sel':''}">
+        <td class="c-sel"><input type="checkbox" ${on?'checked':''} onclick="toggleAssetSel('${esc(r.asset)}',this)" aria-label="Select ${esc(r.asset)}"></td>
+        <td><span class="id">${esc(r.asset)}</span></td>
+        <td class="c-prio"><span class="prio">${r.priority}<span class="bar"><i style="width:${bar}%"></i></span></span></td>
+        <td>${tech}</td><td>${cves}</td>
+        <td class="c-sev"><span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(r.worst)}</span></td>
+        <td>${ops}</td></tr>`;
+    }).join('');
+  }
+  document.getElementById('asset_count').textContent=
+    `${shown.length} of ${ASSETS.length}${ASSET_SEL.size?' · '+ASSET_SEL.size+' selected':''}`;
+  document.getElementById('asset_all').checked=shown.length>0 && shown.every(r=>ASSET_SEL.has(r.asset));
+  document.getElementById('asset_assign_btn').disabled=ASSET_SEL.size===0;
+}
+function toggleAssetSel(asset,cb){ if(cb.checked)ASSET_SEL.add(asset); else ASSET_SEL.delete(asset); renderAssets(); }
+function toggleAllAssets(cb){
+  const q=(document.getElementById('asset_q').value||'').trim();
+  const shown=ASSETS.filter(r=>_assetMatch(r,q));
+  shown.forEach(r=>cb.checked?ASSET_SEL.add(r.asset):ASSET_SEL.delete(r.asset));
+  renderAssets();
+}
+async function assignSelected(){
+  const op=document.getElementById('asset_op').value;
+  const msg=document.getElementById('asset_msg'); msg.className='opmsg';
+  if(!op){msg.className='opmsg err';msg.textContent='Pick an operator to assign to.';return;}
+  const targets=[...ASSET_SEL]; if(!targets.length)return;
+  const btn=document.getElementById('asset_assign_btn'); btn.disabled=true;
+  let ok=0,fail=0,lastErr='';
+  for(const asset of targets){
+    try{ await opApi('POST','/admin/assignments',{operator_id:op,engagement_id:ENG,target_type:'asset',target_value:asset}); ok++; }
+    catch(e){ fail++; lastErr=e.message; }
+  }
+  msg.className='opmsg '+(fail?'err':'ok');
+  msg.textContent=`Assigned ${ok} to ${esc(op)}${fail?` · ${fail} failed: ${esc(lastErr)}`:''}.`;
+  ASSET_SEL.clear();
+  loadAssets();   // refresh the "On it" badges from the server
 }
 async function loadAssignments(){
   const tb=document.getElementById('as_list');

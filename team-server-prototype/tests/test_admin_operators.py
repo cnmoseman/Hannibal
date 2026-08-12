@@ -92,6 +92,10 @@ def test_dashboard_hosts_operators_tab(monkeypatch):
     # the deconfliction panel offers a CSV download wired to the lead export endpoint
     assert 'onclick="exportDecon()"' in r.text
     assert "/admin/assignments/export" in r.text
+    # the asset-triage grid: a tab, a search box, bulk-select, and bulk-assign wiring
+    assert 'onclick="showTab(\'assets\')"' in r.text
+    assert 'id="asset_q"' in r.text and 'onclick="assignSelected()"' in r.text
+    assert "/admin/assets" in r.text
 
 
 def test_grant_engagement_to_existing_operator(monkeypatch):
