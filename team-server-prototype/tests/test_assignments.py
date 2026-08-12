@@ -282,3 +282,64 @@ def test_team_deconfliction_requires_trust_and_enrollment(monkeypatch):
     assert c.get("/v1/assignments/team", headers=_ALICE).status_code == 400  # engagement required
     # alice is enrolled in eng-1, not eng-9 -> no cross-engagement peek.
     assert c.get("/v1/assignments/team", headers=_ALICE, params={"engagement_id": "eng-9"}).status_code == 403
+
+
+# ── deconfliction CSV export (lead report artifact) ─────────────────────────────
+def test_deconfliction_csv_header_only_when_empty():
+    out = A.deconfliction_csv([])
+    assert out == ("engagement_id,target,target_types,operator_count,"
+                   "collision,operators\n")
+
+
+def test_deconfliction_csv_rows_preserve_order_and_shape():
+    rows = A.deconfliction([_d("alice", "8.8.8.8"), _d("bob", "8.8.8.8", status="in_progress"),
+                            _d("alice", "solo", target_type="host", status="done")])
+    lines = A.deconfliction_csv(rows).splitlines()
+    assert lines[0].startswith("engagement_id,target,")
+    # collision row sorts first, mirrors deconfliction() order
+    assert lines[1] == "e,8.8.8.8,ip,2,yes,alice:assigned; bob:in_progress"
+    assert lines[2] == "e,solo,host,1,no,alice:done"
+
+
+def test_deconfliction_csv_quotes_values_with_commas():
+    # a target or operator id carrying a comma must not break the column count.
+    rows = A.deconfliction([_d("al,ice", "a,b", target_type="host")])
+    line = A.deconfliction_csv(rows).splitlines()[1]
+    assert '"a,b"' in line and '"al,ice:assigned"' in line
+
+
+def test_export_endpoint_returns_csv_attachment(monkeypatch):
+    c = _client(monkeypatch)
+    _assign(c, operator_id="alice", target_type="ip", target_value="8.8.8.8")
+    _assign(c, operator_id="bob", target_type="ip", target_value="8.8.8.8")
+    r = c.get("/admin/assignments/export", params={"engagement_id": "eng-1"}, auth=_LEAD)
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert 'filename="deconfliction-eng-1.csv"' in r.headers["content-disposition"]
+    body = r.text.splitlines()
+    assert body[0].startswith("engagement_id,target,")
+    assert body[1] == "eng-1,8.8.8.8,ip,2,yes,alice:assigned; bob:assigned"
+
+
+def test_export_requires_lead(monkeypatch):
+    c = _client(monkeypatch)
+    assert c.get("/admin/assignments/export").status_code == 401  # no auth
+    assert c.get("/admin/assignments/export",
+                 auth=("admin", "changeme")).status_code == 401   # viewer is not a lead
+
+
+def test_export_rejects_unknown_format(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.get("/admin/assignments/export", params={"format": "pdf"}, auth=_LEAD)
+    assert r.status_code == 400 and r.json()["supported"] == ["csv"]
+
+
+def test_export_filename_slug_is_header_safe(monkeypatch):
+    c = _client(monkeypatch)
+    # a hostile engagement id can never smuggle CRLF/quotes into Content-Disposition.
+    r = c.get("/admin/assignments/export",
+              params={"engagement_id": 'e"1\r\nX: y'}, auth=_LEAD)
+    assert r.status_code == 200
+    cd = r.headers["content-disposition"]
+    assert "\r" not in cd and "\n" not in cd
+    assert cd == 'attachment; filename="deconfliction-e_1__X__y.csv"'

@@ -14,6 +14,8 @@ caller (the push handler) performs the guarded, operator-scoped status write.
 
 from __future__ import annotations
 
+import csv
+import io
 from typing import Any, Iterable
 
 
@@ -78,6 +80,33 @@ def deconfliction(assignments: Iterable[dict]) -> list[dict]:
     rows.sort(key=lambda r: (not r["collision"], -len(r["operators"]),
                              r["engagement_id"], r["value"].lower()))
     return rows
+
+
+def deconfliction_csv(rows: Iterable[dict]) -> str:
+    """Render deconfliction rows (the output of `deconfliction`) as CSV a lead can drop
+    into an engagement report — one line per target, in the order `deconfliction`
+    already produces (collisions first, then most-covered). stdlib-only and pure, so it
+    stays in lockstep with the map the dashboard shows.
+
+    Columns: engagement_id, target, target_types, operator_count, collision, operators.
+    `target_types` and `operators` are "; "-joined; each operator reads "op:status";
+    `collision` is "yes"/"no" so the file is readable without a legend. A blank input
+    yields just the header line. Uses "\\n" line endings for a deterministic artifact."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(["engagement_id", "target", "target_types",
+                "operator_count", "collision", "operators"])
+    for r in rows:
+        ops = r.get("operators") or []
+        w.writerow([
+            r.get("engagement_id", ""),
+            r.get("value", ""),
+            "; ".join(r.get("types") or []),
+            len(ops),
+            "yes" if r.get("collision") else "no",
+            "; ".join(f"{o.get('operator', '')}:{o.get('status', '')}" for o in ops),
+        ])
+    return buf.getvalue()
 
 
 def assignments_to_advance(assignments: Iterable[dict], assets: set[str],

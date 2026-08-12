@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.concurrency import run_in_threadpool
 
@@ -870,6 +871,25 @@ def create_app() -> FastAPI:
         team = rows if operator_id is None else store.list_assignments(engagement_id=engagement_id)
         return JSONResponse({"assignments": rows,
                              "deconfliction": assignments_mod.deconfliction(team)})
+
+    @app.get("/admin/assignments/export")
+    async def export_assignments(engagement_id: str | None = None,
+                                 format: str = "csv",
+                                 lead: str = Depends(require_lead)) -> Response:
+        """Report-ready export of the deconfliction map (who's on what, collisions
+        first) for a lead to drop into an engagement writeup. CSV only for now. Always
+        spans ALL operators for the engagement — a collision needs both sides present —
+        exactly like the /admin/assignments map it mirrors."""
+        if format != "csv":
+            return JSONResponse({"error": "unsupported format", "supported": ["csv"]}, 400)
+        rows = store.list_assignments(engagement_id=engagement_id)
+        body = assignments_mod.deconfliction_csv(assignments_mod.deconfliction(rows))
+        # engagement_id is lead-supplied and lands in a response header; keep only a
+        # filename-safe slug so it can never smuggle CRLF/quotes into Content-Disposition.
+        slug = re.sub(r"[^A-Za-z0-9._-]", "_", engagement_id) if engagement_id else "all"
+        return Response(content=body, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition":
+                                 f'attachment; filename="deconfliction-{slug}.csv"'})
 
     # -- operator assignments (mTLS, scoped to the calling operator) --------
     def _cert_operator(request: Request) -> tuple[str, JSONResponse | None]:
