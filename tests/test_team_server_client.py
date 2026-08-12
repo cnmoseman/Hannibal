@@ -36,6 +36,23 @@ def _f(**kw):
     return base
 
 
+def test_finding_to_wire_attaches_asset_tech():
+    row = {"fingerprint": "fp1", "source": "nuclei", "severity": "high",
+           "title": "wp login", "asset": "10.0.0.5", "last_seen": "2026-08-10T00:00:00Z"}
+    techmap = {"10.0.0.5": ["WordPress", "PHP"]}
+    assert sync._finding_to_wire(row, "eng", "alice", techmap)["data"]["tech"] == \
+        ["WordPress", "PHP"]
+    # host not in the map -> no tech key, no crash
+    assert "tech" not in sync._finding_to_wire(
+        {**row, "asset": "10.0.0.9"}, "eng", "alice", techmap)["data"]
+    # match is case-insensitive on the host (map is lower-cased by _tech_by_asset)
+    assert sync._finding_to_wire(
+        {**row, "asset": "Web-01"}, "eng", "alice", {"web-01": ["Drupal"]})["data"]["tech"] == \
+        ["Drupal"]
+    # no map at all (legacy call) -> data unchanged
+    assert "tech" not in sync._finding_to_wire(row, "eng", "alice")["data"]
+
+
 def test_idempotency_key_matches_reference_formula():
     batch = [_f(fingerprint="fp1"), _f(fingerprint="fp2", data={"cvss": 9.8})]
     assert idempotency_key("alice", "eng", batch) == _key_reference("alice", "eng", batch)

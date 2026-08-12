@@ -58,13 +58,21 @@ def _config_problem(cfg: CommandPostConfig) -> str | None:
     return None
 
 
-def _finding_to_wire(row: dict, engagement_id: str, operator_id: str) -> dict:
+def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
+                     tech_by_asset: dict[str, list[str]] | None = None) -> dict:
     # Real findings carry the app's fingerprint (pass through verbatim). For a rare
     # NULL-fp row, synthesize with the APP's own _fp (same strip/lower + hash) so the
     # fingerprint matches what every operator's Hannibal computes → CP dedup holds.
     fp = row.get("fingerprint") or _fp(
         engagement_id, row.get("source") or "", row.get("asset") or "", row.get("title") or "")
     data = {k: row.get(k) for k in _DATA_KEYS if row.get(k) is not None}
+    # Fold in the asset's technology stack (funnel fingerprinter) so the CP asset grid
+    # can show + filter each host's tech (wordpress, apache, …). Host-keyed match on the
+    # finding's asset; absent tech just omits the field.
+    if tech_by_asset:
+        tech = tech_by_asset.get((row.get("asset") or "").strip().lower())
+        if tech:
+            data["tech"] = tech
     return {
         "engagement_id": engagement_id,
         "fingerprint": fp,
@@ -94,6 +102,36 @@ def _command_to_wire(row: dict) -> dict:
         "exit_code": row.get("exit_code"),
         "blocked": row.get("event_type") == "blocked",
     }
+
+
+def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
+    """Map host -> detected technologies from the active-recon funnel nodes, so a push
+    carries each asset's stack for the CP asset grid. Host-keyed and lower-cased to
+    match a finding's `asset`. Best-effort: any DB/JSON error yields {} and the push
+    proceeds without tech — enrichment must never break the sync."""
+    out: dict[str, list[str]] = {}
+    try:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT value, data_json FROM active_funnel_nodes WHERE engagement_id=?",
+                (engagement_id,)).fetchall()
+    except Exception:
+        return out
+    for row in rows:
+        value = (row["value"] or "").strip().lower()
+        if not value:
+            continue
+        try:
+            data = json.loads(row["data_json"] or "{}")
+        except (ValueError, TypeError):
+            continue
+        techs = data.get("technologies") or data.get("tech") or []
+        if isinstance(techs, str):
+            techs = [techs]
+        clean = [str(t).strip() for t in techs if str(t).strip()]
+        if clean:
+            out[value] = clean
+    return out
 
 
 def _chunk(items: list, n: int):
@@ -164,7 +202,8 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
         # Inside the try: a locked/corrupt DB or a bad row must land in the result,
         # not raise a 500 (the route/UI contract is "never raises").
         rows = findings_store.list_findings(engagement_id)
-        wire = [_finding_to_wire(r, engagement_id, cfg.operator_id) for r in rows]
+        tech_map = _tech_by_asset(engagement_id)   # host -> tech[], built once per sync
+        wire = [_finding_to_wire(r, engagement_id, cfg.operator_id, tech_map) for r in rows]
         res.read = len(wire)
 
         with _client_for(cfg) as client:
