@@ -153,22 +153,25 @@ sudo systemctl enable docker
   rejected (403); `/admin` returns 404 there — management is the `:8000` door only.
 - Rotate `LEAD_PASS` / `SIGNER_TOKEN` / DB password if a laptop or the box is lost.
 - A dedicated constrained `enroll@team` step-ca provisioner (operator:* client,
-  short TTL) plus a **provisioner-scoped x509 name policy** (allow CN `operator:*`,
-  deny every SAN type) sit under the signer's in-code CN/SAN policy as defense in
-  depth. Both are applied by `infra/step-ca/cert-init.sh` (steps 3.5–3.6),
-  idempotently and **non-fatally** — a `step ca policy` surface mismatch on a given
-  step-ca release logs a WARN and the signer remains the authoritative gate.
-  **Verify the policy actually took on your running CA** (it is scoped to this one
-  provisioner so it cannot affect server/bootstrap issuance):
-  ```sh
-  docker compose exec cert-init step ca policy provisioner view \
-    --provisioner enroll@team \
-    --admin-provisioner admin@team --admin-password-file /run/secrets/step_pass
-  ```
-  Expect `allow.commonNames: [operator:*]` and a deny entry for dns/email/uri/ip.
-  If it is empty, the WARN fired — pin the `step ca policy` syntax to your step-ca
-  version; enrollment still works meanwhile via the signer gate.
+  short TTL, `infra/step-ca/cert-init.sh` step 3.5) isolates enrollment issuance from
+  the admin provisioner. The **enrollment shape** itself (CN `operator:<id>`, zero
+  SANs) is enforced by the **signer** (`signer/policy.py`) before `step ca sign` runs
+  — that is the authoritative gate.
+- **Why the CA doesn't ALSO enforce the shape (yet).** We evaluated pushing the no-SAN
+  rule into step-ca and it is not expressible on the open-source server (verified live
+  on step-ca 0.30.2):
+  - *Provisioner-scoped* policy (`step ca policy provisioner …`) — the only thing that
+    could target `enroll@team` alone — is a **Certificate Manager** feature
+    (<https://u.step.sm/cm>); OSS rejects it.
+  - *Authority-scoped* policy (`step ca policy authority …`, supported on OSS) governs
+    **all** provisioners, so it must keep allowing the server cert's dNSName SANs and
+    the alice/bob rfc822 email SANs — it cannot say "no SAN for an enrolled operator."
 - **Hardening follow-ups** (not required to run, tracked in the repo):
+  - **CA-level enrollment enforcement**: stand up a dedicated enrollment *intermediate*
+    CA used only by the signer, with an authority-level no-SAN / `operator:*`-CN policy
+    on that intermediate (it signs nothing else, so the policy can't break server or
+    bootstrap issuance). Note authority policy edits need `--admin-*` non-interactive
+    flags — bare `step ca policy` opens `/dev/tty` and fails in the container.
   - A browser-trusted outer TLS cert (ACM / Let's Encrypt) if the dashboard ever
     needs to be reachable without a tunnel, keeping step-ca as the client-cert CA.
 ```
