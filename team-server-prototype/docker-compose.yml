@@ -86,9 +86,18 @@ services:
     image: nginx:alpine
     ports:
       - "8443:8443"
+    environment:
+      # Shared secret injected as X-CP-Proxy-Auth on the verified mTLS path; the app
+      # trusts client-cert identity headers ONLY when it matches (closes operator
+      # impersonation via the direct :8000 door). MUST match command-post's
+      # COMMAND_POST_PROXY_SECRET. Set CP_PROXY_SECRET in .env to a random per-deploy
+      # value in production — the dev default is refused when COMMAND_POST_ENV=production.
+      CP_PROXY_SECRET: ${CP_PROXY_SECRET:-changeit-proxy-dev-only}
     volumes:
       - certs:/certs:ro
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
+    # Substitute ONLY $CP_PROXY_SECRET (every other $nginx_var is left intact), then run.
+    command: ["/bin/sh", "-c", "envsubst '$$CP_PROXY_SECRET' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'"]
     depends_on:
       cert-init:
         condition: service_completed_successfully
@@ -105,6 +114,11 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-hannibal}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-command_post}
       COMMAND_POST_TRUST_FILE: /certs/trust.json
+      # Proof-of-proxy secret; MUST equal nginx's CP_PROXY_SECRET. Forwarded
+      # client-cert identity headers are honoured only on requests carrying it.
+      COMMAND_POST_PROXY_SECRET: ${CP_PROXY_SECRET:-changeit-proxy-dev-only}
+      # In production this refuses to boot on default/blank secrets (see config.py).
+      COMMAND_POST_ENV: ${COMMAND_POST_ENV:-development}
       # /v1/enroll forwards CSRs to the internal signer; the CA credential lives
       # only there, never on this internet-facing process.
       COMMAND_POST_SIGNER_URL: http://signer:9001

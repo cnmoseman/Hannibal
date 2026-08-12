@@ -119,6 +119,16 @@ def viewer_auth() -> ViewerAuth:
 # CSR-signer sidecar. /v1/enroll forwards CSRs here; the CA credential lives only
 # on that internal service, never on this internet-facing process.
 # --------------------------------------------------------------------------- #
+def proxy_secret() -> str:
+    """Shared secret nginx injects (X-CP-Proxy-Auth) to prove a request arrived over
+    the verified mTLS path, not straight at the app's plain-HTTP :8000 door. When set,
+    the app trusts forwarded client-cert identity headers ONLY on requests carrying it
+    — closing operator impersonation by anyone who can reach :8000 directly and forge
+    X-SSL-Client-* headers. Blank (tests / no-proxy dev) preserves the legacy behavior;
+    production MUST set it (and nginx must inject the same value)."""
+    return os.environ.get("COMMAND_POST_PROXY_SECRET", "")
+
+
 def signer_url() -> str:
     return os.environ.get("COMMAND_POST_SIGNER_URL", "http://signer:9001")
 
@@ -137,3 +147,39 @@ def lead_bootstrap() -> tuple[str, str]:
         os.environ.get("COMMAND_POST_LEAD_USER", "lead"),
         os.environ.get("COMMAND_POST_LEAD_PASS", ""),
     )
+
+
+# --------------------------------------------------------------------------- #
+# Fail-closed secret hygiene. The compose ships weak dev defaults so `up` works
+# out of the box; in production those must never survive. COMMAND_POST_ENV=production
+# turns the defaults into a hard boot error instead of a silent internet-facing hole.
+# --------------------------------------------------------------------------- #
+_INSECURE_DEFAULTS = {
+    "COMMAND_POST_PROXY_SECRET": {"", "changeit-proxy-dev-only"},
+    "COMMAND_POST_LEAD_PASS": {"", "changeit-lead-dev-only"},
+    "COMMAND_POST_SIGNER_TOKEN": {"", "changeit-signer-dev-only"},
+    "COMMAND_POST_VIEWER_PASS": {"", "changeme"},
+}
+
+
+def production_mode() -> bool:
+    return os.environ.get("COMMAND_POST_ENV", "development").strip().lower() == "production"
+
+
+def insecure_config_problems() -> list[str]:
+    """Env names of app secrets still at a blank or known dev-default value.
+    Empty list means every app secret has been set to a non-default."""
+    return sorted(var for var, weak in _INSECURE_DEFAULTS.items()
+                  if os.environ.get(var, "") in weak)
+
+
+def assert_secure_config() -> None:
+    """In production, refuse to boot while any app secret is blank or a known dev
+    default — fail closed rather than run internet-facing with a guessable credential.
+    A no-op outside production (the caller may still log a warning)."""
+    if production_mode():
+        bad = insecure_config_problems()
+        if bad:
+            raise RuntimeError(
+                "COMMAND_POST_ENV=production but these secrets are blank or a known dev "
+                "default: " + ", ".join(bad) + ". Set each to a strong per-deploy value.")
