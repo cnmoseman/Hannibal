@@ -13,6 +13,7 @@ services:
   # ── Durable aggregate store. Schema applied on first init. ────────────────
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-hannibal}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
@@ -36,6 +37,7 @@ services:
   #    the stepca volume; cert-init reads it (ro) to bootstrap trust.
   step-ca:
     image: smallstep/step-ca:latest
+    restart: unless-stopped
     environment:
       DOCKER_STEPCA_INIT_NAME: ${CA_NAME:-Hannibal Command Post CA}
       DOCKER_STEPCA_INIT_DNS_NAMES: step-ca,localhost
@@ -84,6 +86,7 @@ services:
   #    the team root, forwards verify/DN/escaped-PEM headers to the app.
   nginx:
     image: nginx:alpine
+    restart: unless-stopped
     ports:
       - "8443:8443"
     environment:
@@ -111,6 +114,7 @@ services:
     build:
       context: .
       dockerfile: command_post/Dockerfile
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-hannibal}:${POSTGRES_PASSWORD:-changeme}@postgres:5432/${POSTGRES_DB:-command_post}
       COMMAND_POST_TRUST_FILE: /certs/trust.json
@@ -127,6 +131,10 @@ services:
       # :8000 door). Reachable directly / by SSH tunnel, never through nginx :8443.
       COMMAND_POST_LEAD_USER: ${LEAD_USER:-lead}
       COMMAND_POST_LEAD_PASS: ${LEAD_PASS:-changeit-lead-dev-only}
+      # Dashboard + read-API HTTP Basic viewer. REQUIRED in production (assert_secure_config
+      # refuses to boot on a blank/default viewer pass), so it must be forwarded here.
+      COMMAND_POST_VIEWER_USER: ${COMMAND_POST_VIEWER_USER:-admin}
+      COMMAND_POST_VIEWER_PASS: ${COMMAND_POST_VIEWER_PASS:-}
     volumes:
       - certs:/certs:ro
     healthcheck:
@@ -148,6 +156,7 @@ services:
     build:
       context: .
       dockerfile: signer/Dockerfile
+    restart: unless-stopped
     environment:
       SIGNER_TOKEN: ${SIGNER_TOKEN:-changeit-signer-dev-only}
       CA_URL: https://step-ca:9000
