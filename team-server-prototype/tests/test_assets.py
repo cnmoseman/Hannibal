@@ -66,6 +66,31 @@ def test_skips_blank_asset_and_tolerates_non_dict_data():
     assert rows[0]["tech"] == [] and rows[0]["cves"] == []
 
 
+def test_asset_detail_gathers_all_findings_and_enrichment():
+    findings = [
+        _f("web-01", "critical", tech=["WordPress"], cve_ids=["CVE-1"], kev=True),
+        {"asset": "web-01", "severity": "low", "source": "nuclei", "title": "info leak",
+         "reported_by": ["bob", "alice"],
+         "data": {"endpoint": "https://web-01/wp-login.php", "description": "exposed",
+                  "remediation": "restrict", "cvss": 4.3}},
+        _f("other", "high"),   # different asset, must not bleed in
+    ]
+    d = A.asset_detail(findings, "WEB-01")     # case-insensitive
+    assert d["asset"] == "web-01" and d["count"] == 2 and d["kev"] is True
+    assert len(d["findings"]) == 2
+    top = d["findings"][0]                      # most-severe first
+    assert top["severity"] == "critical" and top["cve_ids"] == ["CVE-1"]
+    leak = d["findings"][1]
+    assert leak["endpoint"] == "https://web-01/wp-login.php"
+    assert leak["remediation"] == "restrict" and leak["cvss"] == 4.3
+    assert leak["reported_by"] == ["alice", "bob"]
+
+
+def test_asset_detail_none_for_unknown_asset():
+    assert A.asset_detail([_f("a", "high")], "nope") is None
+    assert A.asset_detail([_f("a", "high")], "") is None
+
+
 def test_admin_assets_endpoint_is_lead_gated_and_reflects_pushed_tech(monkeypatch):
     import importlib
     import pytest

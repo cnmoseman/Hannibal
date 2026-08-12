@@ -96,6 +96,9 @@ def test_dashboard_hosts_operators_tab(monkeypatch):
     assert 'onclick="showTab(\'assets\')"' in r.text
     assert 'id="asset_q"' in r.text and 'onclick="assignSelected()"' in r.text
     assert "/admin/assets" in r.text
+    # click an asset -> detail modal wired to the per-asset endpoint
+    assert 'onclick="openAssetDetail(' in r.text and 'id="asset_modal"' in r.text
+    assert "/admin/assets/detail" in r.text
 
 
 def test_grant_engagement_to_existing_operator(monkeypatch):

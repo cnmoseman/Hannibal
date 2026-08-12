@@ -932,6 +932,20 @@ def create_app() -> FastAPI:
         assignments = store.list_assignments(engagement_id=engagement_id)
         return JSONResponse({"assets": assets_mod.asset_grid(findings, assignments)})
 
+    @app.get("/admin/assets/detail")
+    async def asset_detail_view(asset: str, engagement_id: str | None = None,
+                                lead: str = Depends(require_lead)) -> JSONResponse:
+        """Everything the CP holds about ONE asset — its summary plus every finding on it
+        with the pushed enrichment (endpoint, description, remediation, evidence, CVSS…):
+        the CP-side equivalent of the HC Active host panel. 404 if the asset is unknown."""
+        findings = [_agg_to_dict(a)
+                    for a in store.list_findings(engagement_id=engagement_id)]
+        assignments = store.list_assignments(engagement_id=engagement_id)
+        detail = assets_mod.asset_detail(findings, asset, assignments)
+        if detail is None:
+            return JSONResponse({"error": "no findings for that asset"}, 404)
+        return JSONResponse(detail)
+
     # -- operator assignments (mTLS, scoped to the calling operator) --------
     def _cert_operator(request: Request) -> tuple[str, JSONResponse | None]:
         """Resolve the mTLS operator for a self-scoped read/patch (trust + identity,

@@ -127,3 +127,48 @@ def asset_grid(findings: Iterable[dict], assignments: Iterable[dict] | None = No
     # Highest priority first; ties broken by worst severity then name for a stable order.
     rows.sort(key=lambda r: (-r["priority"], _SEV_RANK.get(r["worst"], 5), r["asset"].lower()))
     return rows
+
+
+# Per-finding enrichment the client pushed into `data` — surfaced on the detail view so
+# the CP shows what a lead would see on the HC's Active host panel (minus what the CP was
+# never sent, e.g. live screenshots). Only non-empty values are included.
+_DETAIL_FIELDS = ("endpoint", "category", "description", "remediation", "evidence",
+                  "command", "cvss", "epss", "cwe", "attack_technique_id",
+                  "exploitable", "verified", "first_seen", "created_at")
+
+
+def asset_detail(findings: Iterable[dict], asset: str,
+                 assignments: Iterable[dict] | None = None) -> dict | None:
+    """Everything the CP holds about ONE asset: its grid summary row plus every finding
+    on it (most-severe first) with the enrichment folded into `data`. Case-insensitive
+    asset match. Returns None when the asset has no findings (a 404 for the caller).
+
+    Each finding: title, severity, source, cve_ids, reported_by, last_seen, plus any
+    non-empty _DETAIL_FIELDS (endpoint, description, remediation, evidence, cvss, ...)."""
+    key = (asset or "").strip().lower()
+    if not key:
+        return None
+    mine = [f for f in findings if (f.get("asset") or "").strip().lower() == key]
+    if not mine:
+        return None
+    grid = asset_grid(mine, assignments)     # exactly one summary row for this asset
+    summary = grid[0] if grid else {"asset": asset}
+    items: list[dict] = []
+    for f in mine:
+        data = f.get("data") if isinstance(f.get("data"), dict) else {}
+        item = {
+            "title": f.get("title") or "",
+            "severity": _sev(f.get("severity")),
+            "source": f.get("source") or "",
+            "cve_ids": _cves_of(data),
+            "reported_by": sorted(f.get("reported_by") or []),
+            "last_seen": f.get("last_seen") or "",
+        }
+        for k in _DETAIL_FIELDS:
+            v = data.get(k)
+            if v not in (None, "", [], {}):
+                item[k] = v
+        items.append(item)
+    items.sort(key=lambda r: _SEV_RANK.get(r["severity"], 5))
+    summary["findings"] = items
+    return summary

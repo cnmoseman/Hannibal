@@ -380,6 +380,29 @@ _PAGE = r"""<!doctype html>
   .kev{color:var(--red);font-weight:700;border:1px solid rgba(255,69,58,0.5);border-radius:4px;padding:0 4px;font-size:9px;margin-left:4px;}
   .sevdot{display:inline-block;font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.05em;
     padding:2px 6px;border-radius:4px;text-transform:uppercase;}
+  .asset-link{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;}
+  .asset-link:hover{color:var(--bronze);}
+  /* asset detail modal */
+  .modal-ov{position:fixed;inset:0;background:rgba(0,0,0,0.62);display:flex;align-items:flex-start;
+    justify-content:center;padding:48px 16px;z-index:50;overflow:auto;}
+  .modal-ov[hidden]{display:none;}   /* the class display:flex would otherwise override [hidden] */
+  .modal-card{position:relative;background:var(--bg-1);border:1px solid var(--line);border-radius:10px;
+    max-width:760px;width:100%;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,0.5);}
+  .modal-x{position:absolute;top:12px;right:14px;background:none;border:none;color:var(--text-muted);
+    font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;}
+  .modal-x:hover{color:var(--text-primary);}
+  .modal-card h2{font-family:var(--font-mono);font-size:16px;margin:0 30px 2px 0;word-break:break-all;}
+  .modal-card h3{font-family:var(--font-sans);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
+    color:var(--text-muted);margin:16px 0 8px;border-top:1px solid var(--line);padding-top:12px;}
+  .am-meta{font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-bottom:10px;}
+  .am-row{font-family:var(--font-sans);font-size:12px;margin:4px 0;}
+  .am-row>b{color:var(--text-muted);font-weight:600;margin-right:6px;font-size:10px;letter-spacing:0.05em;text-transform:uppercase;}
+  .am-find{border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin-bottom:8px;}
+  .am-find-h{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;}
+  .am-find-h b{font-family:var(--font-sans);font-size:13px;}
+  .am-find div{font-family:var(--font-sans);font-size:12px;color:var(--text-secondary);margin:3px 0;line-height:1.45;}
+  .am-find div>b{color:var(--text-muted);font-size:10px;letter-spacing:0.04em;text-transform:uppercase;margin-right:6px;}
+  .am-find .mono{font-family:var(--font-mono);font-size:11px;color:var(--text-primary);word-break:break-all;}
 </style></head>
 <body>
 <header>
@@ -424,6 +447,12 @@ _PAGE = r"""<!doctype html>
         <tbody id="asset_rows"><tr><td colspan="7" class="opempty">Loading&hellip;</td></tr></tbody>
       </table>
     </section>
+  </div>
+  <div id="asset_modal" class="modal-ov" hidden onclick="if(event.target===this)closeAssetDetail()">
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="am_title">
+      <button class="modal-x" onclick="closeAssetDetail()" aria-label="Close">&times;</button>
+      <div id="asset_modal_body"></div>
+    </div>
   </div>
   <div id="operators" hidden>
     <section class="opcard">
@@ -777,7 +806,7 @@ function renderAssets(){
       const ops=(r.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
       return `<tr class="${on?'sel':''}">
         <td class="c-sel"><input type="checkbox" ${on?'checked':''} onclick="toggleAssetSel('${esc(r.asset)}',this)" aria-label="Select ${esc(r.asset)}"></td>
-        <td><span class="id">${esc(r.asset)}</span></td>
+        <td><span class="id asset-link" onclick="openAssetDetail('${esc(r.asset)}')" title="View all findings & details">${esc(r.asset)}</span></td>
         <td class="c-prio"><span class="prio">${r.priority}<span class="bar"><i style="width:${bar}%"></i></span></span></td>
         <td>${tech}</td><td>${cves}</td>
         <td class="c-sev"><span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(r.worst)}</span></td>
@@ -812,6 +841,50 @@ async function assignSelected(){
   ASSET_SEL.clear();
   loadAssets();   // refresh the "On it" badges from the server
 }
+// ── asset detail (click a row -> everything the CP holds about that asset) ─────
+async function openAssetDetail(asset){
+  const ov=document.getElementById('asset_modal'), body=document.getElementById('asset_modal_body');
+  ov.hidden=false; body.innerHTML='<div class="opempty">Loading&hellip;</div>';
+  try{
+    const d=await opApi('GET','/admin/assets/detail?engagement_id='+encodeURIComponent(ENG)+
+      '&asset='+encodeURIComponent(asset));
+    body.innerHTML=renderAssetDetail(d);
+  }catch(e){ body.innerHTML='<div class="opempty">'+esc(e.message)+'</div>'; }
+}
+function closeAssetDetail(){ document.getElementById('asset_modal').hidden=true; }
+function _kv(label,val){ return val?`<div><b>${label}</b> ${val}</div>`:''; }
+function renderAssetDetail(d){
+  const tech=(d.tech||[]).map(t=>`<span class="techchip">${esc(t)}</span>`).join('')||'<span class="muted">&mdash;</span>';
+  const ops=(d.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
+  const cves=((d.cves||[]).map(c=>`<span class="cvechip">${esc(c)}</span>`).join('')
+    +(d.kev?'<span class="kev">KEV</span>':''))||'<span class="muted">&mdash;</span>';
+  const finds=(d.findings||[]).map(f=>{
+    const col=SEVBG[f.severity]||'var(--text-muted)';
+    const parts=[
+      _kv('Endpoint', f.endpoint?`<span class="mono">${esc(f.endpoint)}</span>`:''),
+      _kv('CVEs', (f.cve_ids&&f.cve_ids.length)?f.cve_ids.map(esc).join(', '):''),
+      _kv('CVSS', f.cvss!=null?esc(String(f.cvss)):''),
+      _kv('CWE', f.cwe?esc(String(f.cwe)):''),
+      _kv('ATT&CK', f.attack_technique_id?esc(String(f.attack_technique_id)):''),
+      _kv('Description', f.description?esc(f.description):''),
+      _kv('Remediation', f.remediation?esc(f.remediation):''),
+      _kv('Evidence', f.evidence?`<span class="mono">${esc(String(f.evidence))}</span>`:''),
+      _kv('Command', f.command?`<span class="mono">${esc(String(f.command))}</span>`:''),
+      _kv('Reported by', (f.reported_by&&f.reported_by.length)?f.reported_by.map(esc).join(', '):''),
+      _kv('Last seen', f.last_seen?esc(f.last_seen):''),
+    ].join('');
+    return `<div class="am-find"><div class="am-find-h">
+      <span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(f.severity)}</span>
+      <b>${esc(f.title)}</b><span class="muted">${esc(f.source)}</span></div>${parts}</div>`;
+  }).join('')||'<div class="opempty">No findings recorded.</div>';
+  return `<h2 id="am_title">${esc(d.asset)}</h2>
+    <div class="am-meta">priority ${d.priority} &middot; worst ${esc(d.worst)} &middot; ${d.count} finding(s)</div>
+    <div class="am-row"><b>Tech</b> ${tech}</div>
+    <div class="am-row"><b>CVEs</b> ${cves}</div>
+    <div class="am-row"><b>Operators on it</b> ${ops}</div>
+    <h3>Findings (${(d.findings||[]).length})</h3>${finds}`;
+}
+document.addEventListener('keydown',e=>{ if(e.key==='Escape')closeAssetDetail(); });
 async function loadAssignments(){
   const tb=document.getElementById('as_list');
   try{
