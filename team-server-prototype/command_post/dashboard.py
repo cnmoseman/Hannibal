@@ -387,7 +387,7 @@ _PAGE = r"""<!doctype html>
     justify-content:center;padding:48px 16px;z-index:50;overflow:auto;}
   .modal-ov[hidden]{display:none;}   /* the class display:flex would otherwise override [hidden] */
   .modal-card{position:relative;background:var(--bg-panel);border:1px solid var(--border);border-radius:10px;
-    max-width:760px;width:100%;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,0.5);}
+    max-width:1120px;width:100%;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,0.5);}
   .modal-x{position:absolute;top:12px;right:14px;background:none;border:none;color:var(--text-muted);
     font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;}
   .modal-x:hover{color:var(--text-primary);}
@@ -403,6 +403,24 @@ _PAGE = r"""<!doctype html>
   .am-find div{font-family:var(--font-sans);font-size:12px;color:var(--text-secondary);margin:3px 0;line-height:1.45;}
   .am-find div>b{color:var(--text-muted);font-size:10px;letter-spacing:0.04em;text-transform:uppercase;margin-right:6px;}
   .am-find .mono{font-family:var(--font-mono);font-size:11px;color:var(--text-primary);word-break:break-all;}
+  /* Tactical Bento asset-detail layout */
+  .bento-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px;}
+  .bento-box{background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;
+    padding:12px 14px;min-width:0;}
+  .bento-box.span-all{grid-column:1/-1;}
+  .bento-h{font-family:var(--font-sans);font-size:10px;letter-spacing:0.09em;text-transform:uppercase;
+    color:var(--text-muted);font-weight:600;margin:0 0 9px;border-bottom:1px solid var(--border);padding-bottom:7px;}
+  .bento-box .am-row{margin:5px 0;}
+  .bento-scroll{max-height:340px;overflow:auto;}
+  .bento-tbl{width:100%;border-collapse:collapse;font-family:var(--font-mono);font-size:11px;}
+  .bento-tbl th{text-align:left;color:var(--text-muted);font-weight:600;font-size:9px;letter-spacing:0.05em;
+    text-transform:uppercase;padding:2px 8px 4px 0;border-bottom:1px solid var(--border);}
+  .bento-tbl td{padding:3px 8px 3px 0;color:var(--text-secondary);vertical-align:top;word-break:break-all;}
+  .bento-tbl td:first-child{color:var(--text-primary);white-space:nowrap;}
+  .kvrow{display:flex;gap:8px;font-family:var(--font-mono);font-size:11px;margin:3px 0;line-height:1.4;}
+  .kvrow>span.k{color:var(--text-muted);flex:0 0 auto;min-width:88px;max-width:150px;word-break:break-all;}
+  .kvrow>span.v{color:var(--text-secondary);flex:1 1 auto;min-width:0;word-break:break-all;}
+  @media(max-width:820px){.bento-grid{grid-template-columns:1fr;}}
 </style></head>
 <body>
 <header>
@@ -853,11 +871,48 @@ async function openAssetDetail(asset){
 }
 function closeAssetDetail(){ document.getElementById('asset_modal').hidden=true; }
 function _kv(label,val){ return val?`<div><b>${label}</b> ${val}</div>`:''; }
+const _AM_DASH='<span class="muted">&mdash;</span>';
+function _kvrow(k,v){ return v?`<div class="kvrow"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`:''; }
+function _amFmtV(v){ if(v==null)return ''; if(typeof v==='string')return v; if(typeof v==='object'){try{return JSON.stringify(v);}catch(e){return '';}} return String(v); }
+function _amKvObj(o){ if(!o||typeof o!=='object')return ''; const ks=Array.isArray(o)?o.map((_,i)=>i):Object.keys(o);
+  return ks.map(k=>_kvrow(String(k), esc(_amFmtV(o[k])))).filter(Boolean).join(''); }
+function _amBox(title,inner,spanAll){ return `<div class="bento-box${spanAll?' span-all':''}">
+    <div class="bento-h">${esc(title)}</div>${inner||_AM_DASH}</div>`; }
 function renderAssetDetail(d){
-  const tech=(d.tech||[]).map(t=>`<span class="techchip">${esc(t)}</span>`).join('')||'<span class="muted">&mdash;</span>';
-  const ops=(d.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
-  const cves=((d.cves||[]).map(c=>`<span class="cvechip">${esc(c)}</span>`).join('')
-    +(d.kev?'<span class="kev">KEV</span>':''))||'<span class="muted">&mdash;</span>';
+  const h=d.host||{};
+  // 1. Overview
+  const httpLine=[h.scheme, (h.http_status!=null?String(h.http_status):''), h.title].filter(Boolean).map(esc).join(' &middot; ');
+  const ipLine=[h.ip, h.ptr].filter(Boolean).map(esc).join(' / ');
+  const netLine=[h.net_asn, h.net_org, h.hosting].filter(Boolean).map(esc).join(' &middot; ');
+  const overview=[
+    _kvrow('Asset', esc(String(d.asset||''))),
+    _kvrow('HTTP', httpLine),
+    _kvrow('Server', h.server?esc(String(h.server)):''),
+    _kvrow('IP / PTR', ipLine),
+    _kvrow('Network', netLine),
+    _kvrow('OS', h.os?esc(String(h.os)):''),
+    _kvrow('Priority', `${esc(d.priority)} &middot; ${esc(d.worst)} &middot; ${esc(d.count)} finding(s)`),
+  ].join('')||_AM_DASH;
+  // 2. Tech
+  const tech=(d.tech||[]).map(t=>`<span class="techchip">${esc(t)}</span>`).join('')||_AM_DASH;
+  // 3. Ports
+  const ports=(h.ports||[]);
+  const portsInner=ports.length
+    ? `<table class="bento-tbl"><thead><tr><th>Port</th><th>Service</th><th>Version</th></tr></thead><tbody>`+
+      ports.map(p=>`<tr><td>${esc(String(p.port!=null?p.port:''))}</td>`+
+        `<td>${p.service?esc(String(p.service)):_AM_DASH}</td>`+
+        `<td>${p.version?esc(String(p.version)):_AM_DASH}</td></tr>`).join('')+
+      `</tbody></table>`
+    : _AM_DASH;
+  // 4. CVEs (asset cves + KEV + host version_cves). version_cves is a flat list of CVE-id
+  //    strings from the producer; chip the ones not already shown from d.cves (no dup chips).
+  const _seenCve=new Set((d.cves||[]).map(c=>String(c).toUpperCase()));
+  const vcves=(h.version_cves||[]).map(c=>String(c)).filter(c=>c&&!_seenCve.has(c.toUpperCase()));
+  const cveChips=(d.cves||[]).map(c=>`<span class="cvechip">${esc(c)}</span>`).join('')
+    +(d.kev?'<span class="kev" style="margin-right:6px">KEV</span>':'')
+    +vcves.map(c=>`<span class="cvechip">${esc(c)}</span>`).join('');
+  const cves=cveChips||_AM_DASH;
+  // 5. Findings (full-width, scrollable)
   const finds=(d.findings||[]).map(f=>{
     const col=SEVBG[f.severity]||'var(--text-muted)';
     const parts=[
@@ -877,12 +932,44 @@ function renderAssetDetail(d){
       <span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(f.severity)}</span>
       <b>${esc(f.title)}</b><span class="muted">${esc(f.source)}</span></div>${parts}</div>`;
   }).join('')||'<div class="opempty">No findings recorded.</div>';
+  const findsInner=`<div class="bento-scroll">${finds}</div>`;
+  // 6. TLS + Headers
+  const tlsRows=_amKvObj(h.tls), hdrRows=_amKvObj(h.headers);
+  const thInner=(tlsRows||hdrRows)
+    ? `<div class="bento-scroll">`+
+      (tlsRows?`<div class="kvrow"><span class="k" style="color:var(--text-primary)">TLS</span></div>`+tlsRows:'')+
+      (hdrRows?`<div class="kvrow"><span class="k" style="color:var(--text-primary)">Headers</span></div>`+hdrRows:'')+
+      `</div>`
+    : _AM_DASH;
+  // 7. Signals (product/service fingerprints the funnel identified — flat labels)
+  const sig=(h.fingerprints||[]).map(s=>`<span class="techchip">${esc(String(s))}</span>`).join('')||_AM_DASH;
+  // 8. Shodan (org / ports / hostnames / vulns — CP-whitelisted subset)
+  const sh=h.shodan||{};
+  const shVulns=(sh.vulns||[]).map(v=>`<span class="cvechip">${esc(String(v))}</span>`).join('');
+  const shodanInner=[
+    _kvrow('Org', sh.org?esc(String(sh.org)):''),
+    _kvrow('Ports', (sh.ports&&sh.ports.length)?sh.ports.map(p=>esc(String(p))).join(', '):''),
+    _kvrow('Hostnames', (sh.hostnames&&sh.hostnames.length)?sh.hostnames.map(x=>esc(String(x))).join(', '):''),
+    _kvrow('Vulns', shVulns),
+  ].join('')||_AM_DASH;
+  // 9. Screenshots
+  const shot=h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH;
+  // 10. Coverage
+  const ops=(d.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||_AM_DASH;
   return `<h2 id="am_title">${esc(d.asset)}</h2>
-    <div class="am-meta">priority ${d.priority} &middot; worst ${esc(d.worst)} &middot; ${d.count} finding(s)</div>
-    <div class="am-row"><b>Tech</b> ${tech}</div>
-    <div class="am-row"><b>CVEs</b> ${cves}</div>
-    <div class="am-row"><b>Operators on it</b> ${ops}</div>
-    <h3>Findings (${(d.findings||[]).length})</h3>${finds}`;
+    <div class="am-meta">priority ${esc(d.priority)} &middot; worst ${esc(d.worst)} &middot; ${esc(d.count)} finding(s)</div>
+    <div class="bento-grid">
+      ${_amBox('Overview', overview)}
+      ${_amBox('Tech', tech)}
+      ${_amBox('Ports', portsInner)}
+      ${_amBox('CVEs', cves)}
+      ${_amBox('Signals', sig)}
+      ${_amBox('Shodan', shodanInner)}
+      ${_amBox('TLS + Headers', thInner)}
+      ${_amBox('Screenshots', shot)}
+      ${_amBox('Coverage', ops)}
+      ${_amBox(`Findings (${(d.findings||[]).length})`, findsInner, true)}
+    </div>`;
 }
 document.addEventListener('keydown',e=>{ if(e.key==='Escape')closeAssetDetail(); });
 async function loadAssignments(){

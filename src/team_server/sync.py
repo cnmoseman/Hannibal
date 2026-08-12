@@ -58,13 +58,19 @@ def _config_problem(cfg: CommandPostConfig) -> str | None:
     return None
 
 
-def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
-                     tech_by_asset: dict[str, list[str]] | None = None) -> dict:
-    # Real findings carry the app's fingerprint (pass through verbatim). For a rare
-    # NULL-fp row, synthesize with the APP's own _fp (same strip/lower + hash) so the
-    # fingerprint matches what every operator's Hannibal computes → CP dedup holds.
-    fp = row.get("fingerprint") or _fp(
+def _row_fp(row: dict, engagement_id: str) -> str:
+    """The finding's CP fingerprint: the app's own verbatim, else synthesized with the APP's
+    _fp (same strip/lower + hash) so a NULL-fp row still dedups against every operator's
+    Hannibal. Deterministic — the carrier-finding pick below relies on that."""
+    return row.get("fingerprint") or _fp(
         engagement_id, row.get("source") or "", row.get("asset") or "", row.get("title") or "")
+
+
+def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
+                     tech_by_asset: dict[str, list[str]] | None = None,
+                     host_by_asset: dict[str, dict] | None = None,
+                     carrier_fps: set[str] | None = None) -> dict:
+    fp = _row_fp(row, engagement_id)
     data = {k: row.get(k) for k in _DATA_KEYS if row.get(k) is not None}
     # Fold in the asset's technology stack (funnel fingerprinter) so the CP asset grid
     # can show + filter each host's tech (wordpress, apache, …). Host-keyed match on the
@@ -73,6 +79,17 @@ def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
         tech = tech_by_asset.get((row.get("asset") or "").strip().lower())
         if tech:
             data["tech"] = tech
+    # Fold the asset's compact per-host blob (the CP Tactical Bento view) onto ONE carrier
+    # finding per asset, not all of them: the blob is per-asset, so duplicating it across
+    # every finding would N-fold the wire + CP storage AND churn the idempotency key of every
+    # finding whenever any host field changes. The carrier is the asset's lowest-fingerprint
+    # finding (deterministic across syncs → stable key; only the carrier re-merges on a host
+    # change). tech stays a TOP-LEVEL key (the asset grid reads data["tech"]); host does NOT
+    # subsume it. carrier_fps=None (direct/legacy call) attaches to every match, unchanged.
+    if host_by_asset:
+        host = host_by_asset.get((row.get("asset") or "").strip().lower())
+        if host and (carrier_fps is None or fp in carrier_fps):
+            data["host"] = host
     return {
         "engagement_id": engagement_id,
         "fingerprint": fp,
@@ -104,19 +121,18 @@ def _command_to_wire(row: dict) -> dict:
     }
 
 
-def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
-    """Map host -> detected technologies from the active-recon funnel nodes, so a push
-    carries each asset's stack for the CP asset grid. Host-keyed and lower-cased to
-    match a finding's `asset`. Best-effort: any DB/JSON error yields {} and the push
-    proceeds without tech — enrichment must never break the sync."""
-    out: dict[str, list[str]] = {}
+def _iter_funnel_nodes(engagement_id: str):
+    """Yield (host_lower, data_dict) for each active-recon funnel node of an engagement.
+    Best-effort and lazy: a DB error yields nothing; a row with a blank host or corrupt/non-dict
+    JSON is skipped. The SINGLE funnel read that every push-time enrichment map is built from —
+    so a sync scans active_funnel_nodes once, not once per map."""
     try:
         with get_conn() as conn:
             rows = conn.execute(
                 "SELECT value, data_json FROM active_funnel_nodes WHERE engagement_id=?",
                 (engagement_id,)).fetchall()
     except Exception:
-        return out
+        return
     for row in rows:
         value = (row["value"] or "").strip().lower()
         if not value:
@@ -125,13 +141,178 @@ def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
             data = json.loads(row["data_json"] or "{}")
         except (ValueError, TypeError):
             continue
-        techs = data.get("technologies") or data.get("tech") or []
-        if isinstance(techs, str):
-            techs = [techs]
-        clean = [str(t).strip() for t in techs if str(t).strip()]
+        if isinstance(data, dict):
+            yield value, data
+
+
+def _tech_of_node(data: dict) -> list[str]:
+    """Detected-technology labels from a funnel node's data (technologies|tech), cleaned."""
+    techs = data.get("technologies") or data.get("tech") or []
+    if isinstance(techs, str):
+        techs = [techs]
+    return [str(t).strip() for t in techs if str(t).strip()]
+
+
+def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
+    """Map host -> detected technologies from the active-recon funnel nodes (CP asset grid).
+    Host-keyed and lower-cased to match a finding's `asset`. Best-effort via _iter_funnel_nodes:
+    a DB/JSON error yields {} and the push proceeds without tech — enrichment never breaks sync."""
+    out: dict[str, list[str]] = {}
+    for value, data in _iter_funnel_nodes(engagement_id):
+        clean = _tech_of_node(data)
         if clean:
             out[value] = clean
     return out
+
+
+# ── per-asset host blob (data["host"] — the CP Tactical Bento view) ───────────
+
+# Whitelisted, size-capped shape of the funnel node's data. Every field is OPTIONAL and omitted
+# when empty. NOTHING outside this whitelist reaches the CP, so raw blobs / secrets / the local
+# screenshot PATH never leave this box (screenshot is reduced to a bool).
+_HOST_STR_KEYS = ("scheme", "title", "server", "ip", "ptr",
+                  "net_asn", "net_org", "hosting", "os")
+_HOST_STR_CAP = 300          # per-string char ceiling
+_HOST_BLOB_MAX = 8192        # ~8KB serialized ceiling; heavy fields shed past it
+# Optional fields shed (in THIS order) when the blob exceeds the ceiling. version_cves and
+# fingerprints are already reduced to short flat lists below, but they stay in the shed order
+# so NO optional field can bust the cap — only the light identity fields are unconditional.
+_HOST_HEAVY_ORDER = ("tls", "headers", "shodan", "version_cves", "fingerprints")
+
+
+def _host_blob(data: dict) -> dict:
+    """Build ONE compact, whitelisted host blob from a funnel node's `data` dict, per the CP wire
+    contract. Every field optional (omitted when empty). Heavy fields are reduced BEFORE the cap:
+    version_cves -> flat list of CVE-id strings, fingerprints -> flat list of product labels,
+    tls/headers/shodan pass through (capped by key/count), and `screenshot` -> a bool (the local
+    path/image is NEVER pushed). If the serialized blob still exceeds ~8KB the optional fields are
+    dropped progressively (see _HOST_HEAVY_ORDER). Pure — the caller guards it."""
+    blob: dict = {}
+    for k in _HOST_STR_KEYS:
+        v = data.get(k)
+        if v not in (None, "", [], {}):
+            blob[k] = str(v)[:_HOST_STR_CAP]
+    status = data.get("http_status")
+    if status is not None:
+        try:
+            blob["http_status"] = int(status)
+        except (TypeError, ValueError):
+            pass
+    # ports: normalize the nmap open_ports rows → [{port:int, service?, version?}]
+    ports: list[dict] = []
+    for p in (data.get("open_ports") or []):
+        if not isinstance(p, dict):
+            continue
+        try:
+            entry = {"port": int(p.get("port"))}
+        except (TypeError, ValueError):
+            continue
+        for f in ("service", "version"):
+            val = p.get(f)
+            if val:
+                entry[f] = str(val)[:120]
+        ports.append(entry)
+    if ports:
+        blob["ports"] = ports[:100]
+    # tls: pass through (a cert summary is already compact), capped by the size guard below.
+    tls = data.get("tls")
+    if isinstance(tls, dict) and tls:
+        blob["tls"] = tls
+    # fingerprints: the funnel stores identity records ({product, role, ...}); reduce to a flat,
+    # deduped list of product/name LABELS the CP renders as chips (never the raw provenance dicts).
+    fps = data.get("fingerprints")
+    if isinstance(fps, list):
+        labels: list[str] = []
+        seen_fp: set[str] = set()
+        for f in fps:
+            if not isinstance(f, dict):
+                continue
+            lab = f.get("product") or f.get("name") or f.get("label")
+            lab = str(lab or "").strip()[:120]
+            if lab and lab.lower() not in seen_fp:
+                seen_fp.add(lab.lower())
+                labels.append(lab)
+        if labels:
+            blob["fingerprints"] = labels[:30]
+    # headers: pass through, <=40 keys, values length-capped (funnel key is resp_headers).
+    hdr = data.get("headers") or data.get("resp_headers")
+    if isinstance(hdr, dict) and hdr:
+        kept = {str(k)[:80]: str(v)[:200] for k, v in list(hdr.items())[:40]}
+        if kept:
+            blob["headers"] = kept
+    # shodan: whitelist org + hostnames/ports/vulns (vulns capped hard at 30).
+    shodan = data.get("shodan")
+    if isinstance(shodan, dict):
+        sh: dict = {}
+        if shodan.get("org"):
+            sh["org"] = str(shodan["org"])[:_HOST_STR_CAP]
+        for k in ("hostnames", "ports", "vulns"):
+            v = shodan.get(k)
+            if isinstance(v, list) and v:
+                sh[k] = v[:30]
+        if sh:
+            blob["shodan"] = sh
+    # version_cves: the funnel stores provenance dicts ({product, version, cves:[{cve_id,...}]}).
+    # Reduce to a flat, deduped, sorted list of CVE-id STRINGS the CP renders as chips (the nested
+    # per-product cve dicts — descriptions, cvss — are internal and would bust the size cap).
+    vcves = data.get("version_cves")
+    if isinstance(vcves, list):
+        ids: set[str] = set()
+        for p in vcves:
+            if not isinstance(p, dict):
+                continue
+            for c in (p.get("cves") or []):
+                cid = (c.get("cve_id") if isinstance(c, dict) else c) or ""
+                cid = str(cid).strip().upper()
+                if cid:
+                    ids.add(cid)
+        if ids:
+            blob["version_cves"] = sorted(ids)[:50]
+    if data.get("screenshot"):
+        blob["screenshot"] = True          # a bool ONLY — never the path or the image bytes
+    # Size guard: shed the heaviest optional fields progressively until under the ceiling.
+    for heavy in _HOST_HEAVY_ORDER:
+        if len(json.dumps(blob, separators=(",", ":"), default=str)) <= _HOST_BLOB_MAX:
+            break
+        blob.pop(heavy, None)
+    return blob
+
+
+def _host_of_node(data: dict) -> dict:
+    """The compact host blob for one funnel node, guarded (a bad node yields {}, never raises)."""
+    try:
+        return _host_blob(data)
+    except Exception:
+        return {}
+
+
+def _host_by_asset(engagement_id: str) -> dict[str, dict]:
+    """Map host -> compact host blob from the active-recon funnel nodes, so a push carries each
+    asset's per-host fingerprint (the CP Tactical Bento detail view). Host-keyed and lower-cased
+    to match a finding's `asset`. Best-effort via _iter_funnel_nodes: any DB/JSON error yields {}
+    and the push proceeds without host enrichment — enrichment must never break the sync."""
+    out: dict[str, dict] = {}
+    for value, data in _iter_funnel_nodes(engagement_id):
+        blob = _host_of_node(data)
+        if blob:
+            out[value] = blob
+    return out
+
+
+def _funnel_maps(engagement_id: str) -> tuple[dict[str, list[str]], dict[str, dict]]:
+    """Build BOTH push-time enrichment maps — (tech_by_asset, host_by_asset) — from a SINGLE
+    scan of active_funnel_nodes, so run_once doesn't read + json-parse the table twice per push.
+    Best-effort throughout: a DB error yields ({}, {})."""
+    tech: dict[str, list[str]] = {}
+    host: dict[str, dict] = {}
+    for value, data in _iter_funnel_nodes(engagement_id):
+        clean = _tech_of_node(data)
+        if clean:
+            tech[value] = clean
+        blob = _host_of_node(data)
+        if blob:
+            host[value] = blob
+    return tech, host
 
 
 def _chunk(items: list, n: int):
@@ -202,8 +383,22 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
         # Inside the try: a locked/corrupt DB or a bad row must land in the result,
         # not raise a 500 (the route/UI contract is "never raises").
         rows = findings_store.list_findings(engagement_id)
-        tech_map = _tech_by_asset(engagement_id)   # host -> tech[], built once per sync
-        wire = [_finding_to_wire(r, engagement_id, cfg.operator_id, tech_map) for r in rows]
+        tech_map, host_map = _funnel_maps(engagement_id)   # both maps, ONE funnel scan per sync
+        # Pick the carrier finding per asset (lowest fingerprint) so the per-asset host blob is
+        # pushed once, not on every finding of the asset. Deterministic across syncs → stable key.
+        carrier_fps: set[str] = set()
+        if host_map:
+            best: dict[str, str] = {}
+            for r in rows:
+                a = (r.get("asset") or "").strip().lower()
+                if a not in host_map:
+                    continue
+                fpr = _row_fp(r, engagement_id)
+                if a not in best or fpr < best[a]:
+                    best[a] = fpr
+            carrier_fps = set(best.values())
+        wire = [_finding_to_wire(r, engagement_id, cfg.operator_id, tech_map, host_map, carrier_fps)
+                for r in rows]
         res.read = len(wire)
 
         with _client_for(cfg) as client:

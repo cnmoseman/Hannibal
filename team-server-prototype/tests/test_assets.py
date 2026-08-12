@@ -91,6 +91,31 @@ def test_asset_detail_none_for_unknown_asset():
     assert A.asset_detail([_f("a", "high")], "") is None
 
 
+def test_asset_detail_merges_host_blob_first_non_empty_per_field():
+    findings = [
+        {"asset": "web-01", "severity": "critical", "data": {
+            "tech": ["WordPress"],
+            "host": {"scheme": "https", "http_status": 200, "server": "",
+                     "ports": [{"port": 443, "service": "https"}], "screenshot": True}}},
+        {"asset": "web-01", "severity": "low", "data": {
+            "host": {"scheme": "http", "server": "nginx", "os": "linux",
+                     "ports": []}}},  # scheme already set -> first wins; server fills in
+    ]
+    d = A.asset_detail(findings, "web-01")
+    h = d["host"]
+    assert h["scheme"] == "https"          # first non-empty wins across findings
+    assert h["http_status"] == 200
+    assert h["server"] == "nginx"          # blank on the first finding, filled by the second
+    assert h["os"] == "linux"
+    assert h["ports"] == [{"port": 443, "service": "https"}]  # empty list skipped
+    assert h["screenshot"] is True
+
+
+def test_asset_detail_omits_host_when_no_host_data():
+    d = A.asset_detail([_f("web-01", "high", tech=["apache"])], "web-01")
+    assert "host" not in d
+
+
 def test_admin_assets_endpoint_is_lead_gated_and_reflects_pushed_tech(monkeypatch):
     import importlib
     import pytest

@@ -137,6 +137,30 @@ _DETAIL_FIELDS = ("endpoint", "category", "description", "remediation", "evidenc
                   "exploitable", "verified", "first_seen", "created_at")
 
 
+def _merge_host(findings: Iterable[dict]) -> dict:
+    """Fold the per-asset host blob the client pushed into `data['host']` across an
+    asset's findings into one dict. The HC attaches the SAME whitelisted host blob
+    (scheme, ports, tls, headers, shodan, screenshot, ...) to every finding on an
+    asset, but we merge defensively: first non-empty value wins per field, so a
+    thinner finding never blanks out one that carried the field. Returns {} when no
+    finding carries host data — the caller then omits the key entirely."""
+    merged: dict = {}
+    for f in findings:
+        data = f.get("data")
+        if not isinstance(data, dict):
+            continue
+        host = data.get("host")
+        if not isinstance(host, dict):
+            continue
+        for k, v in host.items():
+            if k in merged:
+                continue
+            if v in (None, "", [], {}):
+                continue
+            merged[k] = v
+    return merged
+
+
 def asset_detail(findings: Iterable[dict], asset: str,
                  assignments: Iterable[dict] | None = None) -> dict | None:
     """Everything the CP holds about ONE asset: its grid summary row plus every finding
@@ -171,4 +195,7 @@ def asset_detail(findings: Iterable[dict], asset: str,
         items.append(item)
     items.sort(key=lambda r: _SEV_RANK.get(r["severity"], 5))
     summary["findings"] = items
+    host = _merge_host(mine)
+    if host:
+        summary["host"] = host
     return summary

@@ -53,6 +53,143 @@ def test_finding_to_wire_attaches_asset_tech():
     assert "tech" not in sync._finding_to_wire(row, "eng", "alice")["data"]
 
 
+# ── per-asset host blob (data["host"] — the CP Tactical Bento view) ──────────
+
+def test_finding_to_wire_attaches_asset_host_blob():
+    row = {"fingerprint": "fp1", "source": "nuclei", "severity": "high",
+           "title": "wp login", "asset": "10.0.0.5", "last_seen": "2026-08-10T00:00:00Z"}
+    hostmap = {"10.0.0.5": {"scheme": "https", "http_status": 200, "server": "nginx",
+                            "ports": [{"port": 443, "service": "https"}], "screenshot": True}}
+    techmap = {"10.0.0.5": ["WordPress"]}
+    w = sync._finding_to_wire(row, "eng", "alice", techmap, hostmap)
+    # host blob folds under data["host"]; tech STAYS a top-level data key (asset grid reads it)
+    assert w["data"]["host"] == hostmap["10.0.0.5"]
+    assert w["data"]["tech"] == ["WordPress"]
+    # host not in the map -> no host key, no crash
+    assert "host" not in sync._finding_to_wire(
+        {**row, "asset": "10.0.0.9"}, "eng", "alice", techmap, hostmap)["data"]
+    # case-insensitive host match (map is lower-cased by _host_by_asset)
+    assert sync._finding_to_wire(
+        {**row, "asset": "Web-01"}, "eng", "alice", None,
+        {"web-01": {"scheme": "http"}})["data"]["host"] == {"scheme": "http"}
+    # no host map at all (legacy call) -> no host key
+    assert "host" not in sync._finding_to_wire(row, "eng", "alice", techmap)["data"]
+
+
+def test_finding_to_wire_host_only_on_carrier_fingerprint():
+    # The per-asset host blob rides ONE carrier finding (given via carrier_fps), not every
+    # finding of the asset — so the wire/CP storage isn't N-fold duplicated.
+    hostmap = {"h1": {"scheme": "https"}}
+    base = {"source": "s", "asset": "h1", "title": "t"}
+    carrier = {"aaa"}
+    assert sync._finding_to_wire({**base, "fingerprint": "aaa"}, "e", "op", None,
+                                 hostmap, carrier)["data"]["host"] == {"scheme": "https"}
+    assert "host" not in sync._finding_to_wire({**base, "fingerprint": "bbb"}, "e", "op", None,
+                                               hostmap, carrier)["data"]
+    # carrier_fps=None (direct/legacy call) still attaches to every match
+    assert sync._finding_to_wire({**base, "fingerprint": "bbb"}, "e", "op", None,
+                                 hostmap)["data"]["host"] == {"scheme": "https"}
+
+
+def test_host_blob_whitelists_and_shapes_fields():
+    data = {
+        "scheme": "https", "http_status": "200", "title": "Home", "server": "nginx",
+        "ip": "10.0.0.5", "ptr": "web.example", "net_asn": "AS13335",
+        "net_org": "Cloudflare", "hosting": "cloud", "os": "Linux 5.x",
+        "open_ports": [{"port": "443", "proto": "tcp", "service": "https",
+                        "product": "nginx", "version": "1.25", "scripts": []},
+                       {"port": 22, "service": "ssh"}, {"no_port": True}, "junk"],
+        "tls": {"protocol": "TLSv1.2", "expired": False},
+        "headers": {"server": "nginx", "x-frame-options": "DENY"},
+        "fingerprints": [{"product": "nginx", "role": "webserver"},
+                         {"name": "cloudflare", "role": "cdn"},
+                         {"product": "nginx"},          # dup label -> collapsed
+                         "junk"],
+        "shodan": {"org": "Cloudflare", "hostnames": ["a", "b"], "ports": [80, 443],
+                   "vulns": [f"CVE-2021-{i}" for i in range(50)],
+                   "cvss": {"CVE-2021-1": 9.8}, "secret_internal": "x"},
+        "version_cves": [{"product": "nginx", "version": "1.25",
+                          "cves": [{"cve_id": "CVE-2024-0001"}, {"cve_id": "cve-2024-0002"}]},
+                         {"product": "openssl", "version": "3.0", "cves": [{"cve_id": "CVE-2024-0001"}]}],
+        # a local screenshot PATH on the HC — MUST become a bool, never the path
+        "screenshot": "/home/op/.hannibal/shots/web.png",
+    }
+    b = sync._host_blob(data)
+    assert b["scheme"] == "https" and b["http_status"] == 200   # coerced to int
+    assert b["server"] == "nginx" and b["os"] == "Linux 5.x"
+    assert b["net_asn"] == "AS13335" and b["hosting"] == "cloud" and b["ptr"] == "web.example"
+    # ports normalized to {port:int, service?, version?}; unparseable rows dropped
+    assert b["ports"] == [{"port": 443, "service": "https", "version": "1.25"},
+                          {"port": 22, "service": "ssh"}]
+    assert b["tls"] == {"protocol": "TLSv1.2", "expired": False}
+    assert b["headers"] == {"server": "nginx", "x-frame-options": "DENY"}
+    # fingerprints reduced to deduped flat product/name LABELS (never the raw provenance dicts)
+    assert b["fingerprints"] == ["nginx", "cloudflare"]
+    # shodan whitelisted: org/hostnames/ports/vulns only (vulns hard-capped at 30); cvss + secret dropped
+    assert set(b["shodan"]) == {"org", "hostnames", "ports", "vulns"}
+    assert len(b["shodan"]["vulns"]) == 30
+    # version_cves reduced to a flat, deduped, sorted, upper-cased list of CVE-id STRINGS
+    assert b["version_cves"] == ["CVE-2024-0001", "CVE-2024-0002"]
+    assert b["screenshot"] is True and "/home/op" not in json.dumps(b)
+
+
+def test_host_blob_reads_resp_headers_alias():
+    # the funnel writer stores response headers under `resp_headers`; the blob accepts either
+    b = sync._host_blob({"resp_headers": {"server": "apache"}})
+    assert b["headers"] == {"server": "apache"}
+
+
+def test_host_blob_empty_when_no_signals():
+    assert sync._host_blob({}) == {}
+    assert sync._host_blob({"score": 7, "duplicate_of": "x"}) == {}   # non-whitelisted only
+
+
+def test_host_blob_size_cap_drops_heavy_fields():
+    # A blob whose tls+headers+shodan blow past ~8KB must shed them in order (tls, headers,
+    # shodan) while the light identity fields survive.
+    big = "x" * 200
+    data = {
+        "scheme": "https", "server": "nginx", "ip": "10.0.0.5",
+        "tls": {f"k{i}": big for i in range(40)},
+        "headers": {f"h{i}": big for i in range(40)},
+        "shodan": {"org": "o", "hostnames": [big] * 30},
+    }
+    b = sync._host_blob(data)
+    assert "tls" not in b                                   # heaviest, dropped first
+    assert b["scheme"] == "https" and b["server"] == "nginx"   # light fields kept
+    assert len(json.dumps(b, separators=(",", ":"))) <= sync._HOST_BLOB_MAX
+
+
+def test_host_by_asset_swallows_db_error(monkeypatch):
+    # A DB failure must yield {} and let the sync proceed — enrichment never breaks the push.
+    def boom():
+        raise RuntimeError("db locked")
+    monkeypatch.setattr(sync, "get_conn", boom)
+    assert sync._host_by_asset("eng") == {}
+
+
+def test_host_by_asset_skips_bad_json_row(monkeypatch):
+    # One row with corrupt JSON is skipped; a sibling good row still maps. Proves per-row
+    # best-effort (the whole map isn't lost to one bad node).
+    class _Row(dict):
+        def __getitem__(self, k):  # sqlite3.Row-style access used by the function
+            return dict.__getitem__(self, k)
+
+    rows = [_Row(value="web01", data_json="{not json"),
+            _Row(value="WEB02", data_json=json.dumps({"scheme": "https", "server": "nginx"})),
+            _Row(value="", data_json="{}")]
+
+    class _Conn:
+        def execute(self, *a):
+            return type("C", (), {"fetchall": lambda self: rows})()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(sync, "get_conn", lambda: _Conn())
+    out = sync._host_by_asset("eng")
+    assert out == {"web02": {"scheme": "https", "server": "nginx"}}   # lower-cased, bad rows skipped
+
+
 def test_idempotency_key_matches_reference_formula():
     batch = [_f(fingerprint="fp1"), _f(fingerprint="fp2", data={"cvss": 9.8})]
     assert idempotency_key("alice", "eng", batch) == _key_reference("alice", "eng", batch)
