@@ -71,6 +71,40 @@ if ! step ca provisioner list 2>/dev/null | grep -q '"enroll@team"'; then
   fi
 fi
 
+# 3.6 CA-level x509 NAME POLICY on enroll@team — pushes the signer's in-code CN/SAN
+# gate down into the CA itself, so even a request that reached `step ca sign` on this
+# provisioner can only yield a CLIENT leaf named exactly `operator:<id>` with NO SAN of
+# any kind (the shape signer/policy.py + core.certs.valid_operator_id already dictate).
+#
+# SCOPED TO enroll@team ONLY, on purpose: the admin@team provisioner still mints the
+# server cert (dNSName SANs) and the alice/bob bootstrap leaves (rfc822 email SANs), so
+# this must NEVER become an authority-wide policy — hence every command below pins
+# `--provisioner enroll@team`.
+#
+# Idempotent + STRICTLY non-fatal: the `step ca policy` surface and its match semantics
+# vary across step-ca releases and this stack pins :latest, so a miss here must never
+# break enrollment — the signer stays the authoritative gate. Verify on a LIVE CA with:
+#   step ca policy provisioner view --provisioner enroll@team \
+#     --admin-provisioner "${PROVISIONER}" --admin-password-file <pass>
+if step ca provisioner list 2>/dev/null | grep -q '"enroll@team"'; then
+  echo "[cert-init] setting x509 name policy on enroll@team (operator:* CN, deny SANs) ..."
+  _pol() {  # one non-fatal policy edit, always scoped to enroll@team
+    step ca policy provisioner "$@" \
+      --provisioner enroll@team \
+      --admin-subject "${CA_ADMIN_SUBJECT:-step}" \
+      --admin-provisioner "${PROVISIONER}" \
+      --admin-password-file "${PASS_FILE}" >/dev/null 2>&1 \
+      || echo "[cert-init]   WARN: policy step skipped (unsupported on this step-ca?): $*" >&2
+  }
+  _pol x509 allow cn    'operator:*'   # only operator identities; signer pins the exact id
+  _pol x509 deny  dns   '*'            # no server-cert / wildcard vectors
+  _pol x509 deny  email '*'            # no attacker-controllable email-domain smuggling
+  _pol x509 deny  uri   '*'
+  _pol x509 deny  ip    '0.0.0.0/0'
+  _pol x509 deny  ip    '::/0'
+  echo "[cert-init]   name policy applied (verify with: step ca policy provisioner view --provisioner enroll@team)"
+fi
+
 # 4. Mint via the cert-issuance helpers (sourced, not executed).
 # shellcheck source=bootstrap.sh
 . "${SCRIPT_DIR}/bootstrap.sh"

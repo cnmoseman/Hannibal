@@ -152,9 +152,23 @@ sudo systemctl enable docker
 - The mTLS door (`:8443`) is safe to expose because an untrusted client cert is
   rejected (403); `/admin` returns 404 there — management is the `:8000` door only.
 - Rotate `LEAD_PASS` / `SIGNER_TOKEN` / DB password if a laptop or the box is lost.
+- A dedicated constrained `enroll@team` step-ca provisioner (operator:* client,
+  short TTL) plus a **provisioner-scoped x509 name policy** (allow CN `operator:*`,
+  deny every SAN type) sit under the signer's in-code CN/SAN policy as defense in
+  depth. Both are applied by `infra/step-ca/cert-init.sh` (steps 3.5–3.6),
+  idempotently and **non-fatally** — a `step ca policy` surface mismatch on a given
+  step-ca release logs a WARN and the signer remains the authoritative gate.
+  **Verify the policy actually took on your running CA** (it is scoped to this one
+  provisioner so it cannot affect server/bootstrap issuance):
+  ```sh
+  docker compose exec cert-init step ca policy provisioner view \
+    --provisioner enroll@team \
+    --admin-provisioner admin@team --admin-password-file /run/secrets/step_pass
+  ```
+  Expect `allow.commonNames: [operator:*]` and a deny entry for dns/email/uri/ip.
+  If it is empty, the WARN fired — pin the `step ca policy` syntax to your step-ca
+  version; enrollment still works meanwhile via the signer gate.
 - **Hardening follow-ups** (not required to run, tracked in the repo):
-  - A dedicated constrained `enroll@team` step-ca provisioner (operator:* client,
-    short TTL) as defense-in-depth under the signer's in-code CN/SAN policy.
   - A browser-trusted outer TLS cert (ACM / Let's Encrypt) if the dashboard ever
     needs to be reachable without a tunnel, keeping step-ca as the client-cert CA.
 ```
