@@ -31,6 +31,7 @@ from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from starlette.concurrency import run_in_threadpool
 
 from core import assignments as assignments_mod
+from core import assets as assets_mod
 from core import audit_chain as audit
 from core import certs
 from core import cursor as cursor_mod
@@ -430,6 +431,34 @@ def create_app() -> FastAPI:
     # The CSR-signer sidecar client. On app.state so tests can inject a fake.
     app.state.signer = SignerClient(config.signer_url(), config.signer_token())
 
+    # Shared secret proving a request came through the mTLS terminator (nginx injects
+    # X-CP-Proxy-Auth). When set, forwarded client-cert identity headers are trusted
+    # ONLY on requests that carry it — so a request that reached the plain-HTTP :8000
+    # door directly cannot spoof an operator by forging X-SSL-Client-* headers.
+    _proxy_secret = config.proxy_secret()
+
+    # Fail closed on weak secrets in production; loudly warn in dev so a default never
+    # slips to prod unnoticed.
+    config.assert_secure_config()
+    _weak = config.insecure_config_problems()
+    if _weak and not config.production_mode():
+        _log.warning("Command Post running with blank/default secrets: %s — fine for "
+                     "local dev, but set them before exposing this.", ", ".join(_weak))
+
+    def _client_identity(request: Request) -> tuple[dict[str, str], str | None]:
+        """mtls.client_identity, gated on the proxy secret. With a secret configured,
+        a request missing/mismatching X-CP-Proxy-Auth yields NO identity ({} , None) —
+        it did not come through nginx, so its cert headers are untrusted. Blank secret
+        (tests / no-proxy dev) falls through to the raw extractor unchanged."""
+        if _proxy_secret:
+            presented = request.headers.get("x-cp-proxy-auth") or ""
+            # Compare as bytes so a non-ASCII forged header value is a clean mismatch,
+            # never a TypeError->500 (compare_digest rejects non-ASCII str).
+            if not secrets.compare_digest(presented.encode("utf-8", "ignore"),
+                                          _proxy_secret.encode("utf-8")):
+                return {}, None
+        return mtls.client_identity(request)
+
     # Bootstrap the initial named lead from env on first boot (no-op if the
     # username already exists or no password is configured), so a fresh deployment
     # has someone who can create operators.
@@ -491,7 +520,7 @@ def create_app() -> FastAPI:
     def _operator(request: Request, engagement_id: str | None) -> tuple[str, JSONResponse | None]:
         """Resolve + authorize the mTLS operator for a write. Returns
         (operator_id, error_response); error_response is None when authorized."""
-        subject, fingerprint = mtls.client_identity(request)
+        subject, fingerprint = _client_identity(request)
         if not store.is_trusted_fingerprint(fingerprint or ""):
             return "", JSONResponse({"error": "untrusted client certificate"}, 403)
         operator_id = certs.operator_id_from_subject(subject)
@@ -508,7 +537,7 @@ def create_app() -> FastAPI:
     @app.post("/v1/push")
     async def push(request: Request) -> JSONResponse:
         # 1. Transport identity → app-layer trust decision (core.certs).
-        subject, fingerprint = mtls.client_identity(request)
+        subject, fingerprint = _client_identity(request)
         if not store.is_trusted_fingerprint(fingerprint or ""):
             return JSONResponse({"error": "untrusted client certificate"}, 403)
 
@@ -891,11 +920,23 @@ def create_app() -> FastAPI:
                         headers={"Content-Disposition":
                                  f'attachment; filename="deconfliction-{slug}.csv"'})
 
+    @app.get("/admin/assets")
+    async def list_assets(engagement_id: str | None = None,
+                          lead: str = Depends(require_lead)) -> JSONResponse:
+        """Per-asset triage grid for a lead: every asset with its worst severity,
+        finding count, tech tags, CVEs/KEV, priority score, and assigned operators —
+        the data the grid searches/filters and multi-selects to bulk-assign. Optional
+        engagement filter; spans all operators (assignments annotate, never gate)."""
+        findings = [_agg_to_dict(a)
+                    for a in store.list_findings(engagement_id=engagement_id)]
+        assignments = store.list_assignments(engagement_id=engagement_id)
+        return JSONResponse({"assets": assets_mod.asset_grid(findings, assignments)})
+
     # -- operator assignments (mTLS, scoped to the calling operator) --------
     def _cert_operator(request: Request) -> tuple[str, JSONResponse | None]:
         """Resolve the mTLS operator for a self-scoped read/patch (trust + identity,
         no engagement gate). Returns (operator_id, error)."""
-        subject, fingerprint = mtls.client_identity(request)
+        subject, fingerprint = _client_identity(request)
         if not store.is_trusted_fingerprint(fingerprint or ""):
             return "", JSONResponse({"error": "untrusted client certificate"}, 403)
         operator_id = certs.operator_id_from_subject(subject)
