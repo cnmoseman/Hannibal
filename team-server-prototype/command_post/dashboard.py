@@ -414,7 +414,7 @@ _PAGE = r"""<!doctype html>
         <tbody id="as_list"><tr><td colspan="4" class="opempty">No assignments yet.</td></tr></tbody></table>
     </section>
     <section class="opcard">
-      <h2>Deconfliction</h2>
+      <h2>Deconfliction<button id="decon_dl" class="ghost" style="float:right" onclick="exportDecon()" title="Download the deconfliction map as CSV for the engagement report">Download CSV</button></h2>
       <div class="decon-sub">Who&rsquo;s on what, per target &middot; collisions first &mdash; so nobody double-works a host.</div>
       <div id="decon_list"><div class="opempty">Loading&hellip;</div></div>
     </section>
@@ -668,6 +668,27 @@ function renderDecon(decon){
     const tag=t.collision?`<span class="decontag">COLLISION &middot; ${(t.operators||[]).length}</span>`:'';
     return `<div class="deconrow${t.collision?' hot':''}"><span class="deconval">${esc(t.value)}${eng}</span><span class="deconops">${chips}</span>${tag}</div>`;
   }).join('')+'</div>';
+}
+// Download the deconfliction map (all operators, all engagements — matching what the
+// panel shows) as report-ready CSV. Uses the same browser-cached lead Basic auth as
+// opApi (no explicit header), and honours the server's Content-Disposition filename.
+async function exportDecon(){
+  const btn=document.getElementById('decon_dl'); const label=btn?btn.textContent:'';
+  if(btn){btn.disabled=true;btn.textContent='Preparing…';}
+  try{
+    const r=await fetch('/admin/assignments/export',{headers:{'Accept':'text/csv'}});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const blob=await r.blob();
+    const cd=r.headers.get('content-disposition')||'';
+    const m=/filename="([^"]+)"/.exec(cd);
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url; a.download=m?m[1]:'deconfliction.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    URL.revokeObjectURL(url);
+    if(btn)btn.textContent=label;
+  }catch(e){ if(btn)btn.textContent='Export failed'; setTimeout(()=>{if(btn)btn.textContent=label;},1600); }
+  finally{ if(btn)btn.disabled=false; }
 }
 async function loadAssignments(){
   const tb=document.getElementById('as_list');

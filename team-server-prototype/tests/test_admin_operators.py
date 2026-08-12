@@ -89,6 +89,9 @@ def test_dashboard_hosts_operators_tab(monkeypatch):
     assert r.status_code == 200
     assert "Invite an operator" in r.text and "/admin/operators" in r.text
     assert 'onclick="showTab(\'operators\')"' in r.text
+    # the deconfliction panel offers a CSV download wired to the lead export endpoint
+    assert 'onclick="exportDecon()"' in r.text
+    assert "/admin/assignments/export" in r.text
 
 
 def test_grant_engagement_to_existing_operator(monkeypatch):
