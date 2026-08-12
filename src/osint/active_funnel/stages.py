@@ -765,13 +765,18 @@ async def run_fingerprint(funnel: Funnel, *, fingerprint: Optional[Fingerprint] 
                 cap = await _guarded(governor, node.value, lambda: _capture_headers(node))
                 status = cap.pop("_capture_status", None)
                 out.update(cap)
-                out["_hdr_capture_done"] = True
-                # Same adaptive backoff the non-fast branch applies: 403/429 = pushback → slow down.
-                if governor is not None and status is not None:
-                    if status in (403, 429):
-                        governor.note_block(node.value)
-                    else:
-                        governor.note_ok()
+                # Only mark done when we actually REACHED the host (got a status): then empty
+                # headers mean it is genuinely header-less and re-fetching is pointless. A total
+                # failure (timeout/refused → status None) leaves the flag UNSET so a later rerun
+                # retries — a transient blip must not permanently suppress this host's headers.
+                if status is not None:
+                    out["_hdr_capture_done"] = True
+                    # Same adaptive backoff the non-fast branch applies: 403/429 = pushback.
+                    if governor is not None:
+                        if status in (403, 429):
+                            governor.note_block(node.value)
+                        else:
+                            governor.note_ok()
             return node, out
         fp = await _guarded(governor, node.value, lambda: fingerprint(node))
         # A 403/429 during fingerprinting means the target is pushing back — slow down.

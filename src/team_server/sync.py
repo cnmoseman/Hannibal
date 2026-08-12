@@ -155,9 +155,14 @@ def _tech_of_node(data: dict) -> list[str]:
 
 def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
     """Host -> detected technologies (CP asset grid), lower-cased to match a finding's `asset`.
-    A thin wrapper over _funnel_maps (the single funnel reader) so there is ONE implementation;
-    kept for direct/unit use. Best-effort: a DB/JSON error yields {}."""
-    return _funnel_maps(engagement_id)[0]
+    Builds ONLY the tech map (cheap — no host-blob work), sharing _iter_funnel_nodes/_tech_of_node
+    with _funnel_maps so there is no duplicated logic. Best-effort: a DB/JSON error yields {}."""
+    out: dict[str, list[str]] = {}
+    for value, data in _iter_funnel_nodes(engagement_id):
+        clean = _tech_of_node(data)
+        if clean:
+            out[value] = clean
+    return out
 
 
 # ── per-asset host blob (data["host"] — the CP Tactical Bento view) ───────────
@@ -363,9 +368,15 @@ def _host_of_node(data: dict) -> dict:
 
 def _host_by_asset(engagement_id: str) -> dict[str, dict]:
     """Host -> compact host blob (the CP Tactical Bento detail view), lower-cased to match a
-    finding's `asset`. A thin wrapper over _funnel_maps (the single funnel reader); kept for
-    direct/unit use. Best-effort: any DB/JSON error yields {} and the push proceeds without it."""
-    return _funnel_maps(engagement_id)[1]
+    finding's `asset`. Builds ONLY the host map (no tech work), sharing _iter_funnel_nodes/
+    _host_of_node with _funnel_maps. Best-effort: any DB/JSON error yields {} and the push
+    proceeds without it."""
+    out: dict[str, dict] = {}
+    for value, data in _iter_funnel_nodes(engagement_id):
+        blob = _host_of_node(data)
+        if blob:
+            out[value] = blob
+    return out
 
 
 def _funnel_maps(engagement_id: str) -> tuple[dict[str, list[str]], dict[str, dict]]:

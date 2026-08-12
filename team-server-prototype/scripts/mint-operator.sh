@@ -15,22 +15,30 @@ set -euo pipefail
 OP="${1:?usage: mint-operator.sh <operator-id> [engagement-id]}"
 ENG="${2:-eng-1}"
 BASE="${CP_LEAD_URL:-http://localhost:8009}"
-PUB="${CP_PUBLIC_URL:-https://16.170.237.27:8218}"
 
 cd "$(dirname "$0")/.." || exit 1
 [ -f .env ] || { echo "no .env — run from the deployed prototype dir"; exit 1; }
 LU="$(grep '^LEAD_USER=' .env | cut -d= -f2-)"
 LP="$(grep '^LEAD_PASS=' .env | cut -d= -f2-)"
+# Operator-facing base URL for CONNECT.txt: built from THIS deploy's SERVER_FQDN + CP_PUBLIC_PORT
+# (no hardcoded host). Override with CP_PUBLIC_URL if operators reach the CP by another name.
+FQDN="$(grep '^SERVER_FQDN=' .env | cut -d= -f2-)"
+PORT="$(grep '^CP_PUBLIC_PORT=' .env | cut -d= -f2-)"; PORT="${PORT:-8443}"
+PUB="${CP_PUBLIC_URL:-https://${FQDN:-<command-post-host>}:${PORT}}"
 
 OUT="${HOME}/operators/${OP}"
 mkdir -p "${OUT}"; chmod 700 "${OUT}"
 
 echo "[1/4] issuing join token for '${OP}' (engagement ${ENG}) ..."
-TOKJSON="$(curl -fsS -u "${LU}:${LP}" -H 'Content-Type: application/json' \
+# No -f: keep the server's error body (the reason) on a 4xx/5xx instead of discarding it.
+RESP="$(curl -sS -u "${LU}:${LP}" -H 'Content-Type: application/json' \
   -d "{\"operator_id\":\"${OP}\",\"engagements\":[\"${ENG}\"]}" \
-  "${BASE}/admin/operators")"
+  -w $'\n%{http_code}' "${BASE}/admin/operators" || echo $'\n000')"
+TCODE="$(printf '%s' "${RESP}" | tail -1)"
+TOKJSON="$(printf '%s' "${RESP}" | sed '$d')"
+[ "${TCODE}" = "201" ] || { echo "  FAILED to issue token (HTTP ${TCODE}): ${TOKJSON}"; exit 1; }
 TOKEN="$(printf '%s' "${TOKJSON}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("token",""))')"
-[ -n "${TOKEN}" ] || { echo "  FAILED to get token: ${TOKJSON}"; exit 1; }
+[ -n "${TOKEN}" ] || { echo "  token missing in response: ${TOKJSON}"; exit 1; }
 
 echo "[2/4] generating operator keypair + CN-only CSR ..."
 openssl ecparam -name prime256v1 -genkey -noout -out "${OUT}/${OP}.key" 2>/dev/null
@@ -45,7 +53,10 @@ tok = open(sys.argv[1]).read().strip()
 csr = open(sys.argv[2]).read()
 print(json.dumps({"token": tok, "csr": csr}))
 PY
-curl -fsS -H 'Content-Type: application/json' --data-binary @"${OUT}/.body" "${BASE}/v1/enroll" > "${OUT}/.enr"
+# No -f: capture the server's error JSON (the reason) into .enr on a 4xx/5xx.
+ECODE="$(curl -sS -H 'Content-Type: application/json' --data-binary @"${OUT}/.body" \
+  -o "${OUT}/.enr" -w '%{http_code}' "${BASE}/v1/enroll" || echo 000)"
+case "${ECODE}" in 2*) ;; *) echo "  ENROLL FAILED (HTTP ${ECODE}): $(cat "${OUT}/.enr" 2>/dev/null)"; exit 1;; esac
 # Read the enroll response from a FILE (argv) — NOT stdin — so the heredoc below is the
 # only thing on stdin (piping the JSON in AND heredoc'ing the script both claim stdin).
 python3 - "${OUT}/.enr" "${OUT}/${OP}.crt" "${OUT}/ca.crt" <<'PY'
@@ -54,7 +65,7 @@ d = json.load(open(sys.argv[1]))
 open(sys.argv[2], "w").write(d.get("cert", ""))
 open(sys.argv[3], "w").write(d.get("ca", ""))
 PY
-[ -s "${OUT}/${OP}.crt" ] || { echo "  ENROLL FAILED: $(cat "${OUT}/.enr")"; exit 1; }
+[ -s "${OUT}/${OP}.crt" ] || { echo "  ENROLL returned no cert: $(cat "${OUT}/.enr")"; exit 1; }
 rm -f "${OUT}/.tok" "${OUT}/.body" "${OUT}/.enr" "${OUT}/${OP}.csr"
 
 echo "[4/4] writing hand-off bundle ..."

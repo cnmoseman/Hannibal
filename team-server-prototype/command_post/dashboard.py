@@ -874,8 +874,10 @@ function _kv(label,val){ return val?`<div><b>${label}</b> ${val}</div>`:''; }
 const _AM_DASH='<span class="muted">&mdash;</span>';
 function _kvrow(k,v){ return v?`<div class="kvrow"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`:''; }
 function _amFmtV(v){ if(v==null)return ''; if(typeof v==='string')return v; if(typeof v==='object'){try{return JSON.stringify(v);}catch(e){return '';}} return String(v); }
-function _amKvObj(o){ if(!o||typeof o!=='object')return ''; const ks=Array.isArray(o)?o.map((_,i)=>i):Object.keys(o);
-  return ks.map(k=>_kvrow(String(k), esc(_amFmtV(o[k])))).filter(Boolean).join(''); }
+function _amKvObj(o){ if(!o||typeof o!=='object')return '';
+  // Arrays render as bulleted VALUE rows (not confusing 0:/1:/2: index keys); objects as key:value.
+  if(Array.isArray(o)) return o.map(v=>_kvrow('&bull;', esc(_amFmtV(v)))).filter(Boolean).join('');
+  return Object.keys(o).map(k=>_kvrow(String(k), esc(_amFmtV(o[k])))).filter(Boolean).join(''); }
 function _amBox(title,inner,spanAll){ return `<div class="bento-box${spanAll?' span-all':''}">
     <div class="bento-h">${esc(title)}</div>${inner||_AM_DASH}</div>`; }
 function renderAssetDetail(d){

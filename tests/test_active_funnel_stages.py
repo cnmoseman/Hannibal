@@ -996,7 +996,9 @@ def test_probed_node_missing_headers_triggers_capture(monkeypatch):
 
     async def fake_capture(node):
         called["n"] += 1
-        return {"resp_headers": {"server": "nginx"}, "security": {"grade": "D"}, "waf": "cloudflare"}
+        # _capture_status present = we reached the host (a real capture always sets it).
+        return {"_capture_status": 200, "resp_headers": {"server": "nginx"},
+                "security": {"grade": "D"}, "waf": "cloudflare"}
 
     monkeypatch.setattr(stages, "_capture_headers", fake_capture)
 
@@ -1009,6 +1011,27 @@ def test_probed_node_missing_headers_triggers_capture(monkeypatch):
     assert called["n"] == 1
     assert n.data["resp_headers"] == {"server": "nginx"}
     assert n.data["security"] == {"grade": "D"} and n.data["waf"] == "cloudflare"
+    assert n.data.get("_hdr_capture_done") is True   # reached host → don't re-fetch on rerun
+    assert "_capture_status" not in n.data           # the private marker never persists
+
+
+def test_transient_capture_failure_stays_retryable(monkeypatch):
+    # A total fetch failure (no _capture_status) must NOT set _hdr_capture_done, so a later
+    # rerun retries instead of permanently suppressing this host's headers.
+    from src.osint.active_funnel import stages
+
+    async def fake_capture(node):
+        return {}                                    # timeout/refused → reached nothing
+
+    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+    f = Funnel("e")
+    n = _ready_probed_node(f, "web.acme.com", title="Home")
+
+    async def no_net(ip): return {}
+    _run(run_fingerprint(f, fingerprint=_default_fingerprint, resolve_net=no_net))
+
+    assert "resp_headers" not in n.data
+    assert "_hdr_capture_done" not in n.data          # not marked → a rerun will try again
 
 
 def test_probed_node_with_headers_skips_capture(monkeypatch):
