@@ -1,187 +1,153 @@
-# Deploying a Command Post on AWS
+# Deploying the Command Post on AWS (EC2 + Docker Compose)
 
-A Command Post (CP) is a small, **stateful** service: a private CA (step-ca), a
-Postgres roster + findings store, an mTLS front door (nginx), the FastAPI
-aggregator, and an internal CSR signer. Run the whole `docker compose` stack on
-**one EC2 instance**. Don't reach for ECS/Fargate/Kubernetes — the CA and Postgres
-state must persist, which fights ephemeral runtimes and buys nothing for a
-single-team server.
+This is a tested single-instance deployment: one EC2 box running the whole stack
+(`postgres` + `step-ca` + `cert-init` + `nginx` + `command-post` + `signer`) via
+`docker compose`. It is stateful (the team CA and the Postgres roster/findings must
+persist), so a single durable instance beats ECS/Fargate/k8s here.
 
-Operators (Hannibal Clients) connect to the CP over the internet on the mTLS door;
-the team lead manages it from a private door reached over SSH.
+The steps below were run end-to-end against Ubuntu 24.04/26.04. Where a value is
+deployment-specific (public IP/port), it is called out.
 
-```
-Internet ── :8443 mTLS ─▶ [ nginx ] ─▶ [ command-post ] ─▶ [ postgres ]
- (operators / HC clients)      │                                (pgdata vol)
-                          [ step-ca ]  [ signer ]  ── CA + certs (stepca/certs vols)
-   you ── ssh -L 8000 ─▶ :8000 admin/dashboard (never public)
-```
+---
 
-## 0. Prerequisites (read first)
+## 1. Instance
 
-- A domain you can point at the box, e.g. `cp.yourteam.example`.
-- **The server certificate must carry that FQDN as a SAN**, or operators' TLS
-  verification fails. `cert-init` reads `SERVER_FQDN` and adds it to the server
-  cert's SANs — set it (step 3). Without it the cert only names
-  `command-post`/`nginx`/`localhost` and remote operators cannot connect.
-- Operators enroll with the **token + CSR** flow, so you do **not** pre-mint their
-  certs. Stand the CP up, then add operators from the dashboard (step 6).
+- **AMI:** Ubuntu 22.04 / 24.04 / 26.04 LTS.
+- **Type:** `t3.medium` (2 vCPU / 4 GB) for real use. A free-tier `t3.micro`/`t3.small`
+  (1–2 GB) works for a smoke test **only with swap** (step 3) — the five-service stack
+  plus two image builds will OOM on 1 GB otherwise. Resize later with a stop/start; the
+  EBS volume and all data are preserved.
+- **Elastic IP:** allocate one and note it — it goes into the server cert SANs and every
+  operator config.
+- **Root EBS:** 30 GB `gp3`, ext4 (Ubuntu default). Enable encryption at rest.
+- **Key pair:** download the `.pem`. On Windows, OpenSSH refuses a world-readable key —
+  lock it down before use:
+  ```powershell
+  icacls "C:\path\CommandPost.pem" /grant:r "$($env:USERNAME):R" /inheritance:r
+  ```
 
-## 1. Instance + network
+## 2. Security group
 
-- **Instance:** one `t3.small` (or `t3.medium`), Amazon Linux 2023 or Ubuntu 22.04+,
-  with Docker Engine + the compose plugin. A 20 GB+ gp3 root volume is plenty.
-- **Elastic IP:** allocate one and associate it, so the address is stable. Point
-  `cp.yourteam.example` (an A record) at it.
-- **Security group (inbound):**
+Inbound (stateful — you do **not** need matching outbound rules for these):
 
-  | Port | Source | Why |
-  |------|--------|-----|
-  | `8443/tcp` | `0.0.0.0/0` (or operator source IPs) | operator mTLS ingress. Safe to expose: no valid client cert = no entry. |
-  | `22/tcp` | **your admin IP only** | SSH (and the tunnel to the dashboard). |
+| Port | Proto | Source | Why |
+|------|-------|--------|-----|
+| `8218` (your `CP_PUBLIC_PORT`) | TCP | operator IPs, or `0.0.0.0/0` | mTLS operator ingress — safe open, a bad/absent client cert gets 403 |
+| `22` | TCP | your admin IP | SSH |
 
-  Do **NOT** open `8000`. The dashboard + `/admin` management API bind to the
-  container and are reached only via an SSH tunnel (step 5). They are HTTP Basic
-  named-lead auth, not mTLS — never put that on the public internet.
+**Never** expose `8000` (app), `9000` (step-ca), `5432` (Postgres), `9001` (signer/MinIO)
+— they stay on Docker's internal network. The direct `:8000` door bypasses nginx's mTLS;
+keeping it private is what the `X-CP-Proxy-Auth` header-injection fix relies on.
 
-## 2. Get the code + secrets
+> Gotcha: add the `8218` rule to the **same** security group that already carries your
+> working SSH (22) rule — that is the SG attached to the instance. Editing a different SG
+> is the #1 "I opened it but it still times out" cause.
 
-```bash
-git clone <your Hannibal repo> hannibal && cd hannibal/team-server-prototype
-cp .env.example .env      # then edit .env — see below
-```
-
-Create `.env` with **real** secrets (never the `changeit*` defaults):
-
-```dotenv
-# Postgres
-POSTGRES_USER=hannibal
-POSTGRES_PASSWORD=<random 32+ chars>
-POSTGRES_DB=command_post
-
-# step-ca provisioner password (protects the CA signing key)
-STEPCA_INIT_PASSWORD=<random 32+ chars>
-
-# Shared secret between the command-post and the internal signer
-SIGNER_TOKEN=<random 32+ chars>
-
-# Proof-of-proxy secret: nginx injects it as X-CP-Proxy-Auth on the verified mTLS
-# path, and the app trusts client-cert identity ONLY when it matches. This is what
-# stops operator impersonation by anything that reaches the app's :8000 door directly
-# and forges X-SSL-Client-* headers. MUST be set (random per deploy) in production.
-CP_PROXY_SECRET=<random 32+ chars>
-
-# Turn on fail-closed secret checks: the command-post REFUSES to boot if CP_PROXY_SECRET,
-# LEAD_PASS, SIGNER_TOKEN, or the viewer password is blank or a known dev default.
-COMMAND_POST_ENV=production
-
-# Dashboard / admin named lead (bootstrapped on first boot)
-LEAD_USER=<your-name>
-LEAD_PASS=<random 24+ chars>
-
-# The public hostname operators will dial — MUST match your DNS/Elastic IP
-SERVER_FQDN=cp.yourteam.example
-```
-
-Generate secrets with `openssl rand -base64 32`. Keep `.env` off git (it is
-`.gitignore`d) and `chmod 600 .env`.
-
-## 3. Bring it up
+## 3. Host prep (on the box)
 
 ```bash
-docker compose up -d --build
-docker compose ps          # all healthy; cert-init exits 0
+# Swap (required on a 1–2 GB box; cheap insurance on 4 GB)
+sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+
+# Docker + compose plugin + make + envsubst
+sudo apt-get update
+sudo apt-get install -y docker.io docker-compose-v2 make gettext-base
+sudo usermod -aG docker "$USER"          # log out/in (or new SSH session) for it to take
+sudo systemctl enable --now docker
 ```
 
-On first boot: step-ca initialises the CA, `cert-init` mints the server cert
-(now including `SERVER_FQDN`) + writes `trust.json`, and command-post bootstraps
-the initial lead account from `LEAD_USER`/`LEAD_PASS`.
+## 4. Get the code onto the box
 
-Sanity-check from the box:
+The Command Post lives in `team-server-prototype/`. Copy that directory up (exclude the
+local venv/caches). From a machine that has the repo:
 
 ```bash
-curl --cacert <(docker compose exec -T command-post cat /certs/root_ca.crt) \
-  https://cp.yourteam.example:8443/v1/enroll -X POST -d '{}' -H 'content-type: application/json'
-# expect 400 "token and csr required" — proves TLS + routing work
+tar czf - --exclude='team-server-prototype/.venv' --exclude='__pycache__' \
+    --exclude='.pytest_cache' --exclude='team-server-prototype/.env' \
+    team-server-prototype | ssh -i key.pem ubuntu@<ELASTIC_IP> 'tar xzf - -C ~/'
 ```
 
-## 4. Persistence & backup
-
-The important state lives in three named volumes: `stepca` (the CA key — losing it
-means re-issuing the CA and every operator cert), `certs`, and `pgdata` (roster +
-findings). Back them up:
+## 5. Configure `.env`
 
 ```bash
-# snapshot the volumes (adjust the project prefix if you renamed the dir)
-docker run --rm -v hannibal-command-post_pgdata:/v -v "$PWD":/b alpine \
-  tar czf /b/pgdata-$(date +%F).tgz -C /v .
-# repeat for _stepca and _certs
+cd ~/team-server-prototype
+cp .env.example .env
 ```
 
-For durability at scale you can point `DATABASE_URL` at RDS instead of the
-containerised Postgres, but the local volume is fine to start. Schedule EBS
-snapshots of the root volume as a coarse backstop.
+Set **every** secret to a fresh value and turn on the production guard. The app REFUSES
+to boot (`assert_secure_config`) if `COMMAND_POST_ENV=production` and any secret is blank
+or a known dev default:
 
-## 5. Reach the dashboard (SSH tunnel)
+| Key | Value |
+|-----|-------|
+| `COMMAND_POST_ENV` | `production` |
+| `CP_PUBLIC_PORT` | `8218` (or your chosen external port) |
+| `SERVER_FQDN` | your Elastic IP or DNS — folded into the server-cert SANs |
+| `CP_PROXY_SECRET` | `openssl rand -hex 32` (nginx↔app shared) |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 16` (also update `DATABASE_URL`) |
+| `COMMAND_POST_VIEWER_USER` / `_PASS` | dashboard HTTP Basic |
+| `LEAD_USER` / `LEAD_PASS` | bootstrapped lead (manages operators) |
+| `STEPCA_INIT_PASSWORD` | protects the CA signing key |
+| `SIGNER_TOKEN` | app↔signer shared secret |
+| `MINIO_ROOT_USER` / `_PASSWORD` | artifact store |
 
-The dashboard and the lead `/admin` API are on `:8000`, bound inside the box only.
-From your laptop:
+(`LOCALSTACK_*` is a dev AWS mock — irrelevant on real AWS.) `chmod 600 .env`.
+
+## 6. Bring it up (server services only)
 
 ```bash
-ssh -L 8000:localhost:8000 ec2-user@cp.yourteam.example
-# then browse http://localhost:8000/  (HTTP Basic: LEAD_USER / LEAD_PASS)
+docker compose up -d --build postgres step-ca cert-init nginx command-post signer
 ```
 
-## 6. Add operators (from the tunnel)
+Do **not** run a bare `docker compose up` — the file also defines `operator-alice`/
+`operator-bob` dev clients you don't want on the server. `cert-init` mints the CA + the
+server cert automatically and exits 0 (it is a one-shot; that Exited status is correct).
+
+Add reboot-survival if not already present (the shipped compose sets
+`restart: unless-stopped` on the long-running services).
+
+## 7. Verify
 
 ```bash
-# issue a one-time join token for an operator
-curl -u "$LEAD_USER:$LEAD_PASS" http://localhost:8000/admin/operators \
-  -H 'content-type: application/json' \
-  -d '{"operator_id":"alice","engagements":["eng-1"]}'
-# -> {"operator_id":"alice","token":"<one-time token>","expires_at":"..."}
+docker compose ps                        # all Up/healthy; cert-init Exited (0)
+curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8218/    # 403 = mTLS door up
+```
+From your workstation: `https://<ELASTIC_IP>:8218/` should return **403** (reachable +
+mTLS enforced). A timeout means the SG rule isn't effective (see step 2 gotcha).
+
+**Dashboard** (kept off the public internet — reach it via SSH tunnel):
+```bash
+ssh -i key.pem -L 8009:localhost:8009 ubuntu@<ELASTIC_IP>
+# then browse http://localhost:8009  (viewer or lead HTTP Basic)
 ```
 
-Hand the operator, out of band: the CP URL (`https://cp.yourteam.example:8443`),
-their `operator_id`, the token, and the **team CA** (`docker compose exec -T
-command-post cat /certs/root_ca.crt`). In their Hannibal → Team Server tab they use
-**Join a Command Post**; a CN-only CSR is generated locally, redeemed, and their
-cert is saved. From then on their pushes flow over mTLS.
+## 8. Onboard / offboard operators
 
-## 7. Survive reboots
-
-The compose services use restart policies; enable Docker on boot so the stack
-returns after an instance restart:
+The token+CSR enrollment flow is built. Two helper scripts drive it lead-side on the box:
 
 ```bash
-sudo systemctl enable docker
+# Issue a bundle (key + cert + team CA + CONNECT.txt) at ~/operators/<id>/
+./scripts/mint-operator.sh <operator-id> [engagement-id]
+
+# Offboard: untrust all their certs + drop engagement access, live
+./scripts/revoke-operator.sh <operator-id>
 ```
 
-## Security notes
+Hand each operator their `~/operators/<id>/` folder. In the Hannibal client they set the
+Command Post base URL to `https://<ELASTIC_IP>:8218`, their client cert + key, and the
+team CA (`ca.crt`), with Verify TLS on. A valid enrolled cert gets `200` on the operator
+API; anything else gets `403`.
 
-- The mTLS door (`:8443`) is safe to expose because an untrusted client cert is
-  rejected (403); `/admin` returns 404 there — management is the `:8000` door only.
-- Rotate `LEAD_PASS` / `SIGNER_TOKEN` / DB password if a laptop or the box is lost.
-- A dedicated constrained `enroll@team` step-ca provisioner (operator:* client,
-  short TTL, `infra/step-ca/cert-init.sh` step 3.5) isolates enrollment issuance from
-  the admin provisioner. The **enrollment shape** itself (CN `operator:<id>`, zero
-  SANs) is enforced by the **signer** (`signer/policy.py`) before `step ca sign` runs
-  — that is the authoritative gate.
-- **Why the CA doesn't ALSO enforce the shape (yet).** We evaluated pushing the no-SAN
-  rule into step-ca and it is not expressible on the open-source server (verified live
-  on step-ca 0.30.2):
-  - *Provisioner-scoped* policy (`step ca policy provisioner …`) — the only thing that
-    could target `enroll@team` alone — is a **Certificate Manager** feature
-    (<https://u.step.sm/cm>); OSS rejects it.
-  - *Authority-scoped* policy (`step ca policy authority …`, supported on OSS) governs
-    **all** provisioners, so it must keep allowing the server cert's dNSName SANs and
-    the alice/bob rfc822 email SANs — it cannot say "no SAN for an enrolled operator."
-- **Hardening follow-ups** (not required to run, tracked in the repo):
-  - **CA-level enrollment enforcement**: stand up a dedicated enrollment *intermediate*
-    CA used only by the signer, with an authority-level no-SAN / `operator:*`-CN policy
-    on that intermediate (it signs nothing else, so the policy can't break server or
-    bootstrap issuance). Note authority policy edits need `--admin-*` non-interactive
-    flags — bare `step ca policy` opens `/dev/tty` and fails in the container.
-  - A browser-trusted outer TLS cert (ACM / Let's Encrypt) if the dashboard ever
-    needs to be reachable without a tunnel, keeping step-ca as the client-cert CA.
-```
+## 9. Hardening follow-ups (not blocking)
+
+- **Dedicated enrollment intermediate CA** with a no-SAN authority policy. OSS step-ca
+  can't express a provisioner-scoped name policy (Certificate Manager only), so today the
+  `signer` (CN/SAN policy in `signer/policy.py`) is the sole enforcement point — sufficient,
+  but a dedicated enroll CA is the cleaner CA-level control.
+- **Split TLS roles:** a public ACM / Let's Encrypt cert for the outer TLS, with step-ca
+  used purely as the client-cert CA.
+- **Secrets manager** (SSM / Secrets Manager) instead of a plaintext `.env`.
+- **Backups:** snapshot the `pgdata`, `certs`, `stepca` volumes (losing `stepca`/`certs`
+  means re-issuing the CA + every operator cert).
