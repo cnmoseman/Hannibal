@@ -65,6 +65,16 @@ STEPCA_INIT_PASSWORD=<random 32+ chars>
 # Shared secret between the command-post and the internal signer
 SIGNER_TOKEN=<random 32+ chars>
 
+# Proof-of-proxy secret: nginx injects it as X-CP-Proxy-Auth on the verified mTLS
+# path, and the app trusts client-cert identity ONLY when it matches. This is what
+# stops operator impersonation by anything that reaches the app's :8000 door directly
+# and forges X-SSL-Client-* headers. MUST be set (random per deploy) in production.
+CP_PROXY_SECRET=<random 32+ chars>
+
+# Turn on fail-closed secret checks: the command-post REFUSES to boot if CP_PROXY_SECRET,
+# LEAD_PASS, SIGNER_TOKEN, or the viewer password is blank or a known dev default.
+COMMAND_POST_ENV=production
+
 # Dashboard / admin named lead (bootstrapped on first boot)
 LEAD_USER=<your-name>
 LEAD_PASS=<random 24+ chars>
