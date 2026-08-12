@@ -88,7 +88,9 @@ services:
     image: nginx:alpine
     restart: unless-stopped
     ports:
-      - "8443:8443"
+      # Host-published port for operators (CP_PUBLIC_PORT). nginx always listens on 8443
+      # INSIDE the container; only the external port changes, so the cert/config are unaffected.
+      - "${CP_PUBLIC_PORT:-8443}:8443"
     environment:
       # Shared secret injected as X-CP-Proxy-Auth on the verified mTLS path; the app
       # trusts client-cert identity headers ONLY when it matches (closes operator
