@@ -139,11 +139,11 @@ _DETAIL_FIELDS = ("endpoint", "category", "description", "remediation", "evidenc
 
 def _merge_host(findings: Iterable[dict]) -> dict:
     """Fold the per-asset host blob the client pushed into `data['host']` across an
-    asset's findings into one dict. The HC attaches the SAME whitelisted host blob
-    (scheme, ports, tls, headers, shodan, screenshot, ...) to every finding on an
-    asset, but we merge defensively: first non-empty value wins per field, so a
-    thinner finding never blanks out one that carried the field. Returns {} when no
-    finding carries host data — the caller then omits the key entirely."""
+    asset's findings into one dict. The HC attaches the host blob to ONE carrier finding
+    per asset (its lowest-fingerprint finding), not every finding, so there is normally a
+    single contributor — but we still merge defensively (first non-empty value wins per
+    field) so a re-key or a partial push can never blank out a field another finding
+    carried. Returns {} when no finding carries host data — the caller omits the key."""
     merged: dict = {}
     for f in findings:
         data = f.get("data")

@@ -891,6 +891,8 @@ function renderAssetDetail(d){
     _kvrow('IP / PTR', ipLine),
     _kvrow('Network', netLine),
     _kvrow('OS', h.os?esc(String(h.os)):''),
+    _kvrow('Login panel', h.login_panel?'yes':''),
+    _kvrow('WAF / CDN', h.waf?esc(String(h.waf)):''),
     _kvrow('Priority', `${esc(d.priority)} &middot; ${esc(d.worst)} &middot; ${esc(d.count)} finding(s)`),
   ].join('')||_AM_DASH;
   // 2. Tech
@@ -933,13 +935,20 @@ function renderAssetDetail(d){
       <b>${esc(f.title)}</b><span class="muted">${esc(f.source)}</span></div>${parts}</div>`;
   }).join('')||'<div class="opempty">No findings recorded.</div>';
   const findsInner=`<div class="bento-scroll">${finds}</div>`;
-  // 6. TLS + Headers
+  // 6. Security + TLS + Headers
+  const sec=h.security||{};
+  const _list=(a,sep)=>(Array.isArray(a)&&a.length)?a.map(x=>esc(String(x))).join(sep):'';
+  const secRows=[
+    _kvrow('Grade', sec.grade?esc(String(sec.grade)):''),
+    _kvrow('Missing', _list(sec.missing, ', ')),
+    _kvrow('Weak', _list(sec.weak, '; ')),
+    _kvrow('Cookies', _list(sec.cookie_issues, '; ')),
+    _kvrow('CORS', sec.cors?esc(String(sec.cors)):''),
+  ].join('');
   const tlsRows=_amKvObj(h.tls), hdrRows=_amKvObj(h.headers);
-  const thInner=(tlsRows||hdrRows)
-    ? `<div class="bento-scroll">`+
-      (tlsRows?`<div class="kvrow"><span class="k" style="color:var(--text-primary)">TLS</span></div>`+tlsRows:'')+
-      (hdrRows?`<div class="kvrow"><span class="k" style="color:var(--text-primary)">Headers</span></div>`+hdrRows:'')+
-      `</div>`
+  const _sub=(label,rows)=>rows?`<div class="kvrow"><span class="k" style="color:var(--text-primary)">${label}</span></div>`+rows:'';
+  const thInner=(secRows||tlsRows||hdrRows)
+    ? `<div class="bento-scroll">`+_sub('Security',secRows)+_sub('TLS',tlsRows)+_sub('Headers',hdrRows)+`</div>`
     : _AM_DASH;
   // 7. Signals (product/service fingerprints the funnel identified — flat labels)
   const sig=(h.fingerprints||[]).map(s=>`<span class="techchip">${esc(String(s))}</span>`).join('')||_AM_DASH;
@@ -956,6 +965,10 @@ function renderAssetDetail(d){
   const shot=h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH;
   // 10. Coverage
   const ops=(d.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||_AM_DASH;
+  // 11. Funnel data (raw) — literal parity: every OTHER key the funnel node carries (ai_type,
+  //     score, final_url, jarm, web ports, the loud scan blobs) not already shown in a box above.
+  const extraRows=_amKvObj(h.extra);
+  const extraInner=extraRows?`<div class="bento-scroll">${extraRows}</div>`:_AM_DASH;
   return `<h2 id="am_title">${esc(d.asset)}</h2>
     <div class="am-meta">priority ${esc(d.priority)} &middot; worst ${esc(d.worst)} &middot; ${esc(d.count)} finding(s)</div>
     <div class="bento-grid">
@@ -965,9 +978,10 @@ function renderAssetDetail(d){
       ${_amBox('CVEs', cves)}
       ${_amBox('Signals', sig)}
       ${_amBox('Shodan', shodanInner)}
-      ${_amBox('TLS + Headers', thInner)}
+      ${_amBox('Security / TLS / Headers', thInner)}
       ${_amBox('Screenshots', shot)}
       ${_amBox('Coverage', ops)}
+      ${_amBox('Funnel data', extraInner, true)}
       ${_amBox(`Findings (${(d.findings||[]).length})`, findsInner, true)}
     </div>`;
 }

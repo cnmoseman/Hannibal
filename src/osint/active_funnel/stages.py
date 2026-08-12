@@ -591,6 +591,58 @@ async def _default_fingerprint(node: Node) -> dict:
     return out
 
 
+async def _capture_headers(node: Node) -> dict:
+    """One LIGHT per-host GET to fill the body/header-only signals the batched fast path can't:
+    response headers (the CP 'Headers' view + product fingerprinting), the security-header
+    posture, a login-panel guess, and the WAF. Deliberately header-only — no tech-detect / TLS
+    handshake (the batched enrich already set those). Used only for _probed nodes the batched
+    httpx left WITHOUT resp_headers (e.g. a toolkit build lacking -include-response-header), so a
+    modern httpx pays nothing. Best-effort: ANY error yields {} and the node keeps its batched
+    signals. Cookie NAMES only (never token values); Set-Cookie dropped from the kept headers."""
+    from src.osint import http_client, egress
+    from src.osint.active_probe import analyze_security_headers
+    from src.webscan.waf import match_signatures
+    scheme = node.data.get("scheme") or "https"
+    url = f"{scheme}://{node.value}/"
+    out: dict = {}
+    try:
+        async with http_client.async_client(verify=False, follow_redirects=True,
+                                             proxy=egress.for_host(node.value)) as client:
+            r = await client.get(url, timeout=10.0)
+            # The caller feeds this status to the governor (403/429 = pushback) so the fallback
+            # GET paces like the rest of the run. Under a leading underscore so it's stripped
+            # before the result merges into node.data (never persisted / pushed to the CP).
+            out["_capture_status"] = r.status_code
+            headers = {k.lower(): v for k, v in r.headers.items()}
+            # Body sniff for the login form, bounded to 8000 chars — mirrors _default_fingerprint's
+            # per-host fetch (this runs over the operator's own scoped recon, not the open internet).
+            body = (r.text or "")[:8000]
+            try:
+                cookies = r.headers.get_list("set-cookie")
+            except Exception:
+                cookies = []
+            # Only set resp_headers when non-empty: an empty dict is falsy, so writing {} would make
+            # the gate ('if not resp_headers') re-fetch this host on every rerun. The caller's
+            # capture-done flag covers the genuinely header-less host instead.
+            rh = {k: str(v)[:200] for k, v in headers.items() if k != "set-cookie"}
+            if rh:
+                out["resp_headers"] = rh
+            out["security"] = analyze_security_headers(headers, cookies)
+            waf = match_signatures(headers, body)
+            if waf:
+                out["waf"] = waf                     # list[str] — the funnel's waf contract
+            # Only ASSERT a login panel (a positive signal); never write False — so merging this on
+            # the fast path can't clobber a title-based login_panel=True from _fingerprint_from_probe.
+            if 'type="password"' in body.lower() or "/login" in str(r.url).lower():
+                out["login_panel"] = True
+            names = [c.split("=", 1)[0].strip() for c in cookies if c and "=" in c]
+            if names:
+                out["cookie_names"] = names
+    except Exception:
+        pass
+    return out
+
+
 def _fingerprint_from_probe(node: Node) -> dict:
     """Score signals derived from the batched-probe data already on the node — NO new network
     contact. The probe supplied status/server/tech/TLS in the Liveness pass; here we add the
@@ -602,7 +654,7 @@ def _fingerprint_from_probe(node: Node) -> dict:
     if any(w in title for w in ("login", "sign in", "log in", "portal", "webmail", "owa", "citrix")):
         out["login_panel"] = True
     if node.data.get("cdn_name"):
-        out["waf"] = node.data["cdn_name"]
+        out["waf"] = [node.data["cdn_name"]]     # list[str] — same waf shape as match_signatures
     return out
 
 
@@ -703,7 +755,24 @@ async def run_fingerprint(funnel: Funnel, *, fingerprint: Optional[Fingerprint] 
         # Reuse the batched-probe data (no new contact) unless a fingerprint fn was injected
         # (tests) or the host was never probed (httpx absent → fall back to a real fetch).
         if fingerprint is _default_fingerprint and node.data.get("_probed"):
-            return node, _fingerprint_from_probe(node)
+            out = _fingerprint_from_probe(node)
+            # The batched fast path never sees the response body/headers. If the batched httpx
+            # didn't capture them (a toolkit build without -include-response-header), fetch them
+            # ONCE per host so the CP still gets headers + security posture + login/waf. Gated on
+            # resp_headers being ABSENT (and not already tried), so a modern httpx pays nothing and
+            # a genuinely header-less host isn't re-fetched every rerun.
+            if not node.data.get("resp_headers") and not node.data.get("_hdr_capture_done"):
+                cap = await _guarded(governor, node.value, lambda: _capture_headers(node))
+                status = cap.pop("_capture_status", None)
+                out.update(cap)
+                out["_hdr_capture_done"] = True
+                # Same adaptive backoff the non-fast branch applies: 403/429 = pushback → slow down.
+                if governor is not None and status is not None:
+                    if status in (403, 429):
+                        governor.note_block(node.value)
+                    else:
+                        governor.note_ok()
+            return node, out
         fp = await _guarded(governor, node.value, lambda: fingerprint(node))
         # A 403/429 during fingerprinting means the target is pushing back — slow down.
         if governor is not None:

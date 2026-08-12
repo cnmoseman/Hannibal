@@ -111,6 +111,12 @@ def test_host_blob_whitelists_and_shapes_fields():
         "version_cves": [{"product": "nginx", "version": "1.25",
                           "cves": [{"cve_id": "CVE-2024-0001"}, {"cve_id": "cve-2024-0002"}]},
                          {"product": "openssl", "version": "3.0", "cves": [{"cve_id": "CVE-2024-0001"}]}],
+        # security posture: keep grade + missing/weak/cors, DROP the bulky `present` map + empties
+        "security": {"present": {"HSTS": "max-age=1"}, "missing": ["CSP", "X-Frame-Options"],
+                     "weak": ["HSTS max-age is low (1s)"], "cookie_issues": [], "cors": "*",
+                     "grade": "D"},
+        "login_panel": True,
+        "waf": "cloudflare",
         # a local screenshot PATH on the HC — MUST become a bool, never the path
         "screenshot": "/home/op/.hannibal/shots/web.png",
     }
@@ -130,6 +136,10 @@ def test_host_blob_whitelists_and_shapes_fields():
     assert len(b["shodan"]["vulns"]) == 30
     # version_cves reduced to a flat, deduped, sorted, upper-cased list of CVE-id STRINGS
     assert b["version_cves"] == ["CVE-2024-0001", "CVE-2024-0002"]
+    # security: grade + missing/weak/cors kept; the bulky `present` map + empty cookie_issues dropped
+    assert b["security"] == {"grade": "D", "missing": ["CSP", "X-Frame-Options"],
+                             "weak": ["HSTS max-age is low (1s)"], "cors": "*"}
+    assert b["login_panel"] is True and b["waf"] == "cloudflare"
     assert b["screenshot"] is True and "/home/op" not in json.dumps(b)
 
 
@@ -141,16 +151,56 @@ def test_host_blob_reads_resp_headers_alias():
 
 def test_host_blob_empty_when_no_signals():
     assert sync._host_blob({}) == {}
-    assert sync._host_blob({"score": 7, "duplicate_of": "x"}) == {}   # non-whitelisted only
+    # internal / transient / heavy-image keys are dropped entirely — they never reach the CP
+    assert sync._host_blob({"_probed": True, "_hdr_capture_done": True,
+                            "overrides": {"scheme": "http"}, "fuzz_shots": ["/tmp/a.png"]}) == {}
+
+
+def test_host_blob_extra_carries_raw_funnel_parity():
+    # Everything the funnel knows that ISN'T a curated field rides `extra`, so the CP has literal
+    # parity: ai_type/operator_type/score/final_url/jarm/web-ports + the loud per-host scan blobs.
+    data = {
+        "scheme": "https",                       # curated -> must NOT be duplicated in extra
+        "technologies": ["nginx"],               # rides data["tech"] -> excluded from extra
+        "ai_type": "corporate site", "operator_type": "web",
+        "score": 82, "score_breakdown": {"admin": 10},
+        "final_url": "https://web/redirected", "jarm": "29d3fd00029d",
+        "ports": [{"port": 443, "scheme": "https", "http_status": 200}],   # web-port summary
+        "nuclei": [{"template": "cve", "info": {"name": "x"}}],
+        "_probed": True, "overrides": {"scheme": "x"}, "fuzz_shots": ["/tmp/a.png"],
+    }
+    ex = sync._host_blob(data)["extra"]
+    assert ex["ai_type"] == "corporate site" and ex["operator_type"] == "web"
+    assert ex["score"] == 82 and ex["final_url"].startswith("https://")
+    assert ex["jarm"] and ex["nuclei"] and ex["ports"]           # loud scan blobs reach the CP
+    assert "scheme" not in ex and "technologies" not in ex       # curated / tech excluded
+    assert not ({"_probed", "overrides", "fuzz_shots"} & set(ex))  # internals/images dropped
+
+
+def test_host_blob_sheds_giant_extra_before_curated_identity():
+    big = "x" * 1000
+    data = {"scheme": "https", "server": "nginx",
+            "scans": {f"k{i}": big for i in range(400)}}   # ~100KB in `extra` after per-value caps
+    b = sync._host_blob(data)
+    assert b["scheme"] == "https" and b["server"] == "nginx"   # curated identity always survives
+    assert "scans" not in b.get("extra", {})                   # the giant extra sub-key is shed
+    assert len(json.dumps(b, separators=(",", ":"))) <= sync._HOST_BLOB_MAX
+
+
+def test_host_blob_normalizes_waf_to_a_single_label():
+    # match_signatures returns a list (kept for scoring); the CP wants a clean label, not "['x']".
+    assert sync._host_blob({"waf": ["cloudflare", "akamai"]})["waf"] == "cloudflare, akamai"
+    assert sync._host_blob({"waf": "imperva"})["waf"] == "imperva"
+    assert sync._host_blob({"cdn_name": "fastly"})["waf"] == "fastly"   # cdn_name fallback
 
 
 def test_host_blob_size_cap_drops_heavy_fields():
-    # A blob whose tls+headers+shodan blow past ~8KB must shed them in order (tls, headers,
-    # shodan) while the light identity fields survive.
-    big = "x" * 200
+    # A blob whose tls blows past the ~64KB ceiling must shed the curated heavy fields in order
+    # (tls first) while the light identity fields survive.
+    big = "x" * 1000
     data = {
         "scheme": "https", "server": "nginx", "ip": "10.0.0.5",
-        "tls": {f"k{i}": big for i in range(40)},
+        "tls": {f"k{i}": big for i in range(100)},         # ~100KB raw -> over the ceiling
         "headers": {f"h{i}": big for i in range(40)},
         "shodan": {"org": "o", "hostnames": [big] * 30},
     }

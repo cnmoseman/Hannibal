@@ -154,39 +154,63 @@ def _tech_of_node(data: dict) -> list[str]:
 
 
 def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
-    """Map host -> detected technologies from the active-recon funnel nodes (CP asset grid).
-    Host-keyed and lower-cased to match a finding's `asset`. Best-effort via _iter_funnel_nodes:
-    a DB/JSON error yields {} and the push proceeds without tech — enrichment never breaks sync."""
-    out: dict[str, list[str]] = {}
-    for value, data in _iter_funnel_nodes(engagement_id):
-        clean = _tech_of_node(data)
-        if clean:
-            out[value] = clean
-    return out
+    """Host -> detected technologies (CP asset grid), lower-cased to match a finding's `asset`.
+    A thin wrapper over _funnel_maps (the single funnel reader) so there is ONE implementation;
+    kept for direct/unit use. Best-effort: a DB/JSON error yields {}."""
+    return _funnel_maps(engagement_id)[0]
 
 
 # ── per-asset host blob (data["host"] — the CP Tactical Bento view) ───────────
 
-# Whitelisted, size-capped shape of the funnel node's data. Every field is OPTIONAL and omitted
-# when empty. NOTHING outside this whitelist reaches the CP, so raw blobs / secrets / the local
-# screenshot PATH never leave this box (screenshot is reduced to a bool).
+# The blob has TWO tiers. The CURATED fields below drive the bento boxes (compact, normalized,
+# scrubbed). Then `extra` carries EVERYTHING ELSE the funnel node knows, raw, so the CP has
+# literal parity with the funnel. Two keys never leave this box under any tier: the local
+# screenshot PATH (reduced to a bool) and the internal/transient bookkeeping in _HOST_DROP.
 _HOST_STR_KEYS = ("scheme", "title", "server", "ip", "ptr",
                   "net_asn", "net_org", "hosting", "os")
 _HOST_STR_CAP = 300          # per-string char ceiling
-_HOST_BLOB_MAX = 8192        # ~8KB serialized ceiling; heavy fields shed past it
-# Optional fields shed (in THIS order) when the blob exceeds the ceiling. version_cves and
-# fingerprints are already reduced to short flat lists below, but they stay in the shed order
-# so NO optional field can bust the cap — only the light identity fields are unconditional.
-_HOST_HEAVY_ORDER = ("tls", "headers", "shodan", "version_cves", "fingerprints")
+_HOST_BLOB_MAX = 65536       # ~64KB serialized ceiling; loud scan blobs shed past it
+# Optional CURATED fields shed (in THIS order) if the blob is STILL over the ceiling after the
+# raw `extra` tier has been trimmed. version_cves/fingerprints are already short flat lists.
+_HOST_HEAVY_ORDER = ("tls", "headers", "shodan", "security", "version_cves",
+                     "fingerprints", "ports")
+# Keys already represented by a curated field above — excluded from `extra` so it doesn't
+# duplicate them (technologies rides its own data["tech"] channel).
+_HOST_CONSUMED = frozenset((
+    "scheme", "title", "server", "ip", "ptr", "net_asn", "net_org", "hosting", "os",
+    "http_status", "open_ports", "tls", "fingerprints", "headers", "resp_headers", "shodan",
+    "version_cves", "security", "login_panel", "waf", "cdn_name", "screenshot", "technologies",
+))
+# Internal / transient / heavy-image keys that must NEVER reach the CP: the probe + header-capture
+# flags, the operator's field-edit overlay (already applied to the live fields), and per-path fuzz
+# SCREENSHOTS (paths/bytes useless to the CP and potentially huge).
+_HOST_DROP = frozenset(("_probed", "_hdr_capture_done", "overrides", "fuzz_shots"))
+
+
+def _cap_value(v, _depth: int = 0):
+    """Depth/size-bounded copy of an arbitrary funnel value for the raw `extra` tier: strings
+    capped, lists/dicts truncated in length, nesting bounded — so one giant scan blob can't
+    make the wire payload unbounded (the overall blob is still size-guarded on top of this)."""
+    if isinstance(v, str):
+        return v[:2000]
+    if isinstance(v, bool) or v is None or isinstance(v, (int, float)):
+        return v
+    if _depth >= 6:
+        return str(v)[:2000]
+    if isinstance(v, list):
+        return [_cap_value(x, _depth + 1) for x in v[:200]]
+    if isinstance(v, dict):
+        return {str(k)[:120]: _cap_value(val, _depth + 1) for k, val in list(v.items())[:100]}
+    return str(v)[:2000]
 
 
 def _host_blob(data: dict) -> dict:
-    """Build ONE compact, whitelisted host blob from a funnel node's `data` dict, per the CP wire
-    contract. Every field optional (omitted when empty). Heavy fields are reduced BEFORE the cap:
-    version_cves -> flat list of CVE-id strings, fingerprints -> flat list of product labels,
-    tls/headers/shodan pass through (capped by key/count), and `screenshot` -> a bool (the local
-    path/image is NEVER pushed). If the serialized blob still exceeds ~8KB the optional fields are
-    dropped progressively (see _HOST_HEAVY_ORDER). Pure — the caller guards it."""
+    """Build ONE host blob from a funnel node's `data` for the CP. TWO tiers: the CURATED fields
+    (compact/normalized — version_cves->CVE-id strings, fingerprints->labels, security->grade+notes,
+    tls/headers/shodan capped, screenshot->bool) drive the bento boxes; then `extra` carries every
+    OTHER node key raw (bounded per _cap_value) so the CP has literal parity with the funnel. The
+    screenshot PATH and the _HOST_DROP internals NEVER leave this box. Over the ~64KB ceiling the
+    largest `extra` sub-keys shed first, then the curated heavy fields. Pure — the caller guards it."""
     blob: dict = {}
     for k in _HOST_STR_KEYS:
         v = data.get(k)
@@ -268,11 +292,62 @@ def _host_blob(data: dict) -> dict:
                     ids.add(cid)
         if ids:
             blob["version_cves"] = sorted(ids)[:50]
+    # security: compact security-header posture (grade + the missing/weak notes) — NOT the full
+    # `present` map, which just mirrors headers. login_panel: bool. waf: the WAF/CDN label.
+    sec = data.get("security")
+    if isinstance(sec, dict) and sec:
+        s: dict = {}
+        if sec.get("grade"):
+            s["grade"] = str(sec["grade"])[:2]
+        for k in ("missing", "weak", "cookie_issues"):
+            v = sec.get(k)
+            if isinstance(v, list) and v:
+                s[k] = [str(x)[:160] for x in v[:15]]
+        if sec.get("cors"):
+            s["cors"] = str(sec["cors"])[:120]
+        if s:
+            blob["security"] = s
+    if data.get("login_panel"):
+        blob["login_panel"] = True
+    # waf: the funnel stores it as match_signatures' list (kept as a list for scoring) OR the
+    # cdn_name string. Normalize to a single label so the CP shows "cloudflare", not "['cloudflare']".
+    waf = data.get("waf") or data.get("cdn_name")
+    if isinstance(waf, (list, tuple)):
+        waf = ", ".join(str(x).strip() for x in waf if str(x).strip())
+    if waf:
+        blob["waf"] = str(waf)[:120]
     if data.get("screenshot"):
         blob["screenshot"] = True          # a bool ONLY — never the path or the image bytes
-    # Size guard: shed the heaviest optional fields progressively until under the ceiling.
+    # ── full parity: every OTHER key the funnel node carries, raw (bounded) ──────────────────
+    # The curated fields above render the bento; `extra` gives the CP literal parity with the
+    # funnel — ai_type, operator_type, score/score_breakdown, final_url, jarm, the web-port
+    # summary, and the loud per-host scan blobs (nuclei/nikto/ferox/fuzz/paths/host_scripts/
+    # scans). Internal/transient/heavy-image keys are dropped; each value is depth+size bounded.
+    extra: dict = {}
+    for k, v in data.items():
+        if k in _HOST_CONSUMED or k in _HOST_DROP:
+            continue
+        if v in (None, "", [], {}):
+            continue
+        extra[str(k)[:120]] = _cap_value(v)
+    if extra:
+        blob["extra"] = extra
+    # Size guard: keep the wire/CP-storage bounded. First shed the largest raw `extra` sub-keys
+    # (loud scan blobs), THEN the curated heavy fields, until the blob fits. Per-key `extra` sizes
+    # are computed ONCE (largest-first) rather than re-serialized every drop.
+    def _oversize() -> bool:
+        return len(json.dumps(blob, separators=(",", ":"), default=str)) > _HOST_BLOB_MAX
+    if blob.get("extra") and _oversize():
+        by_size = sorted(blob["extra"], reverse=True,
+                         key=lambda k: len(json.dumps(blob["extra"][k], default=str)))
+        for k in by_size:
+            if not _oversize():
+                break
+            blob["extra"].pop(k, None)
+        if not blob["extra"]:
+            blob.pop("extra", None)
     for heavy in _HOST_HEAVY_ORDER:
-        if len(json.dumps(blob, separators=(",", ":"), default=str)) <= _HOST_BLOB_MAX:
+        if not _oversize():
             break
         blob.pop(heavy, None)
     return blob
@@ -287,16 +362,10 @@ def _host_of_node(data: dict) -> dict:
 
 
 def _host_by_asset(engagement_id: str) -> dict[str, dict]:
-    """Map host -> compact host blob from the active-recon funnel nodes, so a push carries each
-    asset's per-host fingerprint (the CP Tactical Bento detail view). Host-keyed and lower-cased
-    to match a finding's `asset`. Best-effort via _iter_funnel_nodes: any DB/JSON error yields {}
-    and the push proceeds without host enrichment — enrichment must never break the sync."""
-    out: dict[str, dict] = {}
-    for value, data in _iter_funnel_nodes(engagement_id):
-        blob = _host_of_node(data)
-        if blob:
-            out[value] = blob
-    return out
+    """Host -> compact host blob (the CP Tactical Bento detail view), lower-cased to match a
+    finding's `asset`. A thin wrapper over _funnel_maps (the single funnel reader); kept for
+    direct/unit use. Best-effort: any DB/JSON error yields {} and the push proceeds without it."""
+    return _funnel_maps(engagement_id)[1]
 
 
 def _funnel_maps(engagement_id: str) -> tuple[dict[str, list[str]], dict[str, dict]]:

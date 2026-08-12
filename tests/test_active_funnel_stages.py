@@ -6,7 +6,8 @@ import asyncio
 from src.osint.active_funnel import Funnel, NodeType, Stage
 from src.osint.active_funnel.seed import surface_from_events
 from src.osint.active_funnel.stages import (
-    _fingerprint_from_probe, run_liveness, run_resolve, run_visual,
+    _capture_headers, _default_fingerprint, _fingerprint_from_probe,
+    run_fingerprint, run_liveness, run_resolve, run_visual,
 )
 
 
@@ -766,7 +767,7 @@ def test_fingerprint_from_probe_derives_login_and_waf_no_network():
                    "server": "nginx", "_probed": True})
     out = _fingerprint_from_probe(n)
     assert out["login_panel"] is True         # inferred from the title
-    assert out["waf"] == "Cloudflare"         # from httpx CDN/WAF fingerprint
+    assert out["waf"] == ["Cloudflare"]       # list[str] — same waf shape as match_signatures
 
 
 def test_fingerprint_runs_batched_enrichment_off_the_liveness_path(monkeypatch):
@@ -917,3 +918,159 @@ def test_enrich_cve_severity_is_a_noop_without_vulns():
     f.seed(["a.com"], [])
     # grader that would raise if called — proves no grading happens with nothing to grade
     assert _run(enrich_cve_severity(f, grader=lambda cid: 1 / 0)) == []
+
+
+# ── header-only fallback for the batched fast path (feeds the CP host detail) ──
+
+class _FakeHeaders(dict):
+    def get_list(self, k):
+        v = self.get(k)
+        return v if isinstance(v, list) else ([v] if v else [])
+
+
+def _fake_client(resp, monkeypatch):
+    import src.osint.http_client as hc
+    import src.osint.egress as eg
+
+    class _Client:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw): return resp
+
+    monkeypatch.setattr(hc, "async_client", lambda **kw: _Client())
+    monkeypatch.setattr(eg, "for_host", lambda h: None)
+
+
+def test_capture_headers_fills_header_security_login_waf(monkeypatch):
+    # One light GET fills the body/header-only signals the batched fast path can't: response
+    # headers (Set-Cookie dropped, cookie NAMES only), the security posture, and a login guess.
+    class _Resp:
+        status_code = 200
+        url = "https://web.acme.com/login"
+        text = '<html><form><input type="password"></form></html>'
+        headers = _FakeHeaders({"server": "nginx",
+                                "strict-transport-security": "max-age=63072000",
+                                "set-cookie": "sid=deadbeef; Path=/; Secure"})
+    _fake_client(_Resp(), monkeypatch)
+
+    f = Funnel("e"); f.seed(["web.acme.com"], [])
+    node = f.nodes["web.acme.com"]; node.data["scheme"] = "https"
+    out = _run_coro(_capture_headers(node))
+
+    assert out["resp_headers"].get("server") == "nginx"
+    assert "set-cookie" not in out["resp_headers"]        # token value never persisted
+    assert out["cookie_names"] == ["sid"]
+    assert out["login_panel"] is True                     # password field in the body
+    assert isinstance(out["security"], dict) and out["security"].get("grade")
+
+
+def test_capture_headers_swallows_fetch_error(monkeypatch):
+    import src.osint.http_client as hc
+    import src.osint.egress as eg
+
+    class _Boom:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, **kw): raise ConnectionError("refused")
+
+    monkeypatch.setattr(hc, "async_client", lambda **kw: _Boom())
+    monkeypatch.setattr(eg, "for_host", lambda h: None)
+    f = Funnel("e"); f.seed(["web.acme.com"], [])
+    assert _run_coro(_capture_headers(f.nodes["web.acme.com"])) == {}   # never raises
+
+
+def _ready_probed_node(f, value, **data):
+    f.seed([value], [])
+    n = f.nodes[value]
+    for s in (Stage.RESOLVE, Stage.LIVENESS, Stage.VISUAL):
+        n.advance_to(s)
+    n.data.update({"scheme": "https", "_probed": True, **data})
+    return n
+
+
+def test_probed_node_missing_headers_triggers_capture(monkeypatch):
+    # A _probed node with NO resp_headers (batched httpx lacked -include-response-header) gets
+    # the one-shot per-host capture, so headers/security/waf still reach the node (→ the CP).
+    from src.osint.active_funnel import stages
+    called = {"n": 0}
+
+    async def fake_capture(node):
+        called["n"] += 1
+        return {"resp_headers": {"server": "nginx"}, "security": {"grade": "D"}, "waf": "cloudflare"}
+
+    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+
+    f = Funnel("e")
+    n = _ready_probed_node(f, "web.acme.com", title="Home")
+
+    async def no_net(ip): return {}
+    _run(run_fingerprint(f, fingerprint=_default_fingerprint, resolve_net=no_net))
+
+    assert called["n"] == 1
+    assert n.data["resp_headers"] == {"server": "nginx"}
+    assert n.data["security"] == {"grade": "D"} and n.data["waf"] == "cloudflare"
+
+
+def test_probed_node_with_headers_skips_capture(monkeypatch):
+    # If the batched httpx already captured headers, the fast path must NOT re-contact the host.
+    from src.osint.active_funnel import stages
+    called = {"n": 0}
+
+    async def fake_capture(node):
+        called["n"] += 1
+        return {}
+
+    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+
+    f = Funnel("e")
+    n = _ready_probed_node(f, "web.acme.com", resp_headers={"server": "apache"})
+
+    async def no_net(ip): return {}
+    _run(run_fingerprint(f, fingerprint=_default_fingerprint, resolve_net=no_net))
+
+    assert called["n"] == 0                                # already had headers → no extra fetch
+    assert n.data["resp_headers"] == {"server": "apache"}
+
+
+def test_probed_login_title_survives_header_capture(monkeypatch):
+    # _fingerprint_from_probe sets login_panel=True from a 'portal' title; the real header fallback
+    # (body has NO password field, URL has no /login) must NOT clobber that back to False.
+    class _Resp:
+        status_code = 200
+        url = "https://web.acme.com/"
+        text = "<html><body>nothing to see</body></html>"
+        headers = _FakeHeaders({"server": "nginx"})
+    _fake_client(_Resp(), monkeypatch)
+
+    f = Funnel("e")
+    n = _ready_probed_node(f, "web.acme.com", title="Employee Portal")   # no resp_headers yet
+
+    async def no_net(ip): return {}
+    _run(run_fingerprint(f, fingerprint=_default_fingerprint, resolve_net=no_net))
+
+    assert n.data["login_panel"] is True                   # title-based guess preserved
+    assert n.data["resp_headers"] == {"server": "nginx"}   # and the headers still got captured
+
+
+def test_fallback_capture_feeds_governor_on_pushback(monkeypatch):
+    # A 403/429 on the header-capture fallback GET must reach the governor (adaptive backoff),
+    # exactly like the non-fast fingerprint branch — otherwise the fallback ignores WAF pushback.
+    from src.osint.active_funnel import stages
+    from src.osint.active_funnel.governor import StealthGovernor, get_profile
+    gov = StealthGovernor(get_profile("polite"))
+    notes = []
+    monkeypatch.setattr(gov, "note_block", lambda host: notes.append(("block", host)))
+    monkeypatch.setattr(gov, "note_ok", lambda: notes.append(("ok", None)))
+
+    async def fake_capture(node):
+        return {"_capture_status": 403, "resp_headers": {"server": "waf"}}
+
+    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+    f = Funnel("e")
+    n = _ready_probed_node(f, "web.acme.com", title="Home")
+
+    async def no_net(ip): return {}
+    _run(run_fingerprint(f, fingerprint=_default_fingerprint, resolve_net=no_net, governor=gov))
+
+    assert ("block", "web.acme.com") in notes                # pushback fed the governor
+    assert n.data.get("_hdr_capture_done") is True           # marked, so a rerun won't re-fetch
