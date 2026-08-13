@@ -225,3 +225,18 @@ def test_strictly_newer_scan_transfers_data_ownership():
     result, d2 = merge(result, [_f(operator_id="alice", last_seen="2026-08-10T10:00:00Z",
                                    data={"host": {"os": "A"}})])
     assert d2["updated"] == 0 and result[("eng1", "fp1")].data["host"]["os"] == "B"
+
+
+def test_newer_push_with_identical_data_transfers_ownership():
+    # Ownership follows FRESHNESS, not just a data change: a strictly-newer scan carrying IDENTICAL
+    # data still becomes the owner, so the freshest scanner can then edit at a later same-instant
+    # tie. (Regression guard for F1: previously ownership moved only on a data change, stranding the
+    # fresh scanner behind the stale owner.)
+    LS1, LS2 = "2026-08-10T10:00:00Z", "2026-08-10T11:00:00Z"
+    result, _ = merge({}, [_f(operator_id="alice", last_seen=LS1, data={"host": {"os": "Linux"}})])
+    result, _ = merge(result, [_f(operator_id="bob", last_seen=LS2,
+                                  data={"host": {"os": "Linux"}})])          # newer, identical data
+    assert result[("eng1", "fp1")].data_operator == "bob"                    # ownership followed freshness
+    result, d = merge(result, [_f(operator_id="bob", last_seen=LS2,
+                                  data={"host": {"os": "Linux", "cve": "X"}})])  # bob edits at a tie
+    assert d["updated"] == 1 and result[("eng1", "fp1")].data["host"]["cve"] == "X"

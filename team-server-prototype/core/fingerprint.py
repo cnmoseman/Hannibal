@@ -193,6 +193,11 @@ def merge(existing: dict[tuple, AggFinding],
             agg.severity = f.severity
             agg.title = f.title
             agg.asset = f.asset
+            # Ownership follows FRESHNESS, not just data changes: a strictly-newer scan becomes the
+            # data owner even when the bytes match, so the freshest scanner can then edit at a later
+            # same-instant tie (otherwise a newer identical push would leave the stale owner in place
+            # and block the fresh scanner's next change). last_seen is monotonic, so this never flaps.
+            agg.data_operator = f.operator_id
             mutated = True
 
         # `data` (the finding's enrichment AND the per-asset host blob it carries) must refresh
@@ -204,9 +209,14 @@ def merge(existing: dict[tuple, AggFinding],
         # it. Ownership transfers only via a strictly-newer push (or the first writer / a legacy
         # ownerless row). A strictly-OLDER push never overwrites a fresher one. This is stable
         # (no A<->B flap) and lets any operator manage the host data they contributed.
+        # At a tie, ONLY the current owner may change the data. We deliberately do NOT let an
+        # ownerless (data_operator == "") row be claimed at a tie — that would let any co-reporter
+        # wipe legacy data during a migration window. New rows always have an owner (first writer),
+        # legacy rows are backfilled (migration 007), and a strictly-newer scan always claims
+        # ownership above — so an unowned row still becomes owned via freshness, never via a tie.
         older = _newer(agg.last_seen, f.last_seen)
         if (not older) and dict(f.data) != agg.data \
-                and (newer or f.operator_id == agg.data_operator or not agg.data_operator):
+                and (newer or f.operator_id == agg.data_operator):
             agg.data = dict(f.data)
             agg.data_operator = f.operator_id
             mutated = True
