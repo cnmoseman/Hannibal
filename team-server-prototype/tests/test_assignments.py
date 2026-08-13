@@ -188,9 +188,12 @@ def test_push_does_not_advance_another_operators_assignment(monkeypatch):
 def test_replay_push_does_not_re_advance(monkeypatch):
     c = _client(monkeypatch)
     aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
-    body = {"engagement_id": "eng-1", "findings": [_FIND_1]}
-    # Explicit Idempotency-Key so the second POST is a guaranteed replay (the finding
-    # has no last_seen, so a derived key would differ per request).
+    # A STABLE last_seen (what the real HC sends) makes the resend byte-identical in stored
+    # effect, so it is a genuine replay. Without it the server stamps a fresh _now() each
+    # request, which is a real last_seen bump — not a replay — and the state-aware idempotency
+    # gate (a seen key is only a replay when re-merging changes nothing) correctly re-applies it.
+    body = {"engagement_id": "eng-1",
+            "findings": [{**_FIND_1, "last_seen": "2026-08-10T10:00:00Z"}]}
     hdr = {**_ALICE, "Idempotency-Key": "batch-1"}
     assert c.post("/v1/push", headers=hdr, json=body).json()["advanced_assignments"] == [aid]
     # operator completes it, then the identical batch replays (idempotent) — status must hold.

@@ -212,3 +212,71 @@ def test_sync_pushed_excludes_replayed_batches():
 
     fresh = SyncAgent(cfg, client=_StubClient(replayed=False)).run_once(conn=con, pull=False)
     assert fresh.pushed == 1 and fresh.replayed == 0    # a real push counts under pushed
+
+
+# ── idempotency must not mask a genuine divergence (host-edit revert) ───────────
+
+def _host_agg(store, fp):
+    """The stored aggregate's host blob for fingerprint `fp` (or None)."""
+    for agg in store.aggregates.values():
+        if agg.fingerprint == fp:
+            return (agg.data or {}).get("host")
+    return None
+
+
+def test_revert_after_host_edit_is_applied_not_swallowed_as_replay(monkeypatch):
+    """A host-blob edit reverted to an EXACT earlier state (same content AND
+    last_seen, so the idempotency key collides with the earlier push) must still
+    propagate. The stored aggregate has diverged in between — treating the collided
+    key as a network retry keeps the stale intermediate state forever (the real bug:
+    an operator-added CVE could not be removed). The replay short-circuit must be
+    state-aware: a seen key is only a retry when re-merging changes nothing NOW.
+
+    Timestamps are held EQUAL across the three pushes — this is the real flow, where
+    adding/removing a CVE mutates data.host but not the carrier finding's last_seen.
+    """
+    c = _client(monkeypatch)
+    store = c.app.state.store
+    ts = "2026-08-10T10:00:00Z"
+
+    def push(host):
+        return c.post("/v1/push", headers=_ALICE, json={
+            "engagement_id": "eng-1",
+            "findings": [{"fingerprint": "fp1", "severity": "high", "asset": "web01",
+                          "last_seen": ts, "data": {"host": host}}],
+        })
+
+    clean = {"ports": [80, 443]}
+    with_cve = {"ports": [80, 443], "cve_ids": ["CVE-2099-0001"]}
+
+    # S0: clean host.  S1: operator adds a CVE (reflects, per f671621).
+    assert push(clean).status_code == 200
+    assert push(with_cve).status_code == 200
+    assert _host_agg(store, "fp1") == with_cve, "CVE add must reflect"
+
+    # Revert to the exact S0 content+timestamp -> collides with S0's idempotency key.
+    r = push(clean)
+    assert r.status_code == 200
+    body = r.json()
+    assert not body.get("idempotent_replay"), \
+        "a revert-after-divergence must NOT be swallowed as an idempotent replay"
+    assert "fp1" in body["delta"]["changed"], "the revert must be reported as a change"
+    assert _host_agg(store, "fp1") == clean, "the CVE must actually be gone after revert"
+
+
+def test_true_network_retry_is_still_a_replay(monkeypatch):
+    """The state-aware gate must NOT weaken real retry dedup: an identical batch
+    resent while stored state is unchanged is still a no-op replay (no double-count,
+    no duplicate event)."""
+    c = _client(monkeypatch)
+    ts = "2026-08-10T10:00:00Z"
+    body = {"engagement_id": "eng-1",
+            "findings": [{"fingerprint": "fpX", "severity": "low", "asset": "a",
+                          "last_seen": ts, "data": {"host": {"ports": [22]}}}]}
+
+    first = c.post("/v1/push", headers=_ALICE, json=body)
+    assert first.status_code == 200 and not first.json().get("idempotent_replay")
+
+    retry = c.post("/v1/push", headers=_ALICE, json=body)
+    assert retry.status_code == 200
+    assert retry.json().get("idempotent_replay") is True, "an unchanged resend is a replay"

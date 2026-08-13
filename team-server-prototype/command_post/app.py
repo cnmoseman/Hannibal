@@ -581,12 +581,26 @@ def create_app() -> FastAPI:
         key = request.headers.get("idempotency-key") or idem.idempotency_key(
             operator_id, engagement_id, findings
         )
-        if store.ledger.seen(key):
+
+        # 4. Merge/dedupe across operators (freshest-wins + reported_by union). Computed
+        # BEFORE the replay decision so that decision can consult CURRENT state: `merge`
+        # is a pure copy-on-write over store.aggregates, so this never applies anything
+        # on its own.
+        new_map, delta = merge(store.aggregates, findings)
+
+        # A seen idempotency key is only a genuine network RETRY when re-merging the
+        # batch changes nothing NOW. The key is content+timestamp-derived, so an exact
+        # host-edit REVERT (same content and last_seen as an earlier push) collides with
+        # that earlier push's key even though the stored aggregate has diverged in
+        # between. Short-circuiting on the key alone would strand that intermediate state
+        # forever — the bug where an operator-added CVE could never be removed. Gate on
+        # delta["changed"]: a true retry yields no change (safe replay); a revert yields a
+        # real change and must flow through to apply. Freshest-wins is untouched — a
+        # strictly-older revert still no-ops in merge itself and is correctly a replay.
+        if store.ledger.seen(key) and not delta.get("changed"):
             stored = store.ledger.result_for(key) or {}
             return JSONResponse({**stored, "idempotent_replay": True}, 200)
 
-        # 4. Merge/dedupe across operators (freshest-wins + reported_by union).
-        new_map, delta = merge(store.aggregates, findings)
         store.aggregates = new_map
 
         # 5. Append-only event log for pull-sync — one row per finding the merge

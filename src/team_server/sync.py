@@ -69,8 +69,11 @@ def _row_fp(row: dict, engagement_id: str) -> str:
 def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
                      tech_by_asset: dict[str, list[str]] | None = None,
                      host_by_asset: dict[str, dict] | None = None,
-                     carrier_fps: set[str] | None = None) -> dict:
-    fp = _row_fp(row, engagement_id)
+                     carrier_fps: set[str] | None = None,
+                     fp: str | None = None) -> dict:
+    # run_once fingerprints each row once for the carrier pick and passes it back in as `fp`
+    # so a row isn't hashed twice per sync; a direct/legacy call omits it and we compute here.
+    fp = fp if fp is not None else _row_fp(row, engagement_id)
     data = {k: row.get(k) for k in _DATA_KEYS if row.get(k) is not None}
     # Fold in the asset's technology stack (funnel fingerprinter) so the CP asset grid
     # can show + filter each host's tech (wordpress, apache, …). Host-keyed match on the
@@ -154,15 +157,10 @@ def _tech_of_node(data: dict) -> list[str]:
 
 
 def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
-    """Host -> detected technologies (CP asset grid), lower-cased to match a finding's `asset`.
-    Builds ONLY the tech map (cheap — no host-blob work), sharing _iter_funnel_nodes/_tech_of_node
-    with _funnel_maps so there is no duplicated logic. Best-effort: a DB/JSON error yields {}."""
-    out: dict[str, list[str]] = {}
-    for value, data in _iter_funnel_nodes(engagement_id):
-        clean = _tech_of_node(data)
-        if clean:
-            out[value] = clean
-    return out
+    """Host -> detected technologies, lower-cased to match a finding's `asset`. The tech half
+    of _funnel_maps: production builds both maps in one scan via _funnel_maps, so this is a
+    focused single-map accessor (callers/tests wanting only tech). Best-effort: errors yield {}."""
+    return _funnel_maps(engagement_id)[0]
 
 
 # ── per-asset host blob (data["host"] — the CP Tactical Bento view) ───────────
@@ -406,15 +404,9 @@ def _host_of_node(data: dict, engagement_id: str | None = None) -> dict:
 
 def _host_by_asset(engagement_id: str) -> dict[str, dict]:
     """Host -> compact host blob (the CP Tactical Bento detail view), lower-cased to match a
-    finding's `asset`. Builds ONLY the host map (no tech work), sharing _iter_funnel_nodes/
-    _host_of_node with _funnel_maps. Best-effort: any DB/JSON error yields {} and the push
-    proceeds without it."""
-    out: dict[str, dict] = {}
-    for value, data in _iter_funnel_nodes(engagement_id):
-        blob = _host_of_node(data, engagement_id)
-        if blob:
-            out[value] = blob
-    return out
+    finding's `asset`. The host half of _funnel_maps (the single-scan builder); kept as a
+    focused single-map accessor. Best-effort: any DB/JSON error yields {} and the push proceeds."""
+    return _funnel_maps(engagement_id)[1]
 
 
 def _funnel_maps(engagement_id: str) -> tuple[dict[str, list[str]], dict[str, dict]]:
@@ -502,21 +494,24 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
         # not raise a 500 (the route/UI contract is "never raises").
         rows = findings_store.list_findings(engagement_id)
         tech_map, host_map = _funnel_maps(engagement_id)   # both maps, ONE funnel scan per sync
+        # Fingerprint each row ONCE, here: reused for the carrier pick below AND handed to
+        # _finding_to_wire, so a row's CP fingerprint is never hashed twice in one sync.
+        fps = [_row_fp(r, engagement_id) for r in rows]
         # Pick the carrier finding per asset (lowest fingerprint) so the per-asset host blob is
         # pushed once, not on every finding of the asset. Deterministic across syncs → stable key.
         carrier_fps: set[str] = set()
         if host_map:
             best: dict[str, str] = {}
-            for r in rows:
+            for r, fpr in zip(rows, fps):
                 a = (r.get("asset") or "").strip().lower()
                 if a not in host_map:
                     continue
-                fpr = _row_fp(r, engagement_id)
                 if a not in best or fpr < best[a]:
                     best[a] = fpr
             carrier_fps = set(best.values())
-        wire = [_finding_to_wire(r, engagement_id, cfg.operator_id, tech_map, host_map, carrier_fps)
-                for r in rows]
+        wire = [_finding_to_wire(r, engagement_id, cfg.operator_id, tech_map, host_map,
+                                 carrier_fps, fp=fpr)
+                for r, fpr in zip(rows, fps)]
         res.read = len(wire)
 
         with _client_for(cfg) as client:
