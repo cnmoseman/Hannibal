@@ -20,11 +20,13 @@ FQDN="${TS_NAME:+$TS_NAME }$TS_IP"          # e.g. "hannibal-cp.tailXXXX.ts.net 
 insp(){ docker compose run --rm --no-deps -T --entrypoint step cert-init \
           certificate inspect /certs/command-post.crt "$@" 2>/dev/null; }
 SHORT="$(insp --short)"
-SAN_OK=0; printf '%s' "$SHORT" | grep -q "$TS_IP" && SAN_OK=1
+SAN_OK=0; printf '%s' "$SHORT" | grep -qF "$TS_IP" && SAN_OK=1   # -F: IP dots are literal
 TO="$(printf '%s' "$SHORT" | grep -oE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z' | tail -1)"
-EXP="$(date -d "${TO:-1970-01-01T00:00:00Z}" +%s 2>/dev/null || echo 0)"
+EXP="$(date -d "${TO:-}" +%s 2>/dev/null || echo 0)"
 NOW="$(date +%s)"
-NEAR_EXPIRY=0; [ "$EXP" -gt 0 ] && [ $((EXP - NOW)) -lt 28800 ] && NEAR_EXPIRY=1   # <8h
+# Renew when <8h remains OR the expiry couldn't be determined (EXP<=0) — a renewal
+# script must err toward a fresh cert, never skip because it failed to read the old one.
+NEAR_EXPIRY=0; { [ "$EXP" -le 0 ] || [ $((EXP - NOW)) -lt 28800 ]; } && NEAR_EXPIRY=1
 
 if [ "$SAN_OK" = 1 ] && [ "$NEAR_EXPIRY" = 0 ]; then
   log "cert valid for tailnet $TS_IP and not near expiry (to=$TO); no action"
