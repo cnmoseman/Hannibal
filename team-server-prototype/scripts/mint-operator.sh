@@ -22,8 +22,8 @@ LU="$(grep '^LEAD_USER=' .env | cut -d= -f2-)"
 LP="$(grep '^LEAD_PASS=' .env | cut -d= -f2-)"
 # Operator-facing base URL for CONNECT.txt: built from THIS deploy's SERVER_FQDN + CP_PUBLIC_PORT
 # (no hardcoded host). Override with CP_PUBLIC_URL if operators reach the CP by another name.
-# SERVER_FQDN may hold several space-separated SANs (e.g. a tailnet name AND its IP); take
-# the FIRST token as the operator-facing host (the tailnet name), else override via CP_PUBLIC_URL.
+# SERVER_FQDN may hold several space-separated SANs; take the FIRST token as the
+# operator-facing host (normally the public IP), else override via CP_PUBLIC_URL.
 FQDN="$(grep '^SERVER_FQDN=' .env | cut -d= -f2- | awk '{print $1}')"
 PORT="$(grep '^CP_PUBLIC_PORT=' .env | cut -d= -f2-)"; PORT="${PORT:-8443}"
 PUB="${CP_PUBLIC_URL:-https://${FQDN:-<command-post-host>}:${PORT}}"

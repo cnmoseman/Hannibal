@@ -54,7 +54,7 @@ infra/
 scripts/           mint-operator.sh  revoke-operator.sh  cp-cert-refresh.sh (tailnet cert self-heal)
 docker-compose.yml  Makefile  .env.example  .gitignore  pyproject.toml  README.md
 ```
-See `docs/deploy-aws.md` for the full AWS + Tailscale deployment runbook.
+See `docs/deploy-aws.md` for the full AWS deployment runbook.
 
 `core/` and `tests/` import **only the Python stdlib** — no external deps — so the suite runs in the
 existing venv with nothing installed.

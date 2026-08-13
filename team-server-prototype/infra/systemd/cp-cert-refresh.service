@@ -1,6 +1,6 @@
 [Unit]
 Description=Re-mint Command Post server cert for the current tailnet identity
-After=docker.service network-online.target tailscaled.service
+After=docker.service network-online.target
 Wants=network-online.target
 
 [Service]
