@@ -84,7 +84,7 @@ export function ChatThreadBar({ threads, activeId, onSwitch, onNew, onRename, on
               <div key={t.id} style={{
                 display: 'flex', alignItems: 'center', gap: 6, padding: '5px var(--space-2)',
                 borderBottom: '1px solid var(--border)',
-                background: on ? 'var(--purple-bg)' : 'transparent',
+                background: on ? 'var(--bronze-bg)' : 'transparent',
               }}>
                 {editingId === t.id ? (
                   <input
@@ -92,14 +92,14 @@ export function ChatThreadBar({ threads, activeId, onSwitch, onNew, onRename, on
                     onKeyDown={e => { if (e.key === 'Enter') commitRename(t.id); if (e.key === 'Escape') setEditingId(null); }}
                     onBlur={() => commitRename(t.id)}
                     style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: '2px 6px',
-                      borderRadius: 'var(--radius-xs)', border: '1px solid var(--purple)', background: 'var(--bg-black)', color: 'var(--text-primary)' }} />
+                      borderRadius: 'var(--radius-xs)', border: '1px solid var(--bronze)', background: 'var(--bg-black)', color: 'var(--text-primary)' }} />
                 ) : (
                   <button
                     onClick={() => { onSwitch(t.id); setOpen(false); }}
                     title={t.name}
                     style={{ flex: 1, textAlign: 'left', cursor: 'pointer', border: 'none', background: 'transparent',
                       fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                      color: on ? 'var(--purple-bright)' : 'var(--text-secondary)' }}>
+                      color: on ? 'var(--bronze-bright)' : 'var(--text-secondary)' }}>
                     {on ? '● ' : ''}{t.name}
                   </button>
                 )}

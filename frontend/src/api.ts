@@ -1767,7 +1767,7 @@ function currentReportTheme(): Record<string, string> {
   const g = (v: string) => cs.getPropertyValue(v).trim();
   return {
     bg: g('--bg-black'), panel: g('--bg-panel'), surface: g('--bg-surface'),
-    border: g('--border'), purple: g('--purple'), purple_bright: g('--purple-bright'),
+    border: g('--border'), bronze: g('--bronze'), bronze_bright: g('--bronze-bright'),
     text: g('--text-primary'), muted: g('--text-muted'), green: g('--green'),
     red: g('--red'), orange: g('--orange'), yellow: g('--yellow'), blue: g('--blue'),
     sev_critical: g('--sev-critical'), sev_high: g('--sev-high'), sev_medium: g('--sev-medium'),

@@ -69,7 +69,7 @@ def _identify_hash(raw: str) -> str:
 
 _DEFAULT_THEME = {
     "bg": "#0a0a0a", "panel": "#111111", "surface": "#1a1a1a", "border": "#2a2a2a",
-    "purple": "#c08a3e", "purple_bright": "#e0b063", "text": "#f0f0f0", "muted": "#888888",
+    "bronze": "#c08a3e", "bronze_bright": "#e0b063", "text": "#f0f0f0", "muted": "#888888",
     "green": "#22c55e", "red": "#ef4444", "orange": "#ff9f0a", "yellow": "#eab308", "blue": "#3b82f6",
     # Finding-severity scale ("Colorblind-Safe", dark values — matches the app --sev-* tokens).
     # Listed here so the sanitizer's key allowlist admits forwarded sev values, and so the dark
@@ -108,10 +108,10 @@ def _report_root_css(theme: dict | None) -> str:
     return (
         ":root{"
         f"--bg:{t['bg']};--panel:{t['panel']};--surface:{t['surface']};--border:{t['border']};"
-        f"--purple:{t['purple']};--purple-bright:{t['purple_bright']};--text:{t['text']};--muted:{t['muted']};"
-        # --purple-dim: a dimmed accent, derived from the theme (the bronze block used
+        f"--bronze:{t['bronze']};--bronze-bright:{t['bronze_bright']};--text:{t['text']};--muted:{t['muted']};"
+        # --bronze-dim: a dimmed accent, derived from the theme (the bronze block used
         # to hard-set it). Defined here so the full report works without that block.
-        f"--purple-dim:color-mix(in srgb,{t['purple']} 72%,{t['muted']});"
+        f"--bronze-dim:color-mix(in srgb,{t['bronze']} 72%,{t['muted']});"
         f"--green:{t['green']};--red:{t['red']};--orange:{t['orange']};--yellow:{t['yellow']};--blue:{t['blue']};"
         f"--sev-critical:{t['sev_critical']};--sev-high:{t['sev_high']};--sev-medium:{t['sev_medium']};--sev-low:{t['sev_low']};--sev-info:{t['sev_info']};"
         "--mono:'IBM Plex Mono','Fira Code','Cascadia Code',Consolas,monospace;"
@@ -128,14 +128,14 @@ body::-webkit-scrollbar-thumb{background:var(--border);border-radius:6px;border:
 body::-webkit-scrollbar-thumb:hover{background:var(--muted)}
 body{background:var(--bg);color:var(--text);font-family:var(--sans);margin:0;padding:40px 32px;line-height:1.6}
 .wrap{max-width:960px;margin:0 auto}
-h1{font-family:var(--mono);font-size:24px;color:var(--purple-bright);margin:0 0 4px;letter-spacing:.02em}
-h2{font-family:var(--mono);font-size:15px;color:var(--purple-bright);margin:32px 0 12px;
+h1{font-family:var(--mono);font-size:24px;color:var(--bronze-bright);margin:0 0 4px;letter-spacing:.02em}
+h2{font-family:var(--mono);font-size:15px;color:var(--bronze-bright);margin:32px 0 12px;
    border-bottom:1px solid var(--border);padding-bottom:6px;letter-spacing:.05em;text-transform:uppercase}
 h3{font-family:var(--mono);font-size:13px;color:var(--text);margin:18px 0 8px}
 .meta{font-family:var(--mono);font-size:11px;color:var(--muted)}
 .cards{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:14px 18px;min-width:150px}
-.card .n{font-family:var(--mono);font-size:22px;color:var(--purple-bright)}
+.card .n{font-family:var(--mono);font-size:22px;color:var(--bronze-bright)}
 .card .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
 .block{background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:14px 16px;margin:10px 0}
 table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:11px;margin-top:8px}
@@ -158,23 +158,23 @@ tr:last-child td{border-bottom:none}
 .leaked{font-size:11px;color:var(--text);margin-top:4px}
 .foot{margin-top:40px;font-family:var(--mono);font-size:10px;color:var(--muted);
    border-top:1px solid var(--border);padding-top:12px}
-.brand{font-family:var(--mono);font-size:13px;color:var(--purple-bright);letter-spacing:.18em;
+.brand{font-family:var(--mono);font-size:13px;color:var(--bronze-bright);letter-spacing:.18em;
    margin-bottom:14px;opacity:.9}
 .toolbar{position:fixed;top:16px;right:20px;display:flex;gap:8px}
 .toolbar button,.toolbar .dl{font-family:var(--mono);font-size:11px;cursor:pointer;padding:6px 12px;border-radius:5px;
-   background:var(--surface);border:1px solid var(--purple);color:var(--purple-bright);text-decoration:none;display:inline-block}
-.toolbar button:hover,.toolbar .dl:hover{background:var(--purple);color:#fff}
+   background:var(--surface);border:1px solid var(--bronze);color:var(--bronze-bright);text-decoration:none;display:inline-block}
+.toolbar button:hover,.toolbar .dl:hover{background:var(--bronze);color:#fff}
 .tools{position:sticky;top:0;z-index:5;background:var(--bg);padding:10px 0 12px;border-bottom:1px solid var(--border);margin:14px 0 8px}
 .searchbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #q{flex:1;min-width:220px;font-family:var(--mono);font-size:12px;padding:8px 10px;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text)}
-#q:focus{outline:none;border-color:var(--purple)}
+#q:focus{outline:none;border-color:var(--bronze)}
 .tbtn{font-family:var(--mono);font-size:10px;cursor:pointer;padding:6px 10px;border-radius:5px;background:var(--surface);border:1px solid var(--border);color:var(--muted)}
-.tbtn:hover{color:var(--text);border-color:var(--purple)}
+.tbtn:hover{color:var(--text);border-color:var(--bronze)}
 .fchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
-.fchip{font-family:var(--mono);font-size:10px;cursor:pointer;padding:3px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--purple);color:var(--purple-bright);user-select:none}
+.fchip{font-family:var(--mono);font-size:10px;cursor:pointer;padding:3px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--bronze);color:var(--bronze-bright);user-select:none}
 .fchip.off{opacity:.45;border-color:var(--border);color:var(--muted)}
 details.sec{border:1px solid var(--border);border-radius:6px;margin:8px 0;background:var(--panel)}
-details.sec>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;padding:10px 14px;font-family:var(--mono);font-size:13px;color:var(--purple-bright);letter-spacing:.04em;text-transform:uppercase}
+details.sec>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;padding:10px 14px;font-family:var(--mono);font-size:13px;color:var(--bronze-bright);letter-spacing:.04em;text-transform:uppercase}
 details.sec>summary::-webkit-details-marker{display:none}
 details.sec>summary::before{content:'\\25B8';color:var(--muted);font-size:10px}
 details.sec[open]>summary::before{content:'\\25BE'}
@@ -198,7 +198,7 @@ details.sec[open]>summary::before{content:'\\25BE'}
 _REPORT_THEME_CSS = """
 :root{
   --bg:#ffffff;--panel:#ffffff;--surface:#faf6ef;--border:#e6ddcd;
-  --purple:#c08a3e;--purple-bright:#a9742f;--purple-dim:#8a5e22;--text:#1c1813;--muted:#7a6f5d;
+  --bronze:#c08a3e;--bronze-bright:#a9742f;--bronze-dim:#8a5e22;--text:#1c1813;--muted:#7a6f5d;
   --green:#15803d;--red:#c0352f;--orange:#c2410c;--yellow:#b45309;--blue:#2563eb;
   --sev-critical:#cc1b28;--sev-high:#b45000;--sev-medium:#8a7000;--sev-low:#00795a;--sev-info:#0063a6;
 }
@@ -225,7 +225,7 @@ html,body{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !
 # and collapses to a "☰ Contents" overlay on narrow ones; hidden entirely in print.
 _REPORT_V2_CSS = """
 a.card{text-decoration:none;transition:border-color .12s,transform .12s}
-a.card:hover{border-color:var(--purple);transform:translateY(-1px)}
+a.card:hover{border-color:var(--bronze);transform:translateY(-1px)}
 .sevstrip{display:flex;gap:20px;flex-wrap:wrap;margin:10px 0 6px;align-items:baseline;
   padding:8px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border)}
 .sevtile{display:inline-flex;gap:6px;align-items:baseline;text-decoration:none}
@@ -249,7 +249,7 @@ a.card:hover{border-color:var(--purple);transform:translateY(-1px)}
 .toc a{display:flex;align-items:center;gap:7px;padding:4px 8px;border-radius:5px;font-family:var(--mono);
   font-size:11px;color:var(--muted);text-decoration:none;border-left:2px solid transparent}
 .toc a:hover{color:var(--text);background:var(--surface)}
-.toc a.active{color:var(--purple-bright);border-left-color:var(--purple);background:var(--surface)}
+.toc a.active{color:var(--bronze-bright);border-left-color:var(--bronze);background:var(--surface)}
 .toc a .tc{margin-left:auto;font-size:9px;color:var(--muted)}
 .toc a .dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--border)}
 .toc a .dot.crit{background:var(--sev-critical)}.toc a .dot.high{background:var(--sev-high)}
@@ -268,10 +268,10 @@ a.card:hover{border-color:var(--purple);transform:translateY(-1px)}
 #q{padding:6px 10px}
 #fchips{display:none;margin-top:8px}
 body.chips-open #fchips{display:flex}
-#filterToggle.on{color:var(--purple-bright);border-color:var(--purple)}
+#filterToggle.on{color:var(--bronze-bright);border-color:var(--bronze)}
 a.tbtn{text-decoration:none;display:inline-flex;align-items:center}
-#dlBtn{color:var(--purple-bright);border-color:var(--purple)}
-#dlBtn:hover{background:var(--purple);color:#fff}
+#dlBtn{color:var(--bronze-bright);border-color:var(--bronze)}
+#dlBtn:hover{background:var(--bronze);color:#fff}
 #dlBtn.busy{opacity:.8;pointer-events:none;animation:dlpulse 1.1s ease-in-out infinite}
 @keyframes dlpulse{50%{opacity:.4}}
 """
@@ -806,7 +806,7 @@ def _people_breakdown_html(people: list[dict]) -> str:
     return (
         "<div style='display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:12px'>"
         f"<div><div class='dim' style='margin-bottom:4px'>By role</div>"
-        f"{_people_bars(by_role, total, 'var(--purple)')}</div>"
+        f"{_people_bars(by_role, total, 'var(--bronze)')}</div>"
         f"<div><div class='dim' style='margin-bottom:4px'>By source</div>"
         f"{_people_bars(by_source, total, 'var(--blue)')}</div></div>")
 
@@ -1389,8 +1389,8 @@ def _cmd_row(c: dict, tz: str = "UTC", hour: str = "24", redact: bool = False) -
     if c.get("auto"):
         src = c.get("source") or ""
         tag = ("<span style='font-family:var(--mono);font-size:9px;padding:1px 5px;border-radius:3px;flex-shrink:0;"
-               "background:rgba(var(--purple-rgb),0.14);color:var(--purple-bright);"
-               f"border:1px solid rgba(var(--purple-rgb),0.3)'>AUTO{(' · ' + _esc(src)) if src else ''}</span>")
+               "background:rgba(var(--bronze-rgb),0.14);color:var(--bronze-bright);"
+               f"border:1px solid rgba(var(--bronze-rgb),0.3)'>AUTO{(' · ' + _esc(src)) if src else ''}</span>")
     output = str(c.get("output") or "")
     if redact and output:
         output = secrets_scan.redact_free_text(output)
@@ -1951,7 +1951,7 @@ def _active_recon_html(engagement_id: str) -> tuple[int, str]:
     stat_row = "<div style='display:flex;gap:10px;margin:2px 0 14px;flex-wrap:wrap'>" + "".join(
         "<div style='flex:1;min-width:92px;text-align:center;padding:10px 8px;border:1px solid "
         "var(--border);border-radius:6px;background:var(--surface)'>"
-        f"<div style='font-family:var(--mono);font-size:22px;color:var(--purple-bright)'>{val}</div>"
+        f"<div style='font-family:var(--mono);font-size:22px;color:var(--bronze-bright)'>{val}</div>"
         f"<div style='font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)'>"
         f"{lab}</div></div>"
         for val, lab in ((surface, "Surface"), (alive_stat, "Alive"),
@@ -2083,7 +2083,7 @@ def _dns_records_html(dns: dict) -> tuple[int, str]:
                 else:
                     rrows += (f"<tr class='srow'><td>{_esc(value.strip())}</td>"
                               f"<td class='dim'>{ttl_cell}</td></tr>")
-            parts.append(f"<h4 style='margin:10px 0 3px;color:var(--purple-dim)'>{_esc(rt)}</h4>")
+            parts.append(f"<h4 style='margin:10px 0 3px;color:var(--bronze-dim)'>{_esc(rt)}</h4>")
             parts.append(_table(hdrs, rrows))
     return dns_n, "".join(parts)
 
@@ -2999,8 +2999,8 @@ _SURUS_REPORT_CSS = """
 .sevtile.clean .n{color:var(--green)}
 .rtoolbar{position:fixed;top:16px;right:20px;display:flex;gap:8px;z-index:5}
 .rtoolbar a{font-family:var(--mono);font-size:11px;cursor:pointer;padding:6px 12px;border-radius:5px;
-  background:var(--surface);border:1px solid var(--purple);color:var(--purple-bright);text-decoration:none}
-.rtoolbar a:hover{background:var(--purple);color:#fff}
+  background:var(--surface);border:1px solid var(--bronze);color:var(--bronze-bright);text-decoration:none}
+.rtoolbar a:hover{background:var(--bronze);color:#fff}
 h2 .sec-c{margin-left:8px;font-family:var(--mono);font-size:11px;color:var(--muted);
   background:var(--surface);border:1px solid var(--border);border-radius:999px;padding:1px 9px}
 @media print{.rtoolbar{display:none !important}}

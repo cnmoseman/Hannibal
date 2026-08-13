@@ -66,7 +66,7 @@ export function ChatSidePanel({ engagement, onCollapse }: Props) {
         padding: '7px var(--space-3)', borderBottom: '1px solid var(--border)',
         background: 'var(--bg-panel)', flex: '0 0 auto',
       }}>
-        <span style={{ color: 'var(--purple-bright)', display: 'inline-flex' }}><TabIcon name="laurel" size={16} /></span>
+        <span style={{ color: 'var(--bronze-bright)', display: 'inline-flex' }}><TabIcon name="laurel" size={16} /></span>
         <span style={{
           fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', letterSpacing: '0.14em',
           textTransform: 'uppercase', color: 'var(--text-secondary)',

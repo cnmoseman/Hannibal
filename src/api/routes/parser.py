@@ -368,7 +368,7 @@ _PARSER_EXTRA_CSS = """
 .lead .dim{font-size:11px}
 .posture-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:10px 0}
 .posture-card{background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:12px 16px;break-inside:avoid;page-break-inside:avoid}
-.posture-card h4{margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--purple-bright);font-weight:700;
+.posture-card h4{margin:0 0 8px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--bronze-bright);font-weight:700;
   border-bottom:1px solid var(--border);padding-bottom:5px}
 .posture-card .pc-row{font-size:11px;line-height:1.65;font-family:var(--mono);color:var(--text);padding:1px 0}
 .ind-row{display:flex;flex-wrap:wrap;gap:14px;margin:8px 0 16px;font-family:var(--mono);font-size:11px;
@@ -376,7 +376,7 @@ _PARSER_EXTRA_CSS = """
 .ind-row .ind{display:inline-flex;align-items:center}
 .ptbl-wrap{margin:14px 0 18px;break-inside:auto;page-break-inside:auto}
 .ptbl-title{margin:0 0 6px;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
-  color:var(--purple-bright);font-weight:700;padding-bottom:4px;border-bottom:1px solid var(--border)}
+  color:var(--bronze-bright);font-weight:700;padding-bottom:4px;border-bottom:1px solid var(--border)}
 .ptbl{width:100%;border-collapse:collapse;font-family:var(--sans);font-size:11.5px;margin:0}
 .ptbl thead th{text-align:left;color:var(--muted);text-transform:uppercase;font-size:9.5px;letter-spacing:.06em;
   padding:6px 10px;border-bottom:1px solid var(--border);background:var(--surface)}

@@ -174,9 +174,9 @@ export function ChatComposer({
                 <button key={v} onClick={() => toggleTarget(v)} title={`${g.label}: ${v}`} aria-pressed={on} style={{
                   fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: '2px 9px', borderRadius: 999,
                   cursor: 'pointer', whiteSpace: 'nowrap',
-                  border: `1px solid ${on ? 'var(--purple)' : 'var(--border)'}`,
-                  background: on ? 'var(--purple-bg)' : 'transparent',
-                  color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
+                  border: `1px solid ${on ? 'var(--bronze)' : 'var(--border)'}`,
+                  background: on ? 'var(--bronze-bg)' : 'transparent',
+                  color: on ? 'var(--bronze-bright)' : 'var(--text-secondary)',
                 }}>
                   <span style={{ opacity: 0.55, marginRight: 'var(--space-1)' }}>{g.icon}</span>{v}
                 </button>
@@ -217,8 +217,8 @@ export function ChatComposer({
                   fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: '2px var(--space-3)', cursor: 'pointer', border: 'none',
                   // AA-safe selected state: translucent accent tint + bright-accent text
                   // (matches the Targets toggle); white-on-solid-accent failed contrast.
-                  background: on ? 'var(--purple-bg)' : 'transparent',
-                  color: on ? 'var(--purple-bright)' : 'var(--text-secondary)', textTransform: 'capitalize',
+                  background: on ? 'var(--bronze-bg)' : 'transparent',
+                  color: on ? 'var(--bronze-bright)' : 'var(--text-secondary)', textTransform: 'capitalize',
                 }}>{m}</button>
             );
           })}
@@ -246,12 +246,12 @@ export function ChatComposer({
             : `LLM: ${llm.provider} · ${llm.model}, ~${fmtTokens(tok)} tokens (context window unknown)`;
           return (
             <span title={title} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-              <span style={{ color: 'var(--purple-bright)' }}>◈</span>
+              <span style={{ color: 'var(--bronze-bright)' }}>◈</span>
               <span>{llm.model}</span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                 {win !== null && (
                   <span style={{ width: 46, height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden' }}>
-                    <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: pct > 85 ? 'var(--red)' : 'var(--purple)' }} />
+                    <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: pct > 85 ? 'var(--red)' : 'var(--bronze)' }} />
                   </span>
                 )}
                 <span>~{fmtTokens(tok)}{win !== null ? `/${fmtTokens(win)}` : ''}</span>
@@ -280,8 +280,8 @@ export function ChatComposer({
                 style={{
                   display: 'flex', alignItems: 'baseline', gap: 'var(--space-2)', cursor: 'pointer',
                   padding: '5px var(--space-3)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-                  background: on ? 'var(--purple-bg)' : 'transparent',
-                  color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
+                  background: on ? 'var(--bronze-bg)' : 'transparent',
+                  color: on ? 'var(--bronze-bright)' : 'var(--text-secondary)',
                 }}>
                 <span style={{ minWidth: 78 }}>/{c.name}{c.takesArg ? ' …' : ''}</span>
                 <span style={{ color: 'var(--text-muted)' }}>{c.description}</span>
@@ -300,7 +300,7 @@ export function ChatComposer({
           margin: '0 var(--space-3)', padding: '5px var(--space-2-5)',
           display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
           fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', letterSpacing: '0.04em',
-          color: 'var(--yellow)', background: 'rgba(var(--purple-rgb),0.05)',
+          color: 'var(--yellow)', background: 'rgba(var(--bronze-rgb),0.05)',
           border: '1px solid var(--border)', borderBottom: 'none',
           borderTopLeftRadius: 'var(--radius-sm)', borderTopRightRadius: 'var(--radius-sm)',
         }}>

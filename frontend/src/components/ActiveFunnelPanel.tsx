@@ -469,7 +469,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
       <div className="dossier-seal" aria-hidden="true" />
       {/* header */}
       <div style={{ padding: '16px 20px 12px', borderBottom: '1px solid var(--border)',
-        background: 'linear-gradient(180deg, color-mix(in srgb, var(--purple-bright) 10%, transparent), transparent)',
+        background: 'linear-gradient(180deg, color-mix(in srgb, var(--bronze-bright) 10%, transparent), transparent)',
         flex: '0 0 auto' }}>
         <div style={{ display: 'flex', alignItems: 'stretch', gap: 16, flexWrap: 'wrap' }}>
           {/* LEFT: identity + chips + priority strip. flex 0 0 auto = natural width, NEVER shrink,
@@ -561,7 +561,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
               style={{ border: 'none', background: 'none', padding: '10px 12px', fontSize: 12.5, fontWeight: 500,
                 whiteSpace: 'nowrap', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6,
                 color: on ? 'var(--text-primary)' : 'var(--text-muted)',
-                borderBottom: `2px solid ${on ? 'var(--purple-bright)' : 'transparent'}` }}>
+                borderBottom: `2px solid ${on ? 'var(--bronze-bright)' : 'transparent'}` }}>
               {label}
               {ct != null && (
                 <span style={{ fontFamily: MONO, fontSize: 10, borderRadius: 'var(--radius-sm)', padding: '0 6px',
@@ -636,7 +636,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
                           <div key={i} style={{ display: 'contents' }}>
                             <dt style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{b.desc}</dt>
                             <dd style={{ margin: 0, fontFamily: MONO, fontSize: 12, textAlign: 'right',
-                              color: b.points < 0 ? 'var(--green)' : 'var(--purple-bright)' }}>{b.points > 0 ? '+' : ''}{b.points}</dd>
+                              color: b.points < 0 ? 'var(--green)' : 'var(--bronze-bright)' }}>{b.points > 0 ? '+' : ''}{b.points}</dd>
                           </div>
                         ))}
                       </dl>
@@ -739,7 +739,7 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
                   <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Reference</dt>
                   <dd style={{ margin: 0 }}>
                     <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(v.id)}`} target="_blank" rel="noopener noreferrer"
-                      data-nogreek style={{ color: 'var(--purple-bright)', fontFamily: MONO, fontSize: 12 }}>nvd.nist.gov/vuln/detail/{v.id} ↗</a>
+                      data-nogreek style={{ color: 'var(--bronze-bright)', fontFamily: MONO, fontSize: 12 }}>nvd.nist.gov/vuln/detail/{v.id} ↗</a>
                   </dd>
                 </dl>
               </div>
@@ -837,7 +837,7 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
             <div key={`f${i}`} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 12px', marginBottom: 6,
               border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-surface)' }}>
               <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 7px', borderRadius: 'var(--radius-sm)', flex: '0 0 auto',
-                color: 'var(--purple-bright)', border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)' }}>{f.stage}</span>
+                color: 'var(--bronze-bright)', border: '1px solid color-mix(in srgb, var(--bronze-bright) 40%, transparent)' }}>{f.stage}</span>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-secondary)', flex: '0 0 auto' }}>{f.tool}</span>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.detail}</span>
             </div>
@@ -889,7 +889,7 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
 }
 
 // Scan-tool tags (row tags, Select-box counters, scan-panel rail) all use the theme accent
-// (--purple-bright) so they read as one system and rebind with the active theme.
+// (--bronze-bright) so they read as one system and rebind with the active theme.
 // The five named Scan tools; everything else buckets into "other".
 const SCAN_TOOLS5 = ['nuclei', 'ffuf', 'feroxbuster', 'nikto', 'nmap'];
 
@@ -1691,7 +1691,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           background: 'var(--bg-panel)', overflow: 'hidden' }}>
           <Stat first label="Surface" value={state!.nodes.length} sub="Hosts + IPs" dot="var(--text-muted)" />
           <Stat label="Alive" value={answeredCount} sub="Answering HTTP/S" dot="var(--green)" />
-          <Stat label="Selected" value={selectedCount} sub="Promoted" dot="var(--purple-bright)" />
+          <Stat label="Selected" value={selectedCount} sub="Promoted" dot="var(--bronze-bright)" />
           <Stat label="Findings" value={findingsTotal} sub="From Deep" dot="var(--red)" />
         </div>
       )}
@@ -1799,7 +1799,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               <a className="btn-secondary btn-sm" href={funnelHtmlUrl(engId, xlsxScope)}
                 onClick={e => {
                   // Pass the operator's live theme accent so the export matches what they see.
-                  const acc = getComputedStyle(document.documentElement).getPropertyValue('--purple-bright').trim();
+                  const acc = getComputedStyle(document.documentElement).getPropertyValue('--bronze-bright').trim();
                   if (acc) { e.preventDefault(); window.location.href = funnelHtmlUrl(engId, xlsxScope, false, acc); }
                 }}
                 style={{ textDecoration: 'none' }}
@@ -1891,7 +1891,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               <div key={s} title={STAGE_RUN[s] ?? ''} style={{
                 position: 'relative', flex: '1 0 auto', minWidth: 108, padding: '9px 12px', cursor: 'default',
                 borderLeft: i === 0 ? 'none' : '1px solid var(--border)',
-                background: isCurrent ? 'rgba(var(--purple-rgb),0.08)' : 'transparent',
+                background: isCurrent ? 'rgba(var(--bronze-rgb),0.08)' : 'transparent',
                 opacity: isPending ? 0.5 : 1,
               }}>
                 {canRerun && (
@@ -1926,14 +1926,14 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                 {/* cohort bar — width = alive nodes reaching this stage / seed cohort */}
                 <div style={{ height: 4, borderRadius: 2, background: 'var(--border)', marginTop: 6, overflow: 'hidden' }}>
                   <div style={{ height: '100%', borderRadius: 2, width: `${Math.round((passed / base) * 100)}%`,
-                    background: isCurrent ? 'var(--purple)' : isDone ? 'rgba(var(--purple-rgb),0.5)' : 'var(--text-muted)' }} />
+                    background: isCurrent ? 'var(--bronze)' : isDone ? 'rgba(var(--bronze-rgb),0.5)' : 'var(--text-muted)' }} />
                 </div>
                 </>)}
                 {/* Estimated wall-time — on the running stage, else the next to run. Reflects
                     host count × stage cost × stealth profile; updates when the profile changes. */}
                 {s !== 'select' && s === estTargetStage && state?.pacing && (
                   <div style={{ fontSize: 'var(--text-xs)', marginTop: 5, fontFamily: MONO,
-                    color: isRunning ? 'var(--purple-bright)' : 'var(--text-secondary)' }}
+                    color: isRunning ? 'var(--bronze-bright)' : 'var(--text-secondary)' }}
                     title={`Estimated wall-time for ${STAGE_LABEL[s] ?? s} at the "${state.stealth_profile}" stealth profile, from the host count. Assumes the fast batched probe; change the profile to see it update.`}>
                     {isRunning ? 'running · ' : 'next · '}est {fmtDur(estSeconds(s) ?? 0)}
                   </div>
@@ -1949,8 +1949,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           just those hosts (scoped server-side), without re-running it over the whole cohort. */}
       {seeded && pickedCount > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-          padding: '8px 12px', border: '1px solid var(--purple-bright)', borderRadius: 6,
-          background: 'color-mix(in srgb, var(--purple-bright) 8%, transparent)' }}>
+          padding: '8px 12px', border: '1px solid var(--bronze-bright)', borderRadius: 6,
+          background: 'color-mix(in srgb, var(--bronze-bright) 8%, transparent)' }}>
           <span style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', fontWeight: 600 }}>
             {pickedCount} host{pickedCount > 1 ? 's' : ''} selected
           </span>
@@ -2074,9 +2074,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                     ))}
                     {/* Extra responding web ports (host-node + port-children) — each its own sub-row. */}
                     {(n.ports ?? []).filter(p => p.port !== n.port).map(p => (
-                      <tr key={`${n.value}:${p.port}`} style={{ borderTop: '1px dotted var(--border)', background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)' }}>
+                      <tr key={`${n.value}:${p.port}`} style={{ borderTop: '1px dotted var(--border)', background: 'color-mix(in srgb, var(--bronze-bright) 4%, transparent)' }}>
                         <td colSpan={9} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-                          <span style={{ color: 'var(--purple-bright)' }}>↳ :{p.port}</span>
+                          <span style={{ color: 'var(--bronze-bright)' }}>↳ :{p.port}</span>
                           {' '}<span style={{ color: statusColor(p.http_status) }}>{p.scheme}/{p.http_status ?? '—'}</span>
                           {p.title ? ` · ${p.title}` : ''}{p.server ? ` · ${p.server}` : ''}
                           {p.screenshot && (
@@ -2295,7 +2295,7 @@ function AddHostModal({ engId, onClose, onAdded }: {
       </div>
       <textarea data-nogreek
         style={{ ...inp, minHeight: 130, resize: 'vertical',
-          outline: dragOver ? '2px dashed var(--purple-bright)' : undefined, outlineOffset: 2 }}
+          outline: dragOver ? '2px dashed var(--bronze-bright)' : undefined, outlineOffset: 2 }}
         autoFocus value={text}
         onChange={e => setText(e.target.value)}
         onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') save(); }}
@@ -2383,7 +2383,7 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
   );
   const H4 = ({ children }: { children: ReactNode }) => (
     <h4 style={{ margin: '18px 0 7px', fontSize: 'var(--text-xs)', letterSpacing: '0.07em', textTransform: 'uppercase',
-      color: 'var(--purple-bright)', borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>{children}</h4>
+      color: 'var(--bronze-bright)', borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>{children}</h4>
   );
   const lead: CSSProperties = { color: 'var(--text-secondary)', fontSize: 'var(--text-base)', lineHeight: 1.5 };
   const dl: CSSProperties = { margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '3px 14px' };
@@ -2393,7 +2393,7 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
   return (
     <Modal onClose={onClose} ariaLabel="Codex, reading the Active table" maxWidth={820}
       scroll padding="22px 26px 26px">
-      <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Codex</h3>
+      <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--bronze-bright)', letterSpacing: '0.06em' }}>Codex</h3>
         <p style={{ margin: '0 0 16px', ...lead }}>
           How to read the Active table: every column, colour and badge, and how a host earns its Priority.
         </p>
@@ -2411,8 +2411,8 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
               style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '2px 10px', borderRadius: 4,
                 cursor: 'pointer', textTransform: 'capitalize',
                 color: p === cmdProfile ? 'var(--bg-panel)' : 'var(--text-secondary)',
-                background: p === cmdProfile ? 'var(--purple-bright)' : 'var(--bg-surface)',
-                border: `1px solid ${p === cmdProfile ? 'var(--purple-bright)' : 'var(--border)'}` }}>
+                background: p === cmdProfile ? 'var(--bronze-bright)' : 'var(--bg-surface)',
+                border: `1px solid ${p === cmdProfile ? 'var(--bronze-bright)' : 'var(--border)'}` }}>
               {p}
             </button>
           ))}
@@ -2644,7 +2644,7 @@ function StatusCell({ n, onFields }: { n: FunnelNode; onFields: (v: string, f: N
 // A small accent dot marking a field the operator manually overrode (survives re-probes).
 function EditedDot() {
   return <span title="Manually edited; survives stage re-runs"
-    style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--purple-bright)',
+    style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--bronze-bright)',
       display: 'inline-block', flex: '0 0 auto', cursor: 'default' }} />;
 }
 
@@ -2679,7 +2679,7 @@ function AnimatedNumber({ value, dash }: { value: number; dash?: boolean }) {
   }, [value]);
   return (
     <span style={{
-      textShadow: glow ? '0 0 14px rgba(var(--purple-rgb),0.55)' : '0 0 0 rgba(var(--purple-rgb),0)',
+      textShadow: glow ? '0 0 14px rgba(var(--bronze-rgb),0.55)' : '0 0 0 rgba(var(--bronze-rgb),0)',
       transition: 'text-shadow 300ms var(--ease)',
     }}>{dash ? '—' : display}</span>
   );
@@ -2800,8 +2800,8 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
               <button key={k.id} onClick={() => setKind(k.id)}
                 style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '3px 11px', borderRadius: 4, cursor: 'pointer',
                   color: kind === k.id ? 'var(--bg-panel)' : 'var(--text-secondary)',
-                  background: kind === k.id ? 'var(--purple-bright)' : 'var(--bg-surface)',
-                  border: `1px solid ${kind === k.id ? 'var(--purple-bright)' : 'var(--border)'}` }}>
+                  background: kind === k.id ? 'var(--bronze-bright)' : 'var(--bg-surface)',
+                  border: `1px solid ${kind === k.id ? 'var(--bronze-bright)' : 'var(--border)'}` }}>
                 {k.label}
               </button>
             ))}
@@ -2916,7 +2916,7 @@ function FindingLine({ text }: { text: string }) {
     const isPath = kind[1].toLowerCase() === 'path';
     label = isPath ? 'path' : 'web';
     glyph = isPath ? 'P' : 'W';
-    color = 'var(--purple-bright)';
+    color = 'var(--bronze-bright)';
     body = kind[2]; bodyMono = true;
   } else {
     label = 'note';
@@ -3097,9 +3097,9 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
       // two read as one expanded block: the tall detail cell forces a tall row, and the dead space
       // under the short left cells now reads as intentional padding instead of a watermark-lit void.
       ...(scanOpen
-        ? { background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)' }
+        ? { background: 'color-mix(in srgb, var(--bronze-bright) 4%, transparent)' }
         : stepSelected
-          ? { background: 'color-mix(in srgb, var(--purple-bright) 6%, transparent)' }
+          ? { background: 'color-mix(in srgb, var(--bronze-bright) 6%, transparent)' }
           : {}) }}>
       <td style={{ padding: '4px 4px 4px 8px', verticalAlign: 'top' }}>
         {/* onClick carries the shift key + the post-toggle checked state (checkbox flips before
@@ -3147,16 +3147,16 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
         {(n.ports?.length ?? 0) > 1 && (
           <span title={`Answers on ${n.ports!.length} web ports: ${n.ports!.map(p => p.port).join(', ')}. Each shown as a sub-row below`}
             style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)',
-              background: 'color-mix(in srgb, var(--purple-bright) 14%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)',
-              borderRadius: 'var(--radius-sm)', color: 'var(--purple-bright)' }}>
+              background: 'color-mix(in srgb, var(--bronze-bright) 14%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--bronze-bright) 40%, transparent)',
+              borderRadius: 'var(--radius-sm)', color: 'var(--bronze-bright)' }}>
             {n.ports!.length} ports
           </span>
         )}
         {(n.scanned_tools?.length ?? 0) > 0 && (
           <div style={{ display: 'flex', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
             {n.scanned_tools!.map(t => {
-              const cc = 'var(--purple-bright)';   // uniform theme accent (was per-tool toolCat)
+              const cc = 'var(--bronze-bright)';   // uniform theme accent (was per-tool toolCat)
               return (
                 <button key={t} data-nogreek onClick={() => onOpenScan?.(t)}
                   title={`View the ${t} scan output for this host`}
@@ -3175,7 +3175,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
         {STAGE_LABEL[n.stage] ?? n.stage}
         {stepRunning && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginTop: 3,
-            fontSize: 'var(--text-xs)', color: 'var(--purple-bright)' }}>
+            fontSize: 'var(--text-xs)', color: 'var(--bronze-bright)' }}>
             <span className="af-pulse-dot" style={{ width: 6, height: 6, borderRadius: '50%', flex: '0 0 auto' }} />
             {STAGE_LABEL[stepRunning] ?? stepRunning}…
           </div>
@@ -3196,7 +3196,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
             + (n.ai_type.applied ? ' Applied: nudges Priority.' : ' Below the confidence bar, a suggestion only.')
             + ' Pick a type above to override.'}
             style={{ marginTop: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', display: 'flex', alignItems: 'center',
-              gap: 5, cursor: 'default', color: n.ai_type.applied ? 'var(--purple-bright)' : 'var(--text-muted)' }}>
+              gap: 5, cursor: 'default', color: n.ai_type.applied ? 'var(--bronze-bright)' : 'var(--text-muted)' }}>
             <span style={{ letterSpacing: '0.04em' }}>✦ {n.ai_type.type}</span>
             <span style={{ color: 'var(--text-muted)' }}>
               {Math.round(n.ai_type.confidence * 100)}%{n.ai_type.applied ? '' : ' · low'}
@@ -3250,7 +3250,7 @@ function ScanSummary({ summary, onJump }: { summary: Record<string, string[]>; o
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 5 }}>
         {TILES.map(({ id, label }) => {
           const hosts = summary[id] ?? [];
-          const cc = 'var(--purple-bright)';   // uniform accent across all scan tiles (was per-tool toolCat)
+          const cc = 'var(--bronze-bright)';   // uniform accent across all scan tiles (was per-tool toolCat)
           const has = hosts.length > 0;
           const isOpen = open === id;
           return (
@@ -3475,7 +3475,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
   const aOut = active ? outputs.get(aKey) : undefined;
   const aRunning = aOut?.running ?? false;
   const aRegen = active ? regenIds.has(active.id) : false;
-  const cat = 'var(--purple-bright)';   // uniform theme accent for the scan panel (was per-tool catOf)
+  const cat = 'var(--bronze-bright)';   // uniform theme accent for the scan panel (was per-tool catOf)
   const isNmap = active?.id === 'nmap';   // the two-phase privileged scan — not an editable command
   const isFuzz = active?.id === 'ffuf' || active?.id === 'feroxbuster';   // content discovery → screenshottable
 
@@ -3498,7 +3498,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
   }, [active, isFuzz, shotting, shotCodes, engId, n.value, onChanged]);
 
   return (
-    <div style={{ background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)',
+    <div style={{ background: 'color-mix(in srgb, var(--bronze-bright) 4%, transparent)',
       borderTop: '1px solid var(--border)', borderBottom: '1px solid var(--border)',
       padding: '10px 16px 14px 26px', display: 'flex', flexDirection: 'column', gap: 10,
       // Pin the panel to the left edge so it stays in view while the wide host table scrolls
@@ -3527,7 +3527,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
           <div style={{ display: 'flex', gap: 6, padding: '8px 10px', overflowX: 'auto',
             borderBottom: '1px solid var(--border)' }}>
             {cmds!.map(c => {
-              const cc = 'var(--purple-bright)';   // uniform theme accent (was per-tool catOf)
+              const cc = 'var(--bronze-bright)';   // uniform theme accent (was per-tool catOf)
               const on = c.id === active.id;
               const cRun = outputs.get(keyOf(c.id))?.running ?? false;
               const cWarn = (c.warnings?.length ?? 0) > 0;
@@ -3561,8 +3561,8 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
                   <button onClick={() => regenerateOne(active.id)} disabled={aRegen || aRunning}
                     title="AI-tailor this command to the host's stack, ports and site type"
                     style={{ background: 'transparent',
-                      border: `1px solid ${aRegen ? 'var(--border)' : 'rgba(var(--purple-rgb),0.4)'}`,
-                      color: aRegen ? 'var(--text-muted)' : 'var(--purple-bright)', borderRadius: 5,
+                      border: `1px solid ${aRegen ? 'var(--border)' : 'rgba(var(--bronze-rgb),0.4)'}`,
+                      color: aRegen ? 'var(--text-muted)' : 'var(--bronze-bright)', borderRadius: 5,
                       padding: '3px 11px', display: 'inline-flex', alignItems: 'center', gap: 6,
                       cursor: aRegen ? 'progress' : (aRunning ? 'not-allowed' : 'pointer'),
                       opacity: aRunning && !aRegen ? 0.6 : 1,
@@ -3579,8 +3579,8 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
                         borderRadius: 5, padding: '3px 12px', cursor: 'pointer', fontSize: 'var(--text-sm)', fontFamily: MONO,
                         letterSpacing: '0.04em' }}>■ Halt</button>
                   : <button onClick={() => (isNmap ? runNmap(aKey) : runCmd(aKey, aVal, undefined, active.tool))} disabled={aRegen}
-                      style={{ background: 'rgba(var(--purple-rgb),0.2)',
-                        border: '1px solid rgba(var(--purple-rgb),0.5)', color: 'var(--purple-bright)',
+                      style={{ background: 'rgba(var(--bronze-rgb),0.2)',
+                        border: '1px solid rgba(var(--bronze-rgb),0.5)', color: 'var(--bronze-bright)',
                         borderRadius: 5, padding: '3px 14px', cursor: aRegen ? 'not-allowed' : 'pointer',
                         fontSize: 'var(--text-sm)', fontFamily: MONO, letterSpacing: '0.04em' }}>▶ Run</button>}
               </div>
@@ -3620,9 +3620,9 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
                           title={`${sw.flag}: ${sw.hint}`}
                           style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.02em',
                             cursor: aRunning ? 'not-allowed' : 'pointer', padding: '2px 9px', borderRadius: 'var(--radius-sm)',
-                            color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
-                            background: on ? 'color-mix(in srgb, var(--purple-bright) 16%, transparent)' : 'transparent',
-                            border: `1px solid ${on ? 'color-mix(in srgb, var(--purple-bright) 55%, transparent)' : 'var(--border)'}` }}>
+                            color: on ? 'var(--bronze-bright)' : 'var(--text-secondary)',
+                            background: on ? 'color-mix(in srgb, var(--bronze-bright) 16%, transparent)' : 'transparent',
+                            border: `1px solid ${on ? 'color-mix(in srgb, var(--bronze-bright) 55%, transparent)' : 'var(--border)'}` }}>
                           {on ? '● ' : '○ '}{sw.label}
                         </button>
                       );

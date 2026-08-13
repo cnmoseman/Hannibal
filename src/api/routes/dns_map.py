@@ -8,7 +8,7 @@ from __future__ import annotations
 from src.api.routes.report_common import _esc
 
 
-_ASN_PALETTE = ["var(--purple)", "var(--blue)", "var(--green)", "var(--yellow)", "var(--red)", "var(--purple-bright)"]
+_ASN_PALETTE = ["var(--bronze)", "var(--blue)", "var(--green)", "var(--yellow)", "var(--red)", "var(--bronze-bright)"]
 
 # High safety bounds so the map can show ALL resolving subdomains (scan + imported), not a
 # legibility-trimmed subset. The SVG scrolls; these only guard against pathological sizes.
@@ -218,7 +218,7 @@ def _dns_map_from_graph(g: dict) -> tuple[str, int]:
         lane_x = host_x2 + 20 + lane_pos.get(i, 0) * LANE_STEP
         for ip in (n.get("ips") or []):
             if ip in ip_y:
-                elbow(host_x2, y_host(i), X_IP, ip_y[ip], "var(--purple)", 0.5, mx=lane_x)
+                elbow(host_x2, y_host(i), X_IP, ip_y[ip], "var(--bronze)", 0.5, mx=lane_x)
 
     # ── Column headers ───────────────────────────────────────────────────────
     for x, label in [(X_ROOT, "DOMAIN"), (X_CAT - CAT_R, "RECORDS"),
@@ -227,9 +227,9 @@ def _dns_map_from_graph(g: dict) -> tuple[str, int]:
 
     # ── Root (apex) node ─────────────────────────────────────────────────────
     p.append(f"<rect x='{X_ROOT}' y='{root_y-ROOT_H/2:.0f}' width='{ROOT_W}' height='{ROOT_H}' rx='6' "
-             f"fill='var(--surface)' stroke='var(--purple)' stroke-width='1.5'/>")
+             f"fill='var(--surface)' stroke='var(--bronze)' stroke-width='1.5'/>")
     p.append(f"<text x='{X_ROOT+ROOT_W/2:.0f}' y='{root_y+4:.0f}' text-anchor='middle' font-size='11' "
-             f"font-weight='600' fill='var(--purple-bright)'>{_esc_(apex)}</text>")
+             f"font-weight='600' fill='var(--bronze-bright)'>{_esc_(apex)}</text>")
 
     # ── Category circles ─────────────────────────────────────────────────────
     for label in cat_y:
@@ -240,7 +240,7 @@ def _dns_map_from_graph(g: dict) -> tuple[str, int]:
                  f"fill='var(--text)'>{_esc_(label)}</text>")
 
     # ── Host boxes (colour-coded by record type) ─────────────────────────────
-    kstroke = {"ns": "var(--muted)", "mx": "var(--blue)", "sub": "var(--green)", "apex": "var(--purple)"}
+    kstroke = {"ns": "var(--muted)", "mx": "var(--blue)", "sub": "var(--green)", "apex": "var(--bronze)"}
     ktag = {"ns": "NS", "mx": "MX", "sub": "A", "apex": "A"}
     for i, n in enumerate(rows):
         yr, kind = y_host(i), n.get("kind", "sub")

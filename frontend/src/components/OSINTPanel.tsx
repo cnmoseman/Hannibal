@@ -35,13 +35,13 @@ interface Dork { category: string; query: string; description: string; search_ur
 const STRUCTURED_CHECKS = new Set(['cert_transparency', 'port_scan', 'dns_graph']);
 
 const SECTION: CSSProperties = { background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 'var(--space-3)' };
-const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple)', marginBottom: 'var(--space-2)', letterSpacing: '0.08em' };
+const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--bronze)', marginBottom: 'var(--space-2)', letterSpacing: '0.08em' };
 // Screenshot thumbnail sizes — column min-width + image height per option.
 type ShotSize = 'S' | 'M' | 'L';
 const SHOT_SIZES: Record<ShotSize, { col: number; h: number }> = {
   S: { col: 132, h: 94 }, M: { col: 210, h: 150 }, L: { col: 340, h: 250 },
 };
-const CHIP: CSSProperties = { background: 'rgba(var(--purple-rgb),0.08)', border: '1px solid var(--purple-dim)', color: 'var(--purple-bright)', fontSize: 'var(--text-sm)', padding: 'var(--space-1) var(--space-2)', borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontFamily: 'var(--font-mono)', textDecoration: 'none', display: 'inline-block' };
+const CHIP: CSSProperties = { background: 'rgba(var(--bronze-rgb),0.08)', border: '1px solid var(--bronze-dim)', color: 'var(--bronze-bright)', fontSize: 'var(--text-sm)', padding: 'var(--space-1) var(--space-2)', borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontFamily: 'var(--font-mono)', textDecoration: 'none', display: 'inline-block' };
 const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)', padding: 'var(--space-2) var(--space-2-5)' };
 const DEFAULT_DORK_CATS: Record<string, string> = {
   documents: 'Document Discovery', classified: 'Confidential / Classified Markings',
@@ -59,7 +59,7 @@ const DEFAULT_DORK_CATS: Record<string, string> = {
   code_leaks: 'Code & Paste Leaks', cloud_storage: 'Cloud Storage Buckets',
   artifacts: 'Artifact & Backend Services', disclosures: 'Public Disclosures & Bounty',
 };
-const LOG_COLOR: Record<string, string> = { progress: 'var(--text-muted)', finding: 'var(--purple-bright)', error: 'var(--red)', info: 'var(--green)' };
+const LOG_COLOR: Record<string, string> = { progress: 'var(--text-muted)', finding: 'var(--bronze-bright)', error: 'var(--red)', info: 'var(--green)' };
 
 const LinkChip = ({ href, label }: { href: string; label: string }) =>
   <a href={safeHref(href)} target="_blank" rel="noopener noreferrer" style={CHIP}>{label}</a>;
@@ -91,7 +91,7 @@ function identifyHash(raw: string): string {
 function pill(active: boolean): CSSProperties {
   // Active state mirrors the tokenised `.palette-item.active` selection idiom (accent tint +
   // primary text + accent border) so pills rebind cleanly in light/beige — no hardcoded hex.
-  return { background: active ? 'var(--purple-bg)' : 'var(--bg-black)', color: active ? 'var(--text-primary)' : 'var(--text-muted)', border: `1px solid ${active ? 'var(--purple)' : 'var(--border)'}`, borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontFamily: 'var(--font-mono)' };
+  return { background: active ? 'var(--bronze-bg)' : 'var(--bg-black)', color: active ? 'var(--text-primary)' : 'var(--text-muted)', border: `1px solid ${active ? 'var(--bronze)' : 'var(--border)'}`, borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontFamily: 'var(--font-mono)' };
 }
 
 export function OSINTPanel({ engagement }: Props) {
@@ -648,8 +648,8 @@ export function OSINTPanel({ engagement }: Props) {
                   <button key={c || 'all'} onClick={() => setShotCat(c)}
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: 'var(--space-0-5) var(--space-2-5)', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
                       color: shotCat === c ? 'var(--on-accent)' : 'var(--text-secondary)',
-                      background: shotCat === c ? 'var(--purple)' : 'var(--bg-surface)',
-                      border: `1px solid ${shotCat === c ? 'var(--purple)' : 'var(--border)'}` }}>
+                      background: shotCat === c ? 'var(--bronze)' : 'var(--bg-surface)',
+                      border: `1px solid ${shotCat === c ? 'var(--bronze)' : 'var(--border)'}` }}>
                     {c || 'All'}
                   </button>
                 ))}
@@ -664,7 +664,7 @@ export function OSINTPanel({ engagement }: Props) {
                 {(['S', 'M', 'L'] as ShotSize[]).map(sz => (
                   <button key={sz} onClick={() => setShotSize(sz)}
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: 'var(--space-0-5) var(--space-2-5)', border: 'none', cursor: 'pointer',
-                      background: shotSize === sz ? 'var(--purple)' : 'var(--bg-surface)',
+                      background: shotSize === sz ? 'var(--bronze)' : 'var(--bg-surface)',
                       color: shotSize === sz ? 'var(--on-accent)' : 'var(--text-secondary)' }}>{sz}</button>
                 ))}
               </div>
@@ -805,7 +805,7 @@ export function OSINTPanel({ engagement }: Props) {
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', flex: 1 }}>
                   theHarvester and Misc sources
                 </span>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', minWidth: 38, textAlign: 'right' }}>{selCount} on</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--bronze-bright)', minWidth: 38, textAlign: 'right' }}>{selCount} on</span>
                 <Chevron open={thOpen} color="var(--text-muted)" />
               </button>
               {thOpen && (
@@ -819,7 +819,7 @@ export function OSINTPanel({ engagement }: Props) {
                     const secCats = [...new Set(secSources.map(s => s.category))];
                     return (
                     <div key={secKey} style={{ marginBottom: 'var(--space-2-5)' }}>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', paddingBottom: 'var(--space-1)', marginBottom: 'var(--space-1-5)' }}>{secKey === 'theharvester' ? 'theHarvester' : 'Misc'}</div>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--bronze-bright)', textTransform: 'uppercase', letterSpacing: '0.08em', borderBottom: '1px solid var(--border)', paddingBottom: 'var(--space-1)', marginBottom: 'var(--space-1-5)' }}>{secKey === 'theharvester' ? 'theHarvester' : 'Misc'}</div>
                       {secCats.map(cat => (
                     <div key={cat} style={{ marginBottom: 'var(--space-2)' }}>
                       <div style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: 'var(--space-1) 0 var(--space-1)' }}>{cat}</div>
@@ -974,14 +974,14 @@ export function OSINTPanel({ engagement }: Props) {
                     style={{ ...CHIP, padding: 'var(--space-0-5) var(--space-2)', fontSize: 'var(--text-xs)', flexShrink: 0 }}
                   >▶ Run</button>
                 </div>
-                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{step.rationale}{step.technique_id && <a href={mitreUrl(step.technique_id)} target="_blank" rel="noreferrer" style={{ marginLeft: 'var(--space-2)', color: 'var(--purple-bright)', fontSize: 'var(--text-2xs)', textDecoration: 'none' }}>{step.technique_id}</a>}</div>
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{step.rationale}{step.technique_id && <a href={mitreUrl(step.technique_id)} target="_blank" rel="noreferrer" style={{ marginLeft: 'var(--space-2)', color: 'var(--bronze-bright)', fontSize: 'var(--text-2xs)', textDecoration: 'none' }}>{step.technique_id}</a>}</div>
               </div>
             ))}
           </div>
 
           {/* Inline command runner — stays on this page */}
           {inlineCmd !== null && (
-            <div style={{ marginBottom: 'var(--space-2-5)', background: 'var(--bg-black)', border: '1px solid var(--purple-dim)', borderRadius: 'var(--radius-xs)', padding: 'var(--space-2-5)' }}>
+            <div style={{ marginBottom: 'var(--space-2-5)', background: 'var(--bg-black)', border: '1px solid var(--bronze-dim)', borderRadius: 'var(--radius-xs)', padding: 'var(--space-2-5)' }}>
               <div style={{ ...LABEL, marginBottom: 'var(--space-1-5)' }}>ADJUST & RUN</div>
               <div style={{ display: 'flex', gap: 'var(--space-1-5)', marginBottom: 'var(--space-1-5)', alignItems: 'flex-start' }}>
                 <Textarea value={inlineCmd} onChange={e => setInlineCmd(e.target.value)} rows={2} style={{ flex: 1, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)' }} />
@@ -1110,7 +1110,7 @@ export function OSINTPanel({ engagement }: Props) {
         )}
         {dorkRunError && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--red)', fontFamily: 'var(--font-mono)' }}>{dorkRunError}</div>}
         {confidentCount > 0 && (
-          <div style={{ ...SECTION, borderColor: 'var(--purple-dim)' }}>
+          <div style={{ ...SECTION, borderColor: 'var(--bronze-dim)' }}>
             <div style={LABEL}>AI VERIFICATION</div>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
               Hand the {confidentCount} confident hit{confidentCount === 1 ? '' : 's'} to an AI assistant. It fetches off-site pages, judges what's genuinely high-value, and returns a to-verify shortlist.
@@ -1720,7 +1720,7 @@ function PortBlock({ d }: { d: Record<string, unknown> }) {
   return (
     <div style={{ ...BLOCK, flexDirection: 'row', flexWrap: 'wrap' }}>
       {open.map(p => (
-        <span key={p.port} title={p.banner || undefined} style={{ ...CHIP_SD, color: 'var(--purple-bright)', borderColor: 'var(--purple-dim)' }}>
+        <span key={p.port} title={p.banner || undefined} style={{ ...CHIP_SD, color: 'var(--bronze-bright)', borderColor: 'var(--bronze-dim)' }}>
           {p.port}{p.banner ? ' ·' : ''}
         </span>
       ))}
@@ -1841,7 +1841,7 @@ function MsftBlock({ d }: { d: Record<string, unknown> }) {
   ) : null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
-      <div style={{ color: 'var(--purple-bright)', fontWeight: 600 }}>Microsoft 365 / Entra tenant</div>
+      <div style={{ color: 'var(--bronze-bright)', fontWeight: 600 }}>Microsoft 365 / Entra tenant</div>
       {row('Federation', d.federation ?? d.namespace_type)}
       {row('Tenant ID', d.tenant_id)}
       {row('Brand', d.federation_brand)}
@@ -1898,7 +1898,7 @@ function ReconCodexModal({ onClose }: { onClose: () => void }) {
       scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
       <IconButton onClick={onClose} title="Close Codex"
         style={{ position: 'absolute', top: 12, right: 14 }}>✕</IconButton>
-        <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Recon Codex</h3>
+        <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--bronze-bright)', letterSpacing: '0.06em' }}>Recon Codex</h3>
         <p style={{ margin: '0 0 4px', ...lead }}>
           Exactly what the passive scan runs, in order. Passive means no packets to the target's own
           infrastructure except plain DNS. Everything else reads third-party datasets. Every command
@@ -1907,14 +1907,14 @@ function ReconCodexModal({ onClose }: { onClose: () => void }) {
         {RECON_CODEX.map(sec => (
           <Fragment key={sec.title}>
             <h4 style={{ margin: '18px 0 7px', fontSize: 'var(--text-xs)', letterSpacing: '0.07em', textTransform: 'uppercase',
-              color: 'var(--purple-bright)', borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>
+              color: 'var(--bronze-bright)', borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>
               {sec.title}
               {sec.note ? <span style={{ color: 'var(--text-muted)', textTransform: 'none', letterSpacing: 0 }}> · {sec.note}</span> : null}
             </h4>
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 16px' }}>
               {sec.rows.map(([cmd, desc]) => (
                 <Fragment key={cmd}>
-                  <dt data-nogreek style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--purple-bright)', whiteSpace: 'nowrap' }}>{cmd}</dt>
+                  <dt data-nogreek style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--bronze-bright)', whiteSpace: 'nowrap' }}>{cmd}</dt>
                   <dd style={{ margin: 0, color: 'var(--text-muted)', fontSize: 'var(--text-base)', lineHeight: 1.5 }}>{desc}</dd>
                 </Fragment>
               ))}

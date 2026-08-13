@@ -19,16 +19,16 @@ const VIRTUALIZE_OVER = 100;
 interface Props { engagement: Engagement | null; }
 
 const SECTION: CSSProperties = { background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 6, padding: 12 };
-const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple)', marginBottom: 8, letterSpacing: '0.08em' };
+const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--bronze)', marginBottom: 8, letterSpacing: '0.08em' };
 const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, padding: '8px 10px' };
 const MONO: CSSProperties = { fontFamily: 'var(--font-mono)' };
 
 
 function pill(active: boolean, color?: string): CSSProperties {
   return {
-    background: active ? (color || 'var(--purple)') : 'var(--bg-black)',
+    background: active ? (color || 'var(--bronze)') : 'var(--bg-black)',
     color: active ? 'var(--on-accent)' : 'var(--text-muted)',
-    border: `1px solid ${active ? (color || 'var(--purple)') : 'var(--border)'}`,
+    border: `1px solid ${active ? (color || 'var(--bronze)') : 'var(--border)'}`,
     borderRadius: 4, cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: '3px 9px',
   };
 }
@@ -462,8 +462,8 @@ export function ParserPanel({ engagement }: Props) {
           onClick={() => inputRef.current?.click()}
           onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
           style={{
-            border: `1.5px dashed ${dragOver ? 'var(--purple)' : 'var(--border)'}`,
-            background: dragOver ? 'rgba(var(--purple-rgb),0.06)' : 'transparent',
+            border: `1.5px dashed ${dragOver ? 'var(--bronze)' : 'var(--border)'}`,
+            background: dragOver ? 'rgba(var(--bronze-rgb),0.06)' : 'transparent',
             borderRadius: 6, padding: '20px 12px', textAlign: 'center', cursor: 'pointer',
             color: 'var(--text-muted)', fontSize: 'var(--text-base)',
           }}>
@@ -594,7 +594,7 @@ export function ParserPanel({ engagement }: Props) {
               <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ ...MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>SOURCES</span>
                 {result.sources.length
-                  ? result.sources.map(s => <Badge key={s} color="var(--purple-bright)">{s}</Badge>)
+                  ? result.sources.map(s => <Badge key={s} color="var(--bronze-bright)">{s}</Badge>)
                   : <span style={{ ...MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>None detected</span>}
               </span>
             </div>
@@ -723,7 +723,7 @@ function TargetRow({ t, selected, onSelect }: { t: ParseTarget; selected: boolea
           hence aria-haspopup="dialog". Native button chrome neutralized to keep the card look. */}
       <button type="button" onClick={onSelect} aria-haspopup="dialog" aria-label={`Target ${t.name}: open details`}
         style={{ ...CARD, appearance: 'none', font: 'inherit', textAlign: 'left', width: '100%', cursor: 'pointer',
-          borderColor: selected ? 'var(--purple)' : 'var(--border)', display: 'flex', gap: 10, alignItems: 'center' }}>
+          borderColor: selected ? 'var(--bronze)' : 'var(--border)', display: 'flex', gap: 10, alignItems: 'center' }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: severityColor(t.severity), flexShrink: 0 }} />
         <span style={{ ...MONO, fontSize: 'var(--text-base)', color: t.enabled ? 'var(--text-primary)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
         <Badge color="var(--text-muted)" title={typeInfo(t.type)}>{t.type}</Badge>
@@ -759,7 +759,7 @@ function TargetDetail({ t, onClose }: { t: ParseTarget; onClose: () => void }) {
         {t.domain && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', ...MONO }}>domain: {t.domain}</div>}
         {t.reasons.length > 0 && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--purple)', letterSpacing: '0.06em' }}>REASONS</div>
+            <div style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--bronze)', letterSpacing: '0.06em' }}>REASONS</div>
             {t.reasons.map((r, i) => (
               <div key={i} style={{ display: 'flex', gap: 8, fontSize: 'var(--text-sm)', alignItems: 'baseline' }}>
                 <span style={{ color: severityColor(r.severity), ...MONO, fontSize: 'var(--text-2xs)', minWidth: 54 }}>{r.severity}</span>

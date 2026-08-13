@@ -160,7 +160,7 @@ function VaultRecoveryCard() {
           <div data-nogreek style={{ position: 'relative', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', letterSpacing: '0.06em', wordBreak: 'break-all', userSelect: 'all', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 6, padding: '14px 46px 14px 16px' }}>
             {code}
             <button type="button" onClick={() => void copy()} aria-label={copied ? 'Recovery code copied' : 'Copy recovery code'} title="Copy recovery code"
-              style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-elevated)', color: copied ? 'var(--purple-bright)' : 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', padding: 0 }}>
+              style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-elevated)', color: copied ? 'var(--bronze-bright)' : 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', padding: 0 }}>
               {copied ? (
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
               ) : (
@@ -413,7 +413,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                     border: 'none', cursor: 'pointer', fontSize: 'var(--text-base)', fontWeight: 600,
                     // AA-safe active state: accent tint + primary ink (white-on-solid-accent
                     // failed contrast on the lighter hues). Matches the sidebar-nav active row.
-                    background: active ? 'color-mix(in srgb, var(--purple) 18%, transparent)' : 'transparent',
+                    background: active ? 'color-mix(in srgb, var(--bronze) 18%, transparent)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}>
                   <ModeIcon m={m} />
@@ -514,7 +514,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           }}>
             <span style={{
               display: 'inline-block', width: 14, height: 14, borderRadius: 3,
-              background: 'var(--purple)',
+              background: 'var(--bronze)',
             }} />
             Current accent
             <div style={{ marginLeft: 'auto' }}>

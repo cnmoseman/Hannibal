@@ -45,7 +45,7 @@ function Subsection({ title, count, children, style, defaultOpen = true, maxHeig
       <Disclosure
         open={open}
         onToggle={() => setOpen(o => !o)}
-        summaryStyle={{ ...MONO, fontSize: 'var(--text-2xs)', color: 'var(--purple)', letterSpacing: '0.06em', marginBottom: open ? 4 : 0,
+        summaryStyle={{ ...MONO, fontSize: 'var(--text-2xs)', color: 'var(--bronze)', letterSpacing: '0.06em', marginBottom: open ? 4 : 0,
           display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
         regionStyle={maxHeight ? { maxHeight, overflowY: 'auto', overflowX: 'hidden' } : undefined}
         summary={<>
@@ -180,7 +180,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
   const compliantPct = devices ? Math.round(100 * devices.compliant / devices.total) : 0;
 
   return (
-    <div data-nogreek style={{ ...SECTION, borderColor: 'color-mix(in srgb, var(--purple) 30%, var(--border))' }}>
+    <div data-nogreek style={{ ...SECTION, borderColor: 'color-mix(in srgb, var(--bronze) 30%, var(--border))' }}>
       <Disclosure
         open={mainOpen}
         onToggle={() => setMainOpen(o => !o)}
@@ -438,7 +438,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                         <div style={{ padding: '2px 0 6px 18px', marginLeft: 4, marginBottom: 2 }}>
                           {ml.map((m, j) => (
                             <div key={j} style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '1px 0', display: 'flex', gap: 6, alignItems: 'center' }}>
-                              <Badge color={m.type === 'user' ? 'var(--blue)' : m.type === 'sp' ? 'var(--yellow)' : 'var(--purple)'}
+                              <Badge color={m.type === 'user' ? 'var(--blue)' : m.type === 'sp' ? 'var(--yellow)' : 'var(--bronze)'}
                                 style={{ fontSize: 'var(--text-2xs)', padding: '1px 4px' }}>
                                 {m.type === 'sp' ? 'SP' : m.type === 'group' ? 'GRP' : 'USR'}
                               </Badge>

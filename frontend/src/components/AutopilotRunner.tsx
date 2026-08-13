@@ -156,15 +156,15 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
   const sinceStep = lastEventTs.current ? Math.floor((nowTs - lastEventTs.current) / 1000) : 0;
 
   return (
-    <div style={{ borderRadius: 6, border: '1px solid var(--purple)', background: 'rgba(var(--purple-rgb),0.06)', overflow: 'hidden' }}>
+    <div style={{ borderRadius: 6, border: '1px solid var(--bronze)', background: 'rgba(var(--bronze-rgb),0.06)', overflow: 'hidden' }}>
       <div style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--purple-bright)' }}>⚔ Autonomous Run</span>
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--bronze-bright)' }}>⚔ Autonomous Run</span>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>full-auto web-app playbook · scope and tier gated</span>
         {runId && (
           <span style={{
             marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6,
             fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)',
-            color: done ? 'var(--green)' : paused ? 'var(--orange)' : 'var(--purple-bright)',
+            color: done ? 'var(--green)' : paused ? 'var(--orange)' : 'var(--bronze-bright)',
           }}>
             {running && !paused && <span className="scan-dot" aria-hidden="true" />}
             {done ? 'finished' : paused ? 'paused' : 'running'} · {fmtDur(totalElapsed)}
@@ -206,7 +206,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
             {preview.in_scope && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 6, border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', background: 'color-mix(in srgb, var(--red) 7%, transparent)' }}>
                 <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
-                  ⚔ Speak the oath to march on <code style={{ color: 'var(--text-primary)' }}>{preview.target}</code>. Type <code style={{ color: 'var(--purple-bright)' }}>{preview.auth_phrase}</code> to authorize.
+                  ⚔ Speak the oath to march on <code style={{ color: 'var(--text-primary)' }}>{preview.target}</code>. Type <code style={{ color: 'var(--bronze-bright)' }}>{preview.auth_phrase}</code> to authorize.
                 </div>
                 <Input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder={preview.auth_phrase} />
                 <Button variant="primary" onClick={handleStart} disabled={!phraseOk || loading}
@@ -337,7 +337,7 @@ function EventRow({ e }: { e: WireEvent }) {
         : 'stage complete, advancing';
     return (
       <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
-        <span style={{ color: 'var(--purple-bright)', fontStyle: 'normal' }}>[{stage}]</span> → {note}
+        <span style={{ color: 'var(--bronze-bright)', fontStyle: 'normal' }}>[{stage}]</span> → {note}
       </div>
     );
   }
@@ -354,7 +354,7 @@ function EventRow({ e }: { e: WireEvent }) {
     // data-nogreek: the run log is DATA — real commands/output must never be ciphered
     // by the brand transform (a Greekified `-H` reads as `-Ħ` and breaks copy-paste).
     <div style={{ color: 'var(--text-muted)' }} data-nogreek>
-      <span style={{ color: 'var(--purple-bright)' }}>[{stage}]</span> {tag}{' '}
+      <span style={{ color: 'var(--bronze-bright)' }}>[{stage}]</span> {tag}{' '}
       {e.command || e.kind}
       {reasonText ? <span style={{ color: reasonColor }}> · {reasonText}</span> : null}
     </div>

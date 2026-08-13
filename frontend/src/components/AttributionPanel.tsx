@@ -49,7 +49,7 @@ function CandidateRow({ c, onSeed }: { c: AttrCandidate; onSeed: (d: string) => 
       {c.ai && (
         <div style={{ marginTop: 4, marginLeft: 4, display: 'flex', flexDirection: 'column', gap: 3 }}
           title="AI judge verdict: the deciding call, researched on the live web from passive registry / CT / IP-intel sources. The deterministic rules are shown for comparison.">
-          <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.5, color: 'var(--purple-bright)',
+          <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.5, color: 'var(--bronze-bright)',
             display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
             <span style={{ fontFamily: MONO, whiteSpace: 'nowrap' }}>✦ AI: {c.ai.verdict}</span>
             <span style={{ color: 'var(--text-muted)' }}>{Math.round((c.ai.confidence ?? 0) * 100)}%</span>

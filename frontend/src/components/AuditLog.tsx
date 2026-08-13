@@ -24,8 +24,8 @@ const EVENT_STYLE: Record<string, { icon: string; color: string }> = {
   executed: { icon: '▶', color: 'var(--green)' },
   blocked: { icon: '⊘', color: 'var(--red)' },
   error: { icon: '✗', color: 'var(--red)' },
-  scan: { icon: '◎', color: 'var(--purple-bright)' },
-  finding: { icon: '⬡', color: 'var(--purple-bright)' },
+  scan: { icon: '◎', color: 'var(--bronze-bright)' },
+  finding: { icon: '⬡', color: 'var(--bronze-bright)' },
 };
 const eventStyle = (t: string) => EVENT_STYLE[t] ?? { icon: '•', color: 'var(--text-muted)' };
 
@@ -140,9 +140,9 @@ export function AuditLog({ engagement, refreshSignal, active = true }: Props) {
               <button key={v} onClick={() => { setView(v); setPageCount(1); }} aria-pressed={view === v} className="btn-glyph"
                 title={v === 'list' ? 'Command list' : 'Activity timeline'}
                 style={{
-                  background: view === v ? 'var(--purple)' : 'var(--bg-black)',
+                  background: view === v ? 'var(--bronze)' : 'var(--bg-black)',
                   color: view === v ? 'var(--on-accent)' : 'var(--text-muted)',
-                  border: `1px solid ${view === v ? 'var(--purple)' : 'var(--border)'}`,
+                  border: `1px solid ${view === v ? 'var(--bronze)' : 'var(--border)'}`,
                   borderRadius: 3, cursor: 'pointer', lineHeight: 1, padding: '4px 6px', minWidth: 22,
                 }}>
                 {v === 'list' ? (

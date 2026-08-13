@@ -148,10 +148,10 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
               )}
               {history.map((m, i) => (
                 <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 3, alignItems: m.role === 'user' ? 'flex-end' : 'flex-start' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.08em', color: m.role === 'user' ? 'var(--blue)' : 'var(--purple)' }}>
+                  <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.08em', color: m.role === 'user' ? 'var(--blue)' : 'var(--bronze)' }}>
                     {m.role === 'user' ? 'OPERATOR' : 'SCRIBE'}
                   </span>
-                  <div style={{ maxWidth: '92%', fontSize: 'var(--text-base)', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '7px 10px', borderRadius: 6, background: m.role === 'user' ? 'rgba(var(--purple-rgb),0.10)' : 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}>
+                  <div style={{ maxWidth: '92%', fontSize: 'var(--text-base)', lineHeight: 1.5, whiteSpace: 'pre-wrap', wordBreak: 'break-word', padding: '7px 10px', borderRadius: 6, background: m.role === 'user' ? 'rgba(var(--bronze-rgb),0.10)' : 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}>
                     {m.content}
                   </div>
                 </div>
@@ -187,7 +187,7 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
           <Modal onClose={() => setInstrOpen(false)} labelledById="scribe-instr-title" accent={false}
             maxWidth={820} width="70%" scroll
             card={{ height: '74%', display: 'flex', flexDirection: 'column' }}>
-            <div id="scribe-instr-title" style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--purple)', letterSpacing: '0.08em', marginBottom: 8 }}>EXEC REPORT SCRIBE · STEERING INSTRUCTIONS (GLOBAL)</div>
+            <div id="scribe-instr-title" style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--bronze)', letterSpacing: '0.08em', marginBottom: 8 }}>EXEC REPORT SCRIBE · STEERING INSTRUCTIONS (GLOBAL)</div>
             <textarea autoFocus value={instrText} onChange={e => setInstrText(e.target.value)}
               style={{ flex: 1, fontSize: 'var(--text-base)', fontFamily: MONO, resize: 'none', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4, padding: 10, lineHeight: 1.5 }} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>

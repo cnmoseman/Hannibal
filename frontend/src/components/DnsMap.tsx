@@ -17,7 +17,7 @@ const GROUP_W = IP_W + 2 * GPAD;
 const ROOT_X2 = X_ROOT + ROOT_W;
 const HOST_X2 = X_HOST + HOST_W;
 
-const KSTROKE: Record<string, string> = { ns: 'var(--text-muted)', mx: 'var(--blue)', sub: 'var(--green)', apex: 'var(--purple)' };
+const KSTROKE: Record<string, string> = { ns: 'var(--text-muted)', mx: 'var(--blue)', sub: 'var(--green)', apex: 'var(--bronze)' };
 const KTAG: Record<string, string> = { ns: 'NS', mx: 'MX', sub: 'A', apex: 'A' };
 
 const trunc = (s: string, n: number) => { s = String(s); return s.length <= n ? s : s.slice(0, n - 1) + '…'; };
@@ -155,7 +155,7 @@ export default function DnsMap({ data }: { data: DnsGraph }) {
   rows.forEach((n, i) => {
     const laneX = HOST_X2 + 20 + (lanePos[i] ?? 0) * laneStep;
     (n.ips ?? []).forEach(ip => {
-      if (ip in ipY) edges.push(<path key={`hi-${i}-${ip}`} d={elbow(HOST_X2, yHost(i), xIp, ipY[ip], laneX)} fill="none" stroke="var(--purple)" strokeWidth={1} opacity={0.5} />);
+      if (ip in ipY) edges.push(<path key={`hi-${i}-${ip}`} d={elbow(HOST_X2, yHost(i), xIp, ipY[ip], laneX)} fill="none" stroke="var(--bronze)" strokeWidth={1} opacity={0.5} />);
     });
   });
 
@@ -168,8 +168,8 @@ export default function DnsMap({ data }: { data: DnsGraph }) {
           <text key={t} x={x} y={22} fontSize={9} fill="var(--text-muted)">{t}</text>)}
 
         {/* root (apex) */}
-        <rect x={X_ROOT} y={rootY - ROOT_H / 2} width={ROOT_W} height={ROOT_H} rx={6} fill="var(--bg-surface)" stroke="var(--purple)" strokeWidth={1.5} />
-        <text x={X_ROOT + ROOT_W / 2} y={rootY + 4} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--purple-bright)">{trunc(apex, 18)}</text>
+        <rect x={X_ROOT} y={rootY - ROOT_H / 2} width={ROOT_W} height={ROOT_H} rx={6} fill="var(--bg-surface)" stroke="var(--bronze)" strokeWidth={1.5} />
+        <text x={X_ROOT + ROOT_W / 2} y={rootY + 4} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--bronze-bright)">{trunc(apex, 18)}</text>
 
         {/* category circles */}
         {Object.keys(catY).map(label => (

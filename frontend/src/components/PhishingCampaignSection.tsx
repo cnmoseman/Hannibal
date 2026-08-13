@@ -81,7 +81,7 @@ export function PhishingCampaignSection({ engType, value, onChange, engagementId
     <div>
       <div style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
         Phishing Campaign
-        <span style={{ color: 'var(--purple-bright)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>
+        <span style={{ color: 'var(--bronze-bright)', fontWeight: 400, textTransform: 'none', letterSpacing: 0 }}>
           authorization required
         </span>
       </div>

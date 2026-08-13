@@ -738,7 +738,7 @@ def osint_report_sections():
 async def osint_report(engagement_id: str, request: Request):
     """Build and render a styled HTML OSINT report for the engagement.
 
-    Query params carry the live UI theme colors (bg, panel, purple, ...) so the
+    Query params carry the live UI theme colors (bg, panel, bronze, ...) so the
     report matches the system color at generation time. `print=1` auto-opens the
     browser print dialog for Save-as-PDF.
     """

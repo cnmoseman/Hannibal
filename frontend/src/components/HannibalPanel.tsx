@@ -134,7 +134,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
       <div style={{ maxWidth: 720, margin: '0 auto', padding: '24px 24px 60px', display: 'flex', flexDirection: 'column', gap: 22 }}>
 
         <div>
-          <div style={{ fontFamily: 'var(--font-sans)', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>
+          <div style={{ fontFamily: 'var(--font-sans)', fontSize: 16, color: 'var(--bronze-bright)', letterSpacing: '0.06em' }}>
             ⚔ ĦΔΠΠΙΒΔŁ · Autonomous Engagement
           </div>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>
@@ -162,8 +162,8 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
               <button key={t.key} onClick={() => setType(t.key)}
                 style={{
                   flex: 1, padding: '12px 8px', borderRadius: 6, cursor: 'pointer',
-                  border: `1px solid ${type === t.key ? 'var(--purple)' : 'var(--border)'}`,
-                  background: type === t.key ? 'rgba(var(--purple-rgb),0.15)' : 'var(--bg-surface)',
+                  border: `1px solid ${type === t.key ? 'var(--bronze)' : 'var(--border)'}`,
+                  background: type === t.key ? 'rgba(var(--bronze-rgb),0.15)' : 'var(--bg-surface)',
                   textAlign: 'center', transition: 'border-color 0.15s var(--ease), background-color 0.15s var(--ease), color 0.15s var(--ease)',
                 }}
               >
@@ -295,7 +295,7 @@ function StatusPill({ status }: { status: string }) {
   const map: Record<string, { label: string; color: string }> = {
     draft: { label: 'Draft', color: 'var(--text-muted)' },
     changes_requested: { label: 'Changes requested', color: 'var(--red)' },
-    ai_approved: { label: 'AI-approved · awaiting sign-off', color: 'var(--purple-bright)' },
+    ai_approved: { label: 'AI-approved · awaiting sign-off', color: 'var(--bronze-bright)' },
     approved: { label: 'Approved ✓', color: 'var(--green)' },
     stale: { label: 'Stale · re-review', color: 'var(--orange)' },
   };

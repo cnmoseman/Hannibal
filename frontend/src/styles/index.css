@@ -12,12 +12,12 @@
   /* Accent — rebound at runtime by applyTheme(). Base fallback = bronze-normal (the
      default theme), so first paint before JS, or any no-JS path, reads on-brand bronze
      rather than the old first-build purple. */
-  --purple: #c08a3e;
-  --purple-bright: #e0b063;
-  --purple-dim: #8a5e22;
-  --purple-bg: rgba(192,138,62,0.14);
-  --purple-rgb: 192,138,62;
-  --purple-bright-rgb: 224,176,99;
+  --bronze: #c08a3e;
+  --bronze-bright: #e0b063;
+  --bronze-dim: #8a5e22;
+  --bronze-bg: rgba(192,138,62,0.14);
+  --bronze-rgb: 192,138,62;
+  --bronze-bright-rgb: 224,176,99;
   /* Ink placed ON the accent (solid buttons, checked switch track). Rebound at runtime by
      applyTheme() from the accent's luminance — white on dark accents, near-black on pale
      ones. Fallback below matches the bronze-normal default (a pale gold → dark ink). */
@@ -25,8 +25,8 @@
   --on-accent-bright: #111111;
   /* Accent used AS TEXT (section headers, active tab labels) on panel/surface backgrounds.
      In dark mode the bright accent is legible; in light/beige the pale accent hues fail
-     contrast, so those modes swap in the darker --purple-dim (see the mode overrides). */
-  --accent-text: var(--purple-bright);
+     contrast, so those modes swap in the darker --bronze-dim (see the mode overrides). */
+  --accent-text: var(--bronze-bright);
   /* Semantic */
   --green: #30d158;
   --red: #ff453a;
@@ -100,7 +100,7 @@
 /* Keyboard focus ring for borderless segmented-control buttons (chat Mode/Targets) —
    inline styles can't express :focus-visible, so it lives here. */
 .seg-btn:focus-visible {
-  outline: 2px solid var(--purple-bright);
+  outline: 2px solid var(--bronze-bright);
   outline-offset: -2px;
 }
 
@@ -132,7 +132,7 @@
   --shadow: 0 6px 22px rgba(0,0,0,0.10);
   --shadow-lg: 0 20px 56px rgba(0,0,0,0.16);
   /* Pale accent hues are unreadable as text on a white base — use the darker accent shade. */
-  --accent-text: var(--purple-dim);
+  --accent-text: var(--bronze-dim);
 }
 
 /* Beige mode — warm parchment / papyrus base (accent hue unchanged). */
@@ -161,7 +161,7 @@
   --shadow: 0 6px 22px rgba(74,52,28,0.14);
   --shadow-lg: 0 20px 56px rgba(74,52,28,0.20);
   /* Pale accent hues are unreadable as text on parchment — use the darker accent shade. */
-  --accent-text: var(--purple-dim);
+  --accent-text: var(--bronze-dim);
 }
 
 html { color-scheme: dark; }
@@ -215,14 +215,14 @@ body, .app-header, .panel, .tab-bar, .tab, .engagement-card, .message-content,
 /* Keyboard focus — visible ring on every interactive element. Mouse clicks
    (:focus without :focus-visible) stay clean; only keyboard nav shows the ring. */
 :focus-visible {
-  outline: 2px solid var(--purple);
+  outline: 2px solid var(--bronze);
   outline-offset: 2px;
   border-radius: var(--radius-xs);
 }
 button:focus-visible,
 .tab:focus-visible,
 .engagement-card:focus-visible {
-  outline: 2px solid var(--purple);
+  outline: 2px solid var(--bronze);
   outline-offset: 2px;
 }
 /* Inputs already show an accent ring on :focus; keep it tidy with no double outline. */
@@ -295,7 +295,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   width: 480px; height: 320px;
   transform: translate(-50%, -50%);
   background: radial-gradient(ellipse at center,
-    color-mix(in srgb, var(--purple) 22%, transparent) 0%, transparent 68%);
+    color-mix(in srgb, var(--bronze) 22%, transparent) 0%, transparent 68%);
   pointer-events: none;
   opacity: 0.7;
 }
@@ -306,7 +306,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   position: absolute;
   left: 0; right: 0; bottom: 0;
   height: 1px;
-  background: linear-gradient(90deg, transparent, var(--purple), transparent);
+  background: linear-gradient(90deg, transparent, var(--bronze), transparent);
   opacity: 0.55;
 }
 
@@ -318,7 +318,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   max-width: 460px;
   display: flex;
   align-items: center;
-  color: var(--purple);
+  color: var(--bronze);
   opacity: 0.5;                          /* match the Command Post header friezes' clarity */
   pointer-events: none;
   z-index: 0;
@@ -362,11 +362,11 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   height: 34px;
   flex-shrink: 0;
   transform: scaleX(-1);
-  background: linear-gradient(135deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  background: linear-gradient(135deg, var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   -webkit-mask-size: contain; mask-size: contain;
   -webkit-mask-position: center; mask-position: center;
-  filter: drop-shadow(0 1px 7px color-mix(in srgb, var(--purple) 32%, transparent));
+  filter: drop-shadow(0 1px 7px color-mix(in srgb, var(--bronze) 32%, transparent));
 }
 
 /* Punic helmet emblems flanking the title */
@@ -374,16 +374,16 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   display: inline-block;
   width: 72px;
   height: 50px;
-  background: var(--purple);
+  background: var(--bronze);
   -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   -webkit-mask-size: contain; mask-size: contain;
   -webkit-mask-position: center; mask-position: center;
-  filter: drop-shadow(0 1px 8px color-mix(in srgb, var(--purple) 34%, transparent));
+  filter: drop-shadow(0 1px 8px color-mix(in srgb, var(--bronze) 34%, transparent));
 }
 
 .title-flourish {
   font-size: 16px;
-  color: var(--purple);
+  color: var(--bronze);
   opacity: 0.65;
   transition: transform var(--t) var(--ease-spring), opacity var(--t) var(--ease);
 }
@@ -408,16 +408,16 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
   user-select: none;
   /* sRGB fallback for browsers without oklab-interpolation support */
   background: linear-gradient(135deg,
-    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+    var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
   /* oklab interpolation ramps lightness perceptually evenly → far less stepping on
      this narrow bronze band. Ignored (falls back to the line above) on old browsers. */
   background: linear-gradient(135deg in oklab,
-    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+    var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
-  filter: drop-shadow(0 1px 8px color-mix(in srgb, var(--purple) 35%, transparent));
+  filter: drop-shadow(0 1px 8px color-mix(in srgb, var(--bronze) 35%, transparent));
   position: relative;
 }
 
@@ -505,8 +505,8 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
 
 /* Active-funnel: pulsing dot on the stage that is currently running */
 .af-pulse-dot {
-  background: var(--purple-bright);
-  box-shadow: 0 0 8px var(--purple-bright), 0 0 3px var(--purple-bright);
+  background: var(--bronze-bright);
+  box-shadow: 0 0 8px var(--bronze-bright), 0 0 3px var(--bronze-bright);
   animation: afPulse 1.4s ease-in-out infinite;
 }
 @keyframes afPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
@@ -514,7 +514,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text-mut
 
 /* Row flash — briefly highlights a host row jumped-to from the Select-box scan lists. */
 @keyframes af-row-flash-kf {
-  0%   { background: color-mix(in srgb, var(--purple-bright) 28%, transparent); }
+  0%   { background: color-mix(in srgb, var(--bronze-bright) 28%, transparent); }
   100% { background: transparent; }
 }
 .af-row-flash > td { animation: af-row-flash-kf 1.2s ease-out; }
@@ -584,7 +584,7 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
   transform: translateX(-50%); background: transparent;
   transition: background-color var(--t-fast) var(--ease);
 }
-.resize-handle:hover::after { background: var(--purple); }
+.resize-handle:hover::after { background: var(--bronze); }
 
 /* Command palette (Ctrl/Cmd+K) — the overlay/card shell is now the shared <Modal>
    (with card/overlay overrides in CommandPalette.tsx); only the inner list styling lives here. */
@@ -599,7 +599,7 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
   display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: var(--radius-sm);
   cursor: pointer; font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary);
 }
-.palette-item.active { background: var(--purple-bg); color: var(--text-primary); }
+.palette-item.active { background: var(--bronze-bg); color: var(--text-primary); }
 .palette-label { flex: 1; }
 .palette-hint {
   font-size: 10px; color: var(--text-muted); border: 1px solid var(--border);
@@ -678,7 +678,7 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
   gap: 8px;
 }
 
-.panel-header .panel-icon { color: var(--purple); }
+.panel-header .panel-icon { color: var(--bronze); }
 
 .panel-body {
   flex: 1;
@@ -702,9 +702,9 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
 .engagement-card:hover { border-color: var(--border-hover); transform: translateY(-1px); box-shadow: var(--shadow); }
 .engagement-card:active { transform: translateY(0); }
 .engagement-card.active {
-  border-color: color-mix(in srgb, var(--purple) 55%, var(--border));
-  background: var(--purple-bg);
-  box-shadow: 0 0 0 1px var(--purple-bg), var(--shadow-sm);
+  border-color: color-mix(in srgb, var(--bronze) 55%, var(--border));
+  background: var(--bronze-bg);
+  box-shadow: 0 0 0 1px var(--bronze-bg), var(--shadow-sm);
 }
 
 .engagement-name {
@@ -756,8 +756,8 @@ input, select, textarea {
 }
 
 input:focus, select:focus, textarea:focus {
-  border-color: var(--purple);
-  box-shadow: 0 0 0 3px var(--purple-bg);
+  border-color: var(--bronze);
+  box-shadow: 0 0 0 3px var(--bronze-bg);
 }
 input::placeholder, textarea::placeholder { color: var(--text-muted); }
 
@@ -770,7 +770,7 @@ input[type="checkbox"], input[type="radio"] {
   width: auto;
   padding: 0;
   flex-shrink: 0;
-  accent-color: var(--purple);
+  accent-color: var(--bronze);
   /* No transition: Chromium animates the inherited box-shadow focus ring on
      native checkboxes (Firefox doesn't), which reads as a click-time "grows
      larger + shifts right" jitter. Keep them static. */
@@ -780,7 +780,7 @@ input[type="checkbox"], input[type="radio"] {
    with a layout-neutral outline shown only for keyboard focus. */
 input[type="checkbox"]:focus, input[type="radio"]:focus { box-shadow: none; }
 input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible {
-  outline: 2px solid var(--purple);
+  outline: 2px solid var(--bronze);
   outline-offset: 1px;
 }
 
@@ -826,13 +826,13 @@ button:active { transform: scale(0.97); }
 }
 
 .btn-primary {
-  background: var(--purple);
+  background: var(--bronze);
   color: var(--on-accent);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
 
-.btn-primary:hover { background: var(--purple-bright); color: var(--on-accent-bright); }
+.btn-primary:hover { background: var(--bronze-bright); color: var(--on-accent-bright); }
 .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
 
 .btn-secondary {
@@ -886,8 +886,8 @@ button:active { transform: scale(0.97); }
   white-space: nowrap;
 }
 .btn-tool:hover:not(:disabled) { border-color: var(--border-hover); color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-elevated)); }
-.btn-tool.is-active, .btn-tool[aria-pressed="true"] { background: var(--purple); border-color: transparent; color: var(--on-accent); }
-.btn-tool.is-active:hover:not(:disabled), .btn-tool[aria-pressed="true"]:hover:not(:disabled) { background: var(--purple-bright); color: var(--on-accent-bright); }
+.btn-tool.is-active, .btn-tool[aria-pressed="true"] { background: var(--bronze); border-color: transparent; color: var(--on-accent); }
+.btn-tool.is-active:hover:not(:disabled), .btn-tool[aria-pressed="true"]:hover:not(:disabled) { background: var(--bronze-bright); color: var(--on-accent-bright); }
 .btn-tool:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
 
 /* Glyph-only buttons & panel icons: optically centre a single character so it
@@ -908,25 +908,25 @@ button:active { transform: scale(0.97); }
   width: 10px; height: 10px; border-radius: 50%; background: var(--text-muted); pointer-events: none;
   transition: left var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease);
 }
-.ui-switch:has(input:checked) { background: var(--purple); border-color: var(--purple); }
+.ui-switch:has(input:checked) { background: var(--bronze); border-color: var(--bronze); }
 .ui-switch:has(input:checked) .ui-switch-knob { left: 19px; background: var(--on-accent); }
-.ui-switch:has(input:focus-visible) { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
+.ui-switch:has(input:focus-visible) { outline: 2px solid var(--bronze-bright); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .ui-switch, .ui-switch-knob { transition: none; } }
 .panel-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 1; font-size: 14px; }
 
 /* The button whose task is actively running stays vivid and pulses the theme accent, so it
    reads as "working" while the other (disabled) buttons just grey out via :disabled. */
 @keyframes af-run-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--purple-bright-rgb), 0); }
-  50%      { box-shadow: 0 0 0 4px rgba(var(--purple-bright-rgb), 0.32); }
+  0%, 100% { box-shadow: 0 0 0 0 rgba(var(--bronze-bright-rgb), 0); }
+  50%      { box-shadow: 0 0 0 4px rgba(var(--bronze-bright-rgb), 0.32); }
 }
 .btn-running, .btn-running:disabled {
   opacity: 1 !important;
   cursor: progress;
-  border-color: var(--purple-bright) !important;
+  border-color: var(--bronze-bright) !important;
   animation: af-run-pulse 1.2s ease-in-out infinite;
 }
-.btn-secondary.btn-running { color: var(--purple-bright); }
+.btn-secondary.btn-running { color: var(--bronze-bright); }
 
 /* Chat */
 .chat-container {
@@ -961,7 +961,7 @@ button:active { transform: scale(0.97); }
   letter-spacing: 0.08em;
 }
 
-.message.user .message-role { color: var(--purple-bright); }
+.message.user .message-role { color: var(--bronze-bright); }
 .message.assistant .message-role { color: var(--text-secondary); }
 
 .message-content {
@@ -1011,8 +1011,8 @@ button:active { transform: scale(0.97); }
 .pending-card:hover { border-color: rgba(234,179,8,0.5); box-shadow: var(--shadow); }
 
 .message.user .message-content {
-  background: var(--purple-bg);
-  border: 1px solid rgba(var(--purple-rgb),0.2);
+  background: var(--bronze-bg);
+  border: 1px solid rgba(var(--bronze-rgb),0.2);
 }
 
 .message.assistant .message-content {
@@ -1097,7 +1097,7 @@ button:active { transform: scale(0.97); }
   transition: border-color var(--t-fast) var(--ease);
 }
 
-.chat-input:focus { border-color: var(--purple); }
+.chat-input:focus { border-color: var(--bronze); }
 
 /* Command output */
 .terminal-output {
@@ -1105,14 +1105,14 @@ button:active { transform: scale(0.97); }
   font-size: 12px;
   line-height: 1.5;
   /* Themed "phosphor": text + tint + glow follow the active accent hue. */
-  color: var(--purple-bright);
+  color: var(--bronze-bright);
   background:
-    linear-gradient(180deg, rgba(var(--purple-rgb), 0.07), rgba(var(--purple-rgb), 0.02)),
+    linear-gradient(180deg, rgba(var(--bronze-rgb), 0.07), rgba(var(--bronze-rgb), 0.02)),
     #111113;                       /* terminals stay dark in every mode */
-  text-shadow: 0 0 6px rgba(var(--purple-bright-rgb), 0.16);
+  text-shadow: 0 0 6px rgba(var(--bronze-bright-rgb), 0.16);
   padding: 12px 13px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(var(--purple-rgb), 0.22);
+  border: 1px solid rgba(var(--bronze-rgb), 0.22);
   overflow-x: auto;
   white-space: pre;
   min-height: 80px;
@@ -1130,12 +1130,12 @@ button:active { transform: scale(0.97); }
   max-height: 300px;
   overflow-y: auto;
   border-radius: 6px;
-  color: var(--purple-bright);
+  color: var(--bronze-bright);
   background:
-    linear-gradient(180deg, rgba(var(--purple-rgb), 0.07), rgba(var(--purple-rgb), 0.02)),
+    linear-gradient(180deg, rgba(var(--bronze-rgb), 0.07), rgba(var(--bronze-rgb), 0.02)),
     #111113;
-  border: 1px solid rgba(var(--purple-rgb), 0.22);
-  text-shadow: 0 0 6px rgba(var(--purple-bright-rgb), 0.16);
+  border: 1px solid rgba(var(--bronze-rgb), 0.22);
+  text-shadow: 0 0 6px rgba(var(--bronze-bright-rgb), 0.16);
 }
 
 /* Light & beige modes: a parchment terminal with dark accent text (readable),
@@ -1144,11 +1144,11 @@ button:active { transform: scale(0.97); }
 :root[data-mode="beige"] .terminal-output,
 :root[data-mode="light"] .cmd-output,
 :root[data-mode="beige"] .cmd-output {
-  color: var(--purple-dim);
+  color: var(--bronze-dim);
   background:
-    linear-gradient(180deg, rgba(var(--purple-rgb), 0.12), rgba(var(--purple-rgb), 0.05)),
+    linear-gradient(180deg, rgba(var(--bronze-rgb), 0.12), rgba(var(--bronze-rgb), 0.05)),
     var(--bg-surface);
-  border-color: rgba(var(--purple-rgb), 0.30);
+  border-color: rgba(var(--bronze-rgb), 0.30);
   text-shadow: none;
 }
 
@@ -1178,7 +1178,7 @@ button:active { transform: scale(0.97); }
 .event-proposed { color: var(--yellow); }
 .event-approved { color: var(--green); }
 .event-rejected { color: var(--red); }
-.event-executed { color: var(--purple-bright); }
+.event-executed { color: var(--bronze-bright); }
 .event-blocked { color: var(--red); }
 
 .audit-command {
@@ -1245,9 +1245,9 @@ button:active { transform: scale(0.97); }
 }
 
 .tag-attack {
-  background: rgba(var(--purple-rgb),0.15);
-  color: var(--purple-bright);
-  border: 1px solid rgba(var(--purple-rgb),0.25);
+  background: rgba(var(--bronze-rgb),0.15);
+  color: var(--bronze-bright);
+  border: 1px solid rgba(var(--bronze-rgb),0.25);
 }
 
 /* Notification */
@@ -1268,7 +1268,7 @@ button:active { transform: scale(0.97); }
 
 .notif.success { border-color: var(--green); color: var(--green); }
 .notif.error { border-color: var(--red); color: var(--red); }
-.notif.info { border-color: var(--purple); color: var(--purple-bright); }
+.notif.info { border-color: var(--bronze); color: var(--bronze-bright); }
 
 @keyframes slideIn {
   from { transform: translateX(20px); opacity: 0; }
@@ -1330,7 +1330,7 @@ main > .tab-bar {
 .tab.active {
   color: var(--accent-text);
   font-weight: 600;
-  background: var(--purple-bg);
+  background: var(--bronze-bg);
 }
 .tab:active { transform: scale(0.96); }
 
@@ -1370,13 +1370,13 @@ main > .tab-bar {
 
 @keyframes dot-pulse {
   0%, 60%, 100% {
-    background: var(--purple-dim);
+    background: var(--bronze-dim);
     transform: scale(0.8);
   }
   30% {
-    background: var(--purple-bright);
+    background: var(--bronze-bright);
     transform: scale(1.2);
-    box-shadow: 0 0 8px var(--purple);
+    box-shadow: 0 0 8px var(--bronze);
   }
 }
 
@@ -1386,7 +1386,7 @@ main > .tab-bar {
   width: 12px;
   height: 12px;
   border: 2px solid var(--border);
-  border-top-color: var(--purple);
+  border-top-color: var(--bronze);
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
 }
@@ -1450,7 +1450,7 @@ main > .tab-bar {
   transform: translate(-50%, -50%);
   width: clamp(280px, 50vh, 460px);
   height: clamp(280px, 50vh, 460px);
-  background: var(--purple);
+  background: var(--bronze);
   opacity: 0.07;
   pointer-events: none;
   z-index: 6;   /* above tab-panels (auto) and the blank cover (5) */
@@ -1478,7 +1478,7 @@ body.af-codex-open .center-watermark { display: none; }
 .dossier-seal {
   position: absolute;
   inset: 0;                 /* full-bleed underlay -> no rectangular box seam */
-  background: var(--purple);
+  background: var(--bronze);
   opacity: 0.09;
   pointer-events: none;
   z-index: -1;
@@ -1595,19 +1595,19 @@ body.af-codex-open .center-watermark { display: none; }
 /* Active-funnel host/IP link — opens the live site in a new tab. Understated in the dense
    table (inherits the cell color), reveals as a link on hover. */
 .af-hostlink { color: inherit; text-decoration: none; cursor: pointer; }
-.af-hostlink:hover { color: var(--purple-bright); text-decoration: underline; text-underline-offset: 2px; }
+.af-hostlink:hover { color: var(--bronze-bright); text-decoration: underline; text-underline-offset: 2px; }
 
 .parse-progress-track {
   height: 4px;
   border-radius: 2px;
-  background: color-mix(in srgb, var(--purple) 14%, transparent);
+  background: color-mix(in srgb, var(--bronze) 14%, transparent);
   overflow: hidden;
 }
 .parse-progress-bar {
   height: 100%;
   width: 40%;
   border-radius: 2px;
-  background: var(--purple);
+  background: var(--bronze);
   /* [audit:polish] animate transform (compositor) instead of margin-left (layout). */
   animation: parseProgress 1.1s ease-in-out infinite;
   will-change: transform;
@@ -1685,7 +1685,7 @@ body.af-codex-open .center-watermark { display: none; }
   overflow: hidden;
   background:
     radial-gradient(1100px 560px at 50% -8%,
-      color-mix(in srgb, var(--purple) 12%, transparent) 0%, transparent 68%),
+      color-mix(in srgb, var(--bronze) 12%, transparent) 0%, transparent 68%),
     var(--bg-black);
   animation: vaultGateIn 0.42s var(--ease-out, ease) both;
 }
@@ -1723,7 +1723,7 @@ body.af-codex-open .center-watermark { display: none; }
      84px floor) so the crest and epigraph never reach the friezes on a short viewport at 100% zoom. */
   padding: clamp(84px, 10vh, 96px) 36px;
   background:
-    radial-gradient(66% 52% at 50% 42%, color-mix(in srgb, var(--purple) 12%, transparent), transparent 70%),
+    radial-gradient(66% 52% at 50% 42%, color-mix(in srgb, var(--bronze) 12%, transparent), transparent 70%),
     linear-gradient(155deg, #100f13, #08080a);
 }
 .vault-gate__frieze-top,
@@ -1734,13 +1734,13 @@ body.af-codex-open .center-watermark { display: none; }
   left: 0;
   right: 0;
   width: 100%;
-  color: var(--purple);
+  color: var(--bronze);
   opacity: 0.55;
   pointer-events: none;
 }
 .vault-gate__frieze-top { top: 14px; }
 .vault-gate__frieze-bot { bottom: 14px; transform: scaleY(-1); }
-/* The engraved crest, tinted to the theme accent (recolours with --purple) while
+/* The engraved crest, tinted to the theme accent (recolours with --bronze) while
    keeping its shading via a multiply blend, then clipped to the crest silhouette. */
 .vault-gate__crest {
   width: min(700px, 80%);
@@ -1750,7 +1750,7 @@ body.af-codex-open .center-watermark { display: none; }
   max-height: min(700px, 60vh);
   aspect-ratio: 856 / 900;
   background-image:
-    linear-gradient(150deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%),
+    linear-gradient(150deg, var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%),
     url('../assets/brand-crest-mono.png');
   background-repeat: no-repeat, no-repeat;
   background-position: center, center;
@@ -1758,7 +1758,7 @@ body.af-codex-open .center-watermark { display: none; }
   background-blend-mode: multiply;
   -webkit-mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
   mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
-  filter: drop-shadow(0 6px 20px color-mix(in srgb, var(--purple) 30%, transparent)) brightness(1.1);
+  filter: drop-shadow(0 6px 20px color-mix(in srgb, var(--bronze) 30%, transparent)) brightness(1.1);
 }
 .vault-gate__epigraph { position: relative; text-align: center; margin: 0; }
 .vault-gate__epigraph blockquote {
@@ -1773,7 +1773,7 @@ body.af-codex-open .center-watermark { display: none; }
   line-height: 1.25;
   text-wrap: balance;
   max-width: 100%;
-  background: linear-gradient(150deg, var(--purple-bright), var(--purple) 60%, var(--purple-bright));
+  background: linear-gradient(150deg, var(--bronze-bright), var(--bronze) 60%, var(--bronze-bright));
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -1830,14 +1830,14 @@ body.af-codex-open .center-watermark { display: none; }
   line-height: 1;
   user-select: none;
   background: linear-gradient(135deg,
-    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+    var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
   background: linear-gradient(135deg in oklab,
-    var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+    var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
-  filter: drop-shadow(0 1px 10px color-mix(in srgb, var(--purple) 35%, transparent));
+  filter: drop-shadow(0 1px 10px color-mix(in srgb, var(--bronze) 35%, transparent));
 }
 .vault-gate__tagline {
   font-family: var(--font-mono);
@@ -1890,7 +1890,7 @@ body.af-codex-open .center-watermark { display: none; }
   cursor: pointer;
   /* soft accent aura behind the mark */
   background-image: radial-gradient(ellipse at center,
-    color-mix(in srgb, var(--purple) 16%, transparent) 0%, transparent 62%);
+    color-mix(in srgb, var(--bronze) 16%, transparent) 0%, transparent 62%);
 }
 .splash.leaving {
   opacity: 0;
@@ -1904,7 +1904,7 @@ body.af-codex-open .center-watermark { display: none; }
   width: 38%;
   max-width: 520px;
   opacity: 0;
-  color: var(--purple);
+  color: var(--bronze);
   animation: splashFrieze 0.9s var(--ease-out) 0.15s both;
 }
 .splash-frieze.left  { animation-name: splashFriezeL; }
@@ -1930,7 +1930,7 @@ body.af-codex-open .center-watermark { display: none; }
   height: clamp(440px, 78vh, 780px);
   aspect-ratio: 1331 / 1400;           /* the crest cutout */
   width: auto;
-  background-color: var(--purple);
+  background-color: var(--bronze);
   background-image: url('../assets/brand-crest-mono.png');
   background-size: contain;
   background-position: center;
@@ -1938,7 +1938,7 @@ body.af-codex-open .center-watermark { display: none; }
   background-blend-mode: multiply;
   -webkit-mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
   mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
-  filter: drop-shadow(0 10px 34px color-mix(in srgb, var(--purple) 30%, transparent));
+  filter: drop-shadow(0 10px 34px color-mix(in srgb, var(--bronze) 30%, transparent));
   animation: splashHero 1.15s var(--ease-out) both;
 }
 
@@ -1950,11 +1950,11 @@ body.af-codex-open .center-watermark { display: none; }
   line-height: 1;
   user-select: none;
   /* sRGB fallback, then oklab-interpolated override for a smoother bronze ramp (see .logo) */
-  background: linear-gradient(135deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
-  background: linear-gradient(135deg in oklab, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%);
+  background: linear-gradient(135deg, var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
+  background: linear-gradient(135deg in oklab, var(--bronze-bright) 0%, var(--bronze) 52%, var(--bronze-bright) 100%);
   -webkit-background-clip: text; background-clip: text;
   -webkit-text-fill-color: transparent; color: transparent;
-  filter: drop-shadow(0 2px 12px color-mix(in srgb, var(--purple) 36%, transparent));
+  filter: drop-shadow(0 2px 12px color-mix(in srgb, var(--bronze) 36%, transparent));
   animation: splashWordmark 0.9s var(--ease-out) 0.25s both;
 }
 
@@ -1983,7 +1983,7 @@ body.af-codex-open .center-watermark { display: none; }
   height: 100%;
   width: 100%;
   transform-origin: left center;
-  background: linear-gradient(90deg, var(--purple), var(--purple-bright));
+  background: linear-gradient(90deg, var(--bronze), var(--bronze-bright));
   animation: splashMarch 2.05s cubic-bezier(0.65, 0, 0.35, 1) 0.35s both;
 }
 
@@ -2034,7 +2034,7 @@ body.af-codex-open .center-watermark { display: none; }
   top: 0;
   height: 32%;
   background: linear-gradient(180deg, transparent 0%,
-    color-mix(in srgb, var(--purple-bright) 75%, #fff4e2) 50%, transparent 100%);
+    color-mix(in srgb, var(--bronze-bright) 75%, #fff4e2) 50%, transparent 100%);
   mix-blend-mode: screen;
   opacity: 0;
   pointer-events: none;
@@ -2052,7 +2052,7 @@ body.af-codex-open .center-watermark { display: none; }
   to {
     opacity: 1;
     transform: scale(1);
-    filter: brightness(1) drop-shadow(0 8px 24px color-mix(in srgb, var(--purple) 34%, transparent));
+    filter: brightness(1) drop-shadow(0 8px 24px color-mix(in srgb, var(--bronze) 34%, transparent));
   }
 }
 @keyframes splashSweep {
@@ -2107,7 +2107,7 @@ body.af-codex-open .center-watermark { display: none; }
   top: 0;
   height: 16%;
   background: linear-gradient(180deg, transparent 0%,
-    color-mix(in srgb, var(--purple-bright) 85%, #fff) 50%, transparent 100%);
+    color-mix(in srgb, var(--bronze-bright) 85%, #fff) 50%, transparent 100%);
   mix-blend-mode: screen;
   opacity: 0;
   pointer-events: none;
@@ -2146,7 +2146,7 @@ body.af-codex-open .center-watermark { display: none; }
   left: 0; right: 0; top: 0;
   height: 20%;
   background: linear-gradient(180deg, transparent 0%,
-    color-mix(in srgb, var(--purple-bright) 80%, #fff) 50%, transparent 100%);
+    color-mix(in srgb, var(--bronze-bright) 80%, #fff) 50%, transparent 100%);
   mix-blend-mode: screen;
   opacity: 0;
   pointer-events: none;
@@ -2156,7 +2156,7 @@ body.af-codex-open .center-watermark { display: none; }
   0%   { opacity: 0; clip-path: inset(0 0 100% 0); filter: brightness(2.4); }
   16%  { opacity: 1; }
   100% { opacity: 1; clip-path: inset(0 0 0 0);
-         filter: brightness(1) drop-shadow(0 8px 24px color-mix(in srgb, var(--purple) 34%, transparent)); }
+         filter: brightness(1) drop-shadow(0 8px 24px color-mix(in srgb, var(--bronze) 34%, transparent)); }
 }
 @keyframes bootHeroScan {
   0%   { opacity: 0;   transform: translateY(-100%); }
@@ -2175,14 +2175,14 @@ body.af-codex-open .center-watermark { display: none; }
   color: var(--text-muted);
   text-align: left;
   min-width: min(440px, 82vw);
-  text-shadow: 0 0 6px color-mix(in srgb, var(--purple) 30%, transparent);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--bronze) 30%, transparent);
 }
 .boot-line, .boot-ready {
   clip-path: inset(0 100% 0 0);                            /* typewriter wipe L→R */
   animation: bootType 0.34s steps(26) both;
   white-space: nowrap;
 }
-.boot-ok { color: var(--purple-bright); }
+.boot-ok { color: var(--bronze-bright); }
 .boot-ready {
   margin-top: 10px;
   font-weight: 700;
@@ -2273,11 +2273,11 @@ body.af-codex-open .center-watermark { display: none; }
 .toast-info    .toast-icon { color: var(--blue); }
 .toast-msg { flex: 1; line-height: 1.4; word-break: break-word; }
 .toast-action {
-  flex-shrink: 0; background: none; border: 1px solid var(--purple);
-  color: var(--purple-bright); border-radius: 5px; padding: 3px 9px;
+  flex-shrink: 0; background: none; border: 1px solid var(--bronze);
+  color: var(--bronze-bright); border-radius: 5px; padding: 3px 9px;
   font-size: 11px; cursor: pointer; font-family: var(--font-mono);
 }
-.toast-action:hover { background: var(--purple); color: var(--on-accent); }
+.toast-action:hover { background: var(--bronze); color: var(--on-accent); }
 .toast-close {
   flex-shrink: 0; background: none; border: none; color: var(--text-muted);
   cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px;
@@ -2302,9 +2302,9 @@ body.af-codex-open .center-watermark { display: none; }
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-sm); font-weight: 600;
   /* Match .btn-primary: near-black on the bronze face. --accent-text resolves to the light-bronze
-     --purple-bright in dark mode = no contrast on the --purple ground. */
+     --bronze-bright in dark mode = no contrast on the --bronze ground. */
   color: var(--on-accent);
-  background: var(--purple); border: 1px solid var(--purple);
+  background: var(--bronze); border: 1px solid var(--bronze);
   cursor: pointer; transition: background 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
 }
 .enrich-primary {
@@ -2319,8 +2319,8 @@ body.af-codex-open .center-watermark { display: none; }
   font-size: 11px; line-height: 1;
 }
 .enrich-primary:hover:not(:disabled),
-.enrich-caret:hover:not(:disabled) { background: var(--purple-bright); border-color: var(--purple-bright); }
-.enrich-caret.open { background: var(--purple-bright); border-color: var(--purple-bright); }
+.enrich-caret:hover:not(:disabled) { background: var(--bronze-bright); border-color: var(--bronze-bright); }
+.enrich-caret.open { background: var(--bronze-bright); border-color: var(--bronze-bright); }
 .enrich-primary:disabled,
 .enrich-caret:disabled { opacity: 0.5; cursor: default; }
 .enrich-split.is-running .enrich-primary { opacity: 0.85; }
@@ -2340,21 +2340,21 @@ body.af-codex-open .center-watermark { display: none; }
   padding: 7px 9px 4px; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.09em;
   color: var(--text-muted);
 }
-.enrich-hint { text-transform: none; letter-spacing: 0; color: var(--purple-bright); font-size: 10px; }
+.enrich-hint { text-transform: none; letter-spacing: 0; color: var(--bronze-bright); font-size: 10px; }
 .enrich-mi {
   display: flex; align-items: flex-start; gap: 9px; width: 100%;
   padding: 8px 9px; border: none; border-radius: 6px; background: transparent;
   text-align: left; cursor: pointer; color: var(--text-primary); transition: background 100ms ease;
 }
-.enrich-mi:hover { background: var(--purple-bg); }
-.enrich-mi.on { background: rgba(var(--purple-rgb), 0.10); }
+.enrich-mi:hover { background: var(--bronze-bg); }
+.enrich-mi.on { background: rgba(var(--bronze-rgb), 0.10); }
 .enrich-cbx {
   flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; border-radius: 4px;
   border: 1px solid var(--border-hover); display: inline-flex; align-items: center; justify-content: center;
   font-size: 11px; color: var(--accent-text, #1a1406); background: transparent;
 }
-.enrich-mi.on .enrich-cbx { background: var(--purple); border-color: var(--purple); }
-.enrich-g { flex: 0 0 auto; display: inline-flex; margin-top: 1px; color: var(--purple-bright); }
+.enrich-mi.on .enrich-cbx { background: var(--bronze); border-color: var(--bronze); }
+.enrich-g { flex: 0 0 auto; display: inline-flex; margin-top: 1px; color: var(--bronze-bright); }
 .enrich-g svg { width: 16px; height: 16px; }
 .enrich-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .enrich-nm { font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
@@ -2365,11 +2365,11 @@ body.af-codex-open .center-watermark { display: none; }
   width: 100%; padding: 8px 10px; border-radius: 6px; cursor: pointer;
   font-family: inherit; font-size: var(--text-sm); font-weight: 600; letter-spacing: 0.02em;
   /* Match .btn-primary / .enrich-primary: near-black on the bronze face so the label reads
-     (the old --accent-text resolved to light-bronze --purple-bright in dark mode = no contrast). */
-  color: var(--on-accent); background: var(--purple); border: 1px solid var(--purple);
+     (the old --accent-text resolved to light-bronze --bronze-bright in dark mode = no contrast). */
+  color: var(--on-accent); background: var(--bronze); border: 1px solid var(--bronze);
   transition: background 120ms ease, opacity 120ms ease;
 }
-.enrich-run:hover:not(:disabled) { background: var(--purple-bright); border-color: var(--purple-bright); }
+.enrich-run:hover:not(:disabled) { background: var(--bronze-bright); border-color: var(--bronze-bright); }
 .enrich-run:disabled { opacity: 0.5; cursor: default; }
 .enrich-action {
   display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 3px;
@@ -2377,18 +2377,18 @@ body.af-codex-open .center-watermark { display: none; }
   background: transparent; text-align: left; cursor: pointer; color: var(--text-primary);
   transition: background 100ms ease;
 }
-.enrich-action:hover { background: var(--purple-bg); }
+.enrich-action:hover { background: var(--bronze-bg); }
 .enrich-action .enrich-ds { margin-left: auto; }
 
 /* Engagement calling card — the dossier folded into the expanded engagement row:
    campaign stage funnel, scope chips, and Command Post status + operator roster. */
 .calling-card { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-1-5); }
 .cc-stage { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); }
-.cc-stage b { color: var(--purple-bright); font-weight: 600; }
+.cc-stage b { color: var(--bronze-bright); font-weight: 600; }
 .cc-funnel { display: flex; gap: 3px; }
 .cc-funnel i { flex: 1; height: 5px; border-radius: 2px; background: color-mix(in srgb, var(--border) 60%, transparent); }
-.cc-funnel i.on { background: linear-gradient(90deg, var(--purple-dim, var(--purple)), var(--purple-bright)); }
-.cc-funnel i.cur { background: var(--purple-bright); box-shadow: 0 0 6px color-mix(in srgb, var(--purple-bright) 55%, transparent); }
+.cc-funnel i.on { background: linear-gradient(90deg, var(--bronze-dim, var(--bronze)), var(--bronze-bright)); }
+.cc-funnel i.cur { background: var(--bronze-bright); box-shadow: 0 0 6px color-mix(in srgb, var(--bronze-bright) 55%, transparent); }
 .cc-sec { display: flex; flex-direction: column; gap: var(--space-1); }
 .cc-label { font-family: var(--font-mono); font-size: var(--text-2xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
 /* Scope: minimal inline — one line per kind, hue-tinted label + comma-joined values, no chips. */
@@ -2421,4 +2421,4 @@ body.af-codex-open .center-watermark { display: none; }
 .cc-idrow { display: flex; align-items: center; gap: var(--space-1-5); }
 .cc-id { font-family: var(--font-mono); font-size: var(--text-2xs); word-break: break-all; color: var(--text-secondary); }
 .cc-copy { background: none; border: none; cursor: pointer; color: var(--text-muted); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: 0.04em; padding: 0; }
-.cc-copy:hover { color: var(--purple-bright); }
+.cc-copy:hover { color: var(--bronze-bright); }

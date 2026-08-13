@@ -283,7 +283,7 @@ export function Modal({
         style={{
           width, maxWidth,
           background: 'var(--bg-panel)', border: '1px solid var(--border)',
-          borderTop: accent ? '3px solid var(--purple-bright)' : '1px solid var(--border)',
+          borderTop: accent ? '3px solid var(--bronze-bright)' : '1px solid var(--border)',
           borderRadius: 8, padding, outline: 'none',
           boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
           animation: 'modalPanelIn 0.18s var(--ease-out) both',

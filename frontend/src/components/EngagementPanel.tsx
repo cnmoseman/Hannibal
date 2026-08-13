@@ -105,9 +105,9 @@ function TargetInput({ label, placeholder, items, onAdd, onRemove }: {
           {items.map(item => (
             <span key={item} style={{
               display: 'inline-flex', alignItems: 'center', gap: 5,
-              background: 'rgba(var(--purple-rgb),0.1)', border: '1px solid var(--purple-dim)',
+              background: 'rgba(var(--bronze-rgb),0.1)', border: '1px solid var(--bronze-dim)',
               borderRadius: 'var(--radius-xs)', padding: '2px 7px',
-              fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--purple-bright)',
+              fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--bronze-bright)',
             }}>
               {item}
               <IconButton title="Remove" onClick={() => onRemove(item)}
@@ -147,7 +147,7 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
           padding: '10px 0', userSelect: 'none',
         }}
         summary={<>
-          <Chevron open={toolsOpen} color="var(--purple)" />
+          <Chevron open={toolsOpen} color="var(--bronze)" />
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', flex: 1 }}>
             Tools
           </span>
@@ -179,9 +179,9 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
                     open={isOpen}
                     onToggle={() => setOpenCategory(isOpen ? null : cat)}
                     summaryStyle={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)', padding: '9px 12px',
-                             background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                             background: isOpen ? 'rgba(var(--bronze-rgb),0.06)' : 'transparent' }}
                     summary={<>
-                      <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', fontSize: 'var(--text-md)', width: 16, textAlign: 'center', flexShrink: 0 }}>
+                      <span style={{ color: isOpen ? 'var(--bronze-bright)' : 'var(--text-muted)', fontSize: 'var(--text-md)', width: 16, textAlign: 'center', flexShrink: 0 }}>
                         {CAT_ICON[cat] ?? '○'}
                       </span>
                       <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
@@ -208,8 +208,8 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
                           return (
                             <div key={tool.name} style={{
                               display: 'flex', alignItems: 'flex-start', gap: 'var(--space-2)', padding: 'var(--space-1-5) var(--space-1-5)', borderRadius: 'var(--radius-xs)',
-                              background: isEnabled ? 'rgba(var(--purple-rgb),0.07)' : 'var(--bg-surface)',
-                              border: `1px solid ${isEnabled ? 'var(--purple-dim)' : 'var(--border)'}`,
+                              background: isEnabled ? 'rgba(var(--bronze-rgb),0.07)' : 'var(--bg-surface)',
+                              border: `1px solid ${isEnabled ? 'var(--bronze-dim)' : 'var(--border)'}`,
                               opacity: isEnabled ? 1 : 0.6,
                             }}>
                               {/* Toggle switch */}
@@ -815,7 +815,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                 const ENG_META: Record<string, { label: string; hue: string }> = {
                   red_team:        { label: 'Red Team',    hue: 'var(--red)' },
                   web_app:         { label: 'Web App',     hue: 'var(--green)' },
-                  pentest:         { label: 'Pen Test',    hue: 'var(--purple)' },
+                  pentest:         { label: 'Pen Test',    hue: 'var(--bronze)' },
                   vuln_assessment: { label: 'Vuln Assess', hue: 'var(--blue)' },
                 };
                 const m = ENG_META[e.scope.engagement_type ?? 'pentest'] ?? ENG_META['pentest'];
@@ -933,7 +933,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               padding: 'var(--space-4) var(--space-5)', borderBottom: '1px solid var(--border)',
               display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)', flexShrink: 0,
             }}>
-              <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', color: 'var(--purple-bright)', flex: 1 }}>
+              <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', color: 'var(--bronze-bright)', flex: 1 }}>
                 ◈ {isEdit ? 'Edit Engagement' : 'New Engagement'}
               </span>
               <IconButton title="Close" onClick={closeModal} disabled={loading || generatingMemory}
@@ -953,12 +953,12 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                     <button key={t.key} onClick={() => setEngType(t.key)}
                       style={{
                         flex: 1, padding: 'var(--space-2-5) var(--space-2)', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
-                        border: `1px solid ${engType === t.key ? 'var(--purple)' : 'var(--border)'}`,
-                        background: engType === t.key ? 'rgba(var(--purple-rgb),0.15)' : 'var(--bg-surface)',
+                        border: `1px solid ${engType === t.key ? 'var(--bronze)' : 'var(--border)'}`,
+                        background: engType === t.key ? 'rgba(var(--bronze-rgb),0.15)' : 'var(--bg-surface)',
                         textAlign: 'center', transition: 'border-color 0.15s var(--ease), background-color 0.15s var(--ease), color 0.15s var(--ease)',
                       }}
                     >
-                      <div style={{ fontSize: 18, marginBottom: 'var(--space-1)', color: engType === t.key ? 'var(--purple-bright)' : 'var(--text-muted)' }}>{t.icon}</div>
+                      <div style={{ fontSize: 18, marginBottom: 'var(--space-1)', color: engType === t.key ? 'var(--bronze-bright)' : 'var(--text-muted)' }}>{t.icon}</div>
                       <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', fontWeight: 600, color: engType === t.key ? 'var(--text-primary)' : 'var(--text-secondary)', marginBottom: 3 }}>{t.label}</div>
                       <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', lineHeight: 1.4 }}>{t.desc}</div>
                     </button>
@@ -977,7 +977,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               {/* Brief */}
               <div className="form-group" style={{ margin: 0 }}>
                 <Textarea
-                  label={<>Engagement Brief / Objectives <span style={{ fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', fontFamily: 'var(--font-mono)', fontWeight: 400, textTransform: 'none', letterSpacing: 'normal' }}>seeds AI context</span></>}
+                  label={<>Engagement Brief / Objectives <span style={{ fontSize: 'var(--text-xs)', color: 'var(--bronze-bright)', fontFamily: 'var(--font-mono)', fontWeight: 400, textTransform: 'none', letterSpacing: 'normal' }}>seeds AI context</span></>}
                   value={brief}
                   onChange={e => setBrief(e.target.value)}
                   placeholder={
@@ -1052,9 +1052,9 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               {/* Memory generation status */}
               {generatingMemory && (
                 <div style={{
-                  padding: '12px 14px', background: 'rgba(var(--purple-rgb),0.08)',
-                  border: '1px solid rgba(var(--purple-rgb),0.25)', borderRadius: 'var(--radius-sm)',
-                  fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--purple-bright)',
+                  padding: '12px 14px', background: 'rgba(var(--bronze-rgb),0.08)',
+                  border: '1px solid rgba(var(--bronze-rgb),0.25)', borderRadius: 'var(--radius-sm)',
+                  fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--bronze-bright)',
                   display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
                 }}>
                   <span className="spinner" />

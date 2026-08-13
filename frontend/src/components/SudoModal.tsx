@@ -24,7 +24,7 @@ export function SudoModal({ command, onSubmit, onCancel }: Props) {
     <Modal onClose={onCancel} ariaLabel="sudo elevated access" align="center"
       maxWidth={380} width={380} accent={false} padding="18px">
       <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 6 }}>
-        <span style={{ color: 'var(--purple)' }}>▲</span> sudo · elevated access
+        <span style={{ color: 'var(--bronze)' }}>▲</span> sudo · elevated access
       </div>
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginBottom: 10, wordBreak: 'break-all' }}>
         $ {command}

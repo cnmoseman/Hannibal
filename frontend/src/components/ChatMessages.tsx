@@ -430,7 +430,7 @@ export function ChatMessages({
         }}>
         <div style={{
           fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em',
-          color: 'var(--purple-bright)', padding: '5px var(--space-2-5)',
+          color: 'var(--bronze-bright)', padding: '5px var(--space-2-5)',
           display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
           borderBottom: '1px solid var(--border)',
         }}>
@@ -441,8 +441,8 @@ export function ChatMessages({
             title={gui ? `Opens ${guiBin} on the Kali desktop` : undefined}
             style={{
               marginLeft: 'auto',
-              background: isRunning ? 'transparent' : 'rgba(var(--purple-rgb),0.2)',
-              border: '1px solid rgba(var(--purple-rgb),0.5)', color: 'var(--purple-bright)',
+              background: isRunning ? 'transparent' : 'rgba(var(--bronze-rgb),0.2)',
+              border: '1px solid rgba(var(--bronze-rgb),0.5)', color: 'var(--bronze-bright)',
               borderRadius: 3, padding: '2px var(--space-2-5)', cursor: isRunning ? 'not-allowed' : 'pointer',
               fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
             }}
@@ -497,7 +497,7 @@ export function ChatMessages({
                 <span>Done</span>
                 <button
                   onClick={() => runInlineCmd(editableCmd, key)}
-                  style={{ background: 'none', border: 'none', color: 'var(--purple-bright)',
+                  style={{ background: 'none', border: 'none', color: 'var(--bronze-bright)',
                     cursor: 'pointer', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: 0 }}
                 >↻ re-run</button>
               </div>
@@ -534,9 +534,9 @@ export function ChatMessages({
               display: 'inline-block',
               fontSize: 'var(--text-xs)',
               fontFamily: 'var(--font-mono)',
-              background: 'rgba(var(--purple-rgb),0.15)',
-              border: '1px solid rgba(var(--purple-rgb),0.4)',
-              color: 'var(--purple-bright)',
+              background: 'rgba(var(--bronze-rgb),0.15)',
+              border: '1px solid rgba(var(--bronze-rgb),0.4)',
+              color: 'var(--bronze-bright)',
               padding: '0 var(--space-1-5)',
               borderRadius: 3,
               letterSpacing: '0.04em',

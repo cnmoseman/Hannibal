@@ -206,8 +206,8 @@ export function ToolsPanel({ engagement }: Props) {
     return (
       <div key={tool.name} style={{
         display: 'flex', alignItems: 'flex-start', gap: 10, padding: '7px 8px', borderRadius: 5,
-        background: isEnabled ? 'rgba(var(--purple-rgb),0.07)' : 'var(--bg-surface)',
-        border: `1px solid ${isEnabled ? 'var(--purple-dim)' : 'var(--border)'}`,
+        background: isEnabled ? 'rgba(var(--bronze-rgb),0.07)' : 'var(--bg-surface)',
+        border: `1px solid ${isEnabled ? 'var(--bronze-dim)' : 'var(--border)'}`,
         opacity: isEnabled ? 1 : 0.6,
       }}>
         <Toggle
@@ -252,8 +252,8 @@ export function ToolsPanel({ engagement }: Props) {
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 3, marginTop: 3 }}>
               {tool.attack_technique_ids.map(id => (
                 <a key={id} href={mitreUrl(id)} target="_blank" rel="noreferrer" onClick={e => e.stopPropagation()}
-                  style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--purple-bright)', textDecoration: 'none',
-                  background: 'rgba(var(--purple-rgb),0.12)', border: '1px solid rgba(var(--purple-rgb),0.2)', padding: '1px 4px', borderRadius: 3 }}>{id}</a>
+                  style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--bronze-bright)', textDecoration: 'none',
+                  background: 'rgba(var(--bronze-rgb),0.12)', border: '1px solid rgba(var(--bronze-rgb),0.2)', padding: '1px 4px', borderRadius: 3 }}>{id}</a>
               ))}
             </div>
           )}
@@ -301,7 +301,7 @@ export function ToolsPanel({ engagement }: Props) {
                     {suggestions.map(t => (
                       <div key={t.name}
                         onMouseDown={e => { e.preventDefault(); setQuery(t.name); setShowSug(false); }}
-                        onMouseEnter={e => { e.currentTarget.style.background = 'rgba(var(--purple-rgb),0.1)'; }}
+                        onMouseEnter={e => { e.currentTarget.style.background = 'rgba(var(--bronze-rgb),0.1)'; }}
                         onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
                         style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '6px 10px', cursor: 'pointer', fontFamily: 'var(--font-mono)' }}>
                         <span style={{ color: 'var(--text-muted)', width: 16, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}><SubtabIcon name={catIconName(t.category)} size={15} /></span>
@@ -337,10 +337,10 @@ export function ToolsPanel({ engagement }: Props) {
                       open={isOpen}
                       onToggle={() => setOpenCategory(isOpen ? null : cat)}
                       summaryStyle={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: 'pointer',
-                               background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                               background: isOpen ? 'rgba(var(--bronze-rgb),0.06)' : 'transparent' }}
                       regionStyle={{ background: 'var(--bg-black)', padding: '6px 12px 10px 12px' }}
                       summary={<>
-                        <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', width: 18, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}>
+                        <span style={{ color: isOpen ? 'var(--bronze-bright)' : 'var(--text-muted)', width: 18, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}>
                           <SubtabIcon name={catIconName(cat)} size={17} />
                         </span>
                         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
@@ -423,7 +423,7 @@ export function ToolsPanel({ engagement }: Props) {
                       open={isOpen}
                       onToggle={() => !apiQuery && setOpenApiCat(isOpen ? null : cat)}
                       summaryStyle={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: apiQuery ? 'default' : 'pointer',
-                               background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                               background: isOpen ? 'rgba(var(--bronze-rgb),0.06)' : 'transparent' }}
                       regionStyle={{ background: 'var(--bg-black)', padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}
                       summary={<>
                         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>{cat}</span>
@@ -451,7 +451,7 @@ export function ToolsPanel({ engagement }: Props) {
                             </div>
                             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                               {svc.note}
-                              {safeHref(svc.signup) && <> · <a href={safeHref(svc.signup)} target="_blank" rel="noreferrer" style={{ color: 'var(--purple-bright)' }}>get key ↗</a></>}
+                              {safeHref(svc.signup) && <> · <a href={safeHref(svc.signup)} target="_blank" rel="noreferrer" style={{ color: 'var(--bronze-bright)' }}>get key ↗</a></>}
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                               {svc.fields.map(f => (

@@ -568,7 +568,7 @@ export default function App() {
           background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 'var(--radius)',
           boxShadow: 'var(--shadow-lg)', padding: '28px 30px', maxWidth: 420, width: 'calc(100% - 48px)', textAlign: 'center',
         }}>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, letterSpacing: '0.18em', color: 'var(--purple)', textTransform: 'uppercase', marginBottom: 10 }}>Secret unlocked</div>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 11, letterSpacing: '0.18em', color: 'var(--bronze)', textTransform: 'uppercase', marginBottom: 10 }}>Secret unlocked</div>
           <div style={{ fontFamily: "'Cinzel', Georgia, serif", fontSize: 21, fontWeight: 600, color: 'var(--text-primary)', marginBottom: 12 }}>Hannibal ad portas</div>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.7, margin: '0 0 18px', display: 'grid', gap: 5 }}>
             <div>You entered the old war-code.</div>

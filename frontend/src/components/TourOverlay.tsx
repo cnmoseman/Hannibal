@@ -236,7 +236,7 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
         <div style={{
           position: 'fixed', top: rect.top - 8, left: rect.left - 8,
           width: rect.width + 16, height: rect.height + 16,
-          border: '2px solid var(--purple-bright)', borderRadius: 8,
+          border: '2px solid var(--bronze-bright)', borderRadius: 8,
           boxShadow: '0 0 0 9999px rgba(8,6,14,0.66)', pointerEvents: 'none',
           transition: 'top .22s ease, left .22s ease, width .22s ease, height .22s ease',
         }} />
@@ -252,7 +252,7 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
       }}>
         <div style={{
           fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '0.08em',
-          textTransform: 'uppercase', color: 'var(--purple-bright)', marginBottom: 6,
+          textTransform: 'uppercase', color: 'var(--bronze-bright)', marginBottom: 6,
         }}>{step.eyebrow}</div>
         <div id={titleId} style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>{step.title}</div>
         <div style={{ fontSize: 'var(--text-md)', lineHeight: 1.55, color: 'var(--text-secondary)' }}>{step.body}</div>
@@ -262,7 +262,7 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
           {STEPS.map((_, k) => (
             <span key={k} onClick={() => setI(k)} style={{
               width: 7, height: 7, borderRadius: '50%', cursor: 'pointer',
-              background: k === i ? 'var(--purple-bright)' : 'var(--border)',
+              background: k === i ? 'var(--bronze-bright)' : 'var(--border)',
             }} />
           ))}
         </div>

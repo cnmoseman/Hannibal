@@ -46,14 +46,14 @@ _EXEC_CSS = """
 html,body{background:var(--bg)}
 body{font-family:var(--sans);color:var(--text);font-size:12px;line-height:1.45;margin:0;padding:40px 32px}
 .xwrap{max-width:900px;margin:0 auto}
-h1{font-size:24px;margin:0 0 4px;color:var(--purple-bright)}
-h2{font-size:16px;color:var(--purple-bright);border-bottom:2px solid var(--purple-bright);padding-bottom:3px;margin:0 0 10px;page-break-after:avoid}
-h3{font-size:13.5px;color:var(--purple-dim);margin:14px 0 5px;page-break-after:avoid}
-h4{font-size:12.5px;color:var(--purple-dim);margin:9px 0 3px;page-break-after:avoid}
+h1{font-size:24px;margin:0 0 4px;color:var(--bronze-bright)}
+h2{font-size:16px;color:var(--bronze-bright);border-bottom:2px solid var(--bronze-bright);padding-bottom:3px;margin:0 0 10px;page-break-after:avoid}
+h3{font-size:13.5px;color:var(--bronze-dim);margin:14px 0 5px;page-break-after:avoid}
+h4{font-size:12.5px;color:var(--bronze-dim);margin:9px 0 3px;page-break-after:avoid}
 p{margin:6px 0}
 table{width:100%;border-collapse:collapse;margin:6px 0 10px;page-break-inside:auto}
 th,td{border:1px solid var(--border);padding:4px 6px;vertical-align:top}
-th{background:var(--purple-bright);color:#fff;font-weight:600;font-size:11.5px;text-align:center}
+th{background:var(--bronze-bright);color:#fff;font-weight:600;font-size:11.5px;text-align:center}
 td{text-align:left;font-size:11.3px;word-break:break-word}
 code,.hash{font-family:var(--mono);font-size:10.6px;word-break:break-all}
 code{color:var(--green)}
@@ -70,28 +70,28 @@ li{margin:2px 0;font-size:12px}
 .em,.em code,code.em{color:var(--text) !important}
 .hostlist{font-size:10.7px;line-height:1.7}
 .hostlist a{display:inline-block;margin-right:6px}
-tr.tcap th{background:var(--surface) !important;color:var(--purple-dim) !important;text-align:left;font-size:12.5px;font-weight:700}
+tr.tcap th{background:var(--surface) !important;color:var(--bronze-dim) !important;text-align:left;font-size:12.5px;font-weight:700}
 thead{display:table-header-group}
 .xsec{page-break-before:always;break-before:page}
 .frontmatter{page-break-before:avoid}
 #toc{page-break-before:always;break-before:page}
 #titlepage{min-height:248mm;display:flex;flex-direction:column;justify-content:center;text-align:center;padding:0 12mm}
-#titlepage .tp-kicker{font-size:13px;letter-spacing:5px;color:var(--purple-dim);font-weight:700;margin-bottom:44px}
-#titlepage .tp-title{font-size:34px;color:var(--purple-bright);margin:0 0 20px;border:0}
+#titlepage .tp-kicker{font-size:13px;letter-spacing:5px;color:var(--bronze-dim);font-weight:700;margin-bottom:44px}
+#titlepage .tp-title{font-size:34px;color:var(--bronze-bright);margin:0 0 20px;border:0}
 #titlepage .tp-sub{font-size:14px;color:var(--muted);margin-bottom:42px}
-#titlepage .tp-rule{width:90px;height:3px;background:var(--purple);margin:0 auto 46px}
+#titlepage .tp-rule{width:90px;height:3px;background:var(--bronze);margin:0 auto 46px}
 #titlepage .tp-meta{font-size:13px;color:var(--text);line-height:2.5}
 #titlepage .tp-class{margin-top:42px;font-size:14px;font-weight:700;color:var(--red);letter-spacing:2px}
 table.toc{border:0}
 table.toc td{border:0;padding:4px;font-size:13px}
-table.toc td.tnum{width:42px;color:var(--purple-bright);font-weight:700}
+table.toc td.tnum{width:42px;color:var(--bronze-bright);font-weight:700}
 .xfoot{margin-top:32px;border-top:1px solid var(--border);padding-top:10px;font-size:10px;color:var(--muted)}
 .xtoolbar{position:fixed;top:16px;right:20px}
-.xscreenhead{position:fixed;top:18px;left:22px;font-family:var(--sans);font-size:11px;color:var(--purple-dim);font-weight:600;z-index:40}
+.xscreenhead{position:fixed;top:18px;left:22px;font-family:var(--sans);font-size:11px;color:var(--bronze-dim);font-weight:600;z-index:40}
 @media print{.xscreenhead{display:none}}
-.xtoolbar button,.xtoolbar a.xdl{font-family:var(--mono);font-size:11px;cursor:pointer;padding:6px 12px;border-radius:5px;background:var(--surface);border:1px solid var(--purple);color:var(--purple-bright);text-decoration:none;display:inline-block}
-.xtoolbar button:hover,.xtoolbar a.xdl:hover{background:var(--purple);color:#fff}
-.xtoolbar button:focus-visible,.xtoolbar a.xdl:focus-visible{outline:2px solid var(--purple-bright);outline-offset:2px}
+.xtoolbar button,.xtoolbar a.xdl{font-family:var(--mono);font-size:11px;cursor:pointer;padding:6px 12px;border-radius:5px;background:var(--surface);border:1px solid var(--bronze);color:var(--bronze-bright);text-decoration:none;display:inline-block}
+.xtoolbar button:hover,.xtoolbar a.xdl:hover{background:var(--bronze);color:#fff}
+.xtoolbar button:focus-visible,.xtoolbar a.xdl:focus-visible{outline:2px solid var(--bronze-bright);outline-offset:2px}
 """
 
 _EXEC_PRINT_CSS = """

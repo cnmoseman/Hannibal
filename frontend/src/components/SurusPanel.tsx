@@ -132,8 +132,8 @@ export function SurusPanel({ engagement }: Props) {
           <button key={m.key} type="button" onClick={() => setMode(m.key)} disabled={running}
             style={{
               flex: 1, padding: '12px 8px', borderRadius: 6, cursor: running ? 'default' : 'pointer',
-              border: `1px solid ${mode === m.key ? 'var(--purple)' : 'var(--border)'}`,
-              background: mode === m.key ? 'rgba(var(--purple-rgb),0.15)' : 'var(--bg-surface)',
+              border: `1px solid ${mode === m.key ? 'var(--bronze)' : 'var(--border)'}`,
+              background: mode === m.key ? 'rgba(var(--bronze-rgb),0.15)' : 'var(--bg-surface)',
               textAlign: 'center', opacity: running && mode !== m.key ? 0.5 : 1,
             }}>
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 4, color: mode === m.key ? 'var(--text-primary)' : 'var(--text-secondary)' }}>{m.label}</div>
@@ -156,8 +156,8 @@ export function SurusPanel({ engagement }: Props) {
           border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
             {target.trim()
-              ? <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><TabIcon name="mars" size={12} /></span>Speak the oath to unleash Surus on <code style={{ color: 'var(--text-primary)' }}>{target.trim()}</code>. Type <code style={{ color: 'var(--purple-bright)' }}>{AUTH_PHRASE}</code> to authorize.</>
-              : <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><TabIcon name="mars" size={12} /></span>Set a target above, then type <code style={{ color: 'var(--purple-bright)' }}>{AUTH_PHRASE}</code> to authorize.</>}
+              ? <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><TabIcon name="mars" size={12} /></span>Speak the oath to unleash Surus on <code style={{ color: 'var(--text-primary)' }}>{target.trim()}</code>. Type <code style={{ color: 'var(--bronze-bright)' }}>{AUTH_PHRASE}</code> to authorize.</>
+              : <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><TabIcon name="mars" size={12} /></span>Set a target above, then type <code style={{ color: 'var(--bronze-bright)' }}>{AUTH_PHRASE}</code> to authorize.</>}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <Input value={phrase} onChange={e => setPhrase(e.target.value)}
@@ -202,7 +202,7 @@ export function SurusPanel({ engagement }: Props) {
           )}
           {events.map((e, i) => (
             <div key={i} style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', padding: '3px 0', color: 'var(--text-secondary)' }}>
-              {e.stage && <span style={{ color: 'var(--purple-bright)' }}>[{e.stage}]</span>}{' '}
+              {e.stage && <span style={{ color: 'var(--bronze-bright)' }}>[{e.stage}]</span>}{' '}
               {e.command
                 ? <span>{e.command}{e.tier === 2 ? <span style={{ color: 'var(--red)' }}> · tier-2</span> : null}</span>
                 : <span style={{ color: 'var(--text-muted)' }}>{e.kind}{e.reason ? ` · ${e.reason}` : ''}</span>}
@@ -213,10 +213,10 @@ export function SurusPanel({ engagement }: Props) {
 
       {/* done + report link */}
       {done && (
-        <div style={{ fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', color: 'var(--purple-bright)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', color: 'var(--bronze-bright)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           <span>Surus {done.status}{done.reason ? ` (${done.reason})` : ''}.</span>
-          {runId && <a href={autopilotReportUrl(runId)} target="_blank" rel="noreferrer" style={{ color: 'var(--purple-bright)' }}>▤ View run report</a>}
-          {engagement && <a onClick={() => openSurusReport(engagement.id)} style={{ color: 'var(--purple-bright)', cursor: 'pointer' }}>‡ Surus findings report</a>}
+          {runId && <a href={autopilotReportUrl(runId)} target="_blank" rel="noreferrer" style={{ color: 'var(--bronze-bright)' }}>▤ View run report</a>}
+          {engagement && <a onClick={() => openSurusReport(engagement.id)} style={{ color: 'var(--bronze-bright)', cursor: 'pointer' }}>‡ Surus findings report</a>}
         </div>
       )}
     </div>

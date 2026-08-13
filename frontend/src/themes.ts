@@ -1,5 +1,5 @@
 // Theme palette — 7 rainbow hues × 3 shade variants (light / normal / dark) = 21 themes.
-// Each theme rebinds the existing --purple* CSS variables so the rest of the UI
+// Each theme rebinds the existing --bronze* CSS variables so the rest of the UI
 // (which already uses those vars) follows along.
 
 export interface Theme {
@@ -7,11 +7,11 @@ export interface Theme {
   hue: string;        // "blue"
   shade: 'light' | 'normal' | 'dark';
   label: string;      // "Blue"
-  primary: string;    // --purple
-  bright: string;     // --purple-bright
-  dim: string;        // --purple-dim
-  bg: string;         // --purple-bg
-  rgb: string;        // "59,130,246" — used for inline rgba(var(--purple-rgb), …)
+  primary: string;    // --bronze
+  bright: string;     // --bronze-bright
+  dim: string;        // --bronze-dim
+  bg: string;         // --bronze-bg
+  rgb: string;        // "59,130,246" — used for inline rgba(var(--bronze-rgb), …)
   brightRgb: string;
 }
 
@@ -144,9 +144,9 @@ export function onAccent(rgb: string): string {
 
 export function applyTheme(theme: Theme): void {
   const r = document.documentElement.style;
-  r.setProperty('--purple', theme.primary);
-  r.setProperty('--purple-bright', theme.bright);
-  r.setProperty('--purple-dim', theme.dim);
+  r.setProperty('--bronze', theme.primary);
+  r.setProperty('--bronze-bright', theme.bright);
+  r.setProperty('--bronze-dim', theme.dim);
   // Foreground ink for text/glyphs sitting ON the accent (buttons, switch knob). Computed
   // from the accent luminance so it stays legible on both dark and pale accents.
   r.setProperty('--on-accent', onAccent(theme.rgb));
@@ -154,10 +154,10 @@ export function applyTheme(theme: Theme): void {
   // Highlight/selected background: a TRANSLUCENT tint of the accent (not the
   // theme's dark hex) so "selected" boxes read as a light accent tint in light
   // mode and a subtle accent tint in dark mode.
-  r.setProperty('--purple-bg', `rgba(${theme.rgb}, 0.15)`);
-  r.setProperty('--purple-bg-strong', `rgba(${theme.rgb}, 0.22)`);
-  r.setProperty('--purple-rgb', theme.rgb);
-  r.setProperty('--purple-bright-rgb', theme.brightRgb);
+  r.setProperty('--bronze-bg', `rgba(${theme.rgb}, 0.15)`);
+  r.setProperty('--bronze-bg-strong', `rgba(${theme.rgb}, 0.22)`);
+  r.setProperty('--bronze-rgb', theme.rgb);
+  r.setProperty('--bronze-bright-rgb', theme.brightRgb);
 }
 
 export function loadSavedTheme(): Theme {
