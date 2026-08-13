@@ -1,0 +1,10 @@
+[Unit]
+Description=Run cp-cert-refresh at boot and every 6h
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

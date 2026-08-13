@@ -1,0 +1,12 @@
+[Unit]
+Description=Re-mint Command Post server cert for the current tailnet identity
+After=docker.service network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Runs as the deploy user (must be in the docker group; .env is user-owned). Adjust
+# User= and the paths below if you deployed under a different account/dir.
+User=ubuntu
+WorkingDirectory=/home/ubuntu/team-server-prototype
+ExecStart=/home/ubuntu/team-server-prototype/scripts/cp-cert-refresh.sh

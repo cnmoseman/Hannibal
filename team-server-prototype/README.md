@@ -50,8 +50,11 @@ operator_agent/  local sync agent — reads local SQLite findings, pushes data-o
   sync.py  client.py
 infra/
   postgres/001_schema.sql    step-ca/bootstrap.sh
+  systemd/                   cp-cert-refresh.{service,timer} (self-healing server cert on a timer)
+scripts/           mint-operator.sh  revoke-operator.sh  cp-cert-refresh.sh (tailnet cert self-heal)
 docker-compose.yml  Makefile  .env.example  .gitignore  pyproject.toml  README.md
 ```
+See `docs/deploy-aws.md` for the full AWS + Tailscale deployment runbook.
 
 `core/` and `tests/` import **only the Python stdlib** — no external deps — so the suite runs in the
 existing venv with nothing installed.
