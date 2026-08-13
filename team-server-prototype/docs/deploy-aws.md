@@ -87,8 +87,8 @@ or a known dev default:
 | `SERVER_FQDN` | your Elastic IP or DNS — folded into the server-cert SANs |
 | `CP_PROXY_SECRET` | `openssl rand -hex 32` (nginx↔app shared) |
 | `POSTGRES_PASSWORD` | `openssl rand -hex 16` (also update `DATABASE_URL`) |
-| `COMMAND_POST_VIEWER_USER` / `_PASS` | dashboard HTTP Basic |
-| `LEAD_USER` / `LEAD_PASS` | bootstrapped lead (manages operators) |
+| `LEAD_USER` / `LEAD_PASS` | the single account — gates the dashboard, read APIs, and admin |
+| `COMMAND_POST_VIEWER_PASS` | leave **blank** (optional read-only second login; blank = lead-only) |
 | `STEPCA_INIT_PASSWORD` | protects the CA signing key |
 | `SIGNER_TOKEN` | app↔signer shared secret |
 | `MINIO_ROOT_USER` / `_PASSWORD` | artifact store |
@@ -120,7 +120,7 @@ mTLS enforced). A timeout means the SG rule isn't effective (see step 2 gotcha).
 **Dashboard** (kept off the public internet — reach it via SSH tunnel):
 ```bash
 ssh -i key.pem -L 8009:localhost:8009 ubuntu@<ELASTIC_IP>
-# then browse http://localhost:8009  (viewer or lead HTTP Basic)
+# then browse http://localhost:8009  (log in with the LEAD account)
 ```
 
 ## 8. Onboard / offboard operators

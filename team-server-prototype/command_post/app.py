@@ -499,22 +499,18 @@ def create_app() -> FastAPI:
         return ok
 
     def require_viewer(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
-        # Cheap viewer compare FIRST (no PBKDF2 for the read-only cred), THEN the
-        # lead credential (cached). A lead is always at least a viewer, so the single
-        # dashboard login (which hosts the Operators tab) works; management calls it
-        # makes are still separately lead-gated by require_lead. Compare as bytes so
-        # a non-ASCII value yields 401, not a 500 from compare_digest.
-        if not viewer.enabled:  # blank viewer password => read is open
-            if creds is not None and _lead_ok(creds.username, creds.password):
-                return creds.username
-            return "anonymous"
-        if creds is not None and \
+        # ONE account by default: the LEAD credential gates everything (dashboard + read APIs +
+        # admin), so the human logs in exactly ONCE — same realm as require_lead, no re-prompt.
+        # An optional separate read-only viewer cred is still honored WHEN configured (tests /
+        # legacy). Critically, when no viewer cred is set the read surface requires the lead cred
+        # — it is NOT open — so a production deploy on the single lead account has no anon-read hole.
+        if viewer.enabled and creds is not None and \
                 secrets.compare_digest(creds.username.encode(), viewer.user.encode()) and \
                 secrets.compare_digest(creds.password.encode(), viewer.password.encode()):
             return creds.username
         if creds is not None and _lead_ok(creds.username, creds.password):
             return creds.username
-        raise HTTPException(status_code=401, detail="viewer auth required",
+        raise HTTPException(status_code=401, detail="lead auth required",
                             headers={"WWW-Authenticate": "Basic"})
 
     def _operator(request: Request, engagement_id: str | None) -> tuple[str, JSONResponse | None]:

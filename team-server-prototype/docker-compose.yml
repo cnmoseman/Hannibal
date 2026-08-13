@@ -133,9 +133,9 @@ services:
       # :8000 door). Reachable directly / by SSH tunnel, never through nginx :8443.
       COMMAND_POST_LEAD_USER: ${LEAD_USER:-lead}
       COMMAND_POST_LEAD_PASS: ${LEAD_PASS:-changeit-lead-dev-only}
-      # Dashboard + read-API HTTP Basic viewer. REQUIRED in production (assert_secure_config
-      # refuses to boot on a blank/default viewer pass), so it must be forwarded here.
-      COMMAND_POST_VIEWER_USER: ${COMMAND_POST_VIEWER_USER:-admin}
+      # Single account: the lead credential above gates the dashboard + read APIs + admin.
+      # A separate read-only viewer cred is OPTIONAL — set COMMAND_POST_VIEWER_PASS to opt in;
+      # unset (the default) means the read surface uses the lead cred (no anon-read hole).
       COMMAND_POST_VIEWER_PASS: ${COMMAND_POST_VIEWER_PASS:-}
     volumes:
       - certs:/certs:ro

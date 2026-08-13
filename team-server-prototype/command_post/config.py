@@ -109,9 +109,12 @@ class ViewerAuth:
 
 
 def viewer_auth() -> ViewerAuth:
+    # Default password BLANK => viewer disabled => the read surface falls back to the lead
+    # credential (single-account deploy). An optional read-only viewer cred is opt-IN: set
+    # COMMAND_POST_VIEWER_PASS to enable it. (Never defaults to a guessable 'changeme'.)
     return ViewerAuth(
         user=os.environ.get("COMMAND_POST_VIEWER_USER", "admin"),
-        password=os.environ.get("COMMAND_POST_VIEWER_PASS", "changeme"),
+        password=os.environ.get("COMMAND_POST_VIEWER_PASS", ""),
     )
 
 
@@ -158,7 +161,7 @@ _INSECURE_DEFAULTS = {
     "COMMAND_POST_PROXY_SECRET": {"", "changeit-proxy-dev-only"},
     "COMMAND_POST_LEAD_PASS": {"", "changeit-lead-dev-only"},
     "COMMAND_POST_SIGNER_TOKEN": {"", "changeit-signer-dev-only"},
-    "COMMAND_POST_VIEWER_PASS": {"", "changeme"},
+    # Viewer cred removed — the lead account is the only account (dashboard + read + admin).
 }
 
 
