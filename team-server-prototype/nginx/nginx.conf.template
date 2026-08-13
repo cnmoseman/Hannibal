@@ -15,6 +15,9 @@ events {
 http {
     access_log /dev/stdout;
 
+    # Do not leak the nginx version in the Server header or on error pages (403/404/etc).
+    server_tokens off;
+
     # Upstream = the FastAPI app (uvicorn) on the compose network.
     upstream command_post {
         server command-post:8000;
