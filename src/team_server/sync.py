@@ -174,11 +174,14 @@ def _tech_by_asset(engagement_id: str) -> dict[str, list[str]]:
 _HOST_STR_KEYS = ("scheme", "title", "server", "ip", "ptr",
                   "net_asn", "net_org", "hosting", "os")
 _HOST_STR_CAP = 300          # per-string char ceiling
-_HOST_BLOB_MAX = 65536       # ~64KB serialized ceiling; loud scan blobs shed past it
+_HOST_BLOB_MAX = 163840      # ~160KB serialized ceiling (room for one screenshot thumbnail)
 # Optional CURATED fields shed (in THIS order) if the blob is STILL over the ceiling after the
-# raw `extra` tier has been trimmed. version_cves/fingerprints are already short flat lists.
-_HOST_HEAVY_ORDER = ("tls", "headers", "shodan", "security", "version_cves",
+# raw `extra` tier has been trimmed. `shot` (the screenshot thumbnail) is the heaviest single
+# field and the most expendable, so it sheds FIRST — keep the security/tls data over the image.
+_HOST_HEAVY_ORDER = ("shot", "tls", "headers", "shodan", "security", "version_cves",
                      "fingerprints", "ports")
+_SHOT_MAX_PX = 480           # thumbnail long-edge cap
+_SHOT_MAX_BYTES = 90000      # skip a thumbnail bigger than this rather than bloat the wire
 # Keys already represented by a curated field above — excluded from `extra` so it doesn't
 # duplicate them (technologies rides its own data["tech"] channel).
 _HOST_CONSUMED = frozenset((
@@ -209,13 +212,42 @@ def _cap_value(v, _depth: int = 0):
     return str(v)[:2000]
 
 
-def _host_blob(data: dict) -> dict:
+def _screenshot_thumb(engagement_id: str, filename: str) -> str | None:
+    """A small JPEG thumbnail of the host's screenshot as a base64 data URI, so the CP can SHOW
+    it (the CP can't reach the operator's box). Reads data/screenshots/<eng>/<file>, downscales to
+    _SHOT_MAX_PX and re-encodes JPEG. Best-effort: missing file / no Pillow / oversized result all
+    yield None (the CP falls back to a 'captured' flag). Never raises."""
+    if not engagement_id or not filename:
+        return None
+    try:
+        import base64
+        import io
+        from pathlib import Path
+        from PIL import Image
+        p = Path("data/screenshots") / engagement_id / str(filename)
+        if not p.is_file():
+            return None
+        img = Image.open(p)
+        img = img.convert("RGB")
+        img.thumbnail((_SHOT_MAX_PX, _SHOT_MAX_PX * 4))   # long-edge cap; tall pages allowed
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=55, optimize=True)
+        raw = buf.getvalue()
+        if len(raw) > _SHOT_MAX_BYTES:
+            return None
+        return "data:image/jpeg;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception:
+        return None
+
+
+def _host_blob(data: dict, engagement_id: str | None = None) -> dict:
     """Build ONE host blob from a funnel node's `data` for the CP. TWO tiers: the CURATED fields
     (compact/normalized — version_cves->CVE-id strings, fingerprints->labels, security->grade+notes,
-    tls/headers/shodan capped, screenshot->bool) drive the bento boxes; then `extra` carries every
-    OTHER node key raw (bounded per _cap_value) so the CP has literal parity with the funnel. The
-    screenshot PATH and the _HOST_DROP internals NEVER leave this box. Over the ~64KB ceiling the
-    largest `extra` sub-keys shed first, then the curated heavy fields. Pure — the caller guards it."""
+    tls/headers/shodan capped, screenshot->bool + a `shot` thumbnail) drive the bento boxes; then
+    `extra` carries every OTHER node key raw (bounded per _cap_value) so the CP has literal parity
+    with the funnel. The screenshot PATH and the _HOST_DROP internals NEVER leave this box. Over the
+    ceiling the `shot` sheds first, then the largest `extra` sub-keys, then the curated heavies.
+    Pure given the FS. `engagement_id` (when supplied) enables the screenshot thumbnail."""
     blob: dict = {}
     for k in _HOST_STR_KEYS:
         v = data.get(k)
@@ -322,7 +354,12 @@ def _host_blob(data: dict) -> dict:
     if waf:
         blob["waf"] = str(waf)[:120]
     if data.get("screenshot"):
-        blob["screenshot"] = True          # a bool ONLY — never the path or the image bytes
+        blob["screenshot"] = True          # flag: a screenshot exists (never the local path)
+        # And, when we know the engagement, a small JPEG thumbnail so the CP can display it.
+        if engagement_id:
+            uri = _screenshot_thumb(engagement_id, data.get("screenshot"))
+            if uri:
+                blob["shot"] = uri
     # ── full parity: every OTHER key the funnel node carries, raw (bounded) ──────────────────
     # The curated fields above render the bento; `extra` gives the CP literal parity with the
     # funnel — ai_type, operator_type, score/score_breakdown, final_url, jarm, the web-port
@@ -358,10 +395,11 @@ def _host_blob(data: dict) -> dict:
     return blob
 
 
-def _host_of_node(data: dict) -> dict:
-    """The compact host blob for one funnel node, guarded (a bad node yields {}, never raises)."""
+def _host_of_node(data: dict, engagement_id: str | None = None) -> dict:
+    """The compact host blob for one funnel node, guarded (a bad node yields {}, never raises).
+    `engagement_id` enables the screenshot thumbnail."""
     try:
-        return _host_blob(data)
+        return _host_blob(data, engagement_id)
     except Exception:
         return {}
 
@@ -373,7 +411,7 @@ def _host_by_asset(engagement_id: str) -> dict[str, dict]:
     proceeds without it."""
     out: dict[str, dict] = {}
     for value, data in _iter_funnel_nodes(engagement_id):
-        blob = _host_of_node(data)
+        blob = _host_of_node(data, engagement_id)
         if blob:
             out[value] = blob
     return out
@@ -389,7 +427,7 @@ def _funnel_maps(engagement_id: str) -> tuple[dict[str, list[str]], dict[str, di
         clean = _tech_of_node(data)
         if clean:
             tech[value] = clean
-        blob = _host_of_node(data)
+        blob = _host_of_node(data, engagement_id)
         if blob:
             host[value] = blob
     return tech, host

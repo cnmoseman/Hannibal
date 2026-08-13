@@ -144,8 +144,11 @@ def _merge_host(findings: Iterable[dict]) -> dict:
     single contributor — but we still merge defensively (first non-empty value wins per
     field) so a re-key or a partial push can never blank out a field another finding
     carried. Returns {} when no finding carries host data — the caller omits the key."""
+    # FINGERPRINT order so the current carrier (the asset's lowest-fingerprint finding, which the
+    # HC attaches the fresh blob to) is seen first; its fields then win over a stale blob left on a
+    # finding that used to be the carrier before a re-key.
     merged: dict = {}
-    for f in findings:
+    for f in sorted(findings, key=lambda x: str(x.get("fingerprint") or "")):
         data = f.get("data")
         if not isinstance(data, dict):
             continue

@@ -179,7 +179,8 @@ def merge(existing: dict[tuple, AggFinding],
             mutated = True
 
         # Freshest wins for the finding's DISPLAY identity fields (strictly newer INSTANT only).
-        if _newer(f.last_seen, agg.last_seen):
+        newer = _newer(f.last_seen, agg.last_seen)
+        if newer:
             agg.last_seen = f.last_seen
             agg.source = f.source
             agg.severity = f.severity
@@ -187,13 +188,16 @@ def merge(existing: dict[tuple, AggFinding],
             agg.asset = f.asset
             mutated = True
 
-        # `data` (the finding's enrichment AND the per-asset host blob it carries) refreshes
-        # whenever it actually CHANGES and this push is not strictly OLDER than what's stored.
-        # Freshest-wins-by-last_seen alone dropped host-level updates — e.g. an operator adding a
-        # CVE to a host changes data.host but not the carrier finding's last_seen (often ""), so
-        # the change never propagated. Gating on "not strictly older" still prevents a stale
-        # operator from overwriting a newer push, while letting a same-instant edit through.
-        if not _newer(agg.last_seen, f.last_seen) and dict(f.data) != agg.data:
+        # `data` (the finding's enrichment AND the per-asset host blob it carries) must refresh
+        # when it CHANGES even if last_seen didn't advance — otherwise a host-level edit (e.g. an
+        # operator adding a CVE, which changes data.host but not the carrier finding's last_seen,
+        # often "") never propagated. But two operators pushing the SAME fingerprint with different
+        # data and equal/empty timestamps must CONVERGE, not flap: when we can't order by time, the
+        # deterministically-greatest operator_id wins (reported_by already includes this push). A
+        # strictly-OLDER push never overwrites a fresher one.
+        older = _newer(agg.last_seen, f.last_seen)
+        if (not older) and dict(f.data) != agg.data \
+                and (newer or f.operator_id == max(agg.reported_by)):
             agg.data = dict(f.data)
             mutated = True
 

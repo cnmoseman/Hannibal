@@ -174,3 +174,19 @@ def test_strictly_older_push_never_overwrites_data():
     stale = _f(last_seen="2026-08-10T09:00:00Z", data={"host": {"os": "Windows"}})
     result, _ = merge(result, [stale])
     assert result[("eng1", "fp1")].data["host"]["os"] == "Linux 6"
+
+
+def test_equal_timestamp_multi_operator_converges_not_flap():
+    # Two operators push the same fingerprint with DIFFERENT data + equal last_seen. The merge must
+    # CONVERGE (greatest operator_id wins), never flap A<->B (updated=1) on every reconcile.
+    LS = "2026-08-10T10:00:00Z"
+    a = _f(operator_id="alice", last_seen=LS, data={"host": {"os": "A"}})
+    b = _f(operator_id="bob",   last_seen=LS, data={"host": {"os": "B"}})
+    result, _ = merge({}, [a])
+    result, _ = merge(result, [b])                      # bob > alice -> bob's data wins
+    assert result[("eng1", "fp1")].data["host"]["os"] == "B"
+    result, d1 = merge(result, [a])                     # alice can no longer overwrite bob
+    assert d1["updated"] == 0
+    result, d2 = merge(result, [b])                     # bob re-push identical -> no-op
+    assert d2["updated"] == 0
+    assert result[("eng1", "fp1")].data["host"]["os"] == "B"

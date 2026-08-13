@@ -890,7 +890,7 @@ function _kvrow(k,v){ return v?`<div class="kvrow"><span class="k">${esc(k)}</sp
 function _amFmtV(v){ if(v==null)return ''; if(typeof v==='string')return v; if(typeof v==='object'){try{return JSON.stringify(v);}catch(e){return '';}} return String(v); }
 function _amKvObj(o){ if(!o||typeof o!=='object')return '';
   // Arrays render as bulleted VALUE rows (not confusing 0:/1:/2: index keys); objects as key:value.
-  if(Array.isArray(o)) return o.map(v=>_kvrow('&bull;', esc(_amFmtV(v)))).filter(Boolean).join('');
+  if(Array.isArray(o)) return o.map(v=>_kvrow('•', esc(_amFmtV(v)))).filter(Boolean).join('');
   return Object.keys(o).map(k=>_kvrow(String(k), esc(_amFmtV(o[k])))).filter(Boolean).join(''); }
 function _amBox(title,inner,spanAll){ return `<div class="bento-box${spanAll?' span-all':''}">
     <div class="bento-h">${esc(title)}</div>${inner||_AM_DASH}</div>`; }
@@ -987,7 +987,9 @@ function renderAssetDetail(d){
     _kvrow('Vulns', shVulns),
   ].join('')||_AM_DASH;
   // 9. Screenshots
-  const shot=h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH;
+  const shot=(h.shot&&String(h.shot).startsWith('data:image/'))
+    ?`<img src="${h.shot}" alt="host screenshot" loading="lazy" style="max-width:100%;border-radius:6px;border:1px solid var(--border);display:block">`
+    :(h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH);
   // 10. Coverage
   const ops=(d.operators||[]).map(o=>tag(String(o))).join('')||_AM_DASH;
   // 11. Funnel data (raw) — literal parity: every OTHER key the funnel node carries (ai_type,

@@ -178,9 +178,9 @@ def test_host_blob_extra_carries_raw_funnel_parity():
 
 
 def test_host_blob_sheds_giant_extra_before_curated_identity():
-    big = "x" * 1000
+    big = "x" * 2000
     data = {"scheme": "https", "server": "nginx",
-            "scans": {f"k{i}": big for i in range(400)}}   # ~100KB in `extra` after per-value caps
+            "scans": {f"k{i}": big for i in range(400)}}   # ~200KB in `extra` after per-value caps
     b = sync._host_blob(data)
     assert b["scheme"] == "https" and b["server"] == "nginx"   # curated identity always survives
     assert "scans" not in b.get("extra", {})                   # the giant extra sub-key is shed
@@ -195,12 +195,12 @@ def test_host_blob_normalizes_waf_to_a_single_label():
 
 
 def test_host_blob_size_cap_drops_heavy_fields():
-    # A blob whose tls blows past the ~64KB ceiling must shed the curated heavy fields in order
-    # (tls first) while the light identity fields survive.
+    # A blob whose tls blows past the ~160KB ceiling must shed the curated heavy fields in order
+    # (shot, then tls…) while the light identity fields survive.
     big = "x" * 1000
     data = {
         "scheme": "https", "server": "nginx", "ip": "10.0.0.5",
-        "tls": {f"k{i}": big for i in range(100)},         # ~100KB raw -> over the ceiling
+        "tls": {f"k{i}": big for i in range(200)},         # ~200KB raw -> over the ceiling
         "headers": {f"h{i}": big for i in range(40)},
         "shodan": {"org": "o", "hostnames": [big] * 30},
     }
