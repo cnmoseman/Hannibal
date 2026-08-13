@@ -460,7 +460,7 @@ class PgStore:
 
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
-                 "reported_by, first_seen, last_seen, data, promoted")
+                 "reported_by, first_seen, last_seen, data, data_operator, promoted")
 
     @staticmethod
     def _row_to_agg(r: dict) -> AggFinding:
@@ -475,6 +475,7 @@ class PgStore:
             first_seen=_iso(r["first_seen"]),
             last_seen=_iso(r["last_seen"]),
             data=r["data"] or {},
+            data_operator=r.get("data_operator") or "",
             promoted=bool(r.get("promoted")),
         )
 
@@ -501,18 +502,22 @@ class PgStore:
         self._run(
             "INSERT INTO findings_agg "
             "(engagement_id, fingerprint, source, severity, title, asset, "
-            " reported_by, first_seen, last_seen, data, promoted) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            " reported_by, first_seen, last_seen, data, data_operator, promoted) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (engagement_id, fingerprint) DO UPDATE SET "
             "  source = EXCLUDED.source, severity = EXCLUDED.severity, "
             "  title = EXCLUDED.title, asset = EXCLUDED.asset, data = EXCLUDED.data, "
+            # data_operator mirrors the merge result (it moves in lockstep with `data`), so it
+            # updates on conflict — unlike `promoted`, which is INSERT-only sticky triage.
+            "  data_operator = EXCLUDED.data_operator, "
             "  last_seen = GREATEST(findings_agg.last_seen, EXCLUDED.last_seen), "
             "  first_seen = LEAST(findings_agg.first_seen, EXCLUDED.first_seen), "
             "  reported_by = ARRAY(SELECT DISTINCT unnest("
             "     findings_agg.reported_by || EXCLUDED.reported_by))",
             (agg.engagement_id, agg.fingerprint, agg.source, agg.severity,
              agg.title, agg.asset, sorted(agg.reported_by), agg.first_seen,
-             agg.last_seen, self._json(agg.data), bool(agg.promoted)),
+             agg.last_seen, self._json(agg.data), agg.data_operator,
+             bool(agg.promoted)),
         )
 
     # -- P1 read/triage queries (mirror MemoryStore) ------------------------

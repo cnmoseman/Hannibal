@@ -178,15 +178,50 @@ def test_strictly_older_push_never_overwrites_data():
 
 def test_equal_timestamp_multi_operator_converges_not_flap():
     # Two operators push the same fingerprint with DIFFERENT data + equal last_seen. The merge must
-    # CONVERGE (greatest operator_id wins), never flap A<->B (updated=1) on every reconcile.
+    # CONVERGE and never flap A<->B (updated=1) on every reconcile. At a timestamp TIE the current
+    # data OWNER holds it (here alice, the first writer); a co-reporter cannot seize it, so it is
+    # stable regardless of who re-pushes. Ownership only transfers on a strictly-newer scan.
     LS = "2026-08-10T10:00:00Z"
     a = _f(operator_id="alice", last_seen=LS, data={"host": {"os": "A"}})
     b = _f(operator_id="bob",   last_seen=LS, data={"host": {"os": "B"}})
-    result, _ = merge({}, [a])
-    result, _ = merge(result, [b])                      # bob > alice -> bob's data wins
-    assert result[("eng1", "fp1")].data["host"]["os"] == "B"
-    result, d1 = merge(result, [a])                     # alice can no longer overwrite bob
+    result, _ = merge({}, [a])                          # alice owns the data
+    result, d0 = merge(result, [b])                     # bob joins reported_by but (tie, not owner)
+    assert d0["operators_added"] == 1                   # bob IS a co-reporter
+    assert result[("eng1", "fp1")].data["host"]["os"] == "A"   # ...yet cannot overwrite the data
+    result, d1 = merge(result, [a])                     # owner re-push identical -> full no-op
     assert d1["updated"] == 0
-    result, d2 = merge(result, [b])                     # bob re-push identical -> no-op
+    result, d2 = merge(result, [b])                     # bob again -> still blocked, no flap
     assert d2["updated"] == 0
-    assert result[("eng1", "fp1")].data["host"]["os"] == "B"
+    assert result[("eng1", "fp1")].data["host"]["os"] == "A"
+
+
+def test_data_owner_can_revert_even_with_greater_id_coreporter():
+    # THE multi-operator fix: an operator who owns a host's data can edit/revert it at a timestamp
+    # tie EVEN when a greater-operator-id co-reporter exists — the old "greatest id wins" tiebreak
+    # masked a non-greatest operator's own edit. bob co-reports (tie, greater id) but cannot seize
+    # or wipe alice's data; alice then reverts her own CVE edit and it MUST propagate.
+    LS = "2026-08-10T10:00:00Z"
+    result, _ = merge({}, [_f(operator_id="alice", last_seen=LS,
+                              data={"host": {"cves": ["CVE-1"]}})])         # alice owns it
+    result, dcov = merge(result, [_f(operator_id="bob", last_seen=LS,
+                                     data={"host": {"cves": ["CVE-1"], "os": "Linux"}})])
+    assert "bob" in result[("eng1", "fp1")].reported_by                    # bob IS a co-reporter
+    assert "os" not in result[("eng1", "fp1")].data["host"]                # ...but can't seize/wipe
+    result, drev = merge(result, [_f(operator_id="alice", last_seen=LS,
+                                     data={"host": {"cves": []}})])         # alice reverts her edit
+    assert drev["updated"] == 1
+    assert result[("eng1", "fp1")].data["host"]["cves"] == []
+
+
+def test_strictly_newer_scan_transfers_data_ownership():
+    # Ownership is not permanent: a strictly-NEWER scan by another operator wins (freshest-wins) and
+    # becomes the new owner, so genuine progress is never blocked by the owner rule.
+    result, _ = merge({}, [_f(operator_id="alice", last_seen="2026-08-10T10:00:00Z",
+                              data={"host": {"os": "A"}})])
+    result, d = merge(result, [_f(operator_id="bob", last_seen="2026-08-10T12:00:00Z",
+                                  data={"host": {"os": "B"}})])             # newer -> wins
+    assert d["updated"] == 1 and result[("eng1", "fp1")].data["host"]["os"] == "B"
+    # alice (now older, non-owner) can no longer change it
+    result, d2 = merge(result, [_f(operator_id="alice", last_seen="2026-08-10T10:00:00Z",
+                                   data={"host": {"os": "A"}})])
+    assert d2["updated"] == 0 and result[("eng1", "fp1")].data["host"]["os"] == "B"

@@ -85,6 +85,11 @@ class AggFinding:
     first_seen: str
     last_seen: str
     data: dict
+    # Which operator set the current `data` (the host blob + enrichment). At a last_seen TIE
+    # only this owner may change the data — so an operator can edit/revert their own host data
+    # and a co-reporter can't wipe it — while a strictly-newer scan transfers ownership
+    # (freshest-wins). Empty on legacy rows; the next writer then claims it.
+    data_operator: str = ""
     # Operator triage: a finding enters reports only when explicitly promoted. STICKY
     # across re-pushes (a re-collect must never clobber a human decision), so merge
     # preserves it and set_promoted is the only thing that flips it.
@@ -120,6 +125,7 @@ def _clone(agg: AggFinding) -> AggFinding:
         first_seen=agg.first_seen,
         last_seen=agg.last_seen,
         data=dict(agg.data),
+        data_operator=agg.data_operator,  # data-ownership survives the copy-on-write merge
         promoted=agg.promoted,  # sticky triage survives the copy-on-write merge
     )
 
@@ -162,6 +168,7 @@ def merge(existing: dict[tuple, AggFinding],
                 first_seen=f.last_seen,
                 last_seen=f.last_seen,
                 data=dict(f.data),
+                data_operator=f.operator_id,   # first writer owns the data
             )
             delta["new"] += 1
             delta["operators_added"] += 1
@@ -191,14 +198,17 @@ def merge(existing: dict[tuple, AggFinding],
         # `data` (the finding's enrichment AND the per-asset host blob it carries) must refresh
         # when it CHANGES even if last_seen didn't advance — otherwise a host-level edit (e.g. an
         # operator adding a CVE, which changes data.host but not the carrier finding's last_seen,
-        # often "") never propagated. But two operators pushing the SAME fingerprint with different
-        # data and equal/empty timestamps must CONVERGE, not flap: when we can't order by time, the
-        # deterministically-greatest operator_id wins (reported_by already includes this push). A
-        # strictly-OLDER push never overwrites a fresher one.
+        # often "") never propagated. Multi-operator convergence WITHOUT flapping: a strictly-newer
+        # scan wins (freshest); at a last_seen TIE only the current data OWNER may change it, so an
+        # operator can edit/revert their own host data and a co-reporter can neither seize nor wipe
+        # it. Ownership transfers only via a strictly-newer push (or the first writer / a legacy
+        # ownerless row). A strictly-OLDER push never overwrites a fresher one. This is stable
+        # (no A<->B flap) and lets any operator manage the host data they contributed.
         older = _newer(agg.last_seen, f.last_seen)
         if (not older) and dict(f.data) != agg.data \
-                and (newer or f.operator_id == max(agg.reported_by)):
+                and (newer or f.operator_id == agg.data_operator or not agg.data_operator):
             agg.data = dict(f.data)
+            agg.data_operator = f.operator_id
             mutated = True
 
         # Oldest sighting wins for first_seen (again by instant, not string order).
