@@ -143,6 +143,7 @@ _PAGE = r"""<!doctype html>
     --border:rgba(255,255,255,0.10); --border-hover:rgba(255,255,255,0.20);
     --text-primary:#f5f5f7; --text-secondary:#a1a1a6; --text-muted:#909096;
     --bronze:#c08a3e; --bronze-bright:#e0b063; --bronze-dim:#8a5e22; --bronze-bg:rgba(192,138,62,0.14);
+    --accent-text:color-mix(in srgb, var(--bronze) 70%, var(--text-primary));
     --red:#ff453a; --orange:#ff9f0a; --yellow:#ffd60a; --green:#30d158; --blue:#0a84ff;
     --purple:#bf5af0; --cyan:#64d2ff;
     --radius-sm:7px; --radius:11px; --radius-lg:16px;
@@ -152,6 +153,22 @@ _PAGE = r"""<!doctype html>
     --font-mono:'JetBrains Mono','SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
     --font-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif;
   }
+  html[data-mode="light"] {
+    --bg-black:#f2f2f6; --bg-panel:#fbfbfd; --bg-surface:#ffffff; --bg-elevated:#ffffff;
+    --border:rgba(0,0,0,0.10); --border-hover:rgba(0,0,0,0.22);
+    --text-primary:#1d1d1f; --text-secondary:#57575c; --text-muted:#636368;
+    --green:#248a3d; --red:#d70015; --yellow:#a85800; --orange:#c2410c; --blue:#0066cc;
+    --shadow-sm:0 1px 2px rgba(0,0,0,0.06); --shadow:0 6px 22px rgba(0,0,0,0.10);
+  }
+  html[data-mode="beige"] {
+    --bg-black:#e7dcc4; --bg-panel:#eee5d2; --bg-surface:#f5eede; --bg-elevated:#fbf6ea;
+    --border:rgba(74,52,28,0.20); --border-hover:rgba(74,52,28,0.36);
+    --text-primary:#2a2014; --text-secondary:#5a4632; --text-muted:#6c5740;
+    --green:#2f661e; --red:#a8301f; --yellow:#946400; --orange:#b5480f; --blue:#2b6ca3;
+    --shadow-sm:0 1px 2px rgba(74,52,28,0.10); --shadow:0 6px 22px rgba(74,52,28,0.14);
+  }
+  html{color-scheme:dark;}
+  html[data-mode="light"],html[data-mode="beige"]{color-scheme:light;}
   *{box-sizing:border-box;} html,body{margin:0;}
   body{background:var(--bg-black);color:var(--text-primary);font-family:var(--font-sans);
     font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;}
@@ -277,7 +294,7 @@ _PAGE = r"""<!doctype html>
   .spark .col .d{font-size:9px;color:var(--text-muted);text-align:center;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 
   .op{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;font-size:10px;font-weight:600;
-    color:var(--bronze-bright);background:var(--bronze-bg);border:1px solid rgba(192,138,62,0.35);text-transform:uppercase;}
+    color:var(--accent-text);background:var(--bronze-bg);border:1px solid rgba(192,138,62,0.35);text-transform:uppercase;}
   .op.sm{width:17px;height:17px;font-size:8.5px;}
   /* operator badges on Top Assets — who's on this asset (Phase 3 coverage) */
   .opstack{display:inline-flex;gap:3px;margin-right:7px;vertical-align:middle;}
@@ -318,7 +335,7 @@ _PAGE = r"""<!doctype html>
     font-family:var(--font-sans);font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;
     padding:5px 12px;border-radius:8px;}
   .tab:hover{color:var(--text-secondary);}
-  .tab.active{color:var(--bronze-bright);background:var(--bronze-bg);border-color:rgba(192,138,62,0.3);}
+  .tab.active{color:var(--accent-text);background:var(--bronze-bg);border-color:rgba(192,138,62,0.3);}
   /* operators tab */
   .opcard{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:20px;}
   .opcard h2{font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);margin:0 0 14px;font-weight:600;}
@@ -339,9 +356,9 @@ _PAGE = r"""<!doctype html>
   .opbadge{display:inline-block;font-family:var(--font-mono);font-size:11px;padding:2px 8px;border-radius:99px;border:1px solid var(--border);}
   .opbadge.active{color:var(--green);border-color:rgba(48,209,88,0.35);}
   .opbadge.revoked{color:var(--red);border-color:rgba(255,69,58,0.35);}
-  .opchip{display:inline-block;font-family:var(--font-mono);font-size:11px;color:var(--bronze-bright);
+  .opchip{display:inline-block;font-family:var(--font-mono);font-size:11px;color:var(--accent-text);
     background:var(--bronze-bg);border-radius:6px;padding:1px 7px;margin:2px 3px 2px 0;}
-  .optoken{font-family:var(--font-mono);font-size:13px;color:var(--bronze-bright);background:var(--bronze-bg);
+  .optoken{font-family:var(--font-mono);font-size:13px;color:var(--accent-text);background:var(--bronze-bg);
     border:1px solid rgba(192,138,62,0.4);border-radius:7px;padding:10px 12px;margin-top:12px;word-break:break-all;display:none;}
   .optoken.show{display:block;}
   .opmsg{font-size:12px;margin-top:8px;min-height:16px;}
@@ -435,6 +452,62 @@ _PAGE = r"""<!doctype html>
   ::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--text-muted) 45%,transparent);
     border-radius:8px;border:2px solid transparent;background-clip:padding-box;}
   ::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--text-muted) 70%,transparent);background-clip:padding-box;}
+  /* coverage tab: operator progress */
+  .oprog{display:flex;flex-direction:column;gap:2px;}
+  .oprog-card{padding:12px 0;border-bottom:1px solid var(--border);}
+  .oprog-card:last-child{border-bottom:none;}
+  .oprog-head{display:flex;align-items:center;gap:10px;margin-bottom:8px;}
+  .oprog-name{font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary);}
+  .oprog-count{font-family:var(--font-mono);font-size:11px;color:var(--text-muted);margin-left:auto;}
+  .oprog-bar{height:8px;border-radius:5px;background:var(--bg-surface);overflow:hidden;display:flex;margin-bottom:8px;}
+  .oprog-bar>i{display:block;height:100%;}
+  .oprog-bar .seg-done{background:var(--green);}
+  .oprog-bar .seg-wip{background:var(--blue);}
+  .oprog-bar .seg-asgn{background:color-mix(in srgb, var(--text-muted) 45%, transparent);}
+  /* coverage status chips */
+  .covstat{display:inline-block;font-family:var(--font-mono);font-size:10px;font-weight:600;letter-spacing:0.04em;
+    padding:2px 8px;border-radius:4px;text-transform:uppercase;white-space:nowrap;}
+  .covstat.s-done{color:var(--green);border:1px solid rgba(48,209,88,0.4);}
+  .covstat.s-wip{color:var(--blue);border:1px solid rgba(10,132,255,0.4);}
+  .covstat.s-asgn{color:var(--text-muted);border:1px solid var(--border);}
+  .covstat.s-none{color:var(--orange);border:1px solid rgba(255,159,10,0.4);}
+  /* coverage ring */
+  .cov-ring{position:relative;width:68px;height:68px;flex:0 0 auto;}
+  .cov-ring svg{display:block;}
+  .cov-ring .ring-label{position:absolute;inset:0;display:grid;place-items:center;
+    font-family:var(--font-mono);font-size:17px;font-weight:600;color:var(--text-primary);}
+  /* settings panel */
+  .cp-gear{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;
+    display:grid;place-items:center;border-radius:6px;transition:color .15s;}
+  .cp-gear:hover{color:var(--text-primary);}
+  .settings-card{max-width:520px;}
+  .settings-card>h2{font-family:var(--font-display);font-size:18px;letter-spacing:0.06em;
+    color:var(--text-primary);margin:0 0 18px;font-weight:600;}
+  .sgroup{margin-bottom:18px;}
+  .sgroup-h{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
+    font-weight:600;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);}
+  .srow{display:flex;align-items:center;gap:12px;margin-bottom:9px;font-size:12px;color:var(--text-secondary);}
+  .srow label{min-width:90px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);}
+  .srow select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
+    border-radius:6px;padding:5px 8px;font-family:var(--font-sans);font-size:12px;}
+  .mode-btns{display:flex;gap:4px;}
+  .mode-btn{background:var(--bg-surface);border:1px solid var(--border);color:var(--text-secondary);
+    padding:5px 14px;border-radius:6px;cursor:pointer;font-family:var(--font-sans);font-size:12px;font-weight:500;}
+  .mode-btn:hover{border-color:var(--border-hover);}
+  .mode-btn.active{color:var(--accent-text);border-color:rgba(192,138,62,0.5);background:var(--bronze-bg);}
+  .theme-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;margin-top:6px;}
+  .theme-shade{font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em;
+    grid-column:1/-1;margin-top:4px;}
+  .theme-shade:first-child{margin-top:0;}
+  .tsw{width:100%;aspect-ratio:1;border-radius:50%;cursor:pointer;border:2px solid transparent;
+    transition:border-color .12s,transform .12s;}
+  .tsw:hover{transform:scale(1.2);}
+  .tsw.active{border-color:var(--text-primary);box-shadow:0 0 0 2px var(--bg-panel);}
+  .notif-row{display:flex;align-items:center;gap:10px;margin-bottom:7px;font-size:12px;color:var(--text-secondary);}
+  .notif-row input[type="checkbox"]{accent-color:var(--bronze);}
+  .notif-main{font-weight:500;color:var(--text-primary);}
+  .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
+  @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-grid{grid-template-columns:repeat(6,1fr);}}
 </style></head>
 <body>
 <header>
@@ -452,8 +525,12 @@ _PAGE = r"""<!doctype html>
       <button class="tab active" id="tab-overview" role="tab" aria-selected="true" onclick="showTab('overview')">Overview</button>
       <button class="tab" id="tab-assets" role="tab" aria-selected="false" onclick="showTab('assets')">Assets</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
+      <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')">Coverage</button>
     </nav>
     <select id="picker" aria-label="Engagement" style="display:none"></select>
+    <button class="cp-gear" onclick="toggleSettings()" title="Settings" aria-label="Settings">
+      <svg width="15" height="15" viewBox="0 0 15 15" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M7.07.65a.85.85 0 0 0-.84.72l-.15 1.06a5.26 5.26 0 0 0-1.08.63L4 2.66a.85.85 0 0 0-1.03.2L1.73 4.36a.85.85 0 0 0-.19 1.04l.6.96a5.4 5.4 0 0 0-.06 1.28l-.6.96a.85.85 0 0 0 .19 1.04l1.24 1.5a.85.85 0 0 0 1.03.2l1-.4c.33.25.7.46 1.08.63l.15 1.06a.85.85 0 0 0 .84.72h1.86a.85.85 0 0 0 .84-.72l.15-1.06c.39-.17.75-.38 1.08-.63l1 .4a.85.85 0 0 0 1.03-.2l1.24-1.5a.85.85 0 0 0 .19-1.04l-.6-.96c.05-.42.04-.86-.06-1.28l.6-.96a.85.85 0 0 0-.19-1.04l-1.24-1.5a.85.85 0 0 0-1.03-.2l-1 .4a5.26 5.26 0 0 0-1.08-.63L9.77 1.37a.85.85 0 0 0-.84-.72H7.07ZM8 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM5.5 7a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" transform="translate(2.25 0)"/></svg>
+    </button>
     <div class="live" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="livetext">Live</span></div>
   </div></div>
 </header>
@@ -523,7 +600,18 @@ _PAGE = r"""<!doctype html>
       <div id="decon_list"><div class="opempty">Loading&hellip;</div></div>
     </section>
   </div>
+  <div id="coverage" hidden>
+    <div id="cov_board"></div>
+    <div class="grid" id="cov_panels"></div>
+  </div>
 </main>
+<div id="cp_settings" class="modal-ov" hidden onclick="if(event.target===this)closeSettings()">
+  <div class="modal-card settings-card" role="dialog" aria-modal="true">
+    <button class="modal-x" onclick="closeSettings()" aria-label="Close">&times;</button>
+    <h2 style="font-family:var(--font-display);font-size:18px;letter-spacing:0.06em">Settings</h2>
+    <div id="settings_body"></div>
+  </div>
+</div>
 <footer class="foot">Aggregate view &middot; data-only, cross-operator &middot; refreshes every 8s</footer>
 <script>
 const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
@@ -592,7 +680,7 @@ function render(m){
     <div class="board-tier">
       <div class="tier-label">${GK('Progress')}</div>
       <div class="tier-stats">
-        ${stat(k.commands,'Commands',k.commands>0?'var(--bronze-bright)':null)}
+        ${stat(k.commands,'Commands',k.commands>0?'var(--accent-text)':null)}
         ${stat(k.promoted,'Report-Ready',k.promoted>0?'var(--green)':null)}
       </div>
     </div>
@@ -672,7 +760,7 @@ async function loadEngagements(){
   const d=await r.json(); ENGS=d.engagements||[];
   const pick=document.getElementById('picker');
   if(ENGS.length>1){pick.style.display='';pick.innerHTML=ENGS.map(e=>`<option value="${esc(e.id)}">${esc(e.id)} (${e.findings})</option>`).join('');
-    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();if(TAB==='assets')loadAssets();};}
+    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();if(TAB==='assets')loadAssets();if(TAB==='coverage')loadCoverage();};}
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
   if(pick.value!==ENG && ENG) pick.value=ENG;
 }
@@ -690,14 +778,16 @@ async function refresh(){
       // /v1/metrics being byte-deterministic for identical data (compute_metrics has no
       // timestamp/random field); a volatile field would just disable the skip, never break.
       // Render BEFORE caching so a parse/render failure doesn't poison LAST and wedge the view.
-      if(t!==LAST){render(JSON.parse(t));LAST=t;}
+      const data=JSON.parse(t);
+      if(t!==LAST){render(data);LAST=t;}
+      _checkNotif(data);_PREV_METRICS=data;
       document.getElementById('livetext').textContent='Live';
     }
     else{document.getElementById('livetext').textContent='Paused';}
   }catch(e){if(seq===SEQ)document.getElementById('livetext').textContent='Offline';}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
-const _PANELS={overview:'app',assets:'assets',operators:'operators'};
+const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage'};
 let TAB='overview';
 function showTab(name){
   TAB=name;
@@ -708,9 +798,10 @@ function showTab(name){
   }
   // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
-  pk.style.display=((name==='overview'||name==='assets') && pk.options.length>1)?'':'none';
+  pk.style.display=((name==='overview'||name==='assets'||name==='coverage') && pk.options.length>1)?'':'none';
   if(name==='operators'){ loadOperators(); loadAssignments(); }
   if(name==='assets'){ loadAssets(); }
+  if(name==='coverage'){ loadCoverage(); }
 }
 async function opApi(method,path,body){
   const opt={method,headers:{}};
@@ -1012,7 +1103,7 @@ function renderAssetDetail(d){
       ${_amBox(`Findings (${(d.findings||[]).length})`, findsInner, true)}
     </div>`;
 }
-document.addEventListener('keydown',e=>{ if(e.key==='Escape')closeAssetDetail(); });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){closeAssetDetail();closeSettings();} });
 async function loadAssignments(){
   const tb=document.getElementById('as_list');
   try{
@@ -1041,6 +1132,292 @@ async function opAssign(){
   }catch(e){m.className='opmsg err';m.textContent=e.message;}
   finally{document.getElementById('as_btn').disabled=false;}
 }
+// ── coverage tab ─────────────────────────────────────────────────────────────
+let _COV_ASSETS=[],_COV_BEST={};
+function _covBest(map,key,st){
+  const rank={done:0,in_progress:1,assigned:2};
+  const prev=map[key]; if(!prev||rank[st]<rank[prev]) map[key]=st;
+}
+function _covMatch(r,q){
+  if(!q)return true;
+  const hay=(r.asset+' '+(r.tech||[]).join(' ')+' '+(r.cves||[]).join(' ')+' '+r.worst
+    +' '+(r.operators||[]).join(' ')+((r.operators||[]).length?'':' uncovered')).toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(tok=>hay.includes(tok));
+}
+function _covRing(pct){
+  const r=26,sw=6,c=2*Math.PI*r,fill=pct/100*c;
+  return `<div class="cov-ring"><svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
+    <circle cx="34" cy="34" r="${r}" fill="none" stroke="var(--bg-surface)" stroke-width="${sw}"/>
+    <circle cx="34" cy="34" r="${r}" fill="none" stroke="var(--bronze)" stroke-width="${sw}"
+      stroke-dasharray="${fill} ${c-fill}" stroke-linecap="round"
+      transform="rotate(-90 34 34)"/></svg><div class="ring-label">${pct}%</div></div>`;
+}
+async function loadCoverage(){
+  const bEl=document.getElementById('cov_board'),pEl=document.getElementById('cov_panels');
+  if(!ENG){bEl.innerHTML='';pEl.innerHTML='<div class="empty"><div class="big">Select an engagement</div></div>';return;}
+  try{
+    const [met,ast,asg]=await Promise.all([
+      opApi('GET','/v1/metrics?engagement_id='+encodeURIComponent(ENG)),
+      opApi('GET','/admin/assets?engagement_id='+encodeURIComponent(ENG)),
+      opApi('GET','/admin/assignments?engagement_id='+encodeURIComponent(ENG))]);
+    _COV_ASSETS=ast.assets||[];
+    _COV_BEST={};
+    for(const a of (asg.assignments||[])){
+      if(!a.operator_id||!a.target_value)continue;
+      const tv=(a.target_value||'').trim(),tt=(a.target_type||'').toLowerCase();
+      if(tt==='cve'){
+        const cu=tv.toUpperCase();
+        for(const r of _COV_ASSETS){ if((r.cves||[]).includes(cu)) _covBest(_COV_BEST,r.asset.toLowerCase(),a.status); }
+      }else{ _covBest(_COV_BEST,tv.toLowerCase(),a.status); }
+    }
+    renderCovBoard(met);
+    renderCovPanels(met);
+  }catch(e){bEl.innerHTML='';pEl.innerHTML='<div class="empty"><div class="big">'+esc(e.message)+'</div></div>';}
+}
+function renderCovBoard(m){
+  const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];
+  const ca=cov.assigned_assets||0,ta=cov.total_assets||0,pct=ta?Math.round(ca/ta*100):0;
+  let nA=0,nW=0,nD=0;
+  for(const op of byOp) for(const t of (op.targets||[])){
+    if(t.status==='done')nD++; else if(t.status==='in_progress')nW++; else nA++; }
+  document.getElementById('cov_board').innerHTML=`<div class="board">
+    <div class="board-lead">
+      ${_covRing(pct)}
+      <div><div class="lead-n">${n(ca)}<span style="font-size:18px;color:var(--text-muted);font-weight:400">/${n(ta)}</span></div>
+        <div class="lead-l">${GK('Assets Covered')}</div></div>
+    </div>
+    <div class="board-tier">
+      <div class="tier-label">${GK('Assignments')}</div>
+      <div class="tier-stats">
+        ${stat(nA,'Assigned',nA>0?'var(--text-muted)':null)}
+        ${stat(nW,'In Progress',nW>0?'var(--blue)':null)}
+        ${stat(nD,'Done',nD>0?'var(--green)':null)}
+      </div>
+    </div>
+    <div class="board-tier">
+      <div class="tier-label${gaps.length?' act':''}">${GK('Attention')}</div>
+      <div class="tier-stats">
+        ${stat(gaps.length,'Priority Gaps',gaps.length>0?'var(--orange)':null)}
+        ${stat(byOp.length,'Operators',null)}
+      </div>
+    </div>
+  </div>`;
+}
+function renderCovPanels(m){
+  const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];
+  let opHtml='';
+  if(byOp.length){
+    opHtml='<div class="oprog">'+byOp.map(op=>{
+      const tgts=op.targets||[],total=op.total||tgts.length||1;
+      const done=op.done||0,wip=tgts.filter(t=>t.status==='in_progress').length,asgn=tgts.filter(t=>t.status==='assigned').length;
+      const pD=done/total*100,pW=wip/total*100,pA=asgn/total*100;
+      const chips=tgts.map(t=>{const col=ASTAT[t.status]||'var(--text-secondary)';
+        return `<span class="covchip" style="border-color:${col};color:${col}" title="${esc(t.type)} \xb7 ${esc(t.status)}">${esc(t.value)}</span>`;}).join('');
+      return `<div class="oprog-card">
+        <div class="oprog-head">${opBadge(op.operator)}<span class="oprog-name">${esc(op.operator)}</span>
+          <span class="oprog-count">${n(done)}/${n(total)} done</span></div>
+        <div class="oprog-bar"><i class="seg-done" style="width:${pD}%"></i><i class="seg-wip" style="width:${pW}%"></i><i class="seg-asgn" style="width:${pA}%"></i></div>
+        <div class="covtargets">${chips}</div>
+      </div>`;}).join('')+'</div>';
+  }else{opHtml='<div class="muted">No operators have been assigned targets yet.</div>';}
+  let gapHtml='';
+  if(gaps.length){
+    gapHtml='<div class="covgapwrap">'+gaps.map(a=>{const c=SC[a.worst]||'var(--bronze)';
+      return `<span class="covgap" style="border-color:${c}"><i style="background:${c}"></i>${esc(a.asset)} <b class="num">${n(a.count)}</b></span>`;}).join('')+'</div>';
+  }else{gapHtml='<div class="muted">No unassigned critical/high assets.</div>';}
+  // counts for the grid subtitle
+  let sU=0,sA=0,sW=0,sD=0;
+  for(const r of _COV_ASSETS){
+    if(!(r.operators||[]).length){sU++;}
+    else{const b=_COV_BEST[r.asset.toLowerCase()]||'assigned';
+      if(b==='done')sD++; else if(b==='in_progress')sW++; else sA++;}
+  }
+  const gridSub=`${n(sU)} uncovered \xb7 ${n(sA)} assigned \xb7 ${n(sW)} active \xb7 ${n(sD)} done`;
+  document.getElementById('cov_panels').innerHTML=
+    `<div class="panel col-7">${H2('Operator Progress',`${n(byOp.length)} operator${byOp.length===1?'':'s'}`)}${opHtml}</div>`
+    +`<div class="panel col-5">${H2('Priority Gaps','critical & high with no operator')}${gapHtml}</div>`
+    +`<div class="panel col-12">${H2('All Assets',gridSub)}
+      <div class="asset-tools"><input id="cov_q" class="asset-search" placeholder="Filter… e.g. uncovered, critical, operator name" oninput="renderCovGrid()" autocomplete="off">
+        <span class="asset-count" id="cov_count"></span></div>
+      <table class="optable asset-table"><thead><tr><th>Asset</th><th class="c-prio">Prio</th><th class="c-sev">Sev</th><th>Findings</th><th>Coverage</th><th>Operators</th></tr></thead>
+        <tbody id="cov_rows"></tbody></table></div>`;
+  renderCovGrid();
+}
+function renderCovGrid(){
+  const tb=document.getElementById('cov_rows'); if(!tb)return;
+  const q=(document.getElementById('cov_q')||{}).value||'';
+  const shown=_COV_ASSETS.filter(r=>_covMatch(r,q));
+  if(!shown.length){
+    tb.innerHTML='<tr><td colspan="6" class="opempty">'+(_COV_ASSETS.length?'No assets match.':'No assets yet.')+'</td></tr>';
+  }else{
+    tb.innerHTML=shown.map(r=>{
+      const ops=r.operators||[],key=r.asset.toLowerCase();
+      let stClass,stLabel;
+      if(!ops.length){stClass='s-none';stLabel='Uncovered';}
+      else{const b=_COV_BEST[key]||'assigned';
+        if(b==='done'){stClass='s-done';stLabel='Done';}
+        else if(b==='in_progress'){stClass='s-wip';stLabel='In Progress';}
+        else{stClass='s-asgn';stLabel='Assigned';}}
+      const col=SEVBG[r.worst]||'var(--text-muted)';
+      const bar=Math.max(4,Math.min(100,r.priority));
+      const opChips=ops.map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">—</span>';
+      return `<tr>
+        <td><span class="id">${esc(r.asset)}</span></td>
+        <td class="c-prio"><span class="prio">${r.priority}<span class="bar"><i style="width:${bar}%"></i></span></span></td>
+        <td class="c-sev"><span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(r.worst)}</span></td>
+        <td class="num">${n(r.count)}</td>
+        <td><span class="covstat ${stClass}">${stLabel}</span></td>
+        <td>${opChips}</td></tr>`;}).join('');
+  }
+  const ce=document.getElementById('cov_count');
+  if(ce) ce.textContent=shown.length===_COV_ASSETS.length?`${shown.length} assets`:`${shown.length} of ${_COV_ASSETS.length}`;
+}
+// ── accent themes — 12 antiquity hues x 3 shades, ported from HC ────────────
+const _HUE_DATA=[
+['scarlet','Scarlet',['#ff6b4a','#ff9277','#c1331b','255,107,74'],['#e8482a','#ff6b4a','#9e2a16','232,72,42'],['#b8351c','#e8482a','#7a2012','184,53,28']],
+['ember','Ember',['#f08a3c','#f7ab6b','#b35a16','240,138,60'],['#db6a1e','#f08a3c','#8f4512','219,106,30'],['#a8500f','#db6a1e','#6e360b','168,80,15']],
+['saffron','Saffron',['#f2c84b','#f8de86','#b8902a','242,200,75'],['#e0b02f','#f2c84b','#94701c','224,176,47'],['#b08820','#e0b02f','#6e5414','176,136,32']],
+['laurel','Laurel',['#9aad4e','#bccb7e','#5e6e26','154,173,78'],['#7c8f36','#9aad4e','#4a571f','124,143,54'],['#5e6e26','#7c8f36','#3a4518','94,110,38']],
+['aegean','Aegean',['#45b0d6','#74cce8','#1f6e8c','69,176,214'],['#2693bd','#45b0d6','#185a73','38,147,189'],['#1c7196','#2693bd','#124a61','28,113,150']],
+['lapis','Lapis',['#5a6fd6','#8593e6','#2e3a99','90,111,214'],['#3a4fbf','#5a6fd6','#232e8c','58,79,191'],['#2c3c99','#3a4fbf','#1c2670','44,60,153']],
+['amethyst','Amethyst',['#a96fe0','#c39bec','#6d2db5','169,111,224'],['#8c4fd1','#a96fe0','#56229e','140,79,209'],['#6d35b0','#8c4fd1','#431a7e','109,53,176']],
+['oxblood','Oxblood',['#e35a52','#f08a82','#9b1c1c','227,90,82'],['#c0352f','#e35a52','#7f1d1d','192,53,47'],['#9b1c1c','#c0352f','#5e1212','155,28,28']],
+['bronze','Bronze',['#e0b063','#efce93','#a9742f','224,176,99'],['#c08a3e','#e0b063','#8a5e22','192,138,62'],['#94692c','#c08a3e','#6b4a1c','148,105,44']],
+['verdigris','Verdigris',['#45c2b1','#73d6c8','#1f7a6b','69,194,177'],['#239e8c','#45c2b1','#155a4f','35,158,140'],['#1a7567','#239e8c','#0f4a40','26,117,103']],
+['tyrian','Tyrian',['#cf5d9b','#e088b8','#9c2f6b','207,93,155'],['#ad3a78','#cf5d9b','#74214f','173,58,120'],['#84285a','#ad3a78','#531636','132,40,90']],
+['steel','Steel',['#6f9fd1','#98bbe0','#3d6da3','111,159,209'],['#487fbb','#6f9fd1','#2c5180','72,127,187'],['#345f93','#487fbb','#1f4068','52,95,147']],
+];
+const _SHADES=['light','normal','dark'];
+const _THEMES=[];
+for(const h of _HUE_DATA){for(let i=0;i<3;i++){const s=h[2+i];
+  _THEMES.push({id:h[0]+'-'+_SHADES[i],hue:h[0],shade:_SHADES[i],
+    label:_SHADES[i]==='normal'?h[1]:(_SHADES[i][0].toUpperCase()+_SHADES[i].slice(1)+' '+h[1]),
+    primary:s[0],bright:s[1],dim:s[2],rgb:s[3]});}}
+const _DEFAULT_ACCENT='bronze-normal';
+function _applyAccent(t){
+  const r=document.documentElement.style;
+  r.setProperty('--bronze',t.primary);r.setProperty('--bronze-bright',t.bright);
+  r.setProperty('--bronze-dim',t.dim);r.setProperty('--bronze-bg','rgba('+t.rgb+',0.14)');
+}
+function _saveAccent(id){try{localStorage.setItem('cp.accent',id);}catch(e){}}
+function _getAccent(){try{return localStorage.getItem('cp.accent')||_DEFAULT_ACCENT;}catch(e){return _DEFAULT_ACCENT;}}
+function _loadAccent(){const t=_THEMES.find(x=>x.id===_getAccent());if(t)_applyAccent(t);}
+// ── mode (dark / light / beige) ─────────────────────────────────────────────
+function _applyMode(m){document.documentElement.setAttribute('data-mode',m);}
+function _saveMode(m){try{localStorage.setItem('cp.mode',m);}catch(e){}}
+function _getMode(){try{const m=localStorage.getItem('cp.mode');
+  if(m==='light'||m==='dark')return m;
+  if(m==='beige')return _isBeigeUnlocked()?'beige':'dark';
+  }catch(e){}return 'dark';}
+function _loadMode(){_applyMode(_getMode());}
+// Konami code unlocks beige mode
+const _KONAMI=[38,38,40,40,37,39,37,39,66,65];let _kIdx=0;
+function _isBeigeUnlocked(){try{return localStorage.getItem('cp.beige')==='1';}catch(e){return false;}}
+function _unlockBeige(){try{localStorage.setItem('cp.beige','1');}catch(e){}
+  const b=document.getElementById('cp_settings');if(!b.hidden)renderSettingsPanel();}
+document.addEventListener('keydown',function(e){
+  if(e.keyCode===_KONAMI[_kIdx]){_kIdx++;if(_kIdx===_KONAMI.length){_kIdx=0;_unlockBeige();}}
+  else _kIdx=e.keyCode===_KONAMI[0]?1:0;
+});
+// ── time formatting ─────────────────────────────────────────────────────────
+function _getDateFmt(){try{return localStorage.getItem('cp.datefmt')||'iso';}catch(e){return 'iso';}}
+function _getTimeFmt(){try{return localStorage.getItem('cp.timefmt')||'24';}catch(e){return '24';}}
+function _setDateFmt(f){try{localStorage.setItem('cp.datefmt',f);}catch(e){}}
+function _setTimeFmt(f){try{localStorage.setItem('cp.timefmt',f);}catch(e){}}
+function fmtDate(iso){
+  if(!iso)return '';const d=new Date(iso);if(isNaN(d))return String(iso);
+  const fmt=_getDateFmt(),Y=d.getFullYear(),M=d.getMonth()+1,D=d.getDate();
+  const mn=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const p=n=>(n<10?'0':'')+n;
+  if(fmt==='us')return p(M)+'/'+p(D)+'/'+Y;
+  if(fmt==='eu')return p(D)+'/'+p(M)+'/'+Y;
+  if(fmt==='us-long')return mn[M-1]+' '+D+', '+Y;
+  if(fmt==='eu-long')return D+' '+mn[M-1]+' '+Y;
+  return Y+'-'+p(M)+'-'+p(D);}
+function fmtTime(iso){
+  if(!iso)return '';const d=new Date(iso);if(isNaN(d))return String(iso);
+  const h=d.getHours(),m=d.getMinutes(),p=n=>(n<10?'0':'')+n;
+  if(_getTimeFmt()==='12'){const h12=h%12||12;return h12+':'+p(m)+' '+(h<12?'AM':'PM');}
+  return p(h)+':'+p(m);}
+// ── notifications ───────────────────────────────────────────────────────────
+let _PREV_METRICS=null;
+function _notifOn(){try{return localStorage.getItem('cp.notif')==='1';}catch(e){return false;}}
+function _setNotifOn(v){try{localStorage.setItem('cp.notif',v?'1':'0');}catch(e){}}
+function _notifPref(k){try{return localStorage.getItem('cp.notif.'+k)!=='0';}catch(e){return true;}}
+function _setNotifPref(k,v){try{localStorage.setItem('cp.notif.'+k,v?'1':'0');}catch(e){}}
+async function _enableNotif(){
+  if(!('Notification' in window))return false;
+  if(Notification.permission==='granted'){_setNotifOn(true);return true;}
+  if(Notification.permission==='denied')return false;
+  const p=await Notification.requestPermission();
+  if(p==='granted'){_setNotifOn(true);return true;}
+  _setNotifOn(false);return false;}
+function _sendNotif(title,body){
+  if(!_notifOn()||!('Notification' in window)||Notification.permission!=='granted')return;
+  try{new Notification(title,{body});}catch(e){}}
+function _checkNotif(m){
+  if(!_notifOn()||!_PREV_METRICS)return;
+  const pk=_PREV_METRICS.kpis||{},nk=m.kpis||{};
+  if(_notifPref('findings')&&(nk.findings||0)>(pk.findings||0))
+    _sendNotif('New Findings',((nk.findings||0)-(pk.findings||0))+' new findings pushed');
+  if(_notifPref('kev')&&(nk.kev||0)>(pk.kev||0))
+    _sendNotif('KEV Detected','New known-exploited vulnerability');
+  const nO=(m.operators||[]).length,pO=(_PREV_METRICS.operators||[]).length;
+  if(_notifPref('operators')&&nO>pO)
+    _sendNotif('Operator Joined','New operator contributing findings');
+  const nD=(m.coverage||{}).assigned_assets||0,pD=(_PREV_METRICS.coverage||{}).assigned_assets||0;
+  if(_notifPref('coverage')&&nD>pD)
+    _sendNotif('Coverage Update','Asset coverage increased to '+nD);}
+// ── settings panel ──────────────────────────────────────────────────────────
+function toggleSettings(){
+  const el=document.getElementById('cp_settings');
+  if(el.hidden){renderSettingsPanel();el.hidden=false;}else el.hidden=true;}
+function closeSettings(){document.getElementById('cp_settings').hidden=true;}
+function renderSettingsPanel(){
+  const cur=_getMode(),accent=_getAccent(),beige=_isBeigeUnlocked();
+  const modes=['dark','light'];if(beige)modes.push('beige');
+  const mBtns=modes.map(m=>`<button class="mode-btn${m===cur?' active':''}" onclick="_pickMode('${m}')">${m[0].toUpperCase()+m.slice(1)}</button>`).join('');
+  // theme grid: 3 rows (light/normal/dark) x 12 hues
+  let grid='';
+  for(const shade of _SHADES){
+    grid+=`<div class="theme-shade">${shade}</div>`;
+    for(const h of _HUE_DATA){
+      const id=h[0]+'-'+shade, si=_SHADES.indexOf(shade), s=h[2+si];
+      grid+=`<button class="tsw${id===accent?' active':''}" style="background:${s[0]}" onclick="_pickAccent('${id}')" title="${shade==='normal'?h[1]:(shade[0].toUpperCase()+shade.slice(1)+' '+h[1])}"></button>`;
+    }
+  }
+  // time
+  const dfmt=_getDateFmt(),tfmt=_getTimeFmt();
+  const dOpts=[['iso','YYYY-MM-DD'],['us','MM/DD/YYYY'],['eu','DD/MM/YYYY'],['us-long','Mon DD, YYYY'],['eu-long','DD Mon YYYY']];
+  const dSel=dOpts.map(o=>`<option value="${o[0]}"${o[0]===dfmt?' selected':''}>${o[1]}</option>`).join('');
+  const tSel=`<option value="24"${tfmt==='24'?' selected':''}>24-hour</option><option value="12"${tfmt==='12'?' selected':''}>12-hour</option>`;
+  // notifications
+  const nOn=_notifOn(),nDenied=('Notification' in window)&&Notification.permission==='denied';
+  const nEvents=[['findings','New findings pushed'],['kev','KEV detected'],['operators','Operator joined'],['coverage','Coverage changed']];
+  let nHtml='';
+  if(nDenied){nHtml='<div class="notif-denied">Notifications blocked by browser. Allow in site settings to enable.</div>';}
+  else{
+    nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable desktop notifications</label></div>`;
+    nHtml+=nEvents.map(e=>`<div class="notif-row" style="padding-left:22px;opacity:${nOn?1:0.4}"><input type="checkbox" id="notif_${e[0]}" ${_notifPref(e[0])?'checked':''} ${nOn?'':'disabled'} onchange="_setNotifPref('${e[0]}',this.checked)"><label for="notif_${e[0]}">${e[1]}</label></div>`).join('');
+  }
+  document.getElementById('settings_body').innerHTML=
+    `<div class="sgroup"><div class="sgroup-h">${GK('Appearance')}</div>
+      <div class="srow"><label>Mode</label><div class="mode-btns">${mBtns}</div></div>
+      <div class="srow" style="align-items:start"><label style="padding-top:4px">Accent</label><div class="theme-grid">${grid}</div></div></div>`
+    +`<div class="sgroup"><div class="sgroup-h">${GK('Time & Locale')}</div>
+      <div class="srow"><label>Date format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
+      <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div></div>`
+    +`<div class="sgroup"><div class="sgroup-h">${GK('Notifications')}</div>${nHtml}</div>`;
+}
+function _pickMode(m){_saveMode(m);_applyMode(m);renderSettingsPanel();}
+function _pickAccent(id){_saveAccent(id);const t=_THEMES.find(x=>x.id===id);if(t)_applyAccent(t);renderSettingsPanel();}
+async function _toggleNotif(on){
+  if(on){const ok=await _enableNotif();if(!ok){_setNotifOn(false);}}
+  else _setNotifOn(false);
+  renderSettingsPanel();}
+function _refreshTimestamps(){if(TAB==='overview')refresh();if(TAB==='coverage')loadCoverage();}
+// ── init ────────────────────────────────────────────────────────────────────
+_loadMode();_loadAccent();
 (async()=>{try{await loadEngagements();}catch(e){document.getElementById('livetext').textContent='Offline';}await refresh();})();
 setInterval(async()=>{try{if(!ENG)await loadEngagements();}catch(e){}await refresh();},8000);
 </script>

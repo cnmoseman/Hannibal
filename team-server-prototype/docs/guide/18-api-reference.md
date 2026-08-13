@@ -1,0 +1,91 @@
+# API reference
+
+> [Documentation](README.md) / API reference
+
+**What it is.** Every HTTP endpoint the Command Post serves, grouped by door, with its auth requirement and shape. There are 22 handlers and no `PUT`/`DELETE` routes: the surface is intentionally small. For *how* auth is established, see [Security model](14-security-model.md); this page is the endpoint catalogue.
+
+## The five auth mechanisms
+
+| Mechanism | Used by | How |
+|---|---|---|
+| **mTLS + proxy-secret + RBAC** | operator writes/reads on a named engagement | client cert → trusted fingerprint → operator id → enrolled in the engagement |
+| **mTLS + proxy-secret (self-scoped)** | operator's own assignments | client cert → trusted fingerprint → operator id (no engagement gate; identity *is* the scope) |
+| **Enrollment token** | `/v1/enroll` only | the one-time join token is the entire credential (no cert) |
+| **Lead Basic** (`require_lead`) | all `/admin/*` | HTTP Basic against a named lead account |
+| **Viewer/lead Basic** (`require_viewer`) | dashboard + read APIs | the viewer credential, or any valid lead credential |
+
+`/healthz` is the one open endpoint.
+
+## Sync endpoints (operator door)
+
+### `POST /v1/push`
+Push a data-only batch of findings. Merges/dedupes, appends an event per changed fingerprint, audits, and auto-advances the operator's touched assignments.
+- **Auth:** mTLS trust + cert operator id + engagement RBAC.
+- **Body:** `{engagement_id, operator_id?, findings: [{fingerprint(req), source, severity, title, asset, last_seen, data}]}`; optional `Idempotency-Key` header.
+- **200:** `{delta, engagement_id, advanced_assignments: [id], cursor}`; a replay adds `idempotent_replay: true`.
+- **Errors:** 403 (untrusted cert / no cert identity / body `operator_id` ≠ cert / not enrolled), 400 (not JSON, missing `engagement_id`, a finding missing `fingerprint`).
+
+### `GET /v1/pull`
+Cursor-paged, append-only event feed for offline-first sync, engagement-scoped.
+- **Auth:** mTLS + RBAC.
+- **Params:** `cursor?`, `engagement_id`, `limit=100` (clamped 1 to 1000).
+- **200:** `{events: [{seq, ts, operator_id, engagement_id, kind, payload}], next_cursor, count}`.
+- **Errors:** 403/400 (untrusted, no identity, not enrolled, missing engagement), 400 (`malformed cursor`).
+
+## Enrollment (token-gated, no cert)
+
+### `POST /v1/enroll`
+Redeem a one-time token for a signed operator cert. Validates and atomically claims the token, forwards the CSR to the signer, records the cert fingerprint into live trust, and returns the cert. The operator id and engagements come from the **token**, never the body.
+- **Body:** `{token, csr}`. **200:** `{cert, ca, operator_id}`.
+- **Errors:** 400 (`token and csr required`), 403 (`invalid or expired token`, opaque for unknown/expired/used), 502 (signer failure, token released), 500 (durable trust write failed, token released).
+
+## Admin / lead endpoints (lead door)
+
+| Endpoint | Does | Notable codes |
+|---|---|---|
+| `POST /admin/operators` | Mint a one-time enrollment token for `{operator_id, engagements, ttl_seconds?}`. Plaintext returned **once**. | 201; 400 on bad input |
+| `GET /admin/operators` | The roster: `{operators: [{id, status, engagements}]}`. | 200 |
+| `POST /admin/operators/{id}/grant` | Grant an existing operator another engagement (no re-enroll). | 200; **404** unknown operator |
+| `POST /admin/operators/{id}/revoke` | Revoke fully: untrust all certs + drop engagements, live. | 200; **404** unknown operator |
+| `POST /admin/assignments` | Direct an operator to a target `{operator_id, engagement_id, target_type, target_value, note?}`. | 201; **409** operator not enrolled |
+| `GET /admin/assignments` | Assignments + the deconfliction map (map spans all operators). | 200 |
+| `GET /admin/assignments/export` | CSV of the deconfliction map (`format=csv`). | 200; 400 unsupported format |
+| `GET /admin/assets` | The per-asset triage grid. | 200 |
+| `GET /admin/assets/detail` | All findings + enrichment for one `asset`. | 200; **404** no findings |
+
+## Operator self-scoped endpoints (operator door)
+
+| Endpoint | Auth | Does |
+|---|---|---|
+| `GET /v1/assignments` | mTLS (self-scoped) | The calling operator's own assignments only. |
+| `GET /v1/assignments/team` | mTLS + RBAC | The read-only deconfliction map for the engagement (all operators). |
+| `PATCH /v1/assignments/{id}` | mTLS (self-scoped) | Update **status only** (`in_progress`/`done`) on the operator's own assignment. 404 if not theirs. |
+
+> [!NOTE]
+> Operators can advance or reopen their **own** work (`in_progress`/`done`) but can never set `assigned`, edit a target, or touch another operator's assignment. Setting `assigned` is a lead-only act.
+
+## Dashboard / read endpoints (viewer/lead)
+
+| Endpoint | Does |
+|---|---|
+| `GET /` | The HTML dashboard. |
+| `GET /v1/findings` | List aggregates (`engagement_id?`, `severity?`, `promoted?`). |
+| `GET /v1/findings/{fingerprint}` | One aggregate (`engagement_id` **required**, it's half the identity). 404 if absent. |
+| `GET /v1/metrics` | Without `engagement_id`: the engagement picker list. With it: the full metrics dict the dashboard renders. |
+
+Two write endpoints live near the read API but require the **operator** door: `POST /v1/findings/{fingerprint}/promote` (mTLS + RBAC, toggles the report-ready flag) and `POST /v1/activity` (mTLS + RBAC, ingests the deduplicated command log).
+
+## Health
+
+### `GET /healthz`
+Open, no auth. `{status: "ok", findings, events, audit_len}`. Reveals only counts.
+
+## Tips & gotchas
+
+- **Single-finding reads need the engagement id.** `(engagement_id, fingerprint)` is the identity; the fingerprint alone is ambiguous across engagements.
+- **404 vs 409 are deliberate.** Grant/revoke/asset-detail/assignment-patch use 404; assigning to an un-enrolled operator is 409 ("grant first").
+- **A replay is a 200, not a 409.** An idempotent re-push returns 200 with `idempotent_replay: true`. Success, not conflict.
+- **`/admin/*` is 404 on the operator door.** nginx blocks it there; it's only reachable on the lead door.
+
+---
+**Related:** [14. Security model](14-security-model.md), [13. The sync protocol](13-sync-protocol.md), [19. Architecture](19-architecture.md)

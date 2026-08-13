@@ -54,7 +54,12 @@ infra/
 scripts/           mint-operator.sh  revoke-operator.sh  cp-cert-refresh.sh (tailnet cert self-heal)
 docker-compose.yml  Makefile  .env.example  .gitignore  pyproject.toml  README.md
 ```
-See `docs/deploy-aws.md` for the full AWS deployment runbook.
+## Documentation
+
+The full **[Command Post User Guide](docs/guide/README.md)** — 20 chapters covering the dashboard, settings, sync
+protocol, security model, enrollment, data model, API reference, and architecture — lives in `docs/guide/`.
+Start with the [Overview](docs/guide/01-overview.md). The tested **[AWS deployment runbook](docs/deploy-aws.md)**
+and the **[operator-management design history](docs/roadmap-operator-management.md)** sit alongside it.
 
 `core/` and `tests/` import **only the Python stdlib** — no external deps — so the suite runs in the
 existing venv with nothing installed.

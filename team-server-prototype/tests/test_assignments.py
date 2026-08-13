@@ -346,3 +346,167 @@ def test_export_filename_slug_is_header_safe(monkeypatch):
     cd = r.headers["content-disposition"]
     assert "\r" not in cd and "\n" not in cd
     assert cd == 'attachment; filename="deconfliction-e_1__X__y.csv"'
+
+
+# ── Coverage tab data path (all three endpoints the JS consumes) ─────────────
+
+def test_coverage_tab_data_shape(monkeypatch):
+    """The Coverage tab calls /v1/metrics, /admin/assets, /admin/assignments in
+    parallel. This verifies all three return the fields the JS rendering code
+    reads — catches field renames or shape changes before they hit the browser."""
+    c = _client(monkeypatch)
+    # Set up: two assets, alice assigned to one (host), bob assigned via CVE
+    c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "f1", "severity": "critical", "title": "RCE",
+         "asset": "web-01", "source": "nuclei",
+         "data": {"cve_ids": ["CVE-2021-26855"], "tech": ["wordpress"]}},
+        {"fingerprint": "f2", "severity": "high", "title": "SQLi",
+         "asset": "db-01", "source": "sqlmap"},
+    ]})
+    _assign(c, operator_id="alice", target_type="host", target_value="web-01")
+    aid_bob = _assign(c, operator_id="bob", target_type="cve",
+                      target_value="CVE-2021-26855").json()["id"]
+    c.patch(f"/v1/assignments/{aid_bob}", json={"status": "in_progress"}, headers=_BOB)
+
+    # 1. /v1/metrics — coverage fields the board + operator progress reads
+    m = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    cov = m["coverage"]
+    assert "by_operator" in cov and "unassigned_priority" in cov
+    assert "assigned_assets" in cov and "total_assets" in cov
+    assert cov["assigned_assets"] >= 1
+    assert cov["total_assets"] >= 2
+    for op in cov["by_operator"]:
+        assert "operator" in op and "targets" in op and "total" in op and "done" in op
+        for t in op["targets"]:
+            assert "type" in t and "value" in t and "status" in t
+    for gap in cov["unassigned_priority"]:
+        assert "asset" in gap and "count" in gap and "worst" in gap
+
+    # 2. /admin/assets — grid fields the coverage table reads
+    ag = c.get("/admin/assets", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    assert "assets" in ag and len(ag["assets"]) >= 2
+    for a in ag["assets"]:
+        assert "asset" in a and "worst" in a and "count" in a and "priority" in a
+        assert "operators" in a and "tech" in a and "cves" in a
+    by_a = {a["asset"]: a for a in ag["assets"]}
+    assert "alice" in by_a["web-01"]["operators"]
+    assert "bob" in by_a["web-01"]["operators"]  # CVE-matched
+    assert by_a["db-01"]["operators"] == []       # unassigned
+
+    # 3. /admin/assignments — raw records the JS uses for per-asset status
+    ar = c.get("/admin/assignments", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    assert "assignments" in ar and "deconfliction" in ar
+    statuses = {a["operator_id"]: a["status"] for a in ar["assignments"]}
+    assert statuses["alice"] == "assigned"
+    assert statuses["bob"] == "in_progress"
+
+
+def test_coverage_tab_mixed_statuses(monkeypatch):
+    """Multiple assignments on the same asset with different statuses — the JS
+    picks the 'best' (done > in_progress > assigned) for the grid badge."""
+    c = _client(monkeypatch)
+    c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "f1", "severity": "high", "title": "vuln",
+         "asset": "shared-host", "source": "nuclei"}]})
+    _assign(c, operator_id="alice", target_type="host", target_value="shared-host")
+    aid_bob = _assign(c, operator_id="bob", target_type="host",
+                      target_value="shared-host").json()["id"]
+    c.patch(f"/v1/assignments/{aid_bob}", json={"status": "done"}, headers=_BOB)
+
+    ar = c.get("/admin/assignments", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    host_asgs = [a for a in ar["assignments"] if a["target_value"] == "shared-host"]
+    alice_st = next(a["status"] for a in host_asgs if a["operator_id"] == "alice")
+    bob_st = next(a["status"] for a in host_asgs if a["operator_id"] == "bob")
+    assert alice_st == "assigned" and bob_st == "done"
+
+    # The deconfliction map flags this as a collision
+    decon = ar["deconfliction"]
+    hit = [d for d in decon if d["value"] == "shared-host"]
+    assert len(hit) == 1 and hit[0]["collision"] is True
+
+
+def test_coverage_tab_empty_engagement(monkeypatch):
+    """No findings and no assignments — all three endpoints return empty lists."""
+    c = _client(monkeypatch)
+    m = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    assert m["coverage"]["by_operator"] == []
+    assert m["coverage"]["unassigned_priority"] == []
+    assert m["coverage"]["assigned_assets"] == 0
+    assert m["coverage"]["total_assets"] == 0
+
+    ag = c.get("/admin/assets", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    assert ag["assets"] == []
+
+    ar = c.get("/admin/assignments", params={"engagement_id": "eng-1"}, auth=_LEAD).json()
+    assert ar["assignments"] == []
+
+
+# ── dashboard settings: structural tests ─────────────────────────────────────
+
+def test_dashboard_settings_panel_structure():
+    """The rendered dashboard contains the full settings system: gear button,
+    modal, theme engine, mode CSS, time formatting, and notifications."""
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+    from command_post.dashboard import render
+    html = render([])
+    # CSS mode blocks
+    assert 'html[data-mode="light"]' in html
+    assert 'html[data-mode="beige"]' in html
+    assert "color-scheme:dark" in html
+    assert "color-scheme:light" in html
+    # settings UI elements
+    assert "cp-gear" in html
+    assert 'id="cp_settings"' in html
+    assert 'id="settings_body"' in html
+    assert "cp_settings" in html and "hidden" in html
+    # theme engine
+    assert "_HUE_DATA" in html
+    assert "_applyAccent" in html
+    assert "_DEFAULT_ACCENT" in html
+    # mode engine
+    assert "_applyMode" in html
+    assert "_KONAMI" in html
+    assert "_isBeigeUnlocked" in html
+    # time formatting
+    assert "fmtDate" in html
+    assert "fmtTime" in html
+    # notifications
+    assert "_checkNotif" in html
+    assert "_sendNotif" in html
+    # init
+    assert "_loadMode();_loadAccent()" in html
+
+
+def test_dashboard_all_12_hues_present():
+    """All 12 antiquity hues from the HC theme system are in the dashboard."""
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+    from command_post.dashboard import render
+    html = render([])
+    hues = ["scarlet", "ember", "saffron", "laurel", "aegean", "lapis",
+            "amethyst", "oxblood", "bronze", "verdigris", "tyrian", "steel"]
+    for h in hues:
+        assert h in html, f"hue '{h}' missing from dashboard"
+
+
+def test_dashboard_light_mode_overrides_neutral_palette():
+    """Light mode block overrides ALL neutral base vars with light values."""
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+    from command_post.dashboard import render
+    html = render([])
+    # light mode key values from the HC
+    assert "--bg-black:#f2f2f6" in html
+    assert "--bg-panel:#fbfbfd" in html
+    assert "--text-primary:#1d1d1f" in html
+
+
+def test_dashboard_beige_mode_parchment_palette():
+    """Beige mode block uses warm parchment colors."""
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+    from command_post.dashboard import render
+    html = render([])
+    assert "--bg-black:#e7dcc4" in html
+    assert "--text-primary:#2a2014" in html
