@@ -68,6 +68,13 @@ frontend/.vite/
 # the operator's PRIVATE KEY and must never be committed.
 command_post_certs/
 
+# Local scratchpad (helper scripts and cert backups that hold PRIVATE KEYS) and the
+# lead-side operator bundle. Per-session working files, never committed.
+scratchpad/
+cp_creds/
+# Private keys anywhere, as defense in depth (none are tracked today).
+*.key
+
 # OS
 .DS_Store
 Thumbs.db
