@@ -178,13 +178,22 @@ def merge(existing: dict[tuple, AggFinding],
             delta["operators_added"] += 1
             mutated = True
 
-        # Freshest wins for mutable display fields (strictly newer INSTANT only).
+        # Freshest wins for the finding's DISPLAY identity fields (strictly newer INSTANT only).
         if _newer(f.last_seen, agg.last_seen):
             agg.last_seen = f.last_seen
             agg.source = f.source
             agg.severity = f.severity
             agg.title = f.title
             agg.asset = f.asset
+            mutated = True
+
+        # `data` (the finding's enrichment AND the per-asset host blob it carries) refreshes
+        # whenever it actually CHANGES and this push is not strictly OLDER than what's stored.
+        # Freshest-wins-by-last_seen alone dropped host-level updates — e.g. an operator adding a
+        # CVE to a host changes data.host but not the carrier finding's last_seen (often ""), so
+        # the change never propagated. Gating on "not strictly older" still prevents a stale
+        # operator from overwriting a newer push, while letting a same-instant edit through.
+        if not _newer(agg.last_seen, f.last_seen) and dict(f.data) != agg.data:
             agg.data = dict(f.data)
             mutated = True
 

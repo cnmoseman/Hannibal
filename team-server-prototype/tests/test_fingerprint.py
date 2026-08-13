@@ -150,3 +150,27 @@ def test_changed_lists_new_and_updated_fingerprints():
     assert delta["changed"] == ["fp1"]  # deduped, listed once
     assert result[("eng1", "fp1")].reported_by == {"alice", "bob"}
     assert result[("eng1", "fp1")].severity == "critical"
+
+
+def test_data_refreshes_on_change_without_newer_last_seen():
+    # Host-level enrichment (e.g. an operator-added CVE folded into data.host) changes the data
+    # but NOT the carrier finding's last_seen. It must still propagate; identical data is a no-op.
+    LS = "2026-08-10T10:00:00Z"
+    first = _f(last_seen=LS, data={"host": {"shodan": {"vulns": ["CVE-2017-5638"]}}})
+    result, _ = merge({}, [first])
+    updated = _f(last_seen=LS,
+                 data={"host": {"shodan": {"vulns": ["CVE-2017-5638", "CVE-2099-1"]}}})
+    result, delta = merge(result, [updated])
+    assert delta["updated"] == 1 and "fp1" in delta["changed"]
+    assert "CVE-2099-1" in result[("eng1", "fp1")].data["host"]["shodan"]["vulns"]
+    result, delta2 = merge(result, [updated])              # byte-identical re-push
+    assert delta2["updated"] == 0 and delta2["changed"] == []
+
+
+def test_strictly_older_push_never_overwrites_data():
+    # A stale operator (older last_seen) must NOT overwrite fresher stored data.
+    fresh = _f(last_seen="2026-08-10T12:00:00Z", data={"host": {"os": "Linux 6"}})
+    result, _ = merge({}, [fresh])
+    stale = _f(last_seen="2026-08-10T09:00:00Z", data={"host": {"os": "Windows"}})
+    result, _ = merge(result, [stale])
+    assert result[("eng1", "fp1")].data["host"]["os"] == "Linux 6"
