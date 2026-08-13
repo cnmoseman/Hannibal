@@ -211,3 +211,10 @@ cert). After revoking, delete the stale local bundle: `rm -rf ~/operators/<id>`.
 - **Secrets manager** (SSM / Secrets Manager) instead of a plaintext `.env`.
 - **Backups:** snapshot the `pgdata`, `certs`, `stepca` volumes (losing `stepca`/`certs`
   means re-issuing the CA + every operator cert).
+- **Atomic push merge (concurrency — "F4"):** the `/v1/push` handler does a non-atomic
+  read→merge→write of `store.aggregates` with no per-engagement lock, and the PgStore upsert
+  splits `last_seen=GREATEST(...)` from `data/data_operator=EXCLUDED.*`. Two *truly concurrent*
+  pushes to the same fingerprint can leave a torn `(last_seen, data)` state that `merge` never
+  produces on its own (it self-heals on the next fresher scan). Harmless for a single/serialized
+  writer; before heavy concurrent multi-operator pushing, wrap the read-modify-write in a
+  per-engagement lock or a single transaction. (Surfaced by the multi-operator merge review.)

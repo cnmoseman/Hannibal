@@ -586,6 +586,14 @@ def create_app() -> FastAPI:
         # BEFORE the replay decision so that decision can consult CURRENT state: `merge`
         # is a pure copy-on-write over store.aggregates, so this never applies anything
         # on its own.
+        # BACKLOG (F4, concurrency): this read (store.aggregates) → merge → write (line below)
+        # is NOT atomic and holds no per-engagement lock, and the PgStore upsert splits
+        # last_seen=GREATEST(...) from data/data_operator=EXCLUDED.* . Under two truly concurrent
+        # pushes to the same fingerprint the winner's fresher last_seen can persist while the
+        # loser's older data/data_operator overwrite it — a state merge itself never produces (it
+        # self-heals on the next fresher scan). Fine for a single/serialized writer; before heavy
+        # concurrent multi-operator pushing, guard with a per-engagement lock or a transactional
+        # read-modify-write. Surfaced by the 2026-08-13 multi-operator merge review.
         new_map, delta = merge(store.aggregates, findings)
 
         # A seen idempotency key is only a genuine network RETRY when re-merging the
