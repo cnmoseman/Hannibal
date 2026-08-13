@@ -29,10 +29,12 @@ PUB="${CP_PUBLIC_URL:-https://${FQDN:-<command-post-host>}:${PORT}}"
 OUT="${HOME}/operators/${OP}"
 mkdir -p "${OUT}"; chmod 700 "${OUT}"
 
-echo "[1/4] issuing join token for '${OP}' (engagement ${ENG}) ..."
+echo "[1/4] issuing join token for '${OP}' (engagements: ${ENG}) ..."
+# ENG may be a comma-separated list -> JSON array (the operator is enrolled in each).
+ENG_JSON="$(python3 -c 'import sys,json;print(json.dumps([e for e in sys.argv[1].split(",") if e]))' "${ENG}")"
 # No -f: keep the server's error body (the reason) on a 4xx/5xx instead of discarding it.
 RESP="$(curl -sS -u "${LU}:${LP}" -H 'Content-Type: application/json' \
-  -d "{\"operator_id\":\"${OP}\",\"engagements\":[\"${ENG}\"]}" \
+  -d "{\"operator_id\":\"${OP}\",\"engagements\":${ENG_JSON}}" \
   -w $'\n%{http_code}' "${BASE}/admin/operators" || echo $'\n000')"
 TCODE="$(printf '%s' "${RESP}" | tail -1)"
 TOKJSON="$(printf '%s' "${RESP}" | sed '$d')"
