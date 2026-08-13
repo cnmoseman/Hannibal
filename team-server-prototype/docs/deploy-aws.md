@@ -125,20 +125,52 @@ ssh -i key.pem -L 8009:localhost:8009 ubuntu@<ELASTIC_IP>
 
 ## 8. Onboard / offboard operators
 
-The token+CSR enrollment flow is built. Two helper scripts drive it lead-side on the box:
+The token+CSR enrollment flow is built (`POST /admin/operators` issues a one-time token →
+the operator submits a CN-only CSR to `POST /v1/enroll` → the signer mints the leaf and the
+Command Post records its fingerprint in the Postgres trust store, live). Two helper scripts
+drive it lead-side on the box.
+
+### Onboard
 
 ```bash
-# Issue a bundle (key + cert + team CA + CONNECT.txt) at ~/operators/<id>/
-./scripts/mint-operator.sh <operator-id> [engagement-id]
+./scripts/mint-operator.sh <operator-id> [engagement-id]   # engagement defaults to eng-1
+```
 
-# Offboard: untrust all their certs + drop engagement access, live
+This issues a token, generates the operator's EC P-256 key + CN-only CSR, redeems the token,
+and writes a hand-off bundle to `~/operators/<id>/`:
+
+| File | Give to operator? | Notes |
+|------|-------------------|-------|
+| `<id>.key` | yes — **secret** | private key; never leaves their machine in the real flow |
+| `<id>.crt` | yes | client cert, mTLS identity `operator:<id>` (~24h TTL by default) |
+| `ca.crt` | yes | team CA — the client verifies the CP's TLS against this |
+| `CONNECT.txt` | reference | base URL + which file is which |
+
+Hand the operator their `~/operators/<id>/` folder. In the Hannibal client they set the
+Command Post base URL to `https://<ELASTIC_IP>:<CP_PUBLIC_PORT>`, their client cert + key,
+and the team CA, with **Verify TLS on**. A valid enrolled cert gets `200` on the operator
+API; anything else gets `403`. Certs are short-lived — re-run `mint-operator.sh` to reissue.
+
+### Offboard (revoke)
+
+```bash
 ./scripts/revoke-operator.sh <operator-id>
 ```
 
-Hand each operator their `~/operators/<id>/` folder. In the Hannibal client they set the
-Command Post base URL to `https://<ELASTIC_IP>:8218`, their client cert + key, and the
-team CA (`ca.crt`), with Verify TLS on. A valid enrolled cert gets `200` on the operator
-API; anything else gets `403`.
+This calls `POST /admin/operators/<id>/revoke`: it tombstones **every** cert the operator
+holds (`operator_certs.revoked_at`) and drops their engagement grants, so their pushes stop
+being accepted **on the very next request** — no restart, no cert expiry wait. The script
+then probes the local mTLS door with the operator's old cert and expects `403` (the cert is
+still CA-valid so nginx admits it, but the app rejects the now-untrusted fingerprint).
+
+Revocation is a tombstone, not a delete — the operator's history stays auditable. To bring
+them back later, run `mint-operator.sh` again (it reactivates the operator and issues a fresh
+cert). After revoking, delete the stale local bundle: `rm -rf ~/operators/<id>`.
+
+> Single-cert revoke (rotate one compromised key without offboarding the operator) has no
+> dedicated endpoint yet; do it directly against the DB:
+> `UPDATE operator_certs SET revoked_at=now() WHERE fingerprint='<sha256-of-leaf-DER>';`
+> (the fingerprint is `openssl x509 -in <cert> -outform DER | sha256sum`).
 
 ## 9. Hardening follow-ups (not blocking)
 
