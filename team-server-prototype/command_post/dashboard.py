@@ -422,9 +422,11 @@ _PAGE = r"""<!doctype html>
   .kvrow>span.k{color:var(--text-muted);flex:0 0 auto;min-width:88px;max-width:150px;word-break:break-all;}
   .kvrow>span.v{color:var(--text-secondary);flex:1 1 auto;min-width:0;word-break:break-all;}
   @media(max-width:820px){.bento-grid{grid-template-columns:1fr;}}
-  /* Colored HC-style tags: neutral pill + a color-tinted border/fill/text, meaning-coded. */
-  .tag{display:inline-block;font-family:var(--font-mono);font-size:10px;line-height:1.5;font-weight:500;
-    padding:2px 9px;margin:0 5px 5px 0;border-radius:999px;border:1px solid;white-space:nowrap;letter-spacing:0.02em;}
+  /* Tags matched to the Hannibal client Chip: neutral by default (bg-surface + border), color
+     only for meaning (CVEs red, severity red/yellow). Colored = tinted border+text, no fill. */
+  .tag{display:inline-block;font-family:var(--font-mono);font-size:11px;line-height:1.5;
+    padding:1px 7px;margin:0 5px 5px 0;border-radius:4px;border:1px solid;white-space:nowrap;}
+  .tag.tag-n{color:var(--text-secondary);background:var(--bg-surface);border-color:var(--border);}
   .tag b{font-weight:700;}
   /* Scrollbars matched to the Hannibal client. */
   *{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--text-muted) 45%,transparent) transparent;}
@@ -798,7 +800,7 @@ async function exportDecon(){
 }
 // ── asset triage grid: search/filter -> multi-select -> bulk assign ───────────
 let ASSETS=[], ASSET_SEL=new Set();
-const SEVBG={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+const SEVBG={critical:'var(--red)',high:'var(--red)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 async function loadAssets(){
   const tb=document.getElementById('asset_rows');
   if(!ENG){tb.innerHTML='<tr><td colspan="7" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
@@ -892,19 +894,14 @@ function _amKvObj(o){ if(!o||typeof o!=='object')return '';
   return Object.keys(o).map(k=>_kvrow(String(k), esc(_amFmtV(o[k])))).filter(Boolean).join(''); }
 function _amBox(title,inner,spanAll){ return `<div class="bento-box${spanAll?' span-all':''}">
     <div class="bento-h">${esc(title)}</div>${inner||_AM_DASH}</div>`; }
-// ── colored HC-style tags ─────────────────────────────────────────────────────
-const _TAG_HUES=['var(--blue)','var(--green)','var(--purple)','var(--cyan)','var(--bronze-bright)'];
-function _hue(s){ let h=0,x=String(s); for(let i=0;i<x.length;i++) h=(h*31+x.charCodeAt(i))>>>0; return _TAG_HUES[h%_TAG_HUES.length]; }
-function tag(label,color){ color=color||'var(--text-muted)';
-  return `<span class="tag" style="border-color:color-mix(in srgb,${color} 50%,transparent);color:${color};background:color-mix(in srgb,${color} 15%,transparent)">${esc(label)}</span>`; }
-function _sevTag(sev){ return tag(String(sev), SEVBG[sev]||'var(--text-muted)'); }
-function _portHue(s){ s=String(s||'').toLowerCase();
-  if(/https|ssl|tls|443|8443|9443/.test(s)) return 'var(--green)';
-  if(/http|proxy|8080|8000|8888|3000|5000|8081/.test(s)) return 'var(--blue)';
-  if(/ssh|(^|\\D)22(\\D|$)/.test(s)) return 'var(--purple)';
-  if(/rdp|smb|ftp|sql|db|redis|mongo|agent|3389|445|50000/.test(s)) return 'var(--orange)';
-  return 'var(--bronze-bright)'; }
-function _gradeHue(g){ return ({A:'var(--green)',B:'var(--blue)',C:'var(--yellow)',D:'var(--orange)',E:'var(--red)',F:'var(--red)'})[String(g||'').toUpperCase()[0]]||'var(--text-muted)'; }
+// ── tags matched to the HC Chip: neutral unless a color carries meaning ───────
+function tag(label,color){
+  return color
+    ? `<span class="tag" style="color:${color};background:transparent;border-color:color-mix(in srgb,${color} 45%,transparent)">${esc(label)}</span>`
+    : `<span class="tag tag-n">${esc(label)}</span>`; }
+function _sevTag(sev){ const c=SEVBG[sev]; return c&&c!=='var(--text-muted)'?tag(String(sev),c):tag(String(sev)); }
+// Security grade keeps a meaningful hue (A green … F red), same restraint as HC's CVE colors.
+function _gradeHue(g){ return ({A:'var(--green)',B:'var(--green)',C:'var(--yellow)',D:'var(--orange)',E:'var(--red)',F:'var(--red)'})[String(g||'').toUpperCase()[0]]||null; }
 function renderAssetDetail(d){
   const h=d.host||{};
   // 1. Overview
@@ -918,17 +915,17 @@ function renderAssetDetail(d){
     _kvrow('IP / PTR', ipLine),
     _kvrow('Network', netLine),
     _kvrow('OS', h.os?esc(String(h.os)):''),
-    _kvrow('Login panel', h.login_panel?tag('yes','var(--orange)'):''),
-    _kvrow('WAF / CDN', h.waf?tag(String(h.waf),'var(--blue)'):''),
+    _kvrow('Login panel', h.login_panel?tag('yes'):''),
+    _kvrow('WAF / CDN', h.waf?tag(String(h.waf)):''),
     _kvrow('Priority', `<b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; ${_sevTag(d.worst)} &middot; ${esc(d.count)} finding(s)`),
   ].join('')||_AM_DASH;
-  // 2. Tech — colored per a stable hash of the label (like the HC's tags)
-  const tech=(d.tech||[]).map(t=>tag(String(t),_hue(t))).join('')||_AM_DASH;
-  // 3. Ports — port badge colored by service (https=green, http=blue, ssh=purple, …)
+  // 2. Tech — neutral tags (like the HC funnel row)
+  const tech=(d.tech||[]).map(t=>tag(String(t))).join('')||_AM_DASH;
+  // 3. Ports — neutral port badge (service + version alongside)
   const ports=(h.ports||[]);
   const portsInner=ports.length
     ? `<table class="bento-tbl"><thead><tr><th>Port</th><th>Service</th><th>Version</th></tr></thead><tbody>`+
-      ports.map(p=>`<tr><td>${tag(String(p.port!=null?p.port:''),_portHue((p.service||'')+' '+(p.port||'')))}</td>`+
+      ports.map(p=>`<tr><td>${tag(String(p.port!=null?p.port:''))}</td>`+
         `<td>${p.service?esc(String(p.service)):_AM_DASH}</td>`+
         `<td>${p.version?esc(String(p.version)):_AM_DASH}</td></tr>`).join('')+
       `</tbody></table>`
@@ -940,7 +937,7 @@ function renderAssetDetail(d){
     .map(c=>String(c)).filter(c=>{const u=c.toUpperCase(); if(!c||_seenCve.has(u))return false; _seenCve.add(u); return true;});
   const cveChips=(d.cves||[]).map(c=>tag(String(c),'var(--red)')).join('')
     +(d.kev?'<span class="kev" style="margin-right:6px">KEV</span>':'')
-    +_extraCve.map(c=>tag(c,'var(--orange)')).join('');
+    +_extraCve.map(c=>tag(c,'var(--red)')).join('');
   const cves=cveChips||_AM_DASH;
   // 5. Findings (full-width, scrollable)
   const finds=(d.findings||[]).map(f=>{
@@ -979,20 +976,20 @@ function renderAssetDetail(d){
     ? `<div class="bento-scroll">`+_sub('Security',secRows)+_sub('TLS',tlsRows)+_sub('Headers',hdrRows)+`</div>`
     : _AM_DASH;
   // 7. Signals (product/service fingerprints the funnel identified — flat labels)
-  const sig=(h.fingerprints||[]).map(s=>tag(String(s),_hue(s))).join('')||_AM_DASH;
+  const sig=(h.fingerprints||[]).map(s=>tag(String(s))).join('')||_AM_DASH;
   // 8. Shodan (org / ports / hostnames / vulns — CP-whitelisted subset)
   const sh=h.shodan||{};
   const shVulns=(sh.vulns||[]).map(v=>tag(String(v),'var(--red)')).join('');
   const shodanInner=[
     _kvrow('Org', sh.org?esc(String(sh.org)):''),
-    _kvrow('Ports', (sh.ports&&sh.ports.length)?sh.ports.map(p=>tag(String(p),_portHue(p))).join(''):''),
+    _kvrow('Ports', (sh.ports&&sh.ports.length)?sh.ports.map(p=>tag(String(p))).join(''):''),
     _kvrow('Hostnames', (sh.hostnames&&sh.hostnames.length)?sh.hostnames.map(x=>esc(String(x))).join(', '):''),
     _kvrow('Vulns', shVulns),
   ].join('')||_AM_DASH;
   // 9. Screenshots
   const shot=h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH;
   // 10. Coverage
-  const ops=(d.operators||[]).map(o=>tag(String(o),'var(--green)')).join('')||_AM_DASH;
+  const ops=(d.operators||[]).map(o=>tag(String(o))).join('')||_AM_DASH;
   // 11. Funnel data (raw) — literal parity: every OTHER key the funnel node carries (ai_type,
   //     score, final_url, jarm, web ports, the loud scan blobs) not already shown in a box above.
   const extraRows=_amKvObj(h.extra);
