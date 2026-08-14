@@ -478,11 +478,12 @@ _PAGE = r"""<!doctype html>
     font-family:var(--font-mono);font-size:17px;font-weight:600;color:var(--text-primary);}
   /* settings panel */
   .cp-gear{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;
-    display:grid;place-items:center;border-radius:6px;transition:color .15s;}
-  .cp-gear:hover{color:var(--text-primary);}
+    display:grid;place-items:center;border-radius:6px;transition:color .15s,transform .3s;}
+  .cp-gear:hover{color:var(--accent-text);transform:rotate(60deg);}
   .settings-card{max-width:520px;}
-  .settings-card>h2{font-family:var(--font-display);font-size:18px;letter-spacing:0.06em;
-    color:var(--text-primary);margin:0 0 18px;font-weight:600;}
+  .settings-card>h2{font-family:var(--font-mono);font-size:16px;letter-spacing:0.06em;
+    color:var(--accent-text);margin:0 0 16px;font-weight:600;padding-bottom:12px;
+    border-bottom:1px solid color-mix(in srgb,var(--bronze) 32%,transparent);}
   .sgroup{margin-bottom:18px;}
   .sgroup-h{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
     font-weight:600;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);}
@@ -491,23 +492,28 @@ _PAGE = r"""<!doctype html>
   .srow select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
     border-radius:6px;padding:5px 8px;font-family:var(--font-sans);font-size:12px;}
   .mode-btns{display:flex;gap:4px;}
-  .mode-btn{background:var(--bg-surface);border:1px solid var(--border);color:var(--text-secondary);
-    padding:5px 14px;border-radius:6px;cursor:pointer;font-family:var(--font-sans);font-size:12px;font-weight:500;}
+  .mode-btn{display:inline-flex;align-items:center;gap:6px;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-secondary);
+    padding:5px 13px;border-radius:6px;cursor:pointer;font-family:var(--font-sans);font-size:12px;font-weight:500;}
   .mode-btn:hover{border-color:var(--border-hover);}
+  .mode-btn svg{opacity:.9;}
   .mode-btn.active{color:var(--accent-text);border-color:rgba(192,138,62,0.5);background:var(--bronze-bg);}
-  .theme-grid{display:grid;grid-template-columns:repeat(12,1fr);gap:6px;margin-top:6px;}
-  .theme-shade{font-size:9px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em;
-    grid-column:1/-1;margin-top:4px;}
-  .theme-shade:first-child{margin-top:0;}
-  .tsw{width:100%;aspect-ratio:1;border-radius:50%;cursor:pointer;border:2px solid transparent;
-    transition:border-color .12s,transform .12s;}
-  .tsw:hover{transform:scale(1.2);}
-  .tsw.active{border-color:var(--text-primary);box-shadow:0 0 0 2px var(--bg-panel);}
+  .mode-btn.locked{opacity:.5;cursor:default;color:var(--text-muted);}
+  .mode-btn.locked:hover{border-color:var(--border);}
+  .theme-grid{display:flex;flex-direction:column;gap:6px;margin-top:2px;flex:1;}
+  .theme-head,.theme-row{display:flex;align-items:center;gap:10px;}
+  .theme-hlabel{width:66px;flex:0 0 66px;font-family:var(--font-mono);font-size:11px;
+    text-transform:uppercase;letter-spacing:0.05em;color:var(--text-secondary);}
+  .theme-head>span:not(.theme-hlabel){flex:1;text-align:center;font-family:var(--font-mono);
+    font-size:9px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);}
+  .tsw{flex:1;height:22px;padding:0;border-radius:5px;cursor:pointer;border:2px solid transparent;
+    transition:border-color .12s,transform .1s;}
+  .tsw:hover{transform:translateY(-1px);border-color:rgba(255,255,255,0.45);}
+  .tsw.active{border-color:#fff;box-shadow:0 0 0 1px rgba(0,0,0,0.35);}
   .notif-row{display:flex;align-items:center;gap:10px;margin-bottom:7px;font-size:12px;color:var(--text-secondary);}
   .notif-row input[type="checkbox"]{accent-color:var(--bronze);}
   .notif-main{font-weight:500;color:var(--text-primary);}
   .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
-  @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-grid{grid-template-columns:repeat(6,1fr);}}
+  @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
 </style></head>
 <body>
 <header>
@@ -529,7 +535,7 @@ _PAGE = r"""<!doctype html>
     </nav>
     <select id="picker" aria-label="Engagement" style="display:none"></select>
     <button class="cp-gear" onclick="toggleSettings()" title="Settings" aria-label="Settings">
-      <svg width="15" height="15" viewBox="0 0 15 15" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M7.07.65a.85.85 0 0 0-.84.72l-.15 1.06a5.26 5.26 0 0 0-1.08.63L4 2.66a.85.85 0 0 0-1.03.2L1.73 4.36a.85.85 0 0 0-.19 1.04l.6.96a5.4 5.4 0 0 0-.06 1.28l-.6.96a.85.85 0 0 0 .19 1.04l1.24 1.5a.85.85 0 0 0 1.03.2l1-.4c.33.25.7.46 1.08.63l.15 1.06a.85.85 0 0 0 .84.72h1.86a.85.85 0 0 0 .84-.72l.15-1.06c.39-.17.75-.38 1.08-.63l1 .4a.85.85 0 0 0 1.03-.2l1.24-1.5a.85.85 0 0 0 .19-1.04l-.6-.96c.05-.42.04-.86-.06-1.28l.6-.96a.85.85 0 0 0-.19-1.04l-1.24-1.5a.85.85 0 0 0-1.03-.2l-1 .4a5.26 5.26 0 0 0-1.08-.63L9.77 1.37a.85.85 0 0 0-.84-.72H7.07ZM8 5.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM5.5 7a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z" transform="translate(2.25 0)"/></svg>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
     <div class="live" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="livetext">Live</span></div>
   </div></div>
@@ -608,11 +614,11 @@ _PAGE = r"""<!doctype html>
 <div id="cp_settings" class="modal-ov" hidden onclick="if(event.target===this)closeSettings()">
   <div class="modal-card settings-card" role="dialog" aria-modal="true">
     <button class="modal-x" onclick="closeSettings()" aria-label="Close">&times;</button>
-    <h2 style="font-family:var(--font-display);font-size:18px;letter-spacing:0.06em">Settings</h2>
+    <h2 id="settings_title"></h2>
     <div id="settings_body"></div>
   </div>
 </div>
-<footer class="foot">Aggregate view &middot; data-only, cross-operator &middot; refreshes every 8s</footer>
+<footer class="foot">refreshes every 8s</footer>
 <script>
 const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 // esc escapes & < > " AND ' — so a value is safe in HTML text and in either
@@ -1154,7 +1160,7 @@ function _covRing(pct){
 }
 async function loadCoverage(){
   const bEl=document.getElementById('cov_board'),pEl=document.getElementById('cov_panels');
-  if(!ENG){bEl.innerHTML='';pEl.innerHTML='<div class="empty"><div class="big">Select an engagement</div></div>';return;}
+  if(!ENG){bEl.innerHTML='';pEl.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="big">Select an engagement</div></div>';return;}
   try{
     const [met,ast,asg]=await Promise.all([
       opApi('GET','/v1/metrics?engagement_id='+encodeURIComponent(ENG)),
@@ -1172,7 +1178,7 @@ async function loadCoverage(){
     }
     renderCovBoard(met);
     renderCovPanels(met);
-  }catch(e){bEl.innerHTML='';pEl.innerHTML='<div class="empty"><div class="big">'+esc(e.message)+'</div></div>';}
+  }catch(e){bEl.innerHTML='';pEl.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="big">'+esc(e.message)+'</div></div>';}
 }
 function renderCovBoard(m){
   const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];
@@ -1322,11 +1328,26 @@ document.addEventListener('keydown',function(e){
 // ── time formatting ─────────────────────────────────────────────────────────
 function _getDateFmt(){try{return localStorage.getItem('cp.datefmt')||'iso';}catch(e){return 'iso';}}
 function _getTimeFmt(){try{return localStorage.getItem('cp.timefmt')||'24';}catch(e){return '24';}}
+function _getTz(){try{return localStorage.getItem('cp.tz')||'local';}catch(e){return 'local';}}
 function _setDateFmt(f){try{localStorage.setItem('cp.datefmt',f);}catch(e){}}
 function _setTimeFmt(f){try{localStorage.setItem('cp.timefmt',f);}catch(e){}}
+function _setTz(z){try{localStorage.setItem('cp.tz',z);}catch(e){}}
+// Timezone options — mirrors HC time.ts TIMEZONES (Local + UTC + US zones).
+const _TZ=[['local','Local (browser)'],['UTC','UTC'],['America/New_York','Eastern (EST/EDT)'],['America/Chicago','Central (CST/CDT)'],['America/Denver','Mountain (MST/MDT)'],['America/Los_Angeles','Pacific (PST/PDT)'],['America/Anchorage','Alaska (AKST/AKDT)'],['Pacific/Honolulu','Hawaii (HST)']];
+// Zone-correct Y/M/D/h/m via Intl.formatToParts so a timezone day-rollover is respected.
+function _zparts(d){
+  const z=_getTz();
+  try{
+    const o={year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false};
+    if(z&&z!=='local')o.timeZone=z;
+    const r={};for(const p of new Intl.DateTimeFormat('en-US',o).formatToParts(d))if(p.type!=='literal')r[p.type]=p.value;
+    let h=parseInt(r.hour,10);if(h===24)h=0;
+    return {Y:+r.year,M:+r.month,D:+r.day,h:h,mi:+r.minute};
+  }catch(e){return {Y:d.getFullYear(),M:d.getMonth()+1,D:d.getDate(),h:d.getHours(),mi:d.getMinutes()};}
+}
 function fmtDate(iso){
   if(!iso)return '';const d=new Date(iso);if(isNaN(d))return String(iso);
-  const fmt=_getDateFmt(),Y=d.getFullYear(),M=d.getMonth()+1,D=d.getDate();
+  const fmt=_getDateFmt(),z=_zparts(d),Y=z.Y,M=z.M,D=z.D;
   const mn=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const p=n=>(n<10?'0':'')+n;
   if(fmt==='us')return p(M)+'/'+p(D)+'/'+Y;
@@ -1336,7 +1357,7 @@ function fmtDate(iso){
   return Y+'-'+p(M)+'-'+p(D);}
 function fmtTime(iso){
   if(!iso)return '';const d=new Date(iso);if(isNaN(d))return String(iso);
-  const h=d.getHours(),m=d.getMinutes(),p=n=>(n<10?'0':'')+n;
+  const z=_zparts(d),h=z.h,m=z.mi,p=n=>(n<10?'0':'')+n;
   if(_getTimeFmt()==='12'){const h12=h%12||12;return h12+':'+p(m)+' '+(h<12?'AM':'PM');}
   return p(h)+':'+p(m);}
 // ── notifications ───────────────────────────────────────────────────────────
@@ -1375,22 +1396,36 @@ function toggleSettings(){
 function closeSettings(){document.getElementById('cp_settings').hidden=true;}
 function renderSettingsPanel(){
   const cur=_getMode(),accent=_getAccent(),beige=_isBeigeUnlocked();
-  const modes=['dark','light'];if(beige)modes.push('beige');
-  const mBtns=modes.map(m=>`<button class="mode-btn${m===cur?' active':''}" onclick="_pickMode('${m}')">${m[0].toUpperCase()+m.slice(1)}</button>`).join('');
-  // theme grid: 3 rows (light/normal/dark) x 12 hues
-  let grid='';
-  for(const shade of _SHADES){
-    grid+=`<div class="theme-shade">${shade}</div>`;
-    for(const h of _HUE_DATA){
+  const modes=['light','beige','dark'];
+  // Appearance-mode icons ported from HC SettingsPanel: sun (Light), scroll (Beige), moon (Dark), padlock (locked Beige).
+  const _msvg='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  const MSVG={
+    light:_msvg+'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2 12h2M20 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg>',
+    beige:_msvg+'<path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>',
+    dark:_msvg+'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>'};
+  const _lockSvg=_msvg+'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+  const mBtns=modes.map(m=>{
+    if(m==='beige'&&!beige)return `<button class="mode-btn locked" disabled title="Locked. An old war-code opens this mode.">${_lockSvg}Beige</button>`;
+    return `<button class="mode-btn${m===cur?' active':''}" onclick="_pickMode('${m}')">${MSVG[m]}${m[0].toUpperCase()+m.slice(1)}</button>`;
+  }).join('');
+  // theme grid: one row per hue x three shades (dark/normal/light), matches HC SettingsPanel
+  let grid='<div class="theme-head"><span class="theme-hlabel"></span><span>Dark</span><span>Normal</span><span>Light</span></div>';
+  for(const h of _HUE_DATA){
+    grid+=`<div class="theme-row"><span class="theme-hlabel">${h[1]}</span>`;
+    for(const shade of ['dark','normal','light']){
       const id=h[0]+'-'+shade, si=_SHADES.indexOf(shade), s=h[2+si];
-      grid+=`<button class="tsw${id===accent?' active':''}" style="background:${s[0]}" onclick="_pickAccent('${id}')" title="${shade==='normal'?h[1]:(shade[0].toUpperCase()+shade.slice(1)+' '+h[1])}"></button>`;
+      const lbl=shade==='normal'?h[1]:(shade[0].toUpperCase()+shade.slice(1)+' '+h[1]);
+      grid+=`<button class="tsw${id===accent?' active':''}" style="background:${s[0]}" onclick="_pickAccent('${id}')" title="${lbl}" aria-label="${lbl}"></button>`;
     }
+    grid+='</div>';
   }
   // time
   const dfmt=_getDateFmt(),tfmt=_getTimeFmt();
   const dOpts=[['iso','YYYY-MM-DD'],['us','MM/DD/YYYY'],['eu','DD/MM/YYYY'],['us-long','Mon DD, YYYY'],['eu-long','DD Mon YYYY']];
   const dSel=dOpts.map(o=>`<option value="${o[0]}"${o[0]===dfmt?' selected':''}>${o[1]}</option>`).join('');
   const tSel=`<option value="24"${tfmt==='24'?' selected':''}>24-hour</option><option value="12"${tfmt==='12'?' selected':''}>12-hour</option>`;
+  const ztz=_getTz();
+  const zSel=_TZ.map(z=>`<option value="${z[0]}"${z[0]===ztz?' selected':''}>${z[1]}</option>`).join('');
   // notifications
   const nOn=_notifOn(),nDenied=('Notification' in window)&&Notification.permission==='denied';
   const nEvents=[['findings','New findings pushed'],['kev','KEV detected'],['operators','Operator joined'],['coverage','Coverage changed']];
@@ -1406,8 +1441,10 @@ function renderSettingsPanel(){
       <div class="srow" style="align-items:start"><label style="padding-top:4px">Accent</label><div class="theme-grid">${grid}</div></div></div>`
     +`<div class="sgroup"><div class="sgroup-h">${GK('Time & Locale')}</div>
       <div class="srow"><label>Date format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
-      <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div></div>`
+      <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div>
+      <div class="srow"><label>Timezone</label><select onchange="_setTz(this.value);_refreshTimestamps()">${zSel}</select></div></div>`
     +`<div class="sgroup"><div class="sgroup-h">${GK('Notifications')}</div>${nHtml}</div>`;
+  document.getElementById('settings_title').innerHTML=GK('Settings');
 }
 function _pickMode(m){_saveMode(m);_applyMode(m);renderSettingsPanel();}
 function _pickAccent(id){_saveAccent(id);const t=_THEMES.find(x=>x.id===id);if(t)_applyAccent(t);renderSettingsPanel();}
