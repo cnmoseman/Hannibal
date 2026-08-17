@@ -48,6 +48,19 @@ The push returns a delta: new / updated / operators-added counts, the changed fi
 
 When a push touches a target an operator is assigned to (a matching asset/host/ip name, or a CVE in the finding's `cve_ids`), the CP auto-advances that operator's `assigned` assignment to `in_progress`. This is best-effort and operator-scoped: it only ever advances the pushing operator's own work, and never reopens something already in-progress or done.
 
+## The audit-log feed
+
+**Every command an operator ran, kept whole and tamper-evident.** Alongside the findings push, the agent syncs the operator's local Hannibal `audit_log` to `POST /v1/audit`. This is the *full* record: the semantic `event_type` (proposed, approved, rejected, executed, blocked), the command, target, output, exit code, and source IP. It is the richer companion to the command-tempo activity feed, which keeps only the handful of columns the tempo chart needs.
+
+`read_audit` reads the local `audit_log` read-only, ordered by row id, so the Command Post links each operator's entries in the order they were run. The push is **best-effort**: like the activity push it is wrapped so a failure only warns and never fails the findings sync, and an older Hannibal with no `audit_log` table syncs nothing rather than erroring.
+
+### The per-operator hash chain
+
+The Command Post gives each engagement-and-operator pair its own hash chain, built with the same primitives as the management audit chain (see [Audit chain](15-audit-chain.md)). Each entry commits to its semantic fields and links to the one before it, so an edit, reorder, or splice of a stored row after ingest trips verification and that operator's badge flips from verified to tampered. The store is append-only and deduped per operator, so a retry, or the same entry pushed twice, collapses instead of duplicating. The dedup identity includes `event_type`, so the same command recorded first as proposed and later as executed stays two distinct entries.
+
+> [!NOTE]
+> Identity is the cert, never the body. The chain's operator is the authenticated client, so an entry can never claim it was run by someone else. `output` and `source_ip` ride along because seeing them is the point of the richer feed; review whether your engagement wants command output leaving operator boxes before you enable the local-DB push.
+
 ## The advisory pull
 
 The agent also keeps a **cursor** warm by paging `/v1/pull`, an append-only, engagement-scoped event feed. In this prototype the pull is **advisory only**. It does not mutate local HC state; it exists so the offline-first, two-way future (server → operator) has its plumbing in place. The cursor is an opaque base64 token over a monotonic sequence number, persisted atomically to a small JSON file so paging resumes across runs.

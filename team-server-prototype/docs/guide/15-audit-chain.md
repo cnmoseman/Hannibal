@@ -39,6 +39,21 @@ The chain is **keyless and self-anchored**: it detects tampering, but it does no
 > [!NOTE]
 > The payload itself is never stored in the chain, only its hash. The chain proves *that* an action happened and that the record is unaltered; the full payload lives in the operational tables (findings, assignments, the event log). This keeps the audit log compact and free of duplicated sensitive data.
 
+## Two chains: management vs. per-operator
+
+There are two distinct hash chains, and it helps to keep them apart.
+
+- **The management chain** (this page so far) is one global, dense chain of Command Post actions: pushes, enrollments, grants, revokes, assignments. It backs the **Audit Integrity** badge on the Overview tab.
+- **The per-operator audit log** is what operators *sync up* from their local Hannibal `audit_log` via `POST /v1/audit` (see [The sync protocol](13-sync-protocol.md)). Each engagement-and-operator pair gets its own chain, built with the same primitives, and the **Audit** tab shows every operator's commands with a per-operator verified / tampered badge. This is the consolidated view of what the whole fleet actually ran, kept whole rather than collapsed into the tempo chart.
+
+The two never mix. Ingested operator entries are stored as their own chains; they are not folded into the global management chain, which would break its dense, gapless sequence.
+
+> [!WARNING]
+> The chain is **keyless and self-anchored** in this phase. It catches an in-place edit, a reorder, or a splice of a log you already hold. It does **not** by itself catch dropping the newest entries (the remaining prefix still verifies) or a wholesale rewrite by someone with full write access. The real defenses are the same two the management chain relies on: keep the store **off-box and append-only** (S3 Object Lock in the AWS design) so operators cannot rewrite it, and, in a later phase, **sign each chain's tip** so a rewrite cannot reproduce a valid head. Until then, off-box is the guarantee; the badge catches in-place tamper of a store you trust.
+
+> [!NOTE]
+> Ingest is single-writer, like the rest of the store (the app runs `--workers 1`). Each entry's sequence number is assigned from the chain tip read moments earlier, so raising the worker count needs a per-operator lock around the read-and-append before it is safe.
+
 ## Where audited actions come from
 
 The push handler appends an audit entry per batch; enrollment, grant, revoke, and assignment mutations each append their own. Because the operator or lead identity is bound from the authenticated request (the cert or the named lead account), the `operator_id`/actor on each entry is trustworthy, which is exactly why lead accounts are **named** rather than a shared login (see [Configuration](03-configuration.md)).

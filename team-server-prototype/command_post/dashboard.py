@@ -366,6 +366,62 @@ _PAGE = r"""<!doctype html>
   .opact{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
   .opact input{width:130px;}
   .opempty{color:var(--text-muted);padding:16px 8px;}
+  /* Audit tab */
+  .audit-head{margin:2px 0 18px;}
+  .audit-head h2{font-size:15px;color:var(--text-primary);margin:0 0 5px;font-weight:600;letter-spacing:-0.01em;}
+  .audit-sub{font-size:12.5px;color:var(--text-secondary);margin:0;max-width:70ch;line-height:1.5;}
+  .audit-ico{vertical-align:-2px;}
+  .audit-summary{display:flex;align-items:center;gap:16px;flex-wrap:wrap;background:var(--bg-panel);
+    border:1px solid var(--border);border-radius:var(--radius);padding:13px 18px;margin-bottom:18px;}
+  .audit-summary .as-lead{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--text-secondary);}
+  .audit-summary .as-lead b{color:var(--text-primary);font-weight:600;}
+  .audit-summary.alarm{border-color:rgba(255,69,58,0.45);
+    background:color-mix(in srgb,var(--red) 7%,var(--bg-panel));box-shadow:0 1px 14px rgba(255,69,58,0.10);}
+  .audit-summary.alarm .as-lead{color:var(--red);}
+  .audit-summary.alarm .as-lead b{color:var(--red);}
+  .audit-summary .as-ok{color:var(--green);display:inline-flex;}
+  .audit-summary .as-bad{color:var(--red);display:inline-flex;}
+  .audit-summary .as-metrics{margin-left:auto;display:flex;gap:20px;}
+  .audit-summary .as-metrics .m{font-size:12px;color:var(--text-muted);}
+  .audit-summary .as-metrics .m b{color:var(--text-primary);font-family:var(--font-mono);font-size:13px;}
+  .audit-op{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);
+    margin-bottom:14px;overflow:hidden;}
+  .audit-op.tampered{border-color:rgba(255,69,58,0.5);}
+  .audit-op-head{display:flex;align-items:center;gap:11px;padding:13px 18px;border-bottom:1px solid var(--border);}
+  .audit-op.tampered .audit-op-head{background:color-mix(in srgb,var(--red) 8%,transparent);
+    border-bottom-color:rgba(255,69,58,0.28);}
+  .audit-op-badge{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;}
+  .audit-op-badge.ok{background:rgba(48,209,88,0.13);border:1px solid rgba(48,209,88,0.4);color:var(--green);}
+  .audit-op-badge.bad{background:rgba(255,69,58,0.13);border:1px solid rgba(255,69,58,0.4);color:var(--red);}
+  .audit-op-badge.empty{background:var(--bg-surface);border:1px solid var(--border);color:var(--text-muted);}
+  .audit-op-id{font-family:var(--font-mono);font-size:14px;color:var(--text-primary);font-weight:600;}
+  .audit-op-state{font-size:10.5px;text-transform:uppercase;letter-spacing:0.07em;font-weight:600;}
+  .audit-op-state.ok{color:var(--green);} .audit-op-state.bad{color:var(--red);}
+  .audit-op-state.empty{color:var(--text-muted);}
+  .audit-op-meta{margin-left:auto;display:flex;gap:16px;font-size:12px;color:var(--text-muted);}
+  .audit-op-meta b{color:var(--text-secondary);font-family:var(--font-mono);}
+  .audit-op-meta .blk b{color:var(--red);}
+  .audit-op-warn{padding:9px 18px;font-size:12px;color:var(--red);line-height:1.5;
+    background:color-mix(in srgb,var(--red) 6%,transparent);border-bottom:1px solid rgba(255,69,58,0.2);}
+  .audit-table{width:100%;border-collapse:collapse;}
+  .audit-table th,.audit-table td{text-align:left;padding:9px 14px;border-bottom:1px solid var(--border);vertical-align:top;}
+  .audit-table tbody tr:last-child td{border-bottom:0;}
+  .audit-table tbody tr:hover td{background:color-mix(in srgb,var(--text-primary) 3%,transparent);}
+  .audit-table th{font-size:10.5px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;}
+  .audit-table .c-seq{color:var(--text-muted);font-family:var(--font-mono);font-size:12px;width:38px;padding-top:11px;}
+  .audit-table .c-time{color:var(--text-secondary);white-space:nowrap;font-family:var(--font-mono);font-size:11.5px;
+    font-variant-numeric:tabular-nums;width:1%;padding-top:11px;}
+  .audit-table .c-agent{color:var(--text-secondary);font-size:12.5px;white-space:nowrap;padding-top:10px;}
+  .audit-cmd{font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary);
+    white-space:pre-wrap;word-break:break-word;line-height:1.5;}
+  .audit-tgt{font-size:11px;color:var(--text-muted);margin-top:3px;}
+  .ev{display:inline-block;font-size:10px;text-transform:uppercase;letter-spacing:0.04em;font-weight:600;
+    padding:2px 8px;border-radius:99px;border:1px solid var(--border);color:var(--text-muted);white-space:nowrap;}
+  .ev.executed{color:var(--green);border-color:rgba(48,209,88,0.32);}
+  .ev.blocked{color:var(--red);border-color:rgba(255,69,58,0.4);background:color-mix(in srgb,var(--red) 9%,transparent);}
+  .ev.rejected{color:var(--orange);border-color:rgba(255,159,10,0.35);}
+  .audit-res{font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);white-space:nowrap;padding-top:11px;}
+  .audit-res.bad{color:var(--red);}
   /* deconfliction — who's on what, collisions surfaced */
   .decon-sub{font-size:12px;color:var(--text-muted);margin:-6px 0 14px;}
   .deconlist{display:flex;flex-direction:column;gap:8px;}
@@ -532,6 +588,7 @@ _PAGE = r"""<!doctype html>
       <button class="tab" id="tab-assets" role="tab" aria-selected="false" onclick="showTab('assets')">Assets</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
       <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')">Coverage</button>
+      <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')">Audit</button>
     </nav>
     <select id="picker" aria-label="Engagement" style="display:none"></select>
     <button class="cp-gear" onclick="toggleSettings()" title="Settings" aria-label="Settings">
@@ -609,6 +666,14 @@ _PAGE = r"""<!doctype html>
   <div id="coverage" hidden>
     <div id="cov_board"></div>
     <div class="grid" id="cov_panels"></div>
+  </div>
+  <div id="audit" hidden>
+    <div class="audit-head">
+      <h2>Operator Audit Log</h2>
+      <p class="audit-sub">Every command each operator ran, synced from their local Hannibal audit log. Each operator&rsquo;s log is hash-chained on arrival, so an edit, reorder, or drop after sync trips verification.</p>
+    </div>
+    <div id="audit_msg" class="opmsg"></div>
+    <div id="audit_body"><div class="opempty">Loading&hellip;</div></div>
   </div>
 </main>
 <div id="cp_settings" class="modal-ov" hidden onclick="if(event.target===this)closeSettings()">
@@ -766,7 +831,7 @@ async function loadEngagements(){
   const d=await r.json(); ENGS=d.engagements||[];
   const pick=document.getElementById('picker');
   if(ENGS.length>1){pick.style.display='';pick.innerHTML=ENGS.map(e=>`<option value="${esc(e.id)}">${esc(e.id)} (${e.findings})</option>`).join('');
-    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();if(TAB==='assets')loadAssets();if(TAB==='coverage')loadCoverage();};}
+    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();if(TAB==='assets')loadAssets();if(TAB==='coverage')loadCoverage();if(TAB==='audit')loadAudit();};}
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
   if(pick.value!==ENG && ENG) pick.value=ENG;
 }
@@ -793,7 +858,7 @@ async function refresh(){
   }catch(e){if(seq===SEQ)document.getElementById('livetext').textContent='Offline';}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
-const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage'};
+const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit'};
 let TAB='overview';
 function showTab(name){
   TAB=name;
@@ -804,10 +869,11 @@ function showTab(name){
   }
   // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
-  pk.style.display=((name==='overview'||name==='assets'||name==='coverage') && pk.options.length>1)?'':'none';
+  pk.style.display=((name==='overview'||name==='assets'||name==='coverage'||name==='audit') && pk.options.length>1)?'':'none';
   if(name==='operators'){ loadOperators(); loadAssignments(); }
   if(name==='assets'){ loadAssets(); }
   if(name==='coverage'){ loadCoverage(); }
+  if(name==='audit'){ loadAudit(); }
 }
 async function opApi(method,path,body){
   const opt={method,headers:{}};
@@ -1179,6 +1245,69 @@ async function loadCoverage(){
     renderCovBoard(met);
     renderCovPanels(met);
   }catch(e){bEl.innerHTML='';pEl.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="big">'+esc(e.message)+'</div></div>';}
+}
+// ── audit tab: consolidated per-operator audit log, with a per-operator verify badge ──
+const _AICHECK=`<svg class="audit-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.6l3.3 3.2L13 4.4"/></svg>`;
+const _AICROSS=`<svg class="audit-ico" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/></svg>`;
+const _EVSET=['executed','blocked','rejected','proposed','approved'];
+function _auditTime(ts){return String(ts||'').replace('T',' ').replace(/(\.\d+)?(Z|[+-]\d{2}:?\d{2})?$/,'');}
+function auditRow(e){
+  const et=(e.event_type||'').toLowerCase(), ec=e.exit_code;
+  const evCls=_EVSET.includes(et)?et:'';
+  const failed=et==='blocked'||(ec!=null&&ec!==0);
+  const result=et==='blocked'?'blocked':(ec==null?'&mdash;':(ec===0?'ok':'exit '+n(ec)));
+  return `<tr><td class="c-seq">${n(e.seq)}</td>`
+    +`<td class="c-time">${esc(_auditTime(e.ts))}</td>`
+    +`<td><span class="ev ${evCls}">${esc(e.event_type||'—')}</span></td>`
+    +`<td class="c-agent">${esc(e.agent_name||'—')}</td>`
+    +`<td><div class="audit-cmd">${esc(e.command||'—')}</div>`
+      +`${e.target?`<div class="audit-tgt">${esc(e.target)}</div>`:''}</td>`
+    +`<td class="audit-res ${failed?'bad':''}">${result}</td></tr>`;
+}
+function auditOp(o){
+  const v=o.verified, ents=o.entries||[];               // v: true | false | null(empty)
+  const state=v===false?'bad':(v===null?'empty':'ok');
+  const label=v===false?'Tampered':(v===null?'Empty':'Verified');
+  const icon=v===false?_AICROSS:(v===null?'':_AICHECK);
+  const blocked=ents.filter(e=>(e.event_type||'').toLowerCase()==='blocked').length;
+  const run=ents.filter(e=>(e.event_type||'').toLowerCase()==='executed').length;
+  const rows=ents.map(auditRow).join('')||'<tr><td colspan="6" class="opempty">No entries.</td></tr>';
+  const warn=v===false
+    ? `<div class="audit-op-warn"><b>Chain verification failed.</b> A stored entry was edited, reordered, or dropped after sync. Preserve the store and investigate before trusting this operator&rsquo;s log.</div>`
+    : '';
+  return `<section class="audit-op ${v===false?'tampered':''}">
+    <div class="audit-op-head">
+      <span class="audit-op-badge ${state}">${icon}</span>
+      <span class="audit-op-id">${esc(o.operator)}</span>
+      <span class="audit-op-state ${state}">${label}</span>
+      <span class="audit-op-meta"><span><b>${n(o.count)}</b> entr${o.count===1?'y':'ies'}</span>`
+        +`${run?`<span><b>${n(run)}</b> run</span>`:''}`
+        +`${blocked?`<span class="blk"><b>${n(blocked)}</b> blocked</span>`:''}</span>
+    </div>${warn}
+    <table class="audit-table"><thead><tr><th>#</th><th>Time</th>`
+      +`<th>Event</th><th>Agent</th><th>Command</th><th>Result</th></tr></thead>`
+      +`<tbody>${rows}</tbody></table></section>`;
+}
+function auditSummary(ops){
+  const nOps=ops.length, nEnt=ops.reduce((a,o)=>a+(o.count||0),0);
+  const tampered=ops.filter(o=>o.verified===false).length;
+  const alarm=tampered>0;
+  const lead=alarm
+    ? `<span class="as-bad">${_AICROSS}</span><span><b>${n(tampered)} of ${n(nOps)}</b> operator log${nOps===1?'':'s'} failed chain verification</span>`
+    : `<span class="as-ok">${_AICHECK}</span><span><b>All ${n(nOps)}</b> operator log${nOps===1?'':'s'} verified</span>`;
+  return `<div class="audit-summary ${alarm?'alarm':''}"><div class="as-lead">${lead}</div>`
+    +`<div class="as-metrics"><span class="m"><b>${n(nEnt)}</b> entries</span>`
+    +`<span class="m"><b>${n(nOps)}</b> operator${nOps===1?'':'s'}</span></div></div>`;
+}
+async function loadAudit(){
+  const el=document.getElementById('audit_body'), msg=document.getElementById('audit_msg'); msg.textContent='';
+  if(!ENG){el.innerHTML='<div class="empty"><div class="big">Select an engagement</div></div>';return;}
+  try{
+    const d=await opApi('GET','/v1/audit?engagement_id='+encodeURIComponent(ENG));
+    const ops=d.operators||[];
+    if(!ops.length){el.innerHTML='<div class="empty"><div class="big">No audit logs yet</div>No operator has synced their command history to this engagement.</div>';return;}
+    el.innerHTML=auditSummary(ops)+ops.map(auditOp).join('');
+  }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load the audit log</div>'+esc(e.message)+'</div>';}
 }
 function renderCovBoard(m){
   const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];

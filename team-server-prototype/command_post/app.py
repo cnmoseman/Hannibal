@@ -39,6 +39,7 @@ from core import enrollment
 from core import idempotency as idem
 from core import leads
 from core import metrics as metrics_mod
+from core import operator_audit as operator_audit_mod
 from core.fingerprint import Finding, compute_fingerprint, merge
 
 from . import config, dashboard, mtls
@@ -90,6 +91,10 @@ class MemoryStore:
         self.audit: list[audit.AuditEntry] = []
         self.ledger = idem.IdempotencyLedger()
         self.commands: dict[tuple, dict] = {}
+        # Per-operator audit chains: (engagement_id, operator_id) -> ordered rows
+        # (each carries its seq + prev/entry hashes). PgStore twins this over the
+        # operator_audit table.
+        self.operator_audit: dict[tuple, list[dict]] = {}
         self._seq = 0
         # Live trust state. The push/pull/promote handlers consult these on EVERY
         # request (not a frozen app.state snapshot), so a runtime add_operator /
@@ -317,6 +322,54 @@ class MemoryStore:
         out.sort(key=lambda c: c.get("ts") or "")
         return out
 
+    # -- P3 per-operator audit log (append-only, hash-chained per operator) ----
+    def operator_audit_chain(self, engagement_id: str,
+                             operator_id: str) -> list[audit.AuditEntry]:
+        """The operator's current chain as AuditEntry list, so a fresh ingest links
+        onto the tip (core.audit_chain.append reads len()/[-1])."""
+        rows = self.operator_audit.get((engagement_id, operator_id)) or []
+        return operator_audit_mod.rows_to_chain(rows)
+
+    def operator_audit_fingerprints(self, engagement_id: str,
+                                    operator_id: str) -> set[str]:
+        """The dedup keys already stored for this operator+engagement."""
+        rows = self.operator_audit.get((engagement_id, operator_id)) or []
+        return {r["fingerprint"] for r in rows}
+
+    def add_operator_audit(self, rows: list[dict]) -> int:
+        """Append pre-chained rows (append-only). A row whose fingerprint is already
+        stored for its operator is skipped — the chain is immutable once written. The
+        per-key seen-set is built once (not rescanned per row), so a batch is O(n+m)."""
+        added = 0
+        seen_by_key: dict[tuple, set] = {}
+        for r in rows:
+            key = (r["engagement_id"], r["operator_id"])
+            bucket = self.operator_audit.setdefault(key, [])
+            seen = seen_by_key.get(key)
+            if seen is None:
+                seen = {x["fingerprint"] for x in bucket}
+                seen_by_key[key] = seen
+            if r["fingerprint"] in seen:
+                continue
+            bucket.append(dict(r))
+            seen.add(r["fingerprint"])
+            added += 1
+        return added
+
+    def operator_audit_for(self, engagement_id: str) -> list[dict]:
+        """Every stored audit row for the engagement, across operators."""
+        out: list[dict] = []
+        for (eng, _op), rows in self.operator_audit.items():
+            if eng == engagement_id:
+                out.extend(dict(r) for r in rows)
+        return out
+
+    def audit_engagements(self) -> set[str]:
+        """Engagement ids that have synced audit entries (maybe with no findings yet),
+        so the metrics picker can surface an engagement whose only activity so far is a
+        synced command log."""
+        return {eng for (eng, _op) in self.operator_audit}
+
 
 # --------------------------------------------------------------------------- #
 # Store factory. All env reads (trust/RBAC, DSN, viewer auth) live in config.py.
@@ -364,6 +417,22 @@ def _clamp_future(ts: str, skew_seconds: int = 300) -> str:
     if inst is None or inst > now + timedelta(seconds=skew_seconds):
         return now.isoformat()
     return ts
+
+
+def _opt_int(v: Any) -> int | None:
+    """Coerce a wire exit_code to Optional[int]. MemoryStore would accept any JSON
+    scalar, but the PgStore INTEGER column rejects a str/float — so an uncoerced
+    "0"/0.5 succeeds on one store and 500s on the other. Normalizing here keeps the
+    two stores in agreement and stabilizes the hashed payload. bool is treated as
+    absent (an exit_code is never a boolean)."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
 
 
 def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding:
@@ -1097,6 +1166,87 @@ def create_app() -> FastAPI:
         store.add_commands(rows)
         return JSONResponse({"engagement_id": engagement_id, "accepted": len(rows)}, 200)
 
+    # -- P3 per-operator audit log (operator write: mTLS + RBAC) ------------
+    @app.post("/v1/audit")
+    async def ingest_audit(request: Request) -> JSONResponse:
+        """Ingest one operator's local Hannibal audit_log entries into a per-operator,
+        hash-chained, append-only store. Identity is the client cert (never the body);
+        entries chain in arrival order and dedup per (operator, content+event_type), so
+        a retry or a second push is harmless."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        engagement_id = body.get("engagement_id")
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        # Build onto the operator's current chain tip; guard dedup within the batch too.
+        chain = store.operator_audit_chain(engagement_id, operator_id)
+        seen = store.operator_audit_fingerprints(engagement_id, operator_id)
+        new_rows: list[dict] = []
+        for e in (body.get("entries") or []):
+            if not isinstance(e, dict):
+                continue
+            row = {
+                "ts": e.get("ts") or "",
+                "event_type": str(e.get("event_type") or ""),
+                "agent_name": e.get("agent_name") or "",
+                "command": e.get("command") or "",
+                "target": e.get("target") or "",
+                "output": e.get("output") or "",
+                "source_ip": e.get("source_ip") or "",
+                "exit_code": _opt_int(e.get("exit_code")),
+            }
+            fp = operator_audit_mod.entry_fingerprint(engagement_id, row)
+            if fp in seen:
+                continue  # replay / duplicate — the chain is immutable once written
+            seen.add(fp)
+            ae = operator_audit_mod.append_entry(chain, operator_id, row)
+            new_rows.append({
+                **row, "engagement_id": engagement_id, "operator_id": operator_id,
+                "fingerprint": fp, "seq": ae.seq, "payload_hash": ae.payload_hash,
+                "prev_hash": ae.prev_hash, "entry_hash": ae.entry_hash,
+            })
+        accepted = store.add_operator_audit(new_rows)
+        return JSONResponse({"engagement_id": engagement_id, "accepted": accepted}, 200)
+
+    @app.get("/v1/audit")
+    async def read_audit(engagement_id: str | None = None,
+                         _viewer: str = Depends(require_viewer)) -> JSONResponse:
+        """Consolidated per-operator audit view for the lead: every operator's chain,
+        each with a recomputed verified flag (True / False=tampered / None=empty)."""
+        if not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+        rows = store.operator_audit_for(engagement_id)
+        groups: dict[str, list[dict]] = {}
+        for r in rows:
+            groups.setdefault(r["operator_id"], []).append(r)
+        operators = []
+        for op in sorted(groups):
+            grp = sorted(groups[op], key=lambda r: r["seq"])
+            operators.append({
+                "operator": op,
+                "count": len(grp),
+                "verified": operator_audit_mod.verify_operator_chain(grp),
+                # `output` is stored (part of the full tamper-evident record) but NOT
+                # shipped in this list view — it can be large (full tool stdout) and the
+                # dashboard does not render it. A future per-entry detail view can fetch it.
+                "entries": [{
+                    "seq": r["seq"], "ts": r.get("ts") or "",
+                    "event_type": r.get("event_type") or "",
+                    "agent_name": r.get("agent_name") or "",
+                    "command": r.get("command") or "",
+                    "target": r.get("target") or "",
+                    "source_ip": r.get("source_ip") or "",
+                    "exit_code": r.get("exit_code"),
+                    "entry_hash": r.get("entry_hash") or "",
+                } for r in grp],
+            })
+        return JSONResponse({"engagement_id": engagement_id, "operators": operators})
+
     # -- P2 metrics (viewer Basic auth) — the ops-dashboard data source ------
     @app.get("/v1/metrics")
     async def get_metrics(engagement_id: str | None = None,
@@ -1106,6 +1256,10 @@ def create_app() -> FastAPI:
             counts: dict[str, int] = {}
             for a in store.list_findings():
                 counts[a.engagement_id] = counts.get(a.engagement_id, 0) + 1
+            # Surface engagements whose only activity so far is a synced audit log (no
+            # findings yet), so the Audit tab is reachable early in an engagement.
+            for eng in store.audit_engagements():
+                counts.setdefault(eng, 0)
             engs = sorted(({"id": e, "findings": n} for e, n in counts.items()),
                           key=lambda r: (-r["findings"], r["id"]))
             return JSONResponse({"engagements": engs})

@@ -32,6 +32,20 @@ Cursor-paged, append-only event feed for offline-first sync, engagement-scoped.
 - **200:** `{events: [{seq, ts, operator_id, engagement_id, kind, payload}], next_cursor, count}`.
 - **Errors:** 403/400 (untrusted, no identity, not enrolled, missing engagement), 400 (`malformed cursor`).
 
+### `POST /v1/audit`
+Ingest the operator's full local Hannibal `audit_log` into a per-operator, hash-chained, append-only store. The richer companion to `POST /v1/activity`: it keeps the semantic `event_type`, output, and source IP the tempo feed drops.
+- **Auth:** mTLS trust + cert operator id + engagement RBAC.
+- **Body:** `{engagement_id, operator_id?, entries: [{ts, event_type, agent_name, command, target, output, exit_code, source_ip}]}`. Identity is the cert; a body `operator_id` is not trusted for attribution.
+- **200:** `{engagement_id, accepted}`, where `accepted` counts only newly-chained entries (a replayed or duplicate entry is deduped, so a retry returns fewer or 0).
+- **Errors:** 403 (untrusted cert / no cert identity / not enrolled), 400 (not JSON, not an object, missing `engagement_id`).
+
+### `GET /v1/audit`
+The consolidated per-operator audit view for the lead (drives the Audit tab).
+- **Auth:** viewer/lead Basic.
+- **Params:** `engagement_id` **required**.
+- **200:** `{engagement_id, operators: [{operator, count, verified, entries: [{seq, ts, event_type, agent_name, command, target, source_ip, exit_code, entry_hash}]}]}`. `verified` is `true` (chain intact), `false` (tampered), or `null` (no entries), recomputed per operator. `output` is stored but omitted from this list view (it can be large); a detail view fetches it.
+- **Errors:** 401 (no viewer/lead auth), 400 (missing `engagement_id`).
+
 ## Enrollment (token-gated, no cert)
 
 ### `POST /v1/enroll`

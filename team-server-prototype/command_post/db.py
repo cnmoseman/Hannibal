@@ -32,6 +32,7 @@ import threading
 from contextlib import contextmanager
 from typing import Any
 
+from core import operator_audit as operator_audit_mod
 from core.audit_chain import AuditEntry
 from core.fingerprint import AggFinding
 
@@ -588,6 +589,76 @@ class PgStore:
             "target": r["target"], "exit_code": r["exit_code"], "blocked": bool(r["blocked"]),
             "reported_by": list(r["reported_by"] or []),
         } for r in rows]
+
+    # -- per-operator audit log (P3): append-only, hash-chained per operator --
+    _OA_COLS = ("engagement_id, operator_id, seq, fingerprint, ts, event_type, "
+                "agent_name, command, target, output, source_ip, exit_code, "
+                "payload_hash, prev_hash, entry_hash")
+
+    @staticmethod
+    def _oa_row(r: dict) -> dict:
+        return {
+            "engagement_id": r["engagement_id"], "operator_id": r["operator_id"],
+            "seq": int(r["seq"]), "fingerprint": r["fingerprint"], "ts": r["ts"] or "",
+            "event_type": r["event_type"] or "", "agent_name": r["agent_name"] or "",
+            "command": r["command"] or "", "target": r["target"] or "",
+            "output": r["output"] or "", "source_ip": r["source_ip"] or "",
+            "exit_code": r["exit_code"], "payload_hash": r["payload_hash"],
+            "prev_hash": r["prev_hash"], "entry_hash": r["entry_hash"],
+        }
+
+    def operator_audit_chain(self, engagement_id: str,
+                             operator_id: str) -> list[AuditEntry]:
+        rows = self._all(
+            "SELECT seq, ts, operator_id, event_type, payload_hash, prev_hash, entry_hash "
+            "FROM operator_audit WHERE engagement_id = %s AND operator_id = %s "
+            "ORDER BY seq ASC", (engagement_id, operator_id))
+        return operator_audit_mod.rows_to_chain(rows)
+
+    def operator_audit_fingerprints(self, engagement_id: str,
+                                    operator_id: str) -> set[str]:
+        rows = self._all(
+            "SELECT fingerprint FROM operator_audit "
+            "WHERE engagement_id = %s AND operator_id = %s",
+            (engagement_id, operator_id))
+        return {r["fingerprint"] for r in rows}
+
+    def add_operator_audit(self, rows: list[dict]) -> int:
+        # SINGLE WRITER (the module's --workers 1 constraint applies here too). seq is
+        # app-assigned from the chain tip read just before this call, so the ON CONFLICT
+        # arbiter is the fingerprint index (dedup a replay); a genuinely-new row is a
+        # fresh seq. With >1 worker two concurrent same-(engagement, operator) batches
+        # could compute the same seq and collide on the PRIMARY KEY (a gap-free chain
+        # rules out a BIGSERIAL) — the F4 concurrency gap. Lift with a per-(eng,op)
+        # advisory lock around read-tip + insert before raising workers.
+        added = 0
+        for r in rows:
+            res = self._all(
+                "INSERT INTO operator_audit "
+                f"({self._OA_COLS}) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (engagement_id, operator_id, fingerprint) DO NOTHING "
+                "RETURNING seq",
+                (r["engagement_id"], r["operator_id"], r["seq"], r["fingerprint"],
+                 r.get("ts", ""), r.get("event_type", ""), r.get("agent_name", ""),
+                 r.get("command", ""), r.get("target", ""), r.get("output", ""),
+                 r.get("source_ip", ""), r.get("exit_code"),
+                 r["payload_hash"], r["prev_hash"], r["entry_hash"]))
+            if res:
+                added += 1
+        return added
+
+    def operator_audit_for(self, engagement_id: str) -> list[dict]:
+        rows = self._all(
+            f"SELECT {self._OA_COLS} FROM operator_audit "
+            "WHERE engagement_id = %s ORDER BY operator_id, seq ASC", (engagement_id,))
+        return [self._oa_row(r) for r in rows]
+
+    def audit_engagements(self) -> set[str]:
+        """Engagement ids with synced audit entries (mirrors MemoryStore) so the picker
+        can surface an engagement whose only activity so far is a synced command log."""
+        rows = self._all("SELECT DISTINCT engagement_id FROM operator_audit")
+        return {r["engagement_id"] for r in rows}
 
     # -- audit: preloaded list subclass whose .append persists --------------
     @property

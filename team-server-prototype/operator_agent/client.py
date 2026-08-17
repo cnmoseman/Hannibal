@@ -145,6 +145,20 @@ class PushClient:
         data = resp.json() if resp.content else {}
         return int(data.get("accepted", len(commands)))
 
+    def push_audit(self, operator_id: str, engagement_id: str,
+                   entries: list) -> int:
+        """POST the operator's full local audit_log to /v1/audit — the tamper-evident
+        per-operator feed. Deduped and hash-chained server-side, so a retry or a
+        second push is harmless. Returns the count the server newly accepted."""
+        if not entries:
+            return 0
+        resp = self._ensure_client().post("/v1/audit", json={
+            "operator_id": operator_id, "engagement_id": engagement_id,
+            "entries": entries})
+        resp.raise_for_status()
+        data = resp.json() if resp.content else {}
+        return int(data.get("accepted", len(entries)))
+
     def pull(self, engagement_id: str, cursor: str | None = None,
              limit: int = 500) -> PullPage:
         """GET one cursor page from /v1/pull. `cursor=None` starts from the head of the log."""

@@ -152,6 +152,46 @@ def read_commands(db_path: str, engagement_id: str, *, conn=None) -> list[dict]:
     } for r in rows]
 
 
+# Full audit_log projection for /v1/audit — the RICHER feed. Where read_commands
+# collapses event_type to a blocked bool and drops output/source_ip, this keeps the
+# semantic event_type and every column, ordered by id (chronological arrival) so the
+# Command Post's per-operator hash chain links in the same order the operator ran them.
+_AUDIT_SELECT = (
+    "SELECT id, event_type, agent_name, command, target, output, exit_code, "
+    "source_ip, timestamp FROM audit_log WHERE engagement_id = ? ORDER BY id ASC"
+)
+
+
+def read_audit(db_path: str, engagement_id: str, *, conn=None) -> list[dict]:
+    """The operator's FULL local audit_log for one engagement — the tamper-evident
+    feed for POST /v1/audit. Read-only; tolerant of an older Hannibal DB with no
+    audit_log table (returns [])."""
+    import sqlite3  # lazy: importing this module must not require a DB file
+
+    own = conn is None
+    if own:
+        conn = sqlite3.connect(f"file:{os.fspath(db_path)}?mode=ro", uri=True)
+    try:
+        conn.row_factory = sqlite3.Row
+        try:
+            rows = conn.execute(_AUDIT_SELECT, (engagement_id,)).fetchall()
+        except sqlite3.OperationalError:
+            return []  # no audit_log table on this Hannibal
+    finally:
+        if own:
+            conn.close()
+    return [{
+        "ts": r["timestamp"] or "",
+        "event_type": r["event_type"] or "",
+        "agent_name": r["agent_name"] or "",
+        "command": r["command"] or "",
+        "target": r["target"] or "",
+        "output": r["output"] or "",
+        "exit_code": r["exit_code"],
+        "source_ip": r["source_ip"] or "",
+    } for r in rows]
+
+
 @dataclass
 class CursorStore:
     """Tiny JSON-file store for the per-engagement pull cursor. Aggregate-first P0 keeps it as a flat
@@ -404,6 +444,14 @@ def push_sample(*, print_fn=print) -> int:
                 print_fn(f"{tag} pushed {sent} commands from the audit log")
             except Exception as exc:
                 print_fn(f"{tag} WARN: activity push skipped: {exc!r}")
+            # Full, tamper-evident audit-log sync (P3). Also auxiliary — a failure
+            # here must never fail the findings sync.
+            try:
+                entries = read_audit(db_path, engagement_id)
+                synced = client.push_audit(operator_id, engagement_id, entries)
+                print_fn(f"{tag} synced {synced} audit entries to the Command Post")
+            except Exception as exc:
+                print_fn(f"{tag} WARN: audit push skipped: {exc!r}")
         return 0
     finally:
         client.close()
