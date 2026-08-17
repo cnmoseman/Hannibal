@@ -17,7 +17,7 @@ Everything the Command Post does, one page per subsystem. New here? Read **[Over
 
 | Page | What it covers |
 |---|---|
-| [05. Dashboard tour](05-dashboard.md) | The layout, login, polling, and the four-tab tour. |
+| [05. Dashboard tour](05-dashboard.md) | The layout, login, polling, and the five-tab tour. |
 | [06. Overview tab](06-overview-tab.md) | The command board, severity, exploitability, coverage, timeline, audit integrity. |
 | [07. Operators tab](07-operators-tab.md) | Invite, grant, revoke operators; assign work; the roster. |
 | [08. Coverage tab](08-coverage-tab.md) | Who's on what, per-operator progress, and the priority gaps. |
@@ -30,16 +30,16 @@ Everything the Command Post does, one page per subsystem. New here? Read **[Over
 | Page | What it covers |
 |---|---|
 | [12. Enrolling operators](12-enrolling-operators.md) | The token + CSR enrollment flow; `mint-operator.sh` / `revoke-operator.sh`. |
-| [13. The sync protocol](13-sync-protocol.md) | How the operator agent pushes findings, idempotency, and cursor pull. |
+| [13. The sync protocol](13-sync-protocol.md) | How the operator agent pushes findings and the audit-log feed, idempotency, and cursor pull. |
 
 ## Security & operations
 
 | Page | What it covers |
 |---|---|
 | [14. Security model](14-security-model.md) | The two doors, mTLS, the proxy-auth secret, fail-closed boot, and the RBAC invariants. |
-| [15. Audit chain](15-audit-chain.md) | The hash-chained, tamper-evident activity log. |
+| [15. Audit chain](15-audit-chain.md) | The hash-chained, tamper-evident activity log, plus the per-operator audit log operators sync up (the Audit tab). |
 | [16. Deployment](16-deployment.md) | The compose services, the Makefile, and the AWS runbook. |
-| [17. Data model & schema](17-data-model.md) | The Postgres tables and every migration, 001 to 007. |
+| [17. Data model & schema](17-data-model.md) | The Postgres tables and every migration, 001 to 008. |
 
 ## Reference
 

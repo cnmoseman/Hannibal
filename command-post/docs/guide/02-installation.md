@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / Installation
 
-**What it is.** How to get from the `team-server-prototype/` source to a running Command Post: first the pure-logic test suite (no infrastructure at all), then the full `docker compose` stack. For a hardened single-instance cloud deployment, this page hands off to the tested [AWS runbook](../deploy-aws.md).
+**What it is.** How to get from the `command-post/` source to a running Command Post: first the pure-logic test suite (no infrastructure at all), then the full `docker compose` stack. For a hardened single-instance cloud deployment, this page hands off to the tested [AWS runbook](../deploy-aws.md).
 
 ## Prerequisites
 
@@ -14,7 +14,7 @@
 The reconciliation keystone (fingerprint merge, idempotency, the cursor, the hash-chained audit, cert trust/RBAC) is stdlib-only and fully unit-tested without a database or the app:
 
 ```bash
-cd team-server-prototype
+cd command-post
 python -m pytest -q          # or: make test
 ```
 

@@ -17,11 +17,12 @@
 | `event_log` | The append-only feed `/v1/pull` pages: `seq`, `ts`, `operator_id`, `engagement_id`, `kind`, `payload`. | `seq` |
 | `command_log` | Deduplicated operator command activity: `agent_name`, `command`, `target`, `exit_code`, `blocked`, `reported_by[]`. | `(engagement_id, fingerprint)` |
 | `audit_chain` | The hash-chained audit log: `seq`, `ts`, `operator_id`, `action`, `payload_hash`, `prev_hash`, `entry_hash`. | `seq` |
+| `operator_audit` | Each operator's local Hannibal audit log, synced up: `seq`, `event_type`, `command`, `target`, `output`, `source_ip`, `exit_code`, plus the chain hashes. One hash chain per engagement and operator. | `(engagement_id, operator_id, seq)` |
 | `assignments` | Lead → operator target directives: `target_type`, `target_value`, `note`, `status`, `assigned_by`, timestamps. | `id` |
 | `idempotency` | The push replay ledger: `key`, `result`, `created_at`. | `key` |
 | `schema_migrations` | Migration bookkeeping: which SQL files have been applied. | `filename` |
 
-## The migrations, 001 to 007
+## The migrations, 001 to 008
 
 Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`) and self-contained in one transaction:
 
@@ -32,6 +33,7 @@ Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT E
 - **005: assignments.** The `assignments` table: Phase 2 lead-to-operator target directives.
 - **006: data ownership.** Adds `findings_agg.data_operator` (default `''`), the column that makes the merge converge: at a `last_seen` tie only the owner may change `data`; a strictly-newer scan transfers ownership. Legacy rows start ownerless.
 - **007: backfill data ownership.** Seeds `data_operator` on pre-006 rows to the operator the old `max(reported_by)` tie-break would have picked, behavior-preserving, closing the ownerless window in one idempotent pass.
+- **008: per-operator audit log.** The `operator_audit` table: each operator's full local Hannibal audit log, synced up and hash-chained per engagement and operator. Append-only, deduped on `(engagement_id, operator_id, fingerprint)`, with `ts` stored as text so the hashed value round-trips and verification holds. Backs the Audit tab and `GET /v1/audit`.
 
 ## The migration runner
 

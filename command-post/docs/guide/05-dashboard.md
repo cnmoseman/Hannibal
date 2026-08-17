@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / Dashboard tour
 
-**What it is.** The Command Post dashboard is a single server-rendered page the team lead uses to watch and manage an engagement. It is delivered as one HTML document (server-side, no framework), polls the metrics API every 8 seconds, and re-renders only when the data actually changed. This page covers the layout, login, and how the four tabs fit together; each tab then gets its own page.
+**What it is.** The Command Post dashboard is a single server-rendered page the team lead uses to watch and manage an engagement. It is delivered as one HTML document (server-side, no framework), polls the metrics API every 8 seconds, and re-renders only when the data actually changed. This page covers the layout, login, and how the five tabs fit together; each tab then gets its own page.
 
 ## Reaching the dashboard
 
@@ -15,11 +15,11 @@ The dashboard lives on the **lead door**: the app's own port, never the public m
 
 - **Header**: the `ĦΔΠΠΙΒΔŁ` wordmark and a decorative Greek-key frieze (one of four variants, chosen per load). Purely chrome.
 - **Sub-bar**: the engagement **picker** (shown when more than one engagement has data), a live/paused/offline indicator, and the **Settings** gear.
-- **Tabs**: Overview, Operators, Coverage, Assets.
+- **Tabs**: Overview, Operators, Coverage, Assets, Audit.
 
-The engagement picker drives everything: switch it and the whole board reloads for that engagement. It appears on the Overview, Assets, and Coverage tabs.
+The engagement picker drives everything: switch it and the whole board reloads for that engagement. It appears on the Overview, Assets, Coverage, and Audit tabs.
 
-## The four tabs
+## The five tabs
 
 | Tab | Panel | What it does | Page |
 |---|---|---|---|
@@ -27,8 +27,9 @@ The engagement picker drives everything: switch it and the whole board reloads f
 | **Operators** | management | Invite an operator (issue a join token), the roster with grant/revoke, assign work, and the deconfliction map. | [07](07-operators-tab.md) |
 | **Coverage** | who's-on-what | A coverage ring, per-operator progress bars, priority gaps, and an all-assets grid with a filter. | [08](08-coverage-tab.md) |
 | **Assets** | triage grid | Every asset as a triage row (priority, tech, CVEs, KEV, assigned operators), multi-select bulk-assign, and a per-asset detail modal. | [09](09-assets-tab.md) |
+| **Audit** | operator command log | Every command each operator ran, synced from their local Hannibal audit log and grouped per operator, each with a verified or tampered badge; blocked and failed commands are flagged. | [15](15-audit-chain.md) |
 
-Switching tabs lazy-loads that tab's data: Operators loads the roster and assignments, Coverage builds its who's-on-what map, Assets fetches the grid. Only Overview is loaded on first paint.
+Switching tabs lazy-loads that tab's data: Operators loads the roster and assignments, Coverage builds its who's-on-what map, Assets fetches the grid, Audit pulls the per-operator command log. Only Overview is loaded on first paint.
 
 ## Polling and live state
 

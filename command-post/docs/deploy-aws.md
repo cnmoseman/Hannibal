@@ -62,19 +62,19 @@ sudo systemctl enable --now docker
 
 ## 4. Get the code onto the box
 
-The Command Post lives in `team-server-prototype/`. Copy that directory up (exclude the
+The Command Post lives in `command-post/`. Copy that directory up (exclude the
 local venv/caches). From a machine that has the repo:
 
 ```bash
-tar czf - --exclude='team-server-prototype/.venv' --exclude='__pycache__' \
-    --exclude='.pytest_cache' --exclude='team-server-prototype/.env' \
-    team-server-prototype | ssh -i key.pem ubuntu@<ELASTIC_IP> 'tar xzf - -C ~/'
+tar czf - --exclude='command-post/.venv' --exclude='__pycache__' \
+    --exclude='.pytest_cache' --exclude='command-post/.env' \
+    command-post | ssh -i key.pem ubuntu@<ELASTIC_IP> 'tar xzf - -C ~/'
 ```
 
 ## 5. Configure `.env`
 
 ```bash
-cd ~/team-server-prototype
+cd ~/command-post
 cp .env.example .env
 ```
 

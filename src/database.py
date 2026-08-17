@@ -190,7 +190,7 @@ CREATE TABLE IF NOT EXISTS active_funnel_state (
 
 -- Team Server CLIENT: last push/sync result per engagement to the remote Command
 -- Post. This instance is a client that pushes its own findings up; it does NOT
--- host a hub. (The Command Post is a separate service — team-server-prototype/.)
+-- host a hub. (The Command Post is a separate service — command-post/.)
 CREATE TABLE IF NOT EXISTS ts_sync_state (
     engagement_id TEXT PRIMARY KEY,
     last_push_at  TEXT,

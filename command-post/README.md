@@ -34,6 +34,19 @@ The Command Post's cross-operator merge key is **(engagement_id, fingerprint)**.
 reported by two operators collapses to **one** aggregate row whose `reported_by` is the **union** of
 operator ids, with `first_seen = min` and `last_seen = freshest`.
 
+## Per-operator audit log
+
+Findings are not the only thing operators sync. Each operator also pushes its full local Hannibal
+`audit_log` up to the Command Post over mTLS (`POST /v1/audit`): every command it ran, with the event
+type (proposed, approved, rejected, executed, blocked), output, and exit code. The Command Post keeps a
+separate hash chain per engagement and operator, so editing, reordering, or dropping a stored entry
+after it arrives breaks verification.
+
+The lead reads the consolidated record on the dashboard **Audit** tab (`GET /v1/audit`), where each
+operator carries a verified or tampered badge. The store is append-only and deduped per operator, so a
+retry or a second push collapses instead of doubling up. Identity comes from the client cert, never the
+request body, so an entry can never claim it was run by someone else.
+
 ## Directory map
 
 ```
@@ -41,15 +54,16 @@ core/            PURE, stdlib-only, fully unit-tested logic (the P0 keystone)
   fingerprint.py   Finding / AggFinding dataclasses; agg_key; merge (dedupe + freshest-wins)
   idempotency.py   deterministic batch key + replay ledger (no-op on retry)
   audit_chain.py   hash-chained tamper-evident audit; append + verify_chain
+  operator_audit.py per-operator audit-log chain: entry fingerprint (incl. event_type), verify_operator_chain
   cursor.py        opaque monotonic cursor over the append-only event log; page()
   certs.py         app-layer identity/authz: operator_id_from_subject, is_trusted, authorize
 tests/           zero-infra pytest suite (stdlib only) + conftest.py (puts root on sys.path)
-command_post/    FastAPI server (push / pull / dashboard) — thin wiring over core/
+command_post/    FastAPI server (push / pull / audit / dashboard) — thin wiring over core/
   app.py  db.py  mtls.py  dashboard.py
-operator_agent/  local sync agent — reads local SQLite findings, pushes data-only
+operator_agent/  local sync agent — reads local SQLite findings and audit_log, pushes data-only
   sync.py  client.py
 infra/
-  postgres/001_schema.sql    step-ca/bootstrap.sh
+  postgres/001..008_*.sql    step-ca/bootstrap.sh
   systemd/                   cp-cert-refresh.{service,timer} (self-healing server cert on a timer)
 scripts/           mint-operator.sh  revoke-operator.sh  cp-cert-refresh.sh (tailnet cert self-heal)
 docker-compose.yml  Makefile  .env.example  .gitignore  pyproject.toml  README.md
@@ -67,7 +81,7 @@ existing venv with nothing installed.
 ## Run the P0 pure-logic tests today
 
 ```
-cd /home/testone/Hannibal-dev/team-server-prototype
+cd /home/testone/Hannibal-dev/command-post
 /home/testone/Hannibal-dev/.venv/bin/python -m pytest -q
 ```
 
