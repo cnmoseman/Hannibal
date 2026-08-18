@@ -18,6 +18,20 @@ http {
     # Do not leak the nginx version in the Server header or on error pages (403/404/etc).
     server_tokens off;
 
+    # Rate-limit the ONE endpoint reachable without a client cert (pre-cert /v1/enroll).
+    # A single-use, expiring join token already gates it; this per-source-IP limit is defense
+    # in depth against token brute-force / signer-flood from an internet-open port. Tuned
+    # GENEROUSLY (burst 20) so a whole team enrolling at once from ONE shared NAT/VPN egress
+    # IP is not falsely 429'd, while a real flood (thousands/min) is still crushed.
+    # CAVEAT: this keys on $binary_remote_addr, which is the true client IP only when the
+    # published port preserves it. Docker's userland-proxy can rewrite the source to the
+    # bridge gateway, collapsing all clients into ONE bucket (the limit then caps floods
+    # globally but is no longer per-IP) — set userland-proxy=false (pure iptables DNAT) if you
+    # rely on per-IP fairness. $binary_remote_addr is a runtime nginx var — left intact by the
+    # envsubst at container start, which substitutes only $CP_PROXY_SECRET.
+    limit_req_zone $binary_remote_addr zone=enroll:10m rate=30r/m;
+    limit_req_status 429;
+
     # Upstream = the FastAPI app (uvicorn) on the compose network.
     upstream command_post {
         server command-post:8000;
@@ -53,6 +67,11 @@ http {
         # client-cert identity headers are stripped so nothing downstream mistakes
         # this for an authenticated operator.
         location = /v1/enroll {
+            # Rate-limit brute-force / flood on the one certless endpoint (zone above). The
+            # burst absorbs a whole team onboarding together (incl. from one shared egress IP);
+            # sustained excess returns 429 with no queuing (nodelay). mTLS push/pull unaffected.
+            limit_req zone=enroll burst=20 nodelay;
+
             proxy_pass http://command_post;
             proxy_http_version 1.1;
             proxy_set_header Host              $host;

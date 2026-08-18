@@ -10,6 +10,57 @@ deployment-specific (public IP/port), it is called out.
 
 ---
 
+## How operators connect (and the two run modes)
+
+An operator's **Hannibal Client (HC)** reaches the **Command Post (CP)** over **mutual TLS** —
+both sides present a step-ca-issued cert. The HC gets its cert once, via a token + CSR
+enrollment ([Enrolling operators](guide/12-enrolling-operators.md)); after that it pushes
+findings/audit (`POST /v1/push`, `POST /v1/audit`) and pulls shared events (`GET /v1/pull`)
+on every session. The public entry point is **nginx**: it terminates mTLS on `CP_PUBLIC_PORT`
+(e.g. `:8218`), verifies the client cert against the team root CA (a bad/absent cert gets
+`403` on every route **except** the certless `/v1/enroll`, which is token-gated instead), injects
+the `X-CP-Proxy-Auth` proof-of-proxy secret, and proxies inward to the app on the private
+`:8000`. The app then authenticates by cert **fingerprint** against its live trust store and
+applies per-engagement RBAC.
+
+**Two run modes — know which one your box is in:**
+
+| | SSH-tunnel-only (lead only) | Public mTLS door (operators) |
+|---|---|---|
+| Services up | `postgres step-ca cert-init command-post signer` | …**plus `nginx`** |
+| Public listener | none public; `127.0.0.1:8009` loopback (via dev override — see note) | `0.0.0.0:CP_PUBLIC_PORT` via nginx |
+| Who can reach it | you only, via `ssh -L 8009:localhost:8009` → lead dashboard | any enrolled operator, over the internet |
+| SG inbound | `22` only | `22` + `CP_PUBLIC_PORT` |
+| Internet attack surface | **none** (SSH only) | the mTLS door (certless → 403; `/v1/enroll` rate-limited) |
+
+> The `127.0.0.1:8009` loopback binding is provided by **`docker-compose.override.yml`** (labeled
+> *LOCAL DEV ONLY*), which `docker compose` auto-merges unless you pin `-f docker-compose.yml`. A
+> strict run pinned to the base file publishes **no** host port for the app at all — reach it via
+> `docker compose exec` or add your own explicit loopback port. The current prod box runs with the
+> override, which is why `:8009` is present.
+
+If `docker compose ps` shows **no `nginx`** and `sudo ss -tlnp` shows only `0.0.0.0:22` plus
+`127.0.0.1:8009`, you are in **SSH-tunnel-only** mode: remote operators **cannot** connect
+(the app's direct `:8000` door only trusts operator identity that arrives *through* nginx with
+the proxy secret). That is a safe, zero-internet-attack-surface way to run the CP solo.
+
+**To turn on the public operator door:**
+
+1. Start nginx (`cert-init` is a harmless one-shot that re-runs and exits 0):
+   ```
+   docker compose up -d cert-init nginx
+   docker compose ps               # nginx should read "Up"
+   sudo ss -tlnp | grep 8218       # now bound on 0.0.0.0:<CP_PUBLIC_PORT>
+   ```
+2. Open the security group inbound for `CP_PUBLIC_PORT` (see §2) — operator IPs, or `0.0.0.0/0`.
+3. Enroll operators (`scripts/mint-operator.sh <id> [engagement]` — engagement defaults to `eng-1`) and hand off their bundle.
+
+**Crashed vs never-started:** `docker compose ps -a` — if `nginx` shows `Exited` it failed to
+start (check `docker compose logs nginx`, usually a missing `/certs` file or a bad config); if
+it does not appear at all, it was simply never brought up (a subset `docker compose up`).
+
+---
+
 ## 1. Instance
 
 - **AMI:** Ubuntu 22.04 / 24.04 / 26.04 LTS.
