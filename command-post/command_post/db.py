@@ -28,6 +28,7 @@ pure-core test suite imports `command_post` with nothing installed.
 
 from __future__ import annotations
 
+import logging
 import threading
 from contextlib import contextmanager
 from typing import Any
@@ -35,6 +36,32 @@ from typing import Any
 from core import operator_audit as operator_audit_mod
 from core.audit_chain import AuditEntry
 from core.fingerprint import AggFinding
+
+_log = logging.getLogger(__name__)
+
+
+def _mirror_enqueue_management(store: "PgStore", entry: AuditEntry) -> None:
+    """Best-effort off-box mirror enqueue for a management-chain entry. NEVER raises —
+    a mirror problem must not fail the DB write that just committed. Twin of app.py's
+    helper of the same name; kept local so db.py never imports app.py."""
+    m = getattr(store, "mirror", None)
+    if m is None:
+        return
+    try:
+        m.enqueue_management(entry)
+    except Exception:
+        _log.exception("audit mirror enqueue (management) failed")
+
+
+def _mirror_enqueue_operator(store: "PgStore", row: dict) -> None:
+    """Best-effort off-box mirror enqueue for one ACTUALLY-inserted per-operator row."""
+    m = getattr(store, "mirror", None)
+    if m is None:
+        return
+    try:
+        m.enqueue_operator(row)
+    except Exception:
+        _log.exception("audit mirror enqueue (operator) failed")
 
 
 # --------------------------------------------------------------------------- #
@@ -118,6 +145,9 @@ class _AuditList(list):
              entry.payload_hash, entry.prev_hash, entry.entry_hash),
         )
         super().append(entry)
+        # Off-box mirror: serialize from the in-memory AuditEntry (byte-stable ts),
+        # NOT a DB read-back. Best-effort — never fails the just-persisted write.
+        _mirror_enqueue_management(self._s, entry)
 
 
 # --------------------------------------------------------------------------- #
@@ -139,6 +169,9 @@ class PgStore:
         self._lock = threading.RLock()
         self._conn = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
         self.ledger = _PgLedger(self)
+        # Off-box audit mirror sink; wired by create_app after the sink is built. None
+        # means mirroring is disabled — PgStore behaves exactly as before.
+        self.mirror: Any = None
 
     # -- low-level (single connection, lock-guarded, reconnect-on-drop) -------
     def _json(self, obj: Any):
@@ -646,6 +679,9 @@ class PgStore:
                  r["payload_hash"], r["prev_hash"], r["entry_hash"]))
             if res:
                 added += 1
+                # Mirror ONLY the rows the INSERT actually wrote (res truthy). A skipped
+                # duplicate must not be mirrored, or the mirror gains a seq the DB lacks.
+                _mirror_enqueue_operator(self, r)
         return added
 
     def operator_audit_for(self, engagement_id: str) -> list[dict]:
@@ -659,6 +695,79 @@ class PgStore:
         can surface an engagement whose only activity so far is a synced command log."""
         rows = self._all("SELECT DISTINCT engagement_id FROM operator_audit")
         return {r["engagement_id"] for r in rows}
+
+    # -- Phase-2 batch-tip signatures (operator_tip_sig; twins MemoryStore) --------
+    _TS_COLS = ("engagement_id, operator_id, seq, entry_hash, alg, sig_b64, "
+                "signer_spki_b64")
+
+    def save_tip_signature(self, engagement_id: str, operator_id: str, seq: int,
+                           entry_hash: str, alg: str, sig_b64: str,
+                           signer_spki_b64: str) -> None:
+        """Persist (or refresh) a verified batch-tip signature, keyed on the PRIMARY KEY
+        (engagement_id, operator_id, seq). A re-push of the same full-log tip is an
+        idempotent overwrite (ON CONFLICT DO UPDATE), never a duplicate row."""
+        self._run(
+            f"INSERT INTO operator_tip_sig ({self._TS_COLS}) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (engagement_id, operator_id, seq) DO UPDATE SET "
+            "  entry_hash = EXCLUDED.entry_hash, alg = EXCLUDED.alg, "
+            "  sig_b64 = EXCLUDED.sig_b64, signer_spki_b64 = EXCLUDED.signer_spki_b64, "
+            "  received_at = now()",
+            (engagement_id, operator_id, int(seq), entry_hash, alg or "", sig_b64,
+             signer_spki_b64 or ""))
+
+    def get_tip_signatures(self, engagement_id: str,
+                           operator_id: str | None = None) -> list[dict]:
+        """Stored tip signatures for an engagement (optionally one operator), seq-ordered
+        per operator — the badge re-verify input (twins MemoryStore)."""
+        if operator_id is None:
+            rows = self._all(
+                f"SELECT {self._TS_COLS} FROM operator_tip_sig "
+                "WHERE engagement_id = %s ORDER BY operator_id, seq ASC",
+                (engagement_id,))
+        else:
+            rows = self._all(
+                f"SELECT {self._TS_COLS} FROM operator_tip_sig "
+                "WHERE engagement_id = %s AND operator_id = %s ORDER BY seq ASC",
+                (engagement_id, operator_id))
+        return [{
+            "engagement_id": r["engagement_id"], "operator_id": r["operator_id"],
+            "seq": int(r["seq"]), "entry_hash": r["entry_hash"], "alg": r["alg"] or "",
+            "sig_b64": r["sig_b64"], "signer_spki_b64": r["signer_spki_b64"] or "",
+        } for r in rows]
+
+    def signed_high_water_mark(self, engagement_id: str, operator_id: str) -> int:
+        """Highest seq this operator has EVER had a stored signature for, or -1 if never
+        (the 0-based-seq-safe never-signed sentinel; twins MemoryStore). A current tip with
+        no signature while this is >= 0 is a downgrade."""
+        rows = self._all(
+            "SELECT COALESCE(MAX(seq), -1) AS hwm FROM operator_tip_sig "
+            "WHERE engagement_id = %s AND operator_id = %s",
+            (engagement_id, operator_id))
+        return int(rows[0]["hwm"]) if rows else -1
+
+    # -- Phase-2 enrolled operator->key anchor cache (operator_cert_keys; twins Memory) --
+    def save_operator_spki(self, operator_id: str, fingerprint: str, alg: str,
+                           spki_b64: str) -> None:
+        """Cache an enrolled leaf SPKI keyed (operator_id, fingerprint). Idempotent
+        upsert (ON CONFLICT DO UPDATE). A DB-only fast path for badge re-verify — the trust
+        anchor is the off-box mirror identity record, so a forged row here is not proof."""
+        if not operator_id or not spki_b64:
+            return
+        self._run(
+            "INSERT INTO operator_cert_keys (operator_id, fingerprint, alg, signer_spki_b64) "
+            "VALUES (%s,%s,%s,%s) "
+            "ON CONFLICT (operator_id, fingerprint) DO UPDATE SET "
+            "  alg = EXCLUDED.alg, signer_spki_b64 = EXCLUDED.signer_spki_b64, "
+            "  recorded_at = now()",
+            (operator_id, (fingerprint or "").lower(), alg or "", spki_b64))
+
+    def get_operator_spkis(self, operator_id: str) -> set[str]:
+        """Every enrolled leaf SPKI cached for the operator (twins MemoryStore)."""
+        rows = self._all(
+            "SELECT signer_spki_b64 FROM operator_cert_keys WHERE operator_id = %s",
+            (operator_id,))
+        return {r["signer_spki_b64"] for r in rows if r["signer_spki_b64"]}
 
     # -- audit: preloaded list subclass whose .append persists --------------
     @property

@@ -10,13 +10,28 @@ lookups across the handlers.
   COMMAND_POST_VIEWER_USER  -> dashboard/read-API basic-auth user (default "admin")
   COMMAND_POST_VIEWER_PASS  -> dashboard/read-API basic-auth password (default
                                "changeme" — CHANGE IT; blank disables viewer auth)
+  COMMAND_POST_MIRROR_ENABLED -> "1"/"true" to force the off-box audit mirror on
+  COMMAND_POST_MIRROR_BACKEND -> "local" | "s3"  (default: s3 if a bucket is set, else local)
+  COMMAND_POST_MIRROR_DIR     -> local WORM sink dir (backend=local); setting it enables the mirror
+  COMMAND_POST_MIRROR_SPOOL_DIR -> durable spool dir (default: <mirror-dir>-spool, or a fixed path)
+  COMMAND_POST_MIRROR_BUCKET  -> S3 bucket (backend=s3); setting it enables the mirror
+
+  Backend PRECEDENCE when COMMAND_POST_MIRROR_BACKEND is unset: a configured BUCKET wins
+  (backend=s3) even if a DIR is also set — the DIR is ignored and a warning is logged. Set
+  COMMAND_POST_MIRROR_BACKEND explicitly to silence it. In production the local WORM sink is
+  REFUSED (it is on-box, no tamper resistance): backend=s3 with an Object-Lock bucket is required.
+  COMMAND_POST_MIRROR_PREFIX  -> key prefix inside the bucket (default "audit-mirror/")
+  COMMAND_POST_MIRROR_REGION  -> AWS region for the S3 client (default: boto3/instance default)
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
+
+_log = logging.getLogger(__name__)
 
 
 def database_url() -> str | None:
@@ -119,6 +134,87 @@ def viewer_auth() -> ViewerAuth:
 
 
 # --------------------------------------------------------------------------- #
+# Off-box audit mirror. Replicates BOTH hash chains (management + per-operator) to an
+# append-only sink the box cannot rewrite, so reconciliation catches a wholesale
+# rewrite (G1) or a tail truncation (G2) the keyless chain alone cannot. Default OFF:
+# an unconfigured deployment (and every test that does not set these) is unaffected.
+# --------------------------------------------------------------------------- #
+def _truthy(v: str) -> bool:
+    return v.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class MirrorConfig:
+    enabled: bool
+    backend: str        # "local" | "s3"
+    spool_dir: str      # durable append-only spool (rewritten on flush; NOT the WORM store)
+    local_dir: str      # filesystem WORM root (backend=local)
+    bucket: str         # S3 bucket (backend=s3)
+    prefix: str         # S3 key prefix
+    region: str         # S3 region ("" = boto3/instance default)
+
+
+def mirror_config() -> MirrorConfig:
+    """Assemble the mirror config from COMMAND_POST_MIRROR_* env. The mirror turns ON
+    when explicitly enabled OR when a local dir / S3 bucket is configured (mirrors the
+    ViewerAuth.enabled = bool(password) idiom: configured == on)."""
+    local_dir = os.environ.get("COMMAND_POST_MIRROR_DIR", "").strip()
+    bucket = os.environ.get("COMMAND_POST_MIRROR_BUCKET", "").strip()
+    backend = os.environ.get("COMMAND_POST_MIRROR_BACKEND", "").strip().lower()
+    if not backend:
+        backend = "s3" if bucket else "local"
+        if bucket and local_dir:
+            # Ambiguous config: both a bucket and a local dir are set. The bucket wins
+            # (off-box beats on-box); name the loser so a mis-set dir isn't silently ignored.
+            _log.warning(
+                "COMMAND_POST_MIRROR_BUCKET and COMMAND_POST_MIRROR_DIR are both set; "
+                "the S3 bucket wins (backend=s3) and COMMAND_POST_MIRROR_DIR is ignored. "
+                "Set COMMAND_POST_MIRROR_BACKEND explicitly to silence this.")
+    enabled = (_truthy(os.environ.get("COMMAND_POST_MIRROR_ENABLED", ""))
+               or bool(local_dir) or bool(bucket))
+    spool_dir = os.environ.get("COMMAND_POST_MIRROR_SPOOL_DIR", "").strip()
+    if not spool_dir:
+        # A sibling of the WORM dir (kept SEPARATE: the spool is rewritten on flush, the
+        # WORM store is write-once), or a fixed container path when only S3 is set.
+        spool_dir = (local_dir.rstrip("/") + "-spool") if local_dir \
+            else "/var/lib/command-post/mirror-spool"
+    return MirrorConfig(
+        enabled=enabled, backend=backend, spool_dir=spool_dir, local_dir=local_dir,
+        bucket=bucket, prefix=os.environ.get("COMMAND_POST_MIRROR_PREFIX", "audit-mirror/"),
+        region=os.environ.get("COMMAND_POST_MIRROR_REGION", "").strip(),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Phase-2 trust anchor (H1). The badge re-verify chains each enrolled operator leaf to a
+# PINNED step-ca root bundle before trusting its key, so a PutObject-only attacker who
+# plants a self-generated identity object cannot forge a green "Signed" verdict.
+# --------------------------------------------------------------------------- #
+def stepca_roots_path() -> str:
+    """Path to the pinned step-ca root/intermediate PEM bundle the badge re-verify chains
+    enrolled operator leaves against. Defaults to the root cert-init already drops in the
+    container (``/certs/root_ca.crt``). Point it at a bundle containing EVERY CA that
+    directly issues operator leaves (the root, plus the issuing intermediate if the
+    deployment uses one). Blank disables CA chaining — the mirror then anchors nothing and
+    the badge never reads a green "Signed" (fail closed)."""
+    return os.environ.get("COMMAND_POST_STEPCA_ROOTS", "/certs/root_ca.crt").strip()
+
+
+def load_stepca_roots() -> bytes:
+    """Read the pinned step-ca roots bundle as PEM bytes, or b'' when the path is unset,
+    missing, or unreadable. A missing bundle FAILS CLOSED at re-verify (no mirror-anchored
+    key is trusted) rather than falling back to an unchained key."""
+    path = stepca_roots_path()
+    if not path:
+        return b""
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except OSError:
+        return b""
+
+
+# --------------------------------------------------------------------------- #
 # CSR-signer sidecar. /v1/enroll forwards CSRs here; the CA credential lives only
 # on that internal service, never on this internet-facing process.
 # --------------------------------------------------------------------------- #
@@ -186,3 +282,30 @@ def assert_secure_config() -> None:
             raise RuntimeError(
                 "COMMAND_POST_ENV=production but these secrets are blank or a known dev "
                 "default: " + ", ".join(bad) + ". Set each to a strong per-deploy value.")
+        # Mirror checks. We do NOT force the mirror on in production (that would break an
+        # existing deploy), but if it IS on its backend must be genuinely off-box.
+        mc = mirror_config()
+        if mc.enabled and mc.backend == "local":
+            # The local WORM sink lives ON the box: an on-box attacker rewrites it
+            # alongside the DB and the spool, so reconciliation would VERIFY a rewritten
+            # DB against a rewritten mirror — a false green with nothing off-box. Refuse.
+            raise RuntimeError(
+                "COMMAND_POST_MIRROR_BACKEND=local selects the on-box WORM filesystem "
+                "sink, which provides NO tamper resistance in production (an on-box "
+                "attacker rewrites it alongside the database and spool). Require "
+                "COMMAND_POST_MIRROR_BACKEND=s3 with an Object-Lock bucket in production.")
+        if mc.enabled and mc.backend == "s3" and not mc.bucket:
+            raise RuntimeError(
+                "COMMAND_POST_MIRROR_BACKEND=s3 but COMMAND_POST_MIRROR_BUCKET is blank. "
+                "Set the Object-Lock bucket for the off-box audit mirror.")
+        if mc.enabled and not load_stepca_roots():
+            # The mirror is on but no step-ca root is pinned, so badge re-verify cannot
+            # CA-chain any operator identity: every signed operator degrades to the cautioned
+            # "signed_local" (never a green "signed"). Not fatal — the chain/reconcile axis
+            # still works — but it silently disables Phase-2 origin proof, so say so loudly.
+            _log.warning(
+                "off-box mirror is enabled but no step-ca roots are readable at %s "
+                "(COMMAND_POST_STEPCA_ROOTS). Badge re-verify cannot CA-chain operator "
+                "identities, so signed operators will read 'signed_local' rather than a "
+                "green 'signed'. Mount the step-ca root bundle to enable Phase-2 origin proof.",
+                stepca_roots_path() or "<unset>")

@@ -94,8 +94,12 @@ or a known dev default:
 | `STEPCA_INIT_PASSWORD` | protects the CA signing key |
 | `SIGNER_TOKEN` | app↔signer shared secret |
 | `MINIO_ROOT_USER` / `_PASSWORD` | artifact store |
+| `COMMAND_POST_MIRROR_BACKEND` | `s3` (off-box audit mirror; see §9) |
+| `COMMAND_POST_MIRROR_BUCKET` | the Object-Lock bucket name (see §9) |
+| `COMMAND_POST_MIRROR_PREFIX` | `audit-mirror/` (key prefix inside the bucket) |
+| `COMMAND_POST_MIRROR_REGION` | the bucket's region (e.g. `us-east-1`) |
 
-(`LOCALSTACK_*` is a dev AWS mock — irrelevant on real AWS.) `chmod 600 .env`.
+The mirror needs **no AWS keys** — boto3 uses the EC2 **instance role** via IMDS, exactly like the cert-refresh timer (§8). Leaving the `COMMAND_POST_MIRROR_*` keys unset simply disables the mirror (the audit badge falls back to self-consistency only). (`LOCALSTACK_*` is a dev AWS mock — irrelevant on real AWS.) `chmod 600 .env`.
 
 ## 6. Bring it up (server services only)
 
@@ -151,7 +155,63 @@ fingerprint, no re-enrollment). If you don't want even that, use an Elastic IP (
 > The service runs as the deploy user (`User=ubuntu`, in the `docker` group). Adjust `User=`
 > and the paths in `cp-cert-refresh.service` if you deployed under a different account/dir.
 
-## 9. Onboard / offboard operators
+## 9. Off-box audit mirror (S3 Object Lock, GOVERNANCE)
+
+The Command Post replicates **both** audit hash chains (the global management chain and every per-operator chain) to an append-only S3 bucket the box cannot rewrite, and reconciles the DB against that mirror on every metrics poll. That is what makes a *wholesale rewrite* or a *truncated tail* detectable — the keyless chain alone cannot catch either (see [Audit chain](guide/15-audit-chain.md)). The badge reads **VERIFIED** only once the DB reconciles with the mirror, **LOCAL_ONLY** while a flush is pending/unreachable, and **TAMPERED** on divergence.
+
+**Create the bucket with Object Lock (must be set at creation — it is irreversible):**
+
+```bash
+REGION=us-east-1
+BUCKET=hannibal-cp-audit-mirror-$(openssl rand -hex 4)   # globally-unique name
+aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" \
+  --object-lock-enabled-for-bucket \
+  --create-bucket-configuration LocationConstraint="$REGION"
+aws s3api put-bucket-versioning --bucket "$BUCKET" \
+  --versioning-configuration Status=Enabled
+# Default GOVERNANCE retention: every PutObject version is locked for the window.
+aws s3api put-object-lock-configuration --bucket "$BUCKET" \
+  --object-lock-configuration \
+  'ObjectLockEnabled=Enabled,Rule={DefaultRetention={Mode=GOVERNANCE,Days=3650}}'
+aws s3api put-public-access-block --bucket "$BUCKET" \
+  --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+```
+
+**Attach a split write/read policy to the instance role** (the same role the box already uses for IMDS). The **writer** statement is PutObject-*only* (no delete, no retention override); the **reconcile-read** statement adds the VERSION-aware read permissions the fixed read path needs — without `s3:GetObjectVersion` / `s3:ListBucketVersions` the reconcile would 403. It grants exactly what the mirror needs — append + version-read — and **nothing** that could rewrite history:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Sid": "AuditMirrorWrite", "Effect": "Allow",
+      "Action": ["s3:PutObject"],
+      "Resource": "arn:aws:s3:::REPLACE_BUCKET/audit-mirror/*" },
+    { "Sid": "AuditMirrorReconcile", "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion",
+                 "s3:ListBucket", "s3:ListBucketVersions"],
+      "Resource": [ "arn:aws:s3:::REPLACE_BUCKET",
+                    "arn:aws:s3:::REPLACE_BUCKET/audit-mirror/*" ] },
+    { "Sid": "AuditMirrorDenyTamper", "Effect": "Deny",
+      "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion",
+                 "s3:PutObjectRetention", "s3:BypassGovernanceRetention",
+                 "s3:PutObjectLegalHold", "s3:PutBucketObjectLockConfiguration"],
+      "Resource": "arn:aws:s3:::REPLACE_BUCKET/*" }
+  ]
+}
+```
+
+The writer holds `s3:PutObject` and no more, so it can only append. The reconcile-read statement can *list versions* and *read a specific version* but not write or delete. The explicit `Deny` is belt-and-suspenders: even if a broader policy is ever attached to this role, it can never delete a mirrored entry, override retention, or bypass the GOVERNANCE lock. Set `COMMAND_POST_MIRROR_BACKEND=s3` and the `COMMAND_POST_MIRROR_BUCKET`/`_PREFIX`/`_REGION` keys in `.env` (§5) and restart the `command-post` service. No AWS keys are needed — boto3 picks up the instance role via IMDS.
+
+**Why version-read matters (the version-shadow attack).** GOVERNANCE Object Lock protects existing *versions* from deletion, but it does **not** stop a principal that holds `s3:PutObject` from writing a **new version** that shadows a key. A reconcile that read the *current* version of each object would therefore be defeated: an on-box attacker rewrites the DB, then shadows every mirror entry to match, and the badge shows VERIFIED. So reconciliation reads the **earliest (first-written) immutable version** of each key and flags any key that has **more than one version** as tamper evidence — the Command Post never legitimately re-PUTs a key (`put` checks `exists` first and treats a collision as a no-op), so a second version can only be an attacker. That is exactly what `s3:GetObjectVersion` + `s3:ListBucketVersions` enable.
+
+**What this does and does not stop.** GOVERNANCE + a PutObject-only writer + version-aware reconciliation defeats an on-box attacker (even root) who rewrites or truncates the database, **including** one who tries to shadow the mirror with new versions. It does **not** stop an attacker who *also* holds a separate AWS credential able to `BypassGovernanceRetention` or delete versions — keep that credential off the box. GOVERNANCE (not COMPLIANCE) is deliberate: it lets a separate break-glass admin manage the bucket while the detection guarantee rides on reconciliation, not on an unbreakable lock.
+
+> The **local WORM filesystem sink** (`COMMAND_POST_MIRROR_BACKEND=local`) is dev/test ONLY — it lives on the box and has no version history or real tamper resistance, so an on-box attacker rewrites it alongside the DB. The app **refuses to boot** with `backend=local` when `COMMAND_POST_ENV=production` (`assert_secure_config`); production must use `backend=s3`.
+
+> Precedence note: if both `COMMAND_POST_MIRROR_BUCKET` and `COMMAND_POST_MIRROR_DIR` are set while `COMMAND_POST_MIRROR_BACKEND` is unset, the **bucket wins** (backend=s3) and the dir is ignored — the app logs a warning. Set `COMMAND_POST_MIRROR_BACKEND` explicitly to silence it.
+
+## 10. Onboard / offboard operators
 
 The token+CSR enrollment flow is built (`POST /admin/operators` issues a one-time token →
 the operator submits a CN-only CSR to `POST /v1/enroll` → the signer mints the leaf and the
@@ -200,7 +260,7 @@ cert). After revoking, delete the stale local bundle: `rm -rf ~/operators/<id>`.
 > `UPDATE operator_certs SET revoked_at=now() WHERE fingerprint='<sha256-of-leaf-DER>';`
 > (the fingerprint is `openssl x509 -in <cert> -outform DER | sha256sum`).
 
-## 10. Hardening follow-ups (not blocking)
+## 11. Hardening follow-ups (not blocking)
 
 - **Dedicated enrollment intermediate CA** with a no-SAN authority policy. OSS step-ca
   can't express a provisioner-scoped name policy (Certificate Manager only), so today the

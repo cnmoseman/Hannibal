@@ -123,6 +123,27 @@ class PushClient:
         data = resp.json() if resp.content else {}
         return int(data.get("accepted", len(commands)))
 
+    def push_audit(self, operator_id: str, engagement_id: str,
+                   entries: list[dict], tip_sig: dict | None = None) -> int:
+        """POST the operator's FULL local audit_log to /v1/audit — the tamper-evident
+        per-operator feed, hash-chained + deduped server-side (a retry or a second push is
+        harmless). When ``tip_sig`` is supplied it is the operator's ECDSA/RSA signature over
+        the batch tip (Phase 2 origin proof); the CP verifies it against the presenting mTLS
+        leaf. Returns the count the CP newly accepted."""
+        if not entries:
+            return 0
+        body = {"operator_id": operator_id, "engagement_id": engagement_id,
+                "entries": entries}
+        if tip_sig:
+            body["tip_sig"] = tip_sig
+        try:
+            resp = self._ensure().post("/v1/audit", json=body)
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        data = resp.json() if resp.content else {}
+        return int(data.get("accepted", len(entries)))
+
     def healthz(self, path: str = "/healthz") -> dict:
         """Probe the CP over the SAME mTLS channel push uses. Returns the healthz
         JSON on success, raises PushError otherwise."""

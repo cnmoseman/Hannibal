@@ -34,6 +34,62 @@ _PAYLOAD_FIELDS = (
 )
 
 
+def opt_int(v: object) -> int | None:
+    """Coerce a wire exit_code to Optional[int]. MemoryStore would accept any JSON scalar,
+    but the PgStore INTEGER column rejects a str/float — so an uncoerced "0"/0.5 succeeds on
+    one store and 500s on the other. Normalizing here keeps the two stores in agreement AND
+    stabilizes the hashed payload so the HC-side tip recompute matches the CP byte-for-byte.
+    bool is treated as absent (an exit_code is never a boolean)."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        return v
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_row(entry: dict) -> dict:
+    """The canonical audit row from a wire entry: EXACTLY the fields the chain commits to,
+    normalized identically wherever a tip is computed. Both the CP ingest handler and the
+    HC-side Phase-2 signer build their rows through here, so a locally-computed tip and the
+    server-computed tip agree bit-for-bit (any drift would sign a tip the CP never holds)."""
+    return {
+        "ts": entry.get("ts") or "",
+        "event_type": str(entry.get("event_type") or ""),
+        "agent_name": entry.get("agent_name") or "",
+        "command": entry.get("command") or "",
+        "target": entry.get("target") or "",
+        "output": entry.get("output") or "",
+        "source_ip": entry.get("source_ip") or "",
+        "exit_code": opt_int(entry.get("exit_code")),
+    }
+
+
+def compute_tip(engagement_id: str, operator_id: str,
+                entries: list[dict]) -> AuditEntry | None:
+    """Replay a batch of RAW wire entries through the SAME order+dedup the CP ingest uses
+    and return the resulting chain tip (highest-seq AuditEntry), or None when the batch adds
+    nothing. The HC signer calls this to learn the tip it must sign; because the client
+    pushes its FULL ordered log every time and the CP dedups by entry_fingerprint, this tip
+    equals the CP's tip after ingest. Starts from an EMPTY chain (seq 0): valid only when the
+    full log is pushed — a delta/cursor push would diverge from the CP's continued seq."""
+    chain: list[AuditEntry] = []
+    seen: set[str] = set()
+    tip: AuditEntry | None = None
+    for e in entries:
+        if not isinstance(e, dict):
+            continue
+        row = normalize_row(e)
+        fp = entry_fingerprint(engagement_id, row)
+        if fp in seen:
+            continue
+        seen.add(fp)
+        tip = append_entry(chain, operator_id, row)
+    return tip
+
+
 def audit_payload(row: dict) -> dict:
     """The hashed view of one audit row: the operator-supplied semantic content,
     normalized so a missing text field is '' (never None) and only exit_code stays

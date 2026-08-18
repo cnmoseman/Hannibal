@@ -320,6 +320,7 @@ _PAGE = r"""<!doctype html>
   .integrity .badge{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;}
   .integrity.ok .badge{background:rgba(48,209,88,0.13);border:1px solid rgba(48,209,88,0.4);color:var(--green);}
   .integrity.bad .badge{background:rgba(255,69,58,0.13);border:1px solid rgba(255,69,58,0.4);color:var(--red);}
+  .integrity.local .badge{background:var(--bronze-bg);border:1px solid rgba(192,138,62,0.4);color:var(--accent-text);}
   .integrity .t{font-size:12px;color:var(--text-secondary);}
   .integrity .t b{color:var(--text-primary);display:block;}
   .empty{padding:60px 20px;text-align:center;color:var(--text-muted);}
@@ -394,10 +395,25 @@ _PAGE = r"""<!doctype html>
   .audit-op-badge.ok{background:rgba(48,209,88,0.13);border:1px solid rgba(48,209,88,0.4);color:var(--green);}
   .audit-op-badge.bad{background:rgba(255,69,58,0.13);border:1px solid rgba(255,69,58,0.4);color:var(--red);}
   .audit-op-badge.empty{background:var(--bg-surface);border:1px solid var(--border);color:var(--text-muted);}
+  .audit-op-badge.local{background:var(--bronze-bg);border:1px solid rgba(192,138,62,0.4);color:var(--accent-text);}
   .audit-op-id{font-family:var(--font-mono);font-size:14px;color:var(--text-primary);font-weight:600;}
   .audit-op-state{font-size:10.5px;text-transform:uppercase;letter-spacing:0.07em;font-weight:600;}
   .audit-op-state.ok{color:var(--green);} .audit-op-state.bad{color:var(--red);}
   .audit-op-state.empty{color:var(--text-muted);}
+  .audit-op-state.local{color:var(--accent-text);}
+  /* Phase-2 signature pill: origin-proof verdict alongside the chain-state badge. */
+  .sigchip{font-size:9.5px;text-transform:uppercase;letter-spacing:0.06em;font-weight:600;
+    padding:2px 7px;border-radius:99px;border:1px solid var(--border);line-height:1.4;}
+  .sigchip.ok{color:var(--green);border-color:rgba(48,209,88,0.4);background:rgba(48,209,88,0.1);}
+  .sigchip.local{color:#c08a3e;border-color:rgba(192,138,62,0.4);background:rgba(192,138,62,0.1);}
+  .sigchip.muted{color:var(--text-muted);}
+  .sigchip.bad{color:var(--red);border-color:rgba(255,69,58,0.4);background:rgba(255,69,58,0.1);}
+  .audit-op.localonly{border-color:rgba(192,138,62,0.4);}
+  .audit-op.localonly .audit-op-head{background:color-mix(in srgb,var(--bronze) 6%,transparent);
+    border-bottom-color:rgba(192,138,62,0.28);}
+  .audit-op-note{padding:9px 18px;font-size:12px;color:var(--accent-text);line-height:1.5;
+    background:var(--bronze-bg);border-bottom:1px solid rgba(192,138,62,0.2);}
+  .audit-summary .as-local{color:var(--accent-text);display:inline-flex;}
   .audit-op-meta{margin-left:auto;display:flex;gap:16px;font-size:12px;color:var(--text-muted);}
   .audit-op-meta b{color:var(--text-secondary);font-family:var(--font-mono);}
   .audit-op-meta .blk b{color:var(--red);}
@@ -816,9 +832,22 @@ function render(m){
     : '<span class="muted">No assignments yet, and no unassigned critical/high assets.</span>';
   const covPanel=`<div class="panel col-12">${H2('Coverage',covHint)}${covInner}</div>`;
 
-  // audit integrity
-  const ok=m.audit_ok;
-  const integ=`<div class="panel col-4">${H2('Audit Integrity')}<div class="integrity ${ok===false?'bad':'ok'}"><div class="badge">${ok===false?'&#10007;':'&#10003;'}</div><div class="t"><b>${GK(ok===false?'Tamper detected':(ok===null?'Not verified':'Chain verified'))}</b>hash-chained, off-box</div></div></div>`;
+  // audit integrity — 3-state when an off-box mirror is configured (m.audit_state),
+  // else the legacy 2-state fallback from m.audit_ok.
+  const st=m.audit_state, ok=m.audit_ok;
+  let iCls,iIco,iLbl,iSub;
+  if(st==='TAMPERED'||(st==null&&ok===false)){
+    iCls='bad';iIco='&#10007;';iLbl='Tamper detected';iSub='chain or mirror diverged';
+  }else if(st==='LOCAL_ONLY'){
+    iCls='local';iIco='&#8943;';iLbl='Local only';iSub='mirror pending — not yet reconciled';
+  }else if(st==='VERIFIED'){
+    iCls='ok';iIco='&#10003;';iLbl='Chain verified';iSub='reconciled with off-box mirror';
+  }else{ // no mirror configured: keyless self-consistency only — green is RESERVED for the
+         // reconciled (off-box) path, so this never renders as a verified green badge.
+    iCls='local';iIco=(ok===null?'&#8943;':'&#10003;');
+    iLbl=(ok===null?'Not verified':'Self-consistent');iSub='hash-chained, self-consistency only';
+  }
+  const integ=`<div class="panel col-4">${H2('Audit Integrity')}<div class="integrity ${iCls}"><div class="badge">${iIco}</div><div class="t"><b>${GK(iLbl)}</b>${GK(iSub)}</div></div></div>`;
 
   document.getElementById('app').innerHTML =
     `${board}<div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${covPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
@@ -1265,21 +1294,52 @@ function auditRow(e){
     +`<td class="audit-res ${failed?'bad':''}">${result}</td></tr>`;
 }
 function auditOp(o){
-  const v=o.verified, ents=o.entries||[];               // v: true | false | null(empty)
-  const state=v===false?'bad':(v===null?'empty':'ok');
-  const label=v===false?'Tampered':(v===null?'Empty':'Verified');
-  const icon=v===false?_AICROSS:(v===null?'':_AICHECK);
+  const v=o.verified, s=o.state, ents=o.entries||[];    // v: true|false|null(empty); s: 3-state|null
+  // 3-state when the off-box mirror is on (o.state), else legacy 2-state from o.verified.
+  const tampered=(s==='TAMPERED')||(s==null&&v===false);
+  const local=(s==='LOCAL_ONLY');
+  // No mirror configured (s==null) + a self-consistent chain is keyless verification only,
+  // NOT reconciled-and-off-box — present it amber "Self-consistent", matching the Overview
+  // integrity badge. Green "Verified" is reserved for the reconciled 3-state path (s==='VERIFIED').
+  const selfonly=(s==null&&v===true);
+  // Phase-2 SIGNED dimension (o.signed): signed | unsigned | degraded | invalid | null.
+  // ANTI-DOWNGRADE: an invalid signature is a red alarm and a stripped/degraded one is an
+  // amber alarm; either FOLDS INTO the badge so a signed-then-stripped chain never renders
+  // as a lone green "Verified", even when the keyless chain + off-box mirror reconciled.
+  const sig=o.signed;
+  const state=tampered?'bad':(sig==='invalid'?'bad':((local||selfonly||sig==='degraded')?'local':(v===null?'empty':'ok')));
+  const label=tampered?'Tampered':(sig==='invalid'?'Signature invalid':(local?'Local only':(sig==='degraded'?'Signature stripped':(selfonly?'Self-consistent':(v===null?'Empty':'Verified')))));
+  const icon=tampered?_AICROSS:(sig==='invalid'?_AICROSS:((local||sig==='degraded')?'&#8943;':(v===null?'':_AICHECK)));
+  // On the good paths, a small pill states the signature verdict alongside the chain badge:
+  // green "Signed" = origin proven end-to-end; muted "Unsigned" = rollout (chain + mirror
+  // still hold, but no cryptographic proof of origin).
+  const sigPill=sig==='signed'
+    ? `<span class="sigchip ok" title="Batch-tip signature verifies against the operator's mTLS leaf key, anchored off-box to the step-ca CA: proof of origin against a store-write attacker.">Signed</span>`
+    : (sig==='signed_local'
+      ? `<span class="sigchip local" title="Batch-tip signature verifies, but the trust anchor is not proven off-box (no mirror, or the mirror was unreachable). Origin is verified against the presented key, not against a store-write attacker.">Signed&middot;local</span>`
+      : (sig==='unsigned'
+        ? `<span class="sigchip muted" title="No batch-tip signature (rollout): the chain and off-box mirror still hold, but origin is not cryptographically proven.">Unsigned</span>`
+        : ''));
   const blocked=ents.filter(e=>(e.event_type||'').toLowerCase()==='blocked').length;
   const run=ents.filter(e=>(e.event_type||'').toLowerCase()==='executed').length;
   const rows=ents.map(auditRow).join('')||'<tr><td colspan="6" class="opempty">No entries.</td></tr>';
-  const warn=v===false
-    ? `<div class="audit-op-warn"><b>Chain verification failed.</b> A stored entry was edited, reordered, or dropped after sync. Preserve the store and investigate before trusting this operator&rsquo;s log.</div>`
-    : '';
-  return `<section class="audit-op ${v===false?'tampered':''}">
+  const chainWarn=tampered
+    ? `<div class="audit-op-warn"><b>Chain verification failed.</b> A stored entry was edited, reordered, or dropped &mdash; or the off-box mirror diverged (a wholesale rewrite or truncated tail). Preserve the store and investigate before trusting this operator&rsquo;s log.</div>`
+    : (local
+      ? `<div class="audit-op-note"><b>Awaiting mirror reconciliation.</b> The chain is self-consistent, but its off-box copy is still pending or unreachable, so a wholesale rewrite cannot yet be ruled out.</div>`
+      : '');
+  const sigWarn=sig==='degraded'
+    ? `<div class="audit-op-warn"><b>Signature stripped.</b> This operator has signed a batch tip before, but the current chain tip carries no valid signature &mdash; an advance without signing, or a silently removed signature. Treat as suspicious until the operator re-signs.</div>`
+    : (sig==='invalid'
+      ? `<div class="audit-op-warn"><b>Signature invalid.</b> A stored tip signature no longer verifies against the current chain tip &mdash; the signed content was altered, or the signature/key is corrupt. Preserve the store and investigate.</div>`
+      : '');
+  const warn=chainWarn+sigWarn;
+  const secAlarm=(tampered||sig==='invalid');
+  return `<section class="audit-op ${secAlarm?'tampered':((local||sig==='degraded')?'localonly':'')}">
     <div class="audit-op-head">
       <span class="audit-op-badge ${state}">${icon}</span>
       <span class="audit-op-id">${esc(o.operator)}</span>
-      <span class="audit-op-state ${state}">${label}</span>
+      <span class="audit-op-state ${state}">${label}</span>${sigPill}
       <span class="audit-op-meta"><span><b>${n(o.count)}</b> entr${o.count===1?'y':'ies'}</span>`
         +`${run?`<span><b>${n(run)}</b> run</span>`:''}`
         +`${blocked?`<span class="blk"><b>${n(blocked)}</b> blocked</span>`:''}</span>
@@ -1290,13 +1350,27 @@ function auditOp(o){
 }
 function auditSummary(ops){
   const nOps=ops.length, nEnt=ops.reduce((a,o)=>a+(o.count||0),0);
-  const tampered=ops.filter(o=>o.verified===false).length;
-  const alarm=tampered>0;
+  // 3-state aware: TAMPERED (mirror on) OR verified===false (mirror off) is the alarm;
+  // LOCAL_ONLY is surfaced but is NOT an alarm (self-consistent, mirror just pending).
+  const tampered=ops.filter(o=>o.state==='TAMPERED'||(o.state==null&&o.verified===false)).length;
+  const local=ops.filter(o=>o.state==='LOCAL_ONLY').length;
+  // Phase-2: an invalid or stripped (degraded) signature is a SEPARATE alarm axis from the
+  // chain/mirror one — a signed-then-stripped operator is suspicious even with a clean chain.
+  const sigAlarm=ops.filter(o=>o.signed==='invalid'||o.signed==='degraded').length;
+  const signed=ops.filter(o=>o.signed==='signed').length;
+  const alarm=tampered>0||sigAlarm>0;
   const lead=alarm
-    ? `<span class="as-bad">${_AICROSS}</span><span><b>${n(tampered)} of ${n(nOps)}</b> operator log${nOps===1?'':'s'} failed chain verification</span>`
-    : `<span class="as-ok">${_AICHECK}</span><span><b>All ${n(nOps)}</b> operator log${nOps===1?'':'s'} verified</span>`;
+    ? `<span class="as-bad">${_AICROSS}</span><span>`
+      +(tampered?`<b>${n(tampered)} of ${n(nOps)}</b> operator log${nOps===1?'':'s'} failed verification`:'')
+      +(tampered&&sigAlarm?' &middot; ':'')
+      +(sigAlarm?`<b>${n(sigAlarm)}</b> signature alarm${sigAlarm===1?'':'s'}`:'')
+      +(local?` &middot; ${n(local)} awaiting mirror`:'')+`</span>`
+    : (local
+      ? `<span class="as-local">${_AICHECK}</span><span><b>${n(nOps-local)} of ${n(nOps)}</b> verified &middot; <b>${n(local)}</b> awaiting off-box mirror</span>`
+      : `<span class="as-ok">${_AICHECK}</span><span><b>All ${n(nOps)}</b> operator log${nOps===1?'':'s'} verified &amp; reconciled</span>`);
   return `<div class="audit-summary ${alarm?'alarm':''}"><div class="as-lead">${lead}</div>`
-    +`<div class="as-metrics"><span class="m"><b>${n(nEnt)}</b> entries</span>`
+    +`<div class="as-metrics"><span class="m"><b>${n(signed)}</b> signed</span>`
+    +`<span class="m"><b>${n(nEnt)}</b> entries</span>`
     +`<span class="m"><b>${n(nOps)}</b> operator${nOps===1?'':'s'}</span></div></div>`;
 }
 async function loadAudit(){

@@ -16,6 +16,7 @@ from src.config import CommandPostConfig
 from src.database import get_conn
 from src.findings_store import _fp
 from src.safeguards import audit_trail
+from src.team_server import audit_tip
 from src.team_server.client import PushClient, PushError
 
 BATCH = 500
@@ -34,6 +35,7 @@ class SyncResult:
     pushed: int = 0
     replayed: int = 0
     commands: int = 0
+    audit: int = 0
     delta: dict = field(default_factory=lambda: {"new": 0, "updated": 0, "operators_added": 0})
     ok: bool = False
     message: str = ""
@@ -122,6 +124,33 @@ def _command_to_wire(row: dict) -> dict:
         "exit_code": row.get("exit_code"),
         "blocked": row.get("event_type") == "blocked",
     }
+
+
+def _read_full_audit(engagement_id: str) -> list[dict]:
+    """The operator's FULL local audit_log for one engagement, EVERY event_type and column,
+    ordered by id ASC (arrival order) — the wire form for POST /v1/audit. The full ordered
+    log MUST be pushed each sync (not a delta): the CP recomputes the batch tip from an empty
+    chain and the badge re-verifies against the STORED chain tip, so the signed tip only
+    matches the CP's held chain when the whole log is present. Best-effort: a locked/missing
+    table yields [] and the audit push is simply skipped."""
+    try:
+        with get_conn() as conn:
+            rows = conn.execute(
+                "SELECT event_type, agent_name, command, target, output, exit_code, "
+                "source_ip, timestamp FROM audit_log WHERE engagement_id=? ORDER BY id ASC",
+                (engagement_id,)).fetchall()
+    except Exception:
+        return []
+    return [{
+        "ts": r["timestamp"] or "",
+        "event_type": r["event_type"] or "",
+        "agent_name": r["agent_name"] or "",
+        "command": r["command"] or "",
+        "target": r["target"] or "",
+        "output": r["output"] or "",
+        "exit_code": r["exit_code"],
+        "source_ip": r["source_ip"] or "",
+    } for r in rows]
 
 
 def _iter_funnel_nodes(engagement_id: str):
@@ -531,6 +560,32 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
             cmds = [_command_to_wire(c) for c in audit_trail.get_audit_log(
                 engagement_id, limit=1000, event_types=["executed", "blocked"])]
             res.commands = client.push_activity(cfg.operator_id, engagement_id, cmds)
+
+            # Full, tamper-evident audit-log sync with a Phase-2 signed batch tip. FULLY
+            # auxiliary — a signing OR transport failure here must never affect the already-
+            # accepted findings, so it is swallowed (findings success is not downgraded).
+            # Signing is best-effort inside build_tip_sig: a missing/unsupported key yields
+            # tip_sig=None and the batch pushes UNSIGNED rather than failing.
+            try:
+                entries = _read_full_audit(engagement_id)
+                if entries:
+                    tip_sig = audit_tip.build_tip_sig(
+                        engagement_id, cfg.operator_id, entries, cfg.client_key)
+                    try:
+                        res.audit = client.push_audit(
+                            cfg.operator_id, engagement_id, entries, tip_sig)
+                    except PushError:
+                        # A SIGNED-push rejection (e.g. an operator_id/cert-CN mismatch making
+                        # the CP-recomputed tip diverge -> 400) must not drop the ENTIRE audit
+                        # batch — the entries would ingest fine unsigned. Retry ONCE with no
+                        # tip_sig so they still land (the CP dedups, so the partial first
+                        # attempt is harmless). A genuine transport failure on the unsigned
+                        # retry then falls through to the outer swallow (still non-fatal).
+                        if tip_sig is not None:
+                            res.audit = client.push_audit(
+                                cfg.operator_id, engagement_id, entries, None)
+            except Exception:
+                pass
 
         res.ok = True
         res.message = (f"Pushed {res.pushed} findings "

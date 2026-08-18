@@ -34,7 +34,7 @@
 
 - **A retried push didn't change the counts.** Expected: idempotency recognized the identical batch as a replay (`idempotent_replay: true`) and applied it as a no-op. A genuine change gets a new key and flows through.
 - **A finding shows the wrong operator's `data`.** Data ownership: at a `last_seen` tie only the current owner may change `data`. A strictly-newer scan takes ownership; a co-reporter can't seize it. This is the convergence rule, not a bug. See [Core concepts](04-core-concepts.md).
-- **Concurrent pushes to the same fingerprint left odd state.** The known non-atomic-merge caveat (F4): two *truly concurrent* pushes to one fingerprint can tear `(last_seen, data)`. It self-heals on the next fresher scan; before heavy concurrent pushing, serialize per engagement. See the [runbook](../deploy-aws.md) §10.
+- **Concurrent pushes to the same fingerprint left odd state.** The known non-atomic-merge caveat (F4): two *truly concurrent* pushes to one fingerprint can tear `(last_seen, data)`. It self-heals on the next fresher scan; before heavy concurrent pushing, serialize per engagement. See the [runbook](../deploy-aws.md) §11.
 
 ## Certificate / IP issues
 

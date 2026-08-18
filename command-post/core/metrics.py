@@ -92,7 +92,8 @@ def _day(ts: str) -> str:
 
 def compute_metrics(findings: list[dict], commands: list[dict], *,
                     assignments: list[dict] | None = None,
-                    engagement_id: str = "", audit_ok: bool | None = None) -> dict:
+                    engagement_id: str = "", audit_ok: bool | None = None,
+                    audit_state: str | None = None) -> dict:
     """Build the full metrics dict from reconciled findings + the command log.
 
     findings: dicts with severity, asset, source, reported_by[], promoted, data{}
@@ -331,4 +332,7 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
         "commands": commands_m,
         "timeline": timeline,
         "audit_ok": audit_ok,
+        # 3-state off-box-mirror verdict (VERIFIED/TAMPERED/LOCAL_ONLY), or None when no
+        # mirror is configured. Pure passthrough — the app computes it, this only echoes.
+        "audit_state": audit_state,
     }

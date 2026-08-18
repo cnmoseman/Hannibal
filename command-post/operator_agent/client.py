@@ -146,15 +146,19 @@ class PushClient:
         return int(data.get("accepted", len(commands)))
 
     def push_audit(self, operator_id: str, engagement_id: str,
-                   entries: list) -> int:
+                   entries: list, tip_sig: dict | None = None) -> int:
         """POST the operator's full local audit_log to /v1/audit — the tamper-evident
         per-operator feed. Deduped and hash-chained server-side, so a retry or a
-        second push is harmless. Returns the count the server newly accepted."""
+        second push is harmless. When ``tip_sig`` is supplied it is the operator's
+        signature over the batch tip (Phase 2 origin proof); the server verifies it
+        against the presenting mTLS leaf. Returns the count the server newly accepted."""
         if not entries:
             return 0
-        resp = self._ensure_client().post("/v1/audit", json={
-            "operator_id": operator_id, "engagement_id": engagement_id,
-            "entries": entries})
+        body: dict = {"operator_id": operator_id, "engagement_id": engagement_id,
+                      "entries": entries}
+        if tip_sig:
+            body["tip_sig"] = tip_sig
+        resp = self._ensure_client().post("/v1/audit", json=body)
         resp.raise_for_status()
         data = resp.json() if resp.content else {}
         return int(data.get("accepted", len(entries)))

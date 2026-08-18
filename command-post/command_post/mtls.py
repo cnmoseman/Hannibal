@@ -152,3 +152,27 @@ def client_identity(request: Any) -> tuple[dict[str, str], str | None]:
             fingerprint = hdr.replace(":", "").strip().lower()
 
     return subject, fingerprint
+
+
+def client_leaf_pem(request: Any) -> str | None:
+    """The presenting leaf cert as PEM text, or None when no cert PEM was forwarded.
+
+    Same authoritative sources as the fingerprint in ``client_identity`` and in the SAME
+    precedence — the whole peer PEM nginx forwards percent-escaped (X-SSL-Client-Cert), or
+    the ASGI TLS extension's leaf. The precomputed X-SSL-Client-Fingerprint header carries
+    NO PEM, so a proxy that forwards only a fingerprint yields None here (the caller then
+    cannot verify a Phase-2 signature and rejects any batch that claims one).
+
+    SECURITY: this is the SAME PEM whose sha256 produced the trust-checked fingerprint, so a
+    public key derived from it is bound to the trust gate. Never trust a key from the request
+    body — the verifying key is the mTLS-presented cert only.
+    """
+    escaped_pem = _first_header(request.headers, HEADER_CERT_PEM)
+    if escaped_pem:
+        return unquote(escaped_pem)
+    tls = _tls_extension(request.scope)
+    if tls:
+        chain = tls.get("client_cert_chain") or []
+        if chain:
+            return chain[0]
+    return None

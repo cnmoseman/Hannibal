@@ -139,8 +139,18 @@ services:
       # A separate read-only viewer cred is OPTIONAL — set COMMAND_POST_VIEWER_PASS to opt in;
       # unset (the default) means the read surface uses the lead cred (no anon-read hole).
       COMMAND_POST_VIEWER_PASS: ${COMMAND_POST_VIEWER_PASS:-}
+      # Off-box audit mirror (both hash chains -> append-only, box-can't-rewrite sink).
+      # Unset (the default) = disabled; the audit badge falls back to self-consistency
+      # only. In production set backend=s3 + an Object-Lock bucket (deploy-aws.md §9);
+      # boto3 uses the EC2 instance role via IMDS, so NO AWS keys live here.
+      COMMAND_POST_MIRROR_BACKEND: ${CP_MIRROR_BACKEND:-}
+      COMMAND_POST_MIRROR_BUCKET: ${CP_MIRROR_BUCKET:-}
+      COMMAND_POST_MIRROR_PREFIX: ${CP_MIRROR_PREFIX:-audit-mirror/}
+      COMMAND_POST_MIRROR_REGION: ${CP_MIRROR_REGION:-}
+      COMMAND_POST_MIRROR_SPOOL_DIR: ${CP_MIRROR_SPOOL_DIR:-/var/lib/command-post/mirror-spool}
     volumes:
       - certs:/certs:ro
+      - mirror-spool:/var/lib/command-post/mirror-spool
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 5s
@@ -233,3 +243,4 @@ volumes:
   pgdata:
   stepca:
   certs:
+  mirror-spool:   # durable local spool for the off-box audit mirror (survives restarts)

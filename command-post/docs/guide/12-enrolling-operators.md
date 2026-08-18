@@ -50,7 +50,7 @@ Revocation is a tombstone, not a delete: history stays auditable, and re-running
 
 - **Certs are short-lived (~24h).** That is deliberate. Re-mint to reissue. It also means an IP change on the server never requires operators to re-enroll; trust is by fingerprint (see [Deployment](16-deployment.md)).
 - **CN-only CSRs only.** The signer refuses any CSR carrying a SAN (dNSName, IP, URI, or even an email) because those are server-cert and impersonation vectors. A real enrollment CSR is CN-only.
-- **Revoke kills all certs at once.** To rotate one compromised key without offboarding, tombstone that single fingerprint in the DB (see the [AWS runbook](../deploy-aws.md) §9).
+- **Revoke kills all certs at once.** To rotate one compromised key without offboarding, tombstone that single fingerprint in the DB (see the [AWS runbook](../deploy-aws.md) §10).
 - **After revoking, delete the stale bundle** from `~/operators/<id>`.
 
 ---

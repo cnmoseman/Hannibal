@@ -192,6 +192,32 @@ def read_audit(db_path: str, engagement_id: str, *, conn=None) -> list[dict]:
     } for r in rows]
 
 
+def build_tip_sig(engagement_id: str, operator_id: str, entries: list[dict],
+                  client_key_path: str | None) -> dict | None:
+    """Best-effort Phase-2 ``tip_sig`` for the /v1/audit body: compute the batch tip with the
+    SAME logic the CP uses (``core.operator_audit.compute_tip`` over the FULL ordered log),
+    load the operator's mTLS private key, and sign the canonical tip message
+    (``core.audit_sig``). Returns ``{"alg": ..., "sig_b64": ...}`` or None on ANY failure (no
+    key, unreadable key, unsupported key type, empty batch) so the push proceeds UNSIGNED.
+    Never raises — signing is auxiliary to the audit sync."""
+    try:
+        if not client_key_path:
+            return None
+        from core import audit_sig, operator_audit
+
+        tip = operator_audit.compute_tip(engagement_id, operator_id, entries)
+        if tip is None:
+            return None
+        with open(client_key_path, "rb") as fh:
+            key_pem = fh.read()
+        message = audit_sig.canonical_tip_message(
+            engagement_id, operator_id, tip.seq, tip.entry_hash)
+        alg, sig_b64 = audit_sig.sign_tip(key_pem, message)
+        return {"alg": alg, "sig_b64": sig_b64}
+    except Exception:
+        return None
+
+
 @dataclass
 class CursorStore:
     """Tiny JSON-file store for the per-engagement pull cursor. Aggregate-first P0 keeps it as a flat
@@ -448,8 +474,12 @@ def push_sample(*, print_fn=print) -> int:
             # here must never fail the findings sync.
             try:
                 entries = read_audit(db_path, engagement_id)
-                synced = client.push_audit(operator_id, engagement_id, entries)
-                print_fn(f"{tag} synced {synced} audit entries to the Command Post")
+                # Sign the batch tip with the operator's mTLS key (Phase 2 origin proof).
+                # Best-effort: a signing failure yields None and the batch pushes unsigned.
+                tip_sig = build_tip_sig(engagement_id, operator_id, entries, client_key)
+                synced = client.push_audit(operator_id, engagement_id, entries, tip_sig)
+                print_fn(f"{tag} synced {synced} audit entries to the Command Post"
+                         f"{' (signed)' if tip_sig else ''}")
             except Exception as exc:
                 print_fn(f"{tag} WARN: audit push skipped: {exc!r}")
         return 0

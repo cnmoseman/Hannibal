@@ -38,7 +38,7 @@ The **Deconfliction** card is the anti-collision view: every target with more th
 ## Tips & gotchas
 
 - **Grant ≠ invite.** Grant adds an *existing* operator to another engagement. Invite onboards a *new* one with a token. Grant issues no cert.
-- **Revoke is instant and total.** It kills every cert the operator holds at once. To rotate a single compromised key without offboarding, tombstone that one fingerprint in the database directly (see the [AWS runbook](../deploy-aws.md) §9).
+- **Revoke is instant and total.** It kills every cert the operator holds at once. To rotate a single compromised key without offboarding, tombstone that one fingerprint in the database directly (see the [AWS runbook](../deploy-aws.md) §10).
 - **Assign needs enrollment first.** A 409 on assign means the operator isn't in that engagement yet: grant it, then assign.
 
 ---

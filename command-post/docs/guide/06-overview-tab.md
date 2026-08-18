@@ -39,7 +39,7 @@ A per-day spark chart of findings (in the accent color) versus commands (in blue
 Bars of findings contributed per operator, from the unioned `reported_by` across all aggregates. (Commands are not operator-attributed, so this counts findings.)
 
 ### Audit Integrity
-An ok / bad / not-verified badge from a live `verify_chain` over the audit log, "hash-chained, off-box." A **bad** here means the audit log failed verification and must be investigated; see [Audit chain](15-audit-chain.md).
+A three-state badge combining a live `verify_chain` over the management audit log with reconciliation against the off-box mirror: **VERIFIED** (self-consistent *and* reconciled), **TAMPERED** (self-inconsistent, or the mirror diverged / lost its tail — investigate as an incident), and **LOCAL_ONLY** (self-consistent but the mirror is still pending or unreachable, so a wholesale rewrite is not yet ruled out). When no off-box mirror is configured the badge falls back to its legacy self-consistency-only rendering. See [Audit chain](15-audit-chain.md).
 
 ## The KPI definitions
 

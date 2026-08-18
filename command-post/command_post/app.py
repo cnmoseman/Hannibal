@@ -33,6 +33,8 @@ from starlette.concurrency import run_in_threadpool
 from core import assignments as assignments_mod
 from core import assets as assets_mod
 from core import audit_chain as audit
+from core import audit_sig
+from core.audit_mirror import MirrorUnreachable
 from core import certs
 from core import cursor as cursor_mod
 from core import enrollment
@@ -56,6 +58,13 @@ _ASSIGN_STATUSES = {"assigned", "in_progress", "done"}
 # Statuses an OPERATOR may set on their own item: they can advance (or reopen) but
 # never move it back to 'assigned' (only the lead's create sets that).
 _OPERATOR_STATUSES = {"in_progress", "done"}
+
+# Upper bound on a Phase-2 tip-signature's base64 length. A P-256 ECDSA signature is
+# ~72 bytes (~100 b64 chars) and an RSA-4096 one ~512 bytes (~684 b64 chars); this cap
+# leaves generous headroom while rejecting a hostile multi-megabyte "signature" BEFORE it
+# is base64-decoded (a cheap DoS guard on an unauthenticated-shaped field).
+_MAX_TIP_SIG_B64 = 4096
+_MAX_TIP_SIG_ALG = 64  # advisory scheme label; real algs are short (e.g. "ecdsa-p256-sha256")
 
 
 # --------------------------------------------------------------------------- #
@@ -83,18 +92,116 @@ class Event:
         }
 
 
+def _mirror_enqueue_management(store: Any, entry: audit.AuditEntry) -> None:
+    """Best-effort management-chain mirror enqueue. NEVER raises: a mirror problem must
+    not fail the push/enroll/grant/revoke write that just persisted the DB row."""
+    m = getattr(store, "mirror", None)
+    if m is None:
+        return
+    try:
+        m.enqueue_management(entry)
+    except Exception:
+        _log.exception("audit mirror enqueue (management) failed")
+
+
+def _mirror_enqueue_operator(store: Any, row: dict) -> None:
+    """Best-effort per-operator-chain mirror enqueue for one ACTUALLY-inserted row."""
+    m = getattr(store, "mirror", None)
+    if m is None:
+        return
+    try:
+        m.enqueue_operator(row)
+    except Exception:
+        _log.exception("audit mirror enqueue (operator) failed")
+
+
+def _mirror_enqueue_signature(store: Any, rec: dict) -> None:
+    """Best-effort mirror enqueue for one Phase-2 signed-tip record. NEVER raises: a
+    mirror problem must not fail the /v1/audit push whose entries + signature are already
+    persisted."""
+    m = getattr(store, "mirror", None)
+    if m is None:
+        return
+    try:
+        m.enqueue_signature(rec)
+    except Exception:
+        _log.exception("audit mirror enqueue (signature) failed")
+
+
+def _mirror_enqueue_identity(store: Any, rec: dict) -> None:
+    """Best-effort mirror publish of one enrolled operator IDENTITY (the trusted
+    operator->key anchor). NEVER raises: a mirror problem must not fail enroll or a push."""
+    m = getattr(store, "mirror", None)
+    if m is None:
+        return
+    try:
+        m.enqueue_identity(rec)
+    except Exception:
+        _log.exception("audit mirror enqueue (identity) failed")
+
+
+def _record_operator_identity(store: Any, operator_id: str, fingerprint: str,
+                              alg: str, spki_b64: str, leaf_pem: str = "",
+                              chain_pem: str = "") -> None:
+    """Anchor an operator's leaf key at a trust-gated moment (enroll / first signed push):
+    cache it in the DB (fast path) AND publish it to the immutable off-box mirror (the trust
+    ROOT the badge re-verify anchors to). The mirror record carries the LEAF PEM (+ its CA
+    chain) so re-verify can chain it to the pinned step-ca root before trusting the key — a
+    bare SPKI is not CA-provable. Both writes are best-effort — a failure must never fail the
+    surrounding enroll or push (the cert/enrollment is already durable)."""
+    if not operator_id or not spki_b64:
+        return
+    try:
+        store.save_operator_spki(operator_id, fingerprint, alg, spki_b64)
+    except Exception:
+        _log.exception("operator SPKI cache write failed for %s", operator_id)
+    _mirror_enqueue_identity(store, {
+        "operator_id": operator_id, "fingerprint": fingerprint,
+        "alg": alg, "spki_b64": spki_b64,
+        "leaf_pem": leaf_pem or "", "chain_pem": chain_pem or "",
+    })
+
+
+class _MirrorAuditList(list):
+    """MemoryStore's management-chain list — the in-memory twin of PgStore._AuditList.
+
+    core.audit_chain.append(store.audit, ...) reads len()/[-1] to link the chain then
+    calls .append(entry); this subclass ALSO enqueues the just-appended entry to the
+    off-box mirror (best-effort, never raises), so the single management write choke
+    point covers both stores symmetrically without editing the shared core.audit_chain.
+    """
+
+    def __init__(self, store: "MemoryStore") -> None:
+        super().__init__()
+        self._store = store
+
+    def append(self, entry: audit.AuditEntry) -> None:  # type: ignore[override]
+        super().append(entry)
+        _mirror_enqueue_management(self._store, entry)
+
+
 class MemoryStore:
     def __init__(self, trusted: set[str] | None = None,
                  rbac: dict[str, set[str]] | None = None) -> None:
         self.aggregates: dict[tuple, Any] = {}
         self.events: list[Event] = []
-        self.audit: list[audit.AuditEntry] = []
+        # Off-box audit mirror sink; wired by create_app after the sink is built. None
+        # (default) means mirroring is disabled — the store behaves exactly as before.
+        self.mirror: Any = None
+        self.audit: list[audit.AuditEntry] = _MirrorAuditList(self)
         self.ledger = idem.IdempotencyLedger()
         self.commands: dict[tuple, dict] = {}
         # Per-operator audit chains: (engagement_id, operator_id) -> ordered rows
         # (each carries its seq + prev/entry hashes). PgStore twins this over the
         # operator_audit table.
         self.operator_audit: dict[tuple, list[dict]] = {}
+        # Phase-2 batch-tip signatures: (engagement_id, operator_id, seq) -> sig row.
+        # PgStore twins this over the operator_tip_sig table (migration 009).
+        self.operator_tip_sig: dict[tuple, dict] = {}
+        # Phase-2 enrolled operator->key ANCHOR cache: operator_id -> {fingerprint -> spki}.
+        # The fast-path fallback for badge re-verify when the off-box mirror is
+        # unreachable/unconfigured. PgStore twins this over operator_cert_keys (migration 010).
+        self._operator_spkis: dict[str, dict[str, str]] = {}
         self._seq = 0
         # Live trust state. The push/pull/promote handlers consult these on EVERY
         # request (not a frozen app.state snapshot), so a runtime add_operator /
@@ -354,6 +461,9 @@ class MemoryStore:
             bucket.append(dict(r))
             seen.add(r["fingerprint"])
             added += 1
+            # Mirror ONLY rows actually inserted (skipped duplicates would give the
+            # mirror a seq the DB lacks -> a false truncation signal).
+            _mirror_enqueue_operator(self, r)
         return added
 
     def operator_audit_for(self, engagement_id: str) -> list[dict]:
@@ -369,6 +479,54 @@ class MemoryStore:
         so the metrics picker can surface an engagement whose only activity so far is a
         synced command log."""
         return {eng for (eng, _op) in self.operator_audit}
+
+    # -- Phase-2 batch-tip signatures (append/upsert; PgStore twins over the table) --
+    def save_tip_signature(self, engagement_id: str, operator_id: str, seq: int,
+                           entry_hash: str, alg: str, sig_b64: str,
+                           signer_spki_b64: str) -> None:
+        """Persist (or refresh) the verified signature for one operator's batch tip,
+        bound to (engagement, operator, seq). Keyed like the PgStore PRIMARY KEY, so a
+        re-push of the same full-log tip is an idempotent overwrite, never a duplicate."""
+        self.operator_tip_sig[(engagement_id, operator_id, int(seq))] = {
+            "engagement_id": engagement_id, "operator_id": operator_id, "seq": int(seq),
+            "entry_hash": entry_hash, "alg": alg or "", "sig_b64": sig_b64,
+            "signer_spki_b64": signer_spki_b64 or "",
+            "received_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    def get_tip_signatures(self, engagement_id: str,
+                           operator_id: str | None = None) -> list[dict]:
+        """Stored tip signatures for an engagement (optionally one operator), seq-ordered
+        per operator — the badge re-verify input."""
+        out = [dict(v) for (e, o, _s), v in self.operator_tip_sig.items()
+               if e == engagement_id and (operator_id is None or o == operator_id)]
+        out.sort(key=lambda r: (r["operator_id"], r["seq"]))
+        return out
+
+    def signed_high_water_mark(self, engagement_id: str, operator_id: str) -> int:
+        """Highest seq this operator has EVER had a stored signature for, or -1 when it has
+        never signed. -1 (not 0) is the never-signed sentinel because the chain seq is
+        0-based, so seq 0 is a real signed tip. A current tip with no signature while this
+        is >= 0 is a downgrade."""
+        seqs = [s for (e, o, s) in self.operator_tip_sig
+                if e == engagement_id and o == operator_id]
+        return max(seqs) if seqs else -1
+
+    # -- Phase-2 enrolled operator->key anchor cache (twins PgStore) ---------------
+    def save_operator_spki(self, operator_id: str, fingerprint: str, alg: str,
+                           spki_b64: str) -> None:
+        """Cache an enrolled leaf SPKI, keyed by (operator, fingerprint). Idempotent: a
+        re-enroll / re-push of the same cert overwrites the same key, never duplicates. Only
+        a fast-path fallback for badge re-verify — the trust anchor is the off-box mirror."""
+        if not operator_id or not spki_b64:
+            return
+        self._operator_spkis.setdefault(operator_id, {})[
+            (fingerprint or "").lower()] = spki_b64
+
+    def get_operator_spkis(self, operator_id: str) -> set[str]:
+        """Every enrolled leaf SPKI cached for the operator (across cert rotations). The DB
+        fallback the badge re-verify uses when the off-box mirror is unreachable."""
+        return set(self._operator_spkis.get(operator_id, {}).values())
 
 
 # --------------------------------------------------------------------------- #
@@ -400,6 +558,30 @@ def _make_store() -> Any:
     # In-memory: seed the live trust set from the same trust.json / env source.
     trusted, rbac = config.resolve_trust()
     return MemoryStore(trusted=trusted, rbac=rbac)
+
+
+def _make_mirror() -> Any:
+    """Build the off-box audit mirror sink from config, or None when disabled (the
+    default, so existing deployments/tests are untouched). The S3 driver import stays
+    lazy (inside S3Backend.__init__) so the pure-core suite imports without boto3."""
+    from core import audit_mirror as mirror_mod
+
+    mc = config.mirror_config()
+    if not mc.enabled:
+        return None
+    if mc.backend == "s3":
+        from .s3_sink import S3Backend
+
+        backend: Any = S3Backend(mc.bucket, prefix=mc.prefix, region=mc.region)
+        synchronous = False  # network PUT must not sit in the request path
+    else:
+        backend = mirror_mod.LocalWormBackend(mc.local_dir)
+        synchronous = True   # local FS flush is fast + deterministic
+    import os
+
+    spool = mirror_mod.MirrorSpool(os.path.join(mc.spool_dir, "audit-mirror.jsonl"))
+    return mirror_mod.MirrorSink(backend, spool, synchronous=synchronous,
+                                 stepca_roots=config.load_stepca_roots())
 
 
 def _now() -> str:
@@ -485,6 +667,196 @@ def _agg_to_dict(a: Any) -> dict:
     }
 
 
+def _validate_tip_sig(tip_sig: Any, leaf_pem: str | None, trusted_fp: str,
+                      engagement_id: str, operator_id: str,
+                      raw_entries: list) -> tuple[dict | None, str | None]:
+    """Verify a PRESENT batch tip_sig (D1/D2). Returns (signed_record, error): on success
+    signed_record carries {engagement_id, operator_id, seq, entry_hash, alg, sig_b64,
+    signer_spki_b64} to persist + mirror and error is None; on ANY failure error is a 400
+    message and signed_record is None (the caller then rejects and stores nothing).
+
+    The verifying key is the mTLS-PRESENTED leaf ONLY — never a key from the body. D1
+    additionally asserts that leaf is byte-for-byte the cert whose sha256 passed the trust
+    gate, so the key is bound to what trust authorized. The tip is RECOMPUTED server-side
+    from the body entries (a body-supplied seq/entry_hash is never trusted)."""
+    # D2: shape + bounds + emptiness BEFORE any base64 decode.
+    if not isinstance(tip_sig, dict):
+        return None, "tip_sig must be an object"
+    sig_b64 = tip_sig.get("sig_b64")
+    alg = tip_sig.get("alg")
+    if not isinstance(sig_b64, str) or not sig_b64.strip():
+        return None, "tip_sig.sig_b64 required"
+    if len(sig_b64) > _MAX_TIP_SIG_B64:
+        return None, "tip_sig.sig_b64 too large"
+    if alg is not None and not isinstance(alg, str):
+        return None, "tip_sig.alg must be a string"
+    # alg is ADVISORY only (the verifier auto-detects the scheme from the key), but it is
+    # stored verbatim in TEXT columns + mirrored off-box, so cap it so a trust-passing
+    # client cannot bloat storage with a multi-megabyte label.
+    if alg is not None and len(alg) > _MAX_TIP_SIG_ALG:
+        return None, "tip_sig.alg too large"
+    # The verifying key is the presenting leaf. A proxy that forwarded only a fingerprint
+    # (no PEM) cannot supply one, so a signature claim cannot be checked -> reject it.
+    if not leaf_pem:
+        return None, "tip signature requires a presented client certificate"
+    # D1 defense-in-depth: the leaf we verify against MUST be the exact cert whose sha256
+    # passed the trust gate — never a different key than the one trust authorized.
+    leaf_fp = mtls._fingerprint_from_pem(leaf_pem)
+    if not leaf_fp or leaf_fp != (trusted_fp or "").lower():
+        return None, "presented certificate does not match the trusted fingerprint"
+    # Recompute the tip SERVER-SIDE from the body entries (never trust a body seq/hash). A
+    # signature over an empty batch commits to nothing and is meaningless.
+    # INVARIANT: the client pushes the FULL cumulative log each time (append-only, stable
+    # order), and storage dedups by fingerprint, so this from-empty replay of raw_entries
+    # yields the SAME (seq, entry_hash) tip the store's continued chain lands on — which is
+    # what the badge later re-verifies against (rows_to_chain(grp)[-1]). A client that ever
+    # sent a partial/reordered batch would break that equality and self-flag as invalid.
+    tip = operator_audit_mod.compute_tip(engagement_id, operator_id, raw_entries)
+    if tip is None:
+        return None, "tip signature present but batch has no entries"
+    message = audit_sig.canonical_tip_message(
+        engagement_id, operator_id, tip.seq, tip.entry_hash)
+    leaf_bytes = leaf_pem.encode("utf-8")
+    if not audit_sig.verify_tip_with_cert_pem(leaf_bytes, message, sig_b64):
+        return None, "tip signature verification failed"
+    try:
+        _spki_alg, spki_b64 = audit_sig.leaf_spki_b64(leaf_bytes)
+    except Exception:
+        return None, "could not extract signer public key from the presented certificate"
+    return {
+        "engagement_id": engagement_id, "operator_id": operator_id,
+        "seq": int(tip.seq), "entry_hash": tip.entry_hash,
+        "alg": alg or _spki_alg, "sig_b64": sig_b64, "signer_spki_b64": spki_b64,
+        # The fingerprint that passed the trust gate (== leaf_fp), so the ingest path can
+        # anchor this leaf's key as a trusted identity (fingerprint -> SPKI is 1:1).
+        "fingerprint": leaf_fp,
+        # The presented leaf PEM, so the identity anchor written off-box carries a
+        # CA-chainable cert (not just a bare SPKI) for the badge re-verify.
+        "leaf_pem": leaf_pem,
+    }, None
+
+
+def _trusted_spkis(store: Any, mirror: Any, operator_id: str) -> tuple[set[str], str]:
+    """(spkis, provenance) trusted to re-verify ``operator_id``'s tip signatures.
+
+    provenance == "mirror": the SPKIs are the off-box, CA-chained identity anchors (S3
+    Object-Lock immutable + chained to the pinned step-ca root). A signature that verifies
+    against them is origin-proven end to end -> the badge may read a green "signed".
+
+    provenance == "local": the mirror is UNCONFIGURED or UNREACHABLE, so the only anchor
+    left is the attacker-writable DB cache (operator_cert_keys). A signature that verifies
+    against it can be shown only as a CAUTIONED "signed_local", never a green "signed".
+
+    A REACHABLE mirror that simply holds no CA-valid identity for the operator returns
+    ("mirror", empty) — we deliberately do NOT fall back to the DB cache, so a forged
+    operator_cert_keys row can never anchor a green verdict (that was the core forgery)."""
+    if mirror is not None:
+        try:
+            return mirror.trusted_spkis(operator_id), "mirror"
+        except MirrorUnreachable:
+            pass  # unreachable -> cautioned DB-cache fallback below
+        except Exception:
+            pass
+    try:
+        return set(store.get_operator_spkis(operator_id) or set()), "local"
+    except Exception:
+        return set(), "local"
+
+
+def _tip_signature_at(store: Any, mirror: Any, engagement_id: str, operator_id: str,
+                      seq: int) -> dict | None:
+    """The signature record for the operator's CURRENT tip seq. DB is the fast path; the
+    off-box mirror (earliest-version) is consulted too so a DB-STRIPPED-but-mirrored
+    signature still re-verifies (H2). Returns None when neither source has one at ``seq``."""
+    for s in store.get_tip_signatures(engagement_id, operator_id):
+        if int(s["seq"]) == seq:
+            return s
+    if mirror is not None:
+        try:
+            for s in mirror.mirror_tip_signatures(engagement_id, operator_id):
+                if int(s.get("seq", -1)) == seq:
+                    return s
+        except Exception:
+            pass
+    return None
+
+
+def _operator_signed_state(store: Any, mirror: Any, engagement_id: str, operator_id: str,
+                           grp: list[dict]) -> tuple[str, int | None]:
+    """The Phase-2 SIGNED dimension for one operator's stored chain (H1/H2 + anti-downgrade).
+    ``grp`` is the operator's stored rows, seq-ordered and NON-EMPTY. Returns
+    (signed_state, signed_seq):
+      * "signed"       — a signature covers the CURRENT tip (exact seq+entry_hash) and
+                         re-verifies against the off-box, CA-chained MIRROR anchor: origin
+                         proven end to end against a store-write attacker.
+      * "signed_local" — the signature verifies but no OFF-BOX CA-chained anchor confirmed it:
+                         either it matched only the DB cache (mirror unconfigured/unreachable),
+                         or no anchor was available yet (identity not yet flushed off-box) and
+                         it matched its own stored key. Verified, but NOT proven against a
+                         store-write attacker. Cautioned amber, never green; upgrades to
+                         "signed" once the off-box anchor lands.
+      * "invalid"      — the chain no longer recomputes, the signature does not cover the
+                         current tip, OR a TRUSTED anchor exists but the signature verifies
+                         against none of it (an attacker-substituted key at the tip).
+      * "degraded"     — no signature at the current tip, but the operator HAS signed before
+                         (DB or mirror HWM >= 0): a silent strip / an advance-without-signing.
+      * "unsigned"     — the operator has never signed (rollout compatibility).
+
+    H1: the verifying key is the TRUSTED (off-box-anchored, CA-chained) SPKI, NEVER the SPKI
+    carried in the signature row nor a bare DB-cache key — an attacker inserting a self-
+    consistent row with their own (non-step-ca) key fails CA chaining and reads invalid.
+    H2: ever_signed and the signature both consult the immutable mirror, so a DB strip cannot
+    silently downgrade a signer to 'unsigned'."""
+    tip = operator_audit_mod.rows_to_chain(grp)[-1]
+    trusted, provenance = _trusted_spkis(store, mirror, operator_id)
+    # Anti-downgrade HWM off BOTH the DB and the immutable mirror: a DB strip can't lower it.
+    db_hwm = store.signed_high_water_mark(engagement_id, operator_id)
+    mir_hwm = -1
+    if mirror is not None:
+        try:
+            mir_hwm = mirror.mirror_signed_high_water_mark(engagement_id, operator_id)
+        except Exception:
+            mir_hwm = -1
+    ever_signed = db_hwm >= 0 or mir_hwm >= 0
+    sig = _tip_signature_at(store, mirror, engagement_id, operator_id, int(tip.seq))
+    if sig is None:
+        # No signature at the current tip: a downgrade if the operator ever signed
+        # (DB OR mirror), otherwise plain unsigned (rollout).
+        return ("degraded", None) if ever_signed else ("unsigned", None)
+    # A signature is on record for the current tip seq. It is "signed" ONLY when the chain
+    # still recomputes cleanly (an in-place field edit leaves the stored entry_hash stale, so
+    # guard on verify_operator_chain), the signature covers this exact tip, AND it verifies
+    # against a TRUSTED enrolled key (not the row's own SPKI). Anything else is invalid.
+    chain_ok = operator_audit_mod.verify_operator_chain(grp) is True
+    # A broken chain, or a signature that does not cover the CURRENT tip, is a genuine problem.
+    if not (chain_ok and sig.get("entry_hash") == tip.entry_hash):
+        return "invalid", int(tip.seq)
+    message = audit_sig.canonical_tip_message(
+        engagement_id, operator_id, tip.seq, tip.entry_hash)
+    sig_b64 = sig.get("sig_b64") or ""
+    # Anchored verification: a match against the trusted set. Green "signed" ONLY when that
+    # set is the off-box, CA-chained mirror anchor; a DB-cache match (mirror unconfigured/
+    # unreachable) is the cautioned "signed_local".
+    if trusted and any(audit_sig.verify_tip_with_spki_b64(spki, message, sig_b64)
+                       for spki in trusted):
+        return ("signed" if provenance == "mirror" else "signed_local"), int(tip.seq)
+    if trusted:
+        # A trusted anchor EXISTS but the signature verifies against NONE of it: an attacker
+        # substituted their own key at the tip. This is the real forgery signal -> invalid.
+        return "invalid", int(tip.seq)
+    # No trusted anchor available AT ALL — the identity object is not yet flushed off-box
+    # (prod S3 is async), the mirror is unreachable, or no CA is pinned. We cannot PROVE
+    # origin, but an internally-valid signature over this exact tip is NOT a proven forgery
+    # either, so it must never read the red "invalid" tamper alarm (which would fire on every
+    # honest signer during the pre-flush window). Report the cautioned "signed_local": the
+    # row's own SPKI is attacker-writable, so this is explicitly a not-off-box-proven verdict,
+    # and it upgrades to green "signed" once the identity anchor lands off-box.
+    own_spki = sig.get("signer_spki_b64") or ""
+    if own_spki and audit_sig.verify_tip_with_spki_b64(own_spki, message, sig_b64):
+        return "signed_local", int(tip.seq)
+    return "invalid", int(tip.seq)
+
+
 # --------------------------------------------------------------------------- #
 # App factory
 # --------------------------------------------------------------------------- #
@@ -497,6 +869,21 @@ def create_app() -> FastAPI:
     # app.state trust snapshot to go stale between an add/revoke and the next call.
     app.state.store = store
     app.state.viewer = viewer
+    # Off-box audit mirror (None when unconfigured). Attaching it to the store activates
+    # the write-choke-point enqueue hooks in BOTH MemoryStore and PgStore.
+    mirror = _make_mirror()
+    app.state.mirror = mirror
+    store.mirror = mirror
+    if mirror is not None:
+        # Drain any records left in the durable spool by a previous run: a crash/restart
+        # after enqueue but before the async flush landed would otherwise leave a scope
+        # reading LOCAL_ONLY (DB ahead of mirror) — and its just-pushed tail truncatable-
+        # without-detection — until the next push happens to trigger a flush. Best-effort;
+        # a still-unreachable backend just re-spools and the badge stays LOCAL_ONLY (honest).
+        try:
+            mirror.flush()
+        except Exception:
+            _log.exception("startup mirror spool flush failed")
     # The CSR-signer sidecar client. On app.state so tests can inject a fake.
     app.state.signer = SignerClient(config.signer_url(), config.signer_token())
 
@@ -829,6 +1216,21 @@ def create_app() -> FastAPI:
         except Exception:
             store.release_enrollment_token(token_hash)
             return JSONResponse({"error": "enrollment could not be recorded"}, 500)
+        # Anchor the enrolled operator->key binding (H1 trust root): mirror the leaf SPKI
+        # off-box (immutable) + cache it in the DB, so the badge re-verify can bind a later
+        # tip signature to THIS enrolled key rather than the tamperable signature-row SPKI.
+        # Best-effort — a mirror/cache hiccup must never fail an enrollment whose cert is
+        # already durable, and it never withholds the leaf.
+        try:
+            _spki_alg, _spki_b64 = audit_sig.leaf_spki_b64(signed.cert_pem.encode("utf-8"))
+            # The signer JUST issued this leaf via step-ca and returned its CA chain, so the
+            # off-box anchor carries a cert that provably chains to the pinned step-ca root.
+            _record_operator_identity(
+                store, operator_id, fingerprint, _spki_alg, _spki_b64,
+                leaf_pem=signed.cert_pem, chain_pem=signed.ca_pem)
+        except Exception:
+            _log.exception("enroll identity-anchor write failed for operator %s "
+                           "(fingerprint %s)", operator_id, fingerprint)
         # The cert is durably trusted from here on. A failure of the SECONDARY audit
         # write must NOT un-enroll the operator or withhold the cert — otherwise a
         # retry would mint a second trusted cert under a new fingerprint while the
@@ -1183,23 +1585,36 @@ def create_app() -> FastAPI:
         operator_id, err = _operator(request, engagement_id)
         if err is not None:
             return err
+
+        raw_entries = body.get("entries") or []
+
+        # Phase-2 (optional) batch-tip signature. VERIFY-AFTER-TRUST: only now that the
+        # _operator trust+RBAC gate has passed. An ABSENT tip_sig ingests unsigned (D3,
+        # rollout compat); a PRESENT-but-invalid one is a hard 4xx and NOTHING is stored
+        # (D2) — a silent signature strip is the attack, so we never fall back to unsigned
+        # on a bad signature. The verifying key is the mTLS-presented leaf only (D1).
+        tip_sig = body.get("tip_sig")
+        signed_record: dict | None = None
+        if tip_sig is not None:
+            _subject, fingerprint = _client_identity(request)
+            leaf_pem = mtls.client_leaf_pem(request)
+            signed_record, sig_err = _validate_tip_sig(
+                tip_sig, leaf_pem, fingerprint or "", engagement_id, operator_id,
+                raw_entries)
+            if sig_err is not None:
+                return JSONResponse({"error": sig_err}, 400)
+
         # Build onto the operator's current chain tip; guard dedup within the batch too.
+        # Rows are normalized via operator_audit.normalize_row — the SAME normalization
+        # compute_tip used above — so the stored chain tip is bit-for-bit the signed tip
+        # (the badge can later re-verify the persisted signature against the stored chain).
         chain = store.operator_audit_chain(engagement_id, operator_id)
         seen = store.operator_audit_fingerprints(engagement_id, operator_id)
         new_rows: list[dict] = []
-        for e in (body.get("entries") or []):
+        for e in raw_entries:
             if not isinstance(e, dict):
                 continue
-            row = {
-                "ts": e.get("ts") or "",
-                "event_type": str(e.get("event_type") or ""),
-                "agent_name": e.get("agent_name") or "",
-                "command": e.get("command") or "",
-                "target": e.get("target") or "",
-                "output": e.get("output") or "",
-                "source_ip": e.get("source_ip") or "",
-                "exit_code": _opt_int(e.get("exit_code")),
-            }
+            row = operator_audit_mod.normalize_row(e)
             fp = operator_audit_mod.entry_fingerprint(engagement_id, row)
             if fp in seen:
                 continue  # replay / duplicate — the chain is immutable once written
@@ -1211,7 +1626,29 @@ def create_app() -> FastAPI:
                 "prev_hash": ae.prev_hash, "entry_hash": ae.entry_hash,
             })
         accepted = store.add_operator_audit(new_rows)
-        return JSONResponse({"engagement_id": engagement_id, "accepted": accepted}, 200)
+
+        # Persist + mirror the verified signature AFTER the entries are stored (D4/D5).
+        # Both are bound to the tip the signature covered; the mirror publish is best-
+        # effort and never fails the push.
+        signed = False
+        if signed_record is not None:
+            store.save_tip_signature(
+                signed_record["engagement_id"], signed_record["operator_id"],
+                signed_record["seq"], signed_record["entry_hash"],
+                signed_record["alg"], signed_record["sig_b64"],
+                signed_record["signer_spki_b64"])
+            _mirror_enqueue_signature(store, signed_record)
+            # Anchor this leaf's key as a trusted IDENTITY (defence-in-depth alongside
+            # enroll): the leaf just passed the mTLS fingerprint-trust gate, so binding
+            # fingerprint -> SPKI off-box + in the DB cache is sound, and it lets the badge
+            # re-verify against a trusted key even in deployments enrolled out-of-band.
+            _record_operator_identity(
+                store, signed_record["operator_id"], signed_record["fingerprint"],
+                signed_record["alg"], signed_record["signer_spki_b64"],
+                leaf_pem=signed_record.get("leaf_pem", ""))
+            signed = True
+        return JSONResponse(
+            {"engagement_id": engagement_id, "accepted": accepted, "signed": signed}, 200)
 
     @app.get("/v1/audit")
     async def read_audit(engagement_id: str | None = None,
@@ -1224,13 +1661,56 @@ def create_app() -> FastAPI:
         groups: dict[str, list[dict]] = {}
         for r in rows:
             groups.setdefault(r["operator_id"], []).append(r)
+        # G2 whole-operator deletion: reconciliation is DB-driven (groups come from the DB
+        # rows), so an operator whose per-operator rows were deleted DOWN TO ZERO vanishes
+        # from `groups` and would never be checked — its orphaned mirror chain goes unseen
+        # (deleting to 1 row IS caught by the per-chain reconcile; deleting ALL is not).
+        # Union in every operator the mirror still holds a chain for; a mirror-only
+        # operator reconciles against an empty DB -> TAMPERED.
+        mirror_ops: set[str] = set()
+        if mirror is not None:
+            try:
+                mirror_ops = mirror.mirror_operator_ids(engagement_id)
+            except Exception:
+                mirror_ops = set()
         operators = []
-        for op in sorted(groups):
-            grp = sorted(groups[op], key=lambda r: r["seq"])
+        for op in sorted(set(groups) | mirror_ops):
+            grp = sorted(groups.get(op, []), key=lambda r: r["seq"])
+            # `state` layers off-box reconciliation onto `verified` (kept for back-compat):
+            # VERIFIED / TAMPERED / LOCAL_ONLY, or None when no mirror is configured (the
+            # dashboard then falls back to the 2-state verified rendering).
+            if grp:
+                verified = operator_audit_mod.verify_operator_chain(grp)
+                state = None
+                if mirror is not None:
+                    try:
+                        state = mirror.operator_state(engagement_id, op, grp, verified)
+                    except Exception:
+                        state = "LOCAL_ONLY"
+                # Phase-2 SIGNED dimension (independent of the off-box VERIFIED/TAMPERED/
+                # LOCAL_ONLY axis): signed / unsigned / degraded / invalid, with anti-
+                # downgrade. Never 500 the badge on a crypto hiccup -> fall back to unsigned.
+                try:
+                    signed_state, signed_seq = _operator_signed_state(
+                        store, mirror, engagement_id, op, grp)
+                except Exception:
+                    signed_state, signed_seq = "unsigned", None
+            else:
+                # In the mirror but gone from the DB: no rows to crypto-verify, and the
+                # mirror holds seqs the DB lacks -> TAMPERED, surfaced with count 0.
+                verified = None
+                signed_state, signed_seq = None, None
+                try:
+                    state = mirror.reconcile_operator(engagement_id, op, []).state
+                except Exception:
+                    state = "LOCAL_ONLY"
             operators.append({
                 "operator": op,
                 "count": len(grp),
-                "verified": operator_audit_mod.verify_operator_chain(grp),
+                "verified": verified,
+                "state": state,
+                "signed": signed_state,
+                "signed_seq": signed_seq,
                 # `output` is stored (part of the full tamper-evident record) but NOT
                 # shipped in this list view — it can be large (full tool stdout) and the
                 # dashboard does not render it. A future per-entry detail view can fetch it.
@@ -1266,13 +1746,23 @@ def create_app() -> FastAPI:
         findings = [_agg_to_dict(a) for a in store.list_findings(engagement_id=engagement_id)]
         commands = store.commands_for(engagement_id)
         assignments = store.list_assignments(engagement_id=engagement_id)
+        # audit_ok stays the legacy self-consistency verdict (bool|None) for back-compat.
+        # audit_state layers the off-box reconciliation on top -> VERIFIED / TAMPERED /
+        # LOCAL_ONLY (None when no mirror is configured, so the badge falls back cleanly).
+        db_audit = store.audit
         try:
-            audit_ok = audit.verify_chain(store.audit)
+            audit_ok = audit.verify_chain(db_audit)
         except Exception:
             audit_ok = None
+        audit_state = None
+        if mirror is not None:
+            try:
+                audit_state = mirror.management_state(db_audit, audit_ok)
+            except Exception:
+                audit_state = "LOCAL_ONLY"  # never 500 the badge on a mirror hiccup
         return JSONResponse(metrics_mod.compute_metrics(
             findings, commands, assignments=assignments,
-            engagement_id=engagement_id, audit_ok=audit_ok))
+            engagement_id=engagement_id, audit_ok=audit_ok, audit_state=audit_state))
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_viewer: str = Depends(require_viewer)) -> HTMLResponse:

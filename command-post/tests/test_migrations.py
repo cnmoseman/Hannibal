@@ -40,3 +40,13 @@ def test_real_migrations_dir_resolves_to_infra_postgres(monkeypatch):
     names = M.discover_migrations(M.migrations_dir())
     assert "001_schema.sql" in names and "005_assignments.sql" in names
     assert names == sorted(names)             # already in apply order
+
+
+def test_migration_010_operator_cert_keys_discovered(monkeypatch):
+    # Phase-2 H1 fix: the enrolled operator->key anchor cache (migration 010) must be picked
+    # up by the runner, in apply order. Its SQL is idempotent (CREATE TABLE/INDEX IF NOT
+    # EXISTS), so a re-apply on a fresh or legacy volume is a harmless no-op.
+    monkeypatch.delenv("COMMAND_POST_MIGRATIONS_DIR", raising=False)
+    names = M.discover_migrations(M.migrations_dir())
+    assert "010_operator_cert_keys.sql" in names
+    assert names == sorted(names)
