@@ -209,6 +209,58 @@ _PAGE = r"""<!doctype html>
   .subbar-in{max-width:1240px;margin:0 auto;padding:9px 24px;display:flex;align-items:center;justify-content:flex-end;gap:14px;}
   select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
     border-radius:var(--radius-sm);padding:6px 10px;font-family:var(--font-sans);font-size:12px;}
+
+  /* Engagement switcher — HC-style card list. HC uses a fixed left sidebar; the CP is a
+     top-bar app, so the same card FORMAT lives in a right-aligned popover here. Data note:
+     /v1/metrics exposes only {id, findings} per engagement, so each card shows the id + a
+     findings count. HC's type/phase/scope badges need engagement metadata not yet returned
+     by /v1/metrics — enrich that endpoint as a follow-up to light those up. */
+  .eng-picker{position:relative;display:inline-block;}
+  .eng-picker-btn{display:inline-flex;align-items:center;gap:7px;max-width:260px;
+    background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
+    border-radius:var(--radius-sm);padding:6px 10px;font-family:var(--font-sans);font-size:12px;
+    cursor:pointer;transition:border-color .16s var(--ease-out),background-color .16s var(--ease-out);}
+  .eng-picker-btn:hover{border-color:var(--border-hover);}
+  .eng-picker-btn[aria-expanded="true"]{border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));background:var(--bronze-bg);}
+  .eng-picker-mark{color:var(--bronze);font-size:11px;line-height:1;flex-shrink:0;}
+  .eng-picker-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;
+    font-family:var(--font-mono);letter-spacing:0.01em;}
+  .eng-picker-chev{color:var(--text-muted);flex-shrink:0;transition:transform .16s var(--ease-out),color .16s var(--ease-out);}
+  .eng-picker-btn[aria-expanded="true"] .eng-picker-chev{transform:rotate(180deg);color:var(--bronze);}
+  .eng-picker-menu{position:absolute;top:calc(100% + 6px);right:0;z-index:60;width:300px;max-width:78vw;
+    max-height:min(60vh,440px);overflow-y:auto;background:var(--bg-panel);border:1px solid var(--border);
+    border-radius:var(--radius);box-shadow:var(--shadow);padding:8px;}
+  .eng-menu-head{font-family:var(--font-mono);font-size:10px;letter-spacing:0.12em;text-transform:uppercase;
+    color:var(--text-muted);padding:4px 6px 8px;display:flex;align-items:center;gap:6px;}
+  .eng-picker-list{display:flex;flex-direction:column;}
+  .eng-card{background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius-sm);
+    padding:11px 12px;margin-bottom:8px;cursor:pointer;box-shadow:var(--shadow-sm);
+    transition:border-color .16s var(--ease-out),background-color .16s var(--ease-out),
+      transform .16s var(--ease-out),box-shadow .16s var(--ease-out);}
+  .eng-card:last-child{margin-bottom:0;}
+  .eng-card:hover{border-color:var(--border-hover);transform:translateY(-1px);box-shadow:var(--shadow);}
+  .eng-card:active{transform:translateY(0);}
+  .eng-card:focus-visible{outline:2px solid var(--bronze);outline-offset:2px;}
+  .eng-card.active{border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
+    background:var(--bronze-bg);box-shadow:0 0 0 1px var(--bronze-bg),var(--shadow-sm);}
+  .eng-card-top{display:flex;align-items:center;gap:8px;}
+  .eng-card-name{flex:1;min-width:0;font-size:13px;font-weight:600;color:var(--text-primary);
+    font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .eng-badge{flex-shrink:0;font-family:var(--font-mono);font-size:10px;padding:1px 6px;border-radius:3px;
+    text-transform:uppercase;letter-spacing:0.05em;white-space:nowrap;
+    background:color-mix(in srgb,var(--bronze) 14%,transparent);
+    color:color-mix(in srgb,var(--bronze) 64%,var(--text-primary));
+    border:1px solid color-mix(in srgb,var(--bronze) 42%,transparent);}
+  .eng-card-idrow{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:9px;
+    border-top:1px solid var(--border);}
+  .eng-card-idrow .lbl{font-family:var(--font-mono);font-size:9px;letter-spacing:0.08em;text-transform:uppercase;
+    color:var(--text-muted);flex-shrink:0;}
+  .eng-card-idrow code{font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);min-width:0;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .eng-card-copy{margin-left:auto;flex-shrink:0;background:none;border:none;padding:2px;cursor:pointer;
+    color:var(--text-muted);border-radius:var(--radius-sm);display:inline-flex;line-height:1;}
+  .eng-card-copy:hover{color:var(--text-primary);background:color-mix(in srgb,var(--text-primary) 8%,transparent);}
+  @media(max-width:560px){.eng-picker-btn{max-width:150px;}.eng-picker-menu{width:260px;}}
   .live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);white-space:nowrap;}
   .live .dot{width:7px;height:7px;border-radius:50%;background:var(--green);
     animation:pulse 2.4s var(--ease-out) infinite;}
@@ -609,7 +661,17 @@ _PAGE = r"""<!doctype html>
       <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')">Coverage</button>
       <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')">Audit</button>
     </nav>
-    <select id="picker" aria-label="Engagement" style="display:none"></select>
+    <div id="picker" class="eng-picker" style="display:none">
+      <button type="button" id="picker-btn" class="eng-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Switch active engagement" onclick="togglePicker()">
+        <span class="eng-picker-mark" aria-hidden="true">&#9672;</span>
+        <span class="eng-picker-label" id="picker-label">Engagement</span>
+        <svg class="eng-picker-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div id="picker-menu" class="eng-picker-menu" role="listbox" aria-label="Active engagement" hidden>
+        <div class="eng-menu-head" aria-hidden="true"><span class="eng-picker-mark">&#9672;</span>Engagements</div>
+        <div id="picker-list" class="eng-picker-list"></div>
+      </div>
+    </div>
     <button class="cp-gear" onclick="toggleSettings()" title="Settings" aria-label="Settings">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
@@ -856,16 +918,76 @@ function render(m){
     `${board}<div class="grid">${donutPanel}${cvePanel}${assetPanel}${toolPanel}${covPanel}${cmdPanel}${tlPanel}${opPanel}${integ}</div>`;
 }
 
-let ENG=null, ENGS=[], LAST='', SEQ=0;
+let ENG=null, ENGS=[], LAST='', SEQ=0, _pickerOpen=false;
+// ── engagement switcher (HC-style card list; the <select> became a card popover) ──
+// Each card = engagement id + findings count; the active card gets the accent border /
+// wash / ring treatment and expands to reveal its id (HC's "you are here" affordance).
+function renderPicker(){
+  const list=document.getElementById('picker-list');
+  if(list) list.innerHTML=ENGS.map(e=>{
+    const on=e.id===ENG, n=(+e.findings||0);
+    return `<div class="eng-card${on?' active':''}" role="option" tabindex="0" aria-selected="${on}" `+
+      `data-id="${esc(e.id)}" title="${esc(e.id)}">`+
+      `<div class="eng-card-top"><span class="eng-card-name">${esc(e.id)}</span>`+
+      `<span class="eng-badge">${n} findings</span></div>`+
+      (on?`<div class="eng-card-idrow"><span class="lbl">ID</span><code>${esc(e.id)}</code>`+
+        `<button type="button" class="eng-card-copy" data-copy="${esc(e.id)}" title="Copy engagement id" aria-label="Copy engagement id">`+
+        `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`+
+        `</button></div>`:'')+
+      `</div>`;
+  }).join('');
+  const lbl=document.getElementById('picker-label');
+  if(lbl) lbl.textContent=ENG||'Select engagement';
+}
+function openPicker(){ if(ENGS.length<2) return; _pickerOpen=true;
+  const m=document.getElementById('picker-menu'), b=document.getElementById('picker-btn');
+  if(m) m.hidden=false; if(b) b.setAttribute('aria-expanded','true'); }
+function closePicker(){ _pickerOpen=false;
+  const m=document.getElementById('picker-menu'), b=document.getElementById('picker-btn');
+  if(m) m.hidden=true; if(b) b.setAttribute('aria-expanded','false'); }
+function togglePicker(){ _pickerOpen?closePicker():openPicker(); }
+function selectEngagement(id){
+  closePicker();
+  if(!id||id===ENG) return;
+  // same side-effects the old <select> onchange fired: clear LAST to force a re-render even
+  // if payloads match, then refresh + reload the active tab's engagement-scoped data.
+  ENG=id; LAST=''; renderPicker(); refresh();
+  if(TAB==='assets') loadAssets();
+  if(TAB==='coverage') loadCoverage();
+  if(TAB==='audit') loadAudit();
+}
+function _wirePicker(){
+  const menu=document.getElementById('picker-menu');
+  if(menu){
+    menu.addEventListener('click',ev=>{
+      const cp=ev.target.closest('.eng-card-copy');
+      if(cp){ ev.stopPropagation(); try{navigator.clipboard.writeText(cp.dataset.copy);}catch(e){} return; }
+      const c=ev.target.closest('.eng-card');
+      if(c) selectEngagement(c.dataset.id);
+    });
+    menu.addEventListener('keydown',ev=>{
+      if(ev.key!=='Enter'&&ev.key!==' ') return;
+      const c=ev.target.closest('.eng-card');
+      if(c){ ev.preventDefault(); selectEngagement(c.dataset.id); }
+    });
+  }
+  document.addEventListener('click',ev=>{
+    const p=document.getElementById('picker');
+    if(_pickerOpen && p && !p.contains(ev.target)) closePicker();
+  });
+  document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'&&_pickerOpen) closePicker(); });
+}
 async function loadEngagements(){
   const r=await fetch('/v1/metrics',{headers:{'Accept':'application/json'}});
   if(!r.ok) throw new Error('auth');
   const d=await r.json(); ENGS=d.engagements||[];
   const pick=document.getElementById('picker');
-  if(ENGS.length>1){pick.style.display='';pick.innerHTML=ENGS.map(e=>`<option value="${esc(e.id)}">${esc(e.id)} (${e.findings})</option>`).join('');
-    pick.onchange=()=>{ENG=pick.value;LAST='';refresh();if(TAB==='assets')loadAssets();if(TAB==='coverage')loadCoverage();if(TAB==='audit')loadAudit();};}
+  // Show the switcher only when there's a real choice (>1). Selection is wired once in
+  // _wirePicker() via event delegation, so there's no per-render onchange to rebind here.
+  pick.style.display=ENGS.length>1?'':'none';
+  if(ENGS.length<2) closePicker();
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
-  if(pick.value!==ENG && ENG) pick.value=ENG;
+  renderPicker();
 }
 async function refresh(){
   if(!ENG){document.getElementById('app').innerHTML='<div class="empty"><div class="big">No engagements yet</div>Operators haven\'t synced findings to this Command Post.</div>';LAST='';return;}
@@ -901,7 +1023,9 @@ function showTab(name){
   }
   // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
-  pk.style.display=((name==='overview'||name==='assets'||name==='coverage'||name==='audit') && pk.options.length>1)?'':'none';
+  const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit') && ENGS.length>1;
+  pk.style.display=pkShow?'':'none';
+  if(!pkShow) closePicker();
   if(name==='operators'){ loadOperators(); loadAssignments(); }
   if(name==='assets'){ loadAssets(); }
   if(name==='coverage'){ loadCoverage(); }
@@ -1660,7 +1784,7 @@ async function _toggleNotif(on){
   renderSettingsPanel();}
 function _refreshTimestamps(){if(TAB==='overview')refresh();if(TAB==='coverage')loadCoverage();}
 // ── init ────────────────────────────────────────────────────────────────────
-_loadMode();_loadAccent();
+_loadMode();_loadAccent();_wirePicker();
 (async()=>{try{await loadEngagements();}catch(e){document.getElementById('livetext').textContent='Offline';}await refresh();})();
 setInterval(async()=>{try{if(!ENG)await loadEngagements();}catch(e){}await refresh();},8000);
 </script>
