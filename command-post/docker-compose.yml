@@ -151,6 +151,13 @@ services:
     volumes:
       - certs:/certs:ro
       - mirror-spool:/var/lib/command-post/mirror-spool
+    # Loopback-only lead/dashboard door. Reachable ON the box (or via an SSH tunnel) for the
+    # lead admin API — scripts/mint-operator.sh and revoke-operator.sh default to :8009 — and
+    # the dashboard. The 127.0.0.1 host_ip keeps it OFF the internet; nginx :CP_PUBLIC_PORT
+    # stays the only public door. (This previously lived in the git-ignored
+    # docker-compose.override.yml, so a fresh clone could not mint operators.)
+    ports:
+      - "127.0.0.1:8009:8000"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
       interval: 5s

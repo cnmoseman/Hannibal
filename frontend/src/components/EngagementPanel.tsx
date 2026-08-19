@@ -6,6 +6,7 @@ import type { PhishingConfig } from '../types';
 import type { ToolStatus } from '../api';
 import { AutoConfigFields, emptyAuto, autoFromConfig, autoToConfig, type AutoCfg, type AutoKind } from './AutoConfigFields';
 import { toast } from '../toast';
+import { copyText } from '../clipboard';
 import {
   loadPinned, savePinned, loadArchived, saveArchived, loadOrder, saveOrder,
   loadTemplates, addTemplate, removeTemplate, type EngTemplate,
@@ -736,6 +737,15 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
             </div>
             {e.id === activeId && (
               <>
+                <div className="scope-section">
+                  <div className="scope-label">Engagement ID</div>
+                  <div className="scope-item" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)' }}>
+                    <code data-nogreek style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', wordBreak: 'break-all', color: 'var(--text-secondary)' }}>{e.id}</code>
+                    <button title="Copy engagement id (what the Command Post grants + pushes key on)"
+                      onClick={ev => { ev.stopPropagation(); copyText(e.id, 'Engagement id copied'); }}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', padding: 0 }}>copy</button>
+                  </div>
+                </div>
                 <div className="scope-section">
                   <div className="scope-label">Scope</div>
                   {e.scope.cidrs?.map(c => <div className="scope-item" key={c}>⊕ {c}</div>)}

@@ -35,7 +35,7 @@ This is a **stateful, single-instance** design: the team CA and the Postgres dat
 
 ## The compose overlays
 
-- **`docker-compose.override.yml`** (local dev) publishes the lead/dashboard door on `127.0.0.1:8009` so it doesn't collide with a local Hannibal app on `:8000`. The e2e script pins the base file to ignore this.
+- The **base `docker-compose.yml`** publishes the lead/dashboard door on `127.0.0.1:8009` (loopback-only, never web-exposed) so `mint-operator.sh` / `revoke-operator.sh` and the dashboard are reachable on the box out of the box. A `docker-compose.override.yml` (git-ignored, local dev) can still remap it to avoid colliding with a local Hannibal app on `:8000`; the e2e script pins the base file.
 - **`docker-compose.livedata.yml`** points the operator agents at a real Hannibal SQLite database (mounted read-only) for a given engagement, for demoing against real data.
 
 ## The self-healing server certificate

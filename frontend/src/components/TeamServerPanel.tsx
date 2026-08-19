@@ -6,6 +6,7 @@ import {
   type CpConfig, type CpSyncStatus, type CpAssignment, type CpDeconflictTarget,
 } from '../api';
 import { toast } from '../toast';
+import { copyText } from '../clipboard';
 import { Button, StatTile, Alert, Card, Toggle } from './ui';
 
 // Team Server CLIENT tab. This Hannibal is a client of a remote Command Post: it
@@ -240,6 +241,16 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                   last push {syncStatus.last_push_at.slice(0, 16).replace('T', ' ')}
                 </span>
               )}
+            </div>
+            {/* The ENGAGEMENT ID (not the friendly name) is what operator grants + pushes key
+                on at the Command Post — surface it here, data-nogreek so the copy is verbatim. */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
+              <span style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>Engagement ID</span>
+              <code style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', wordBreak: 'break-all' }} data-nogreek>{engagement.id}</code>
+              <Button variant="ghost" size="sm" onClick={() => copyText(engagement.id, 'Engagement id copied')}>Copy</Button>
+            </div>
+            <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)', lineHeight: 1.5 }}>
+              Grant this <b>id</b> when enrolling operators on the Command Post — the name above is a label, not the id findings push under.
             </div>
             {syncStatus && (
               <>

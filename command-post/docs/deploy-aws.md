@@ -28,16 +28,16 @@ applies per-engagement RBAC.
 | | SSH-tunnel-only (lead only) | Public mTLS door (operators) |
 |---|---|---|
 | Services up | `postgres step-ca cert-init command-post signer` | …**plus `nginx`** |
-| Public listener | none public; `127.0.0.1:8009` loopback (via dev override — see note) | `0.0.0.0:CP_PUBLIC_PORT` via nginx |
+| Public listener | none public; `127.0.0.1:8009` loopback (base compose) | `0.0.0.0:CP_PUBLIC_PORT` via nginx |
 | Who can reach it | you only, via `ssh -L 8009:localhost:8009` → lead dashboard | any enrolled operator, over the internet |
 | SG inbound | `22` only | `22` + `CP_PUBLIC_PORT` |
 | Internet attack surface | **none** (SSH only) | the mTLS door (certless → 403; `/v1/enroll` rate-limited) |
 
-> The `127.0.0.1:8009` loopback binding is provided by **`docker-compose.override.yml`** (labeled
-> *LOCAL DEV ONLY*), which `docker compose` auto-merges unless you pin `-f docker-compose.yml`. A
-> strict run pinned to the base file publishes **no** host port for the app at all — reach it via
-> `docker compose exec` or add your own explicit loopback port. The current prod box runs with the
-> override, which is why `:8009` is present.
+> The `127.0.0.1:8009` loopback binding is published by the **base `docker-compose.yml`** — it is
+> loopback-only (`127.0.0.1` host_ip), so it is never web-exposed, and it is what makes the lead
+> admin API (`scripts/mint-operator.sh`, `revoke-operator.sh`) and the dashboard reachable on the box
+> / via SSH tunnel out of the box. (The old git-ignored `docker-compose.override.yml` that used to add
+> `:8009` is no longer required.)
 
 If `docker compose ps` shows **no `nginx`** and `sudo ss -tlnp` shows only `0.0.0.0:22` plus
 `127.0.0.1:8009`, you are in **SSH-tunnel-only** mode: remote operators **cannot** connect

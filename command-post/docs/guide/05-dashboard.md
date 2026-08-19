@@ -6,7 +6,7 @@
 
 ## Reaching the dashboard
 
-The dashboard lives on the **lead door**: the app's own port, never the public mTLS operator port. In local dev the compose override publishes it on `127.0.0.1:8009`; in the cloud you reach it through an SSH tunnel (see the [AWS runbook](../deploy-aws.md) §7). You log in with a **lead** account (HTTP Basic); if a dedicated read-only `VIEWER` credential is configured, that works too. Operators never see this page. Their view is their own Hannibal Client.
+The dashboard lives on the **lead door**: the app's own port, never the public mTLS operator port. The base compose publishes it on `127.0.0.1:8009` (loopback-only); in the cloud you reach it through an SSH tunnel (see the [AWS runbook](../deploy-aws.md) §7). You log in with a **lead** account (HTTP Basic); if a dedicated read-only `VIEWER` credential is configured, that works too. Operators never see this page. Their view is their own Hannibal Client.
 
 > [!NOTE]
 > The `/admin/*` management surface the dashboard calls is blocked at the nginx operator door (it returns 404 there). Management is only reachable on the lead door. This is defense-in-depth on top of the app's own lead-auth. See [Security model](14-security-model.md).

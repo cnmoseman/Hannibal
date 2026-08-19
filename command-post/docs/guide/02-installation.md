@@ -49,7 +49,7 @@ docker compose ps                                                  # all Up/heal
 curl -sk -o /dev/null -w '%{http_code}\n' https://localhost:8443/  # 403 = mTLS door up, cert enforced
 ```
 
-A **403** from the operator door means the server is reachable and mTLS is being enforced (you presented no client cert, so you were rejected, exactly right). The dashboard is deliberately **not** on the public operator port; reach it on the lead door (`:8009` in the local-dev override, via an SSH tunnel in the cloud) and log in with the lead account.
+A **403** from the operator door means the server is reachable and mTLS is being enforced (you presented no client cert, so you were rejected, exactly right). The dashboard is deliberately **not** on the public operator port; reach it on the lead door (`127.0.0.1:8009`, published loopback-only by the base compose; via an SSH tunnel in the cloud) and log in with the lead account.
 
 ## The P0 acceptance test
 
