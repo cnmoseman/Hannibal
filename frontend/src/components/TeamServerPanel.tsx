@@ -213,58 +213,31 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
       </Card>
 
       {editing && (
-        <Modal onClose={() => setEditing(false)} ariaLabel="Command Post connection setup" maxWidth={640} scroll>
-          <h3 style={{ margin: '0 0 var(--space-4)', fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Command Post connection</h3>
+        <Modal onClose={() => setEditing(false)} ariaLabel="Command Post connection setup" maxWidth={600} scroll>
+          <h3 style={{ margin: '0 0 var(--space-1)', fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Command Post connection</h3>
+          <p style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            Point these at the cert bundle your lead gave you, or enrol with a one-time token below — you only need one.
+          </p>
 
-      <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch' }}>
-        This Hannibal is a <strong style={{ color: 'var(--text-primary)' }}>client</strong>. Point it at your
-        team's Command Post, then push this engagement's findings and command log up to it. Enrolling operators
-        and the shared dashboard live on the Command Post itself — a separate service.
-        {' '}<strong style={{ color: 'var(--text-primary)' }}>To connect you need one operator certificate, obtained one of two ways — do just one:</strong>{' '}
-        paste a <strong style={{ color: 'var(--text-primary)' }}>cert bundle</strong> your lead gave you into the connection below,
-        or <strong style={{ color: 'var(--text-primary)' }}>enrol with a one-time token</strong> (which fills that connection for you).
-      </div>
-
-      {/* Connection — the real config that actually syncs; BOTH paths land here, so it
-          comes first. Fill it from a cert bundle, or let token enrolment (below) fill it. */}
-      <div>
-        <SectionLabel>1 · Command Post connection</SectionLabel>
-        <Card padding="var(--space-4)">
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch', marginBottom: 'var(--space-3)' }}>
-            Your team's Command Post URL and your operator certificate — this is what actually connects and syncs.
-            If your lead gave you a <strong style={{ color: 'var(--text-primary)' }}>cert bundle</strong>{' '}
-            (<code data-nogreek>.crt</code> / <code data-nogreek>.key</code> / <code data-nogreek>ca.crt</code> files),
-            point these at those files and hit Save. Only have a <strong style={{ color: 'var(--text-primary)' }}>token</strong>?
-            Skip to <em>token enrolment</em> below — it fills this in for you. <strong style={{ color: 'var(--text-primary)' }}>You need one path, not both.</strong>
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Base URL" value={cfg.base_url} onChange={v => set('base_url', v)} placeholder="https://command-post.team:8443" />
-            <div>
-              <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>Operator ID</div>
-              <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-elevated)' }} data-nogreek>{operatorName || 'set your name in Settings'}</div>
-              <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)' }}>Your identity — set it in Settings &rsaquo; Operator, not here.</div>
-            </div>
-            <LabeledInput label="Client cert (PEM path)" value={cfg.client_cert} onChange={v => set('client_cert', v)} placeholder="/home/you/.hannibal/certs/you.crt" />
-            <LabeledInput label="Client key (PEM path)" value={cfg.client_key} onChange={v => set('client_key', v)} placeholder="/home/you/.hannibal/certs/you.key" />
-            <LabeledInput label="Team CA (PEM path)" value={cfg.ca_cert} onChange={v => set('ca_cert', v)} placeholder="/home/you/.hannibal/certs/team-ca.crt" />
+            <ReadonlyInput label="Operator ID" value={operatorName || '— set in Settings —'} hint="From Settings › Operator" />
+            <LabeledInput label="Client cert (PEM path)" value={cfg.client_cert} onChange={v => set('client_cert', v)} placeholder="~/.hannibal/certs/you.crt" />
+            <LabeledInput label="Client key (PEM path)" value={cfg.client_key} onChange={v => set('client_key', v)} placeholder="~/.hannibal/certs/you.key" />
+            <LabeledInput label="Team CA (PEM path)" value={cfg.ca_cert} onChange={v => set('ca_cert', v)} placeholder="~/.hannibal/certs/team-ca.crt" />
           </div>
+
           {cfg.ca_fingerprint && (
-            <div style={{ marginTop: 'var(--space-3)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>Team CA fingerprint</span>
-                <code style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', wordBreak: 'break-all' }} data-nogreek>{cfg.ca_fingerprint}</code>
-                <Button variant="ghost" size="sm" onClick={() => copyText(cfg.ca_fingerprint || '', 'CA fingerprint copied')}>Copy</Button>
-              </div>
-              <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)', lineHeight: 1.5 }}>
-                Confirm this matches the fingerprint your lead shares out-of-band — it proves you enrolled against the real Command Post, not an impostor.
-              </div>
+            <div style={{ marginTop: 'var(--space-3)', display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+              <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)' }}>Team CA</span>
+              <code style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', wordBreak: 'break-all' }} data-nogreek>{cfg.ca_fingerprint}</code>
+              <Button variant="ghost" size="sm" onClick={() => copyText(cfg.ca_fingerprint || '', 'CA fingerprint copied')}>Copy</Button>
             </div>
           )}
-          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
-            <Toggle checked={cfg.verify_tls} onChange={v => set('verify_tls', v)} label="Verify TLS"
-              description="Verify the Command Post's server certificate (keep on outside a trusted lab)." />
-            <Toggle checked={cfg.enabled} onChange={v => set('enabled', v)} label="Enabled"
-              description="Mark this connection active." />
+
+          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-4)' }}>
+            <Toggle checked={cfg.verify_tls} onChange={v => set('verify_tls', v)} label="Verify TLS" description="Verify the CP's server cert (keep on outside a lab)." />
+            <Toggle checked={cfg.enabled} onChange={v => set('enabled', v)} label="Enabled" description="Mark this connection active." />
           </div>
           <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
             <Button variant="primary" size="sm" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
@@ -275,45 +248,28 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               <Alert tone={reach.ok ? 'success' : 'error'}><span data-nogreek>{reach.text}</span></Alert>
             </div>
           )}
-        </Card>
-      </div>
 
-      {/* Token enrolment — OPTIONAL alternative to the cert bundle above; on success it
-          fills the connection form for you (setCfg). The private key never leaves this box. */}
-      <div>
-        <SectionLabel>Or · enrol with a one-time token</SectionLabel>
-        <Card padding="var(--space-4)">
-          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch', marginBottom: 'var(--space-3)' }}>
-            <strong style={{ color: 'var(--text-primary)' }}>Only if you don't have a cert bundle.</strong> If your lead gave you a
-            one-time <strong style={{ color: 'var(--text-primary)' }}>token</strong> instead, enrol here: a key + certificate request are
-            generated <strong style={{ color: 'var(--text-primary)' }}>on this machine</strong> (your private key never leaves), redeemed at
-            the Command Post, and the returned certificate fills the connection above — no cert files to copy.
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
+          <div style={{ height: 1, background: 'var(--border)', margin: 'var(--space-5) 0' }} />
+
+          <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Or · enrol with a one-time token</div>
+          <p style={{ margin: 'var(--space-1) 0 var(--space-3)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+            No cert bundle? Your key is generated here (it never leaves) and the returned cert fills the fields above.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
-            <div>
-              <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>Your operator ID</div>
-              <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-elevated)' }} data-nogreek>{operatorName || 'set your name in Settings'}</div>
-              <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)' }}>From Settings &rsaquo; Operator. Tell your lead this exact name.</div>
-            </div>
+            <ReadonlyInput label="Your operator ID" value={operatorName || '— set in Settings —'} hint="Tell your lead this exact name" />
             <LabeledInput label="Join token" value={join.token} onChange={v => setJ('token', v)} placeholder="one-time token from your lead" />
           </div>
           <div style={{ marginTop: 'var(--space-3)' }}>
-            <LabeledTextarea label="Team CA (PEM, from your lead)" value={join.ca_cert} onChange={v => setJ('ca_cert', v)}
-              placeholder="-----BEGIN CERTIFICATE-----&#10;paste the team CA to verify the Command Post's identity&#10;-----END CERTIFICATE-----" />
+            <LabeledTextarea label="Team CA (PEM, optional)" value={join.ca_cert} onChange={v => setJ('ca_cert', v)}
+              placeholder="paste the team CA to verify, or leave blank to pin it on first connect" />
           </div>
-          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
-            <Toggle checked={join.verify_tls} onChange={v => setJ('verify_tls', v)} label="Verify TLS"
-              description="Verify the Command Post using the team CA above. Only turn off in a trusted lab." />
-          </div>
-          <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
-            <Button variant="primary" size="sm" onClick={doJoin}
-              disabled={joining || !join.base_url || !join.operator_id || !join.token}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
+            <Toggle checked={join.verify_tls} onChange={v => setJ('verify_tls', v)} label="Verify TLS" description="Verify the CP using the team CA above." />
+            <Button variant="primary" size="sm" onClick={doJoin} disabled={joining || !join.base_url || !operatorName || !join.token}>
               {joining ? 'Enrolling…' : 'Enrol with token'}
             </Button>
           </div>
-        </Card>
-      </div>
         </Modal>
       )}
 
@@ -449,6 +405,23 @@ function LabeledInput({ label, value, onChange, placeholder }: {
         style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
           textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)' }}
       />
+    </label>
+  );
+}
+
+// Read-only variant of LabeledInput — same size/shape, greyed + disabled. For the operator
+// id, which is the human's name from Settings and can't be changed here.
+function ReadonlyInput({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)',
+      fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
+      textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+      {label}
+      <input type="text" value={value} readOnly disabled tabIndex={-1} data-nogreek aria-label={label}
+        style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
+          textTransform: 'none', letterSpacing: 0, color: 'var(--text-muted)',
+          background: 'var(--bg-elevated)', cursor: 'not-allowed', opacity: 0.7 }} />
+      {hint && <span style={{ textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{hint}</span>}
     </label>
   );
 }
