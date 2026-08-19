@@ -133,7 +133,7 @@ _PAGE = r"""<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Command Post · Hannibal</title>
+<title>COMMΔΠD POST · ĦΔΠΠΙΒΔŁ</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&display=swap">
@@ -563,14 +563,17 @@ _PAGE = r"""<!doctype html>
   .srow label{min-width:90px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);}
   .srow select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
     border-radius:6px;padding:5px 8px;font-family:var(--font-sans);font-size:12px;}
-  .mode-btns{display:flex;gap:4px;}
-  .mode-btn{display:inline-flex;align-items:center;gap:6px;background:var(--bg-surface);border:1px solid var(--border);color:var(--text-secondary);
-    padding:5px 13px;border-radius:6px;cursor:pointer;font-family:var(--font-sans);font-size:12px;font-weight:500;}
-  .mode-btn:hover{border-color:var(--border-hover);}
+  /* Segmented "slider" appearance control — matches HC SettingsPanel: one pill
+     container, transparent segments, solid themeable accent on the active one. */
+  .mode-btns{display:inline-flex;gap:6px;padding:4px;border-radius:10px;background:var(--bg-elevated);border:1px solid var(--border);}
+  .mode-btn{display:inline-flex;align-items:center;gap:7px;background:transparent;border:none;color:var(--text-secondary);
+    padding:7px 16px;border-radius:7px;cursor:pointer;font-family:var(--font-sans);font-size:12px;font-weight:600;
+    transition:background .15s ease,color .15s ease;}
+  .mode-btn:hover:not(.active):not(.locked){color:var(--text-primary);background:var(--bg-surface);}
   .mode-btn svg{opacity:.9;}
-  .mode-btn.active{color:var(--accent-text);border-color:rgba(192,138,62,0.5);background:var(--bronze-bg);}
-  .mode-btn.locked{opacity:.5;cursor:default;color:var(--text-muted);}
-  .mode-btn.locked:hover{border-color:var(--border);}
+  .mode-btn.active{color:#fff;background:var(--bronze);}
+  .mode-btn.locked{opacity:.6;cursor:default;color:var(--text-muted);}
+  .mode-btn.locked:hover{background:transparent;}
   .theme-grid{display:flex;flex-direction:column;gap:6px;margin-top:2px;flex:1;}
   .theme-head,.theme-row{display:flex;align-items:center;gap:10px;}
   .theme-hlabel{width:66px;flex:0 0 66px;font-family:var(--font-mono);font-size:11px;

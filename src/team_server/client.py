@@ -28,14 +28,24 @@ def _friendly(exc: Exception) -> str:
                 "Check the base URL, your client cert/key, and the CA path.")
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
+        # The app-level rejection carries a JSON body that names the operator and
+        # engagement (e.g. "Carter not enrolled in demo-cannae-barca") — surface it
+        # so an engagement-id mismatch is obvious instead of a generic wall.
+        server_msg = ""
+        try:
+            body = exc.response.json()
+            server_msg = body.get("error") or body.get("detail") or ""
+        except Exception:
+            server_msg = ""
         if code == 403:
+            if server_msg:
+                return (f"Command Post rejected the push (403): {server_msg}. "
+                        "This usually means the operator is enrolled for a different "
+                        "engagement — check the engagement ID (not its display name).")
+            # No JSON body: an nginx-level cert rejection (untrusted / absent cert).
             return ("Command Post rejected the client cert (403): it is not trusted "
                     "or the operator is not enrolled for this engagement.")
-        detail = ""
-        try:
-            detail = exc.response.json().get("detail") or exc.response.text[:200]
-        except Exception:
-            detail = exc.response.text[:200]
+        detail = server_msg or exc.response.text[:200]
         return f"Command Post returned HTTP {code}: {detail}"
     if isinstance(exc, httpx.TimeoutException):
         return "Command Post did not respond in time (timeout)."

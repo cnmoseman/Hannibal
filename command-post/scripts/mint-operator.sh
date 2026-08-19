@@ -31,6 +31,15 @@ PUB="${CP_PUBLIC_URL:-https://${FQDN:-<command-post-host>}:${PORT}}"
 OUT="${HOME}/operators/${OP}"
 mkdir -p "${OUT}"; chmod 700 "${OUT}"
 
+# The engagement value MUST be the engagement ID the operator's Hannibal Client pushes
+# under (shown in HC -> Settings / the engagement card), NOT the friendly display name.
+# A name that is not a real id mints a cert fine but fails later at push time with a
+# 403 "<operator> not enrolled in <id>". The CP has no engagement list to validate
+# against (it learns ids from pushes), so this is surfaced loudly rather than enforced.
+echo ">>> engagement id -> '${ENG}'"
+echo "    ^ must EXACTLY match the HC engagement ID, NOT its display name"
+echo "      (e.g. the id 'demo-cannae-barca', not the label 'Cannae')"
+
 echo "[1/4] issuing join token for '${OP}' (engagements: ${ENG}) ..."
 # ENG may be a comma-separated list -> JSON array (the operator is enrolled in each).
 ENG_JSON="$(python3 -c 'import sys,json;print(json.dumps([e for e in sys.argv[1].split(",") if e]))' "${ENG}")"
@@ -75,7 +84,7 @@ rm -f "${OUT}/.tok" "${OUT}/.body" "${OUT}/.enr" "${OUT}/${OP}.csr"
 echo "[4/4] writing hand-off bundle ..."
 cat > "${OUT}/CONNECT.txt" <<TXT
 Operator     : ${OP}
-Engagement   : ${ENG}
+Engagement ID: ${ENG}   (must match the engagement ID in your Hannibal Client, not the display name)
 Command Post : ${PUB}
 Files:
   ${OP}.key   private key — KEEP SECRET, never share
