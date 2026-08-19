@@ -31,13 +31,14 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [error, setError] = useState<string | null>(null);
   const [join, setJoin] = useState({ base_url: '', operator_id: '', token: '', ca_cert: '', verify_tls: true });
   const [joining, setJoining] = useState(false);
+  const [editing, setEditing] = useState(false);   // is the collapsible connection setup open
   const [assignments, setAssignments] = useState<CpAssignment[]>([]);
   const [deconfliction, setDeconfliction] = useState<CpDeconflictTarget[]>([]);
   const [deconflictErr, setDeconflictErr] = useState<string | null>(null);
 
   useEffect(() => {
     tsGetConfig()
-      .then(setCfg)
+      .then(c => { setCfg(c); setEditing(!(c.base_url && c.client_cert)); })  // open setup only when unconfigured
       .catch(e => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
@@ -128,6 +129,10 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     finally { setPushing(false); }
   };
 
+  const configured = Boolean(cfg.base_url && cfg.client_cert);
+  const statusTone = reach ? (reach.ok ? 'var(--green)' : 'var(--red)') : 'var(--text-muted)';
+  const statusText = reach ? (reach.ok ? 'reachable' : 'unreachable') : (configured ? 'configured · test to confirm' : 'not connected');
+
   return (
     <div style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       {error && (
@@ -139,19 +144,72 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         </Alert>
       )}
 
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-        <h2 style={{ margin: 0, fontWeight: 400, fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--purple-bright)', letterSpacing: '0.02em' }}>
-          Command Post
-        </h2>
-        {reach && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)',
-            fontFamily: MONO, fontSize: 'var(--text-sm)', color: reach.ok ? 'var(--green)' : 'var(--red)' }}>
-            <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: reach.ok ? 'var(--green)' : 'var(--red)' }} />
-            {reach.ok ? 'reachable' : 'unreachable'}
+      {/* ── Status console (Layout C): live state + Push, front and center ── */}
+      <Card padding="var(--space-4)">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+          <h2 style={{ margin: 0, fontWeight: 400, fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--purple-bright)', letterSpacing: '0.02em' }}>
+            Command Post
+          </h2>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-sm)', color: statusTone }}>
+            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: statusTone }} />
+            {statusText}
           </span>
+          <span style={{ flex: 1 }} />
+          <Button variant="ghost" size="sm" onClick={() => setEditing(e => !e)}>
+            {editing ? 'Hide setup' : (configured ? 'Edit connection' : 'Set up connection')}
+          </Button>
+        </div>
+
+        {configured && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
+            <StatusItem label="Operator" value={cfg.operator_id || '—'} />
+            <StatusItem label="Engagement" value={engagement ? engagement.name : 'none selected'} sub={engagement?.id} />
+            <StatusItem label="Command Post" value={cfg.base_url || '—'} />
+            {cfg.ca_fingerprint && <StatusItem label="Team CA · verify out-of-band" value={cfg.ca_fingerprint} small />}
+          </div>
         )}
-      </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-4)' }}>
+          <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !configured}>
+            {pushing ? 'Pushing…' : 'Push findings'}
+          </Button>
+          <Button variant="secondary" size="sm" onClick={test} disabled={testing || !configured}>{testing ? 'Testing…' : 'Test connection'}</Button>
+          {engagement && <Button variant="ghost" size="sm" onClick={() => copyText(engagement.id, 'Engagement id copied')}>Copy engagement id</Button>}
+          {syncStatus?.last_push_at && (
+            <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }} data-nogreek>
+              last push {syncStatus.last_push_at.slice(0, 16).replace('T', ' ')}
+            </span>
+          )}
+        </div>
+        {!engagement && (
+          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: 'var(--space-2)' }}>
+            Select an engagement to push its findings.
+          </div>
+        )}
+        {reach && (
+          <div style={{ marginTop: 'var(--space-3)' }}>
+            <Alert tone={reach.ok ? 'success' : 'error'}><span data-nogreek>{reach.text}</span></Alert>
+          </div>
+        )}
+        {syncStatus && (
+          <div style={{ marginTop: 'var(--space-3)' }}>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+              <StatTile value={syncStatus.read} label="Read" />
+              <StatTile value={syncStatus.pushed} label="Pushed" />
+              <StatTile value={syncStatus.delta?.new ?? 0} label="New" color="var(--green)" />
+              <StatTile value={syncStatus.delta?.updated ?? 0} label="Updated" color="var(--orange)" />
+              <StatTile value={syncStatus.replayed} label="Already current" />
+            </div>
+            {syncStatus.message && (
+              <div style={{ marginTop: 'var(--space-3)' }}>
+                <Alert tone={syncStatus.ok ? 'success' : 'error'}><span data-nogreek>{syncStatus.message}</span></Alert>
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
+
+      {editing && (<>
 
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch' }}>
         This Hannibal is a <strong style={{ color: 'var(--text-primary)' }}>client</strong>. Point it at your
@@ -243,58 +301,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           </div>
         </Card>
       </div>
-
-      {/* Sync */}
-      <div>
-        <SectionLabel>
-          Sync
-          {engagement && <span style={{ color: 'var(--text-secondary)', textTransform: 'none', letterSpacing: 0 }} data-nogreek> · {engagement.name}</span>}
-        </SectionLabel>
-        {!engagement ? (
-          <div className="empty-state" style={{ fontSize: 'var(--text-base)' }}>
-            Select an engagement to push its findings.
-          </div>
-        ) : (
-          <Card padding="var(--space-4)">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginBottom: syncStatus ? 'var(--space-3)' : 0 }}>
-              <Button variant="primary" size="sm" onClick={push} disabled={pushing}>
-                {pushing ? 'Pushing…' : 'Push findings to Command Post'}
-              </Button>
-              {syncStatus?.last_push_at && (
-                <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }} data-nogreek>
-                  last push {syncStatus.last_push_at.slice(0, 16).replace('T', ' ')}
-                </span>
-              )}
-            </div>
-            {/* The ENGAGEMENT ID (not the friendly name) is what operator grants + pushes key
-                on at the Command Post — surface it here, data-nogreek so the copy is verbatim. */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
-              <span style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>Engagement ID</span>
-              <code style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', wordBreak: 'break-all' }} data-nogreek>{engagement.id}</code>
-              <Button variant="ghost" size="sm" onClick={() => copyText(engagement.id, 'Engagement id copied')}>Copy</Button>
-            </div>
-            <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)', lineHeight: 1.5 }}>
-              Grant this <b>id</b> when enrolling operators on the Command Post — the name above is a label, not the id findings push under.
-            </div>
-            {syncStatus && (
-              <>
-                <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-                  <StatTile value={syncStatus.read} label="Read" />
-                  <StatTile value={syncStatus.pushed} label="Pushed" />
-                  <StatTile value={syncStatus.delta?.new ?? 0} label="New" color="var(--green)" />
-                  <StatTile value={syncStatus.delta?.updated ?? 0} label="Updated" color="var(--orange)" />
-                  <StatTile value={syncStatus.replayed} label="Already current" />
-                </div>
-                {syncStatus.message && (
-                  <div style={{ marginTop: 'var(--space-3)' }}>
-                    <Alert tone={syncStatus.ok ? 'success' : 'error'}><span data-nogreek>{syncStatus.message}</span></Alert>
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
-        )}
-      </div>
+      </>)}
 
       {/* My Assignments — pulled from the Command Post (lead-directed work) */}
       <div>
@@ -369,6 +376,17 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           )}
         </Card>
       </div>
+    </div>
+  );
+}
+
+// One labeled status readout in the console grid. Values are data (never ciphered).
+function StatusItem({ label, value, sub, small }: { label: string; value: string; sub?: string; small?: boolean }) {
+  return (
+    <div>
+      <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>{label}</div>
+      <div style={{ fontFamily: MONO, fontSize: small ? 'var(--text-xs)' : 'var(--text-base)', color: 'var(--text-primary)', wordBreak: 'break-all', lineHeight: 1.4 }} data-nogreek>{value}</div>
+      {sub && <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', wordBreak: 'break-all', marginTop: '2px' }} data-nogreek>{sub}</div>}
     </div>
   );
 }
