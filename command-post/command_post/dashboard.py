@@ -656,8 +656,8 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <div class="frieze left" aria-hidden>__MEANDER__</div>
     <div class="frieze right" aria-hidden>__MEANDER__</div>
     <div class="cp-title">
-      <div class="logo" data-text="&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;" role="img" aria-label="Hannibal">&#294;&#916;&#928;&#928;&#921;&#914;&#916;&#321;</div>
-      <div class="status-text">OFFE&#928;S&#921;VE SECUR&#921;TY &#916;SS&#921;ST&#916;&#928;T &middot; COMM&#916;&#928;D POST</div>
+      <div class="logo" data-text="COMM&#916;&#928;D POST" role="img" aria-label="Command Post">COMM&#916;&#928;D POST</div>
+      <div class="status-text">E&#928;G&#916;GEME&#928;T COMM&#916;&#928;D CE&#928;TER</div>
     </div>
   </div>
   <div class="subbar"><div class="subbar-in">
