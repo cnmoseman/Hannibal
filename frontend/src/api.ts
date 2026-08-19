@@ -2022,6 +2022,33 @@ export async function tsGetConfig(): Promise<CpConfig> {
   return r.json();
 }
 
+// Post-enrol tweaks that don't need a fresh token: pause/resume (enabled) and TLS
+// verification. Certs + identity still only change via a new join.
+export async function tsUpdateConfig(patch: Partial<CpConfig>): Promise<CpConfig> {
+  const r = await fetch(`${BASE}/team-server/config`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Rotate the pinned team CA after enrolment (lead rotated it) — PEM text, no new token.
+export async function tsRotateCa(caPem: string): Promise<CpConfig> {
+  const r = await fetch(`${BASE}/team-server/config/ca`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ca_cert: caPem }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `CA update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
 export async function tsTestConnection(): Promise<CpTestResult> {
   const r = await fetch(`${BASE}/team-server/test`, { method: 'POST' });
   if (!r.ok) throw new Error(`Test failed: ${r.status}`);

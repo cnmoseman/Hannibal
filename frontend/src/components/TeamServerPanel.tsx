@@ -3,7 +3,7 @@ import type { Engagement } from '../types';
 import {
   tsGetConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
   tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus, tsGetDeconfliction,
-  fetchOperatorSettings,
+  tsUpdateConfig, tsRotateCa, fetchOperatorSettings,
   type CpConfig, type CpSyncStatus, type CpAssignment, type CpDeconflictTarget,
 } from '../api';
 import { toast } from '../toast';
@@ -32,6 +32,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [join, setJoin] = useState({ base_url: '', operator_id: '', token: '', ca_cert: '', verify_tls: true });
   const [joining, setJoining] = useState(false);
   const [editing, setEditing] = useState(false);   // is the connection-setup modal open
+  const [busy, setBusy] = useState(false);          // a post-enrol config write is in flight
+  const [newCa, setNewCa] = useState('');           // pasted replacement team CA (rotate)
   const [operatorName, setOperatorName] = useState('');   // the human's name from Settings — the ONE operator id
   const [assignments, setAssignments] = useState<CpAssignment[]>([]);
   const [deconfliction, setDeconfliction] = useState<CpDeconflictTarget[]>([]);
@@ -111,6 +113,36 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     finally { setTesting(false); }
   };
 
+  // Pause/resume the connection without touching certs or needing a new token. Disconnect
+  // stops sync (enabled=false) but keeps the enrollment, so Reconnect just flips it back.
+  const setEnabled = async (on: boolean) => {
+    setBusy(true); setError(null); setReach(null);
+    try {
+      setCfg(await tsUpdateConfig({ enabled: on }));
+      toast.success(on ? 'Reconnected to the Command Post' : 'Disconnected — sync paused');
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
+  const setVerify = async (on: boolean) => {
+    setBusy(true); setError(null);
+    try {
+      setCfg(await tsUpdateConfig({ verify_tls: on }));
+      toast.success(`TLS verification ${on ? 'on' : 'off'}`);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
+  const rotateCa = async () => {
+    setBusy(true); setError(null);
+    try {
+      setCfg(await tsRotateCa(newCa));
+      setNewCa('');
+      toast.success('Team CA replaced — verification on');
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
   const push = async () => {
     if (!engagement) return;
     setPushing(true); setError(null);
@@ -122,9 +154,16 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     finally { setPushing(false); }
   };
 
-  const configured = Boolean(cfg.base_url && cfg.client_cert);
-  const statusTone = reach ? (reach.ok ? 'var(--green)' : 'var(--red)') : 'var(--text-muted)';
-  const statusText = reach ? (reach.ok ? 'reachable' : 'unreachable') : (configured ? 'configured · test to confirm' : 'not connected');
+  const configured = Boolean(cfg.base_url && cfg.client_cert);   // enrolled: certs on disk
+  const active = configured && cfg.enabled;                       // enrolled AND syncing
+  const statusTone = reach ? (reach.ok ? 'var(--green)' : 'var(--red)')
+    : !configured ? 'var(--text-muted)'
+    : !cfg.enabled ? 'var(--orange)'
+    : 'var(--text-muted)';
+  const statusText = reach ? (reach.ok ? 'reachable' : 'unreachable')
+    : !configured ? 'not connected'
+    : !cfg.enabled ? 'disconnected · sync paused'
+    : 'configured · test to confirm';
 
   return (
     <div style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
@@ -163,10 +202,16 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-4)' }}>
-          <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !configured}>
+          <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !active}>
             {pushing ? 'Pushing…' : 'Push findings'}
           </Button>
           <Button variant="secondary" size="sm" onClick={test} disabled={testing || !configured}>{testing ? 'Testing…' : 'Test connection'}</Button>
+          {configured && cfg.enabled && (
+            <Button variant="ghost" size="sm" onClick={() => setEnabled(false)} disabled={busy}>{busy ? 'Working…' : 'Disconnect'}</Button>
+          )}
+          {configured && !cfg.enabled && (
+            <Button variant="primary" size="sm" onClick={() => setEnabled(true)} disabled={busy}>{busy ? 'Working…' : 'Reconnect'}</Button>
+          )}
           {engagement && <Button variant="ghost" size="sm" onClick={() => copyText(engagement.id, 'Engagement id copied')}>Copy engagement id</Button>}
           {syncStatus?.last_push_at && (
             <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }} data-nogreek>
@@ -224,6 +269,28 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               {joining ? 'Enrolling…' : 'Enrol with token'}
             </Button>
           </div>
+
+          {/* Post-enrol management — no fresh token needed. Only shown once enrolled. */}
+          {configured && (
+            <>
+              <div style={{ height: 1, background: 'var(--border)', margin: 'var(--space-5) 0' }} />
+              <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Manage this connection</div>
+              <p style={{ margin: 'var(--space-1) 0 var(--space-3)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                Adjust an existing enrolment without a new token. Use Disconnect on the status console to pause syncing.
+              </p>
+              <Toggle checked={cfg.verify_tls} onChange={setVerify} label="Verify TLS"
+                description="Check the Command Post's server cert against the pinned team CA (keep on outside a lab)." />
+              <div style={{ marginTop: 'var(--space-3)' }}>
+                <LabeledTextarea label="Replace team CA (PEM)" value={newCa} onChange={setNewCa}
+                  placeholder="paste a new team CA if your lead rotated it — replaces the pinned one and turns verification on" />
+              </div>
+              <div style={{ marginTop: 'var(--space-3)' }}>
+                <Button variant="secondary" size="sm" onClick={rotateCa} disabled={busy || !newCa.trim()}>
+                  {busy ? 'Working…' : 'Replace CA'}
+                </Button>
+              </div>
+            </>
+          )}
         </Modal>
       )}
 
@@ -233,7 +300,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         <Card padding="var(--space-4)">
           {assignments.length === 0 ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-              No assignments from the Command Post{cfg.enabled ? '' : ' — configure the connection first'}.
+              No assignments from the Command Post{cfg.enabled ? '' : (configured ? ' — reconnect to see them' : ' — configure the connection first')}.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -271,7 +338,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             <div data-nogreek style={{ fontSize: 'var(--text-sm)', color: 'var(--red)' }}>{deconflictErr}</div>
           ) : deconfliction.length === 0 ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-              No team assignments for this engagement yet{cfg.enabled && cfg.base_url ? '' : ' — configure the connection first'}.
+              No team assignments for this engagement yet{cfg.enabled && cfg.base_url ? '' : (configured ? ' — reconnect to see them' : ' — configure the connection first')}.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>

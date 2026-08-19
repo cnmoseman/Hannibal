@@ -138,6 +138,29 @@ def update_cp_config(payload: CommandPostSettingsUpdate) -> CommandPostSettings:
     return _current()
 
 
+class CaRotateRequest(BaseModel):
+    ca_cert: str   # replacement team CA, PEM text (not a path)
+
+
+@router.post("/config/ca", response_model=CommandPostSettings, dependencies=[LocalOnly])
+def rotate_ca(payload: CaRotateRequest) -> CommandPostSettings:
+    """Replace the pinned team CA after enrollment, WITHOUT a new join token — for when
+    the lead rotates the team CA. Takes PEM text, writes it beside the operator's cert
+    (same path join uses), repoints config, and forces verification on (a pasted CA
+    that isn't checked is pointless). Requires an existing enrollment to name the file."""
+    pem = (payload.ca_cert or "").strip()
+    if "-----BEGIN CERTIFICATE-----" not in pem:
+        raise HTTPException(400, "ca_cert must be a PEM certificate")
+    op = get_config().command_post.operator_id
+    if not _OPERATOR_ID_RE.match(op or ""):
+        raise HTTPException(400, "not enrolled yet — join a Command Post first")
+    _CERT_DIR.mkdir(parents=True, exist_ok=True)
+    ca_path = _CERT_DIR / f"{op}-ca.crt"
+    ca_path.write_text(pem, encoding="utf-8")
+    _persist_cp({"ca_cert": str(ca_path), "verify_tls": True})
+    return _current()
+
+
 # ── join a Command Post (self-enrollment) ─────────────────────────────────────
 
 class JoinRequest(BaseModel):

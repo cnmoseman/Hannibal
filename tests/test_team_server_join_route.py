@@ -89,6 +89,47 @@ def test_join_route_requires_base_url_and_token():
         ts.join(ts.JoinRequest(base_url="https://cp:8443", operator_id="carol", token=""))
 
 
+# ── POST /config/ca — rotate the pinned team CA without a new token ────────────
+
+class _CfgOp:
+    """get_config() stand-in whose command_post carries an operator_id."""
+    def __init__(self, operator_id: str):
+        self.command_post = type("CP", (), {"operator_id": operator_id})()
+
+
+def test_rotate_ca_writes_pem_and_repoints(tmp_path, monkeypatch):
+    captured: dict = {}
+    monkeypatch.setattr(ts, "_CERT_DIR", tmp_path / "cp_certs")
+    monkeypatch.setattr(ts, "get_config", lambda: _CfgOp("carol"))
+    monkeypatch.setattr(ts, "_persist_cp", lambda updates: captured.update(updates))
+    dummy = ts.CommandPostSettings(operator_id="carol")
+    monkeypatch.setattr(ts, "_current", lambda: dummy)
+
+    pem = "-----BEGIN CERTIFICATE-----\nnewca\n-----END CERTIFICATE-----\n"
+    out = ts.rotate_ca(ts.CaRotateRequest(ca_cert=pem))
+    assert out is dummy
+    # PEM landed beside the operator's certs and config repoints at it, verify forced on.
+    assert "newca" in (tmp_path / "cp_certs" / "carol-ca.crt").read_text()
+    assert captured["ca_cert"].endswith("carol-ca.crt")
+    assert captured["verify_tls"] is True
+
+
+def test_rotate_ca_rejects_non_pem(monkeypatch):
+    monkeypatch.setattr(ts, "get_config", lambda: _CfgOp("carol"))
+    with pytest.raises(HTTPException) as e:
+        ts.rotate_ca(ts.CaRotateRequest(ca_cert="not a certificate"))
+    assert e.value.status_code == 400
+
+
+def test_rotate_ca_requires_enrollment(monkeypatch):
+    # No operator id yet (never joined) -> refuse; nothing to name the CA file after.
+    monkeypatch.setattr(ts, "get_config", lambda: _CfgOp(""))
+    pem = "-----BEGIN CERTIFICATE-----\nx\n-----END CERTIFICATE-----\n"
+    with pytest.raises(HTTPException) as e:
+        ts.rotate_ca(ts.CaRotateRequest(ca_cert=pem))
+    assert e.value.status_code == 400
+
+
 # ── PATCH /assignments/{id} — accepted set agrees with the Command Post ────────
 
 def test_update_assignment_rejects_assigned(monkeypatch):
