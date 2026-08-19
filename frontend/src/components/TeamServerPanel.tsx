@@ -181,6 +181,18 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             <LabeledInput label="Client key (PEM path)" value={cfg.client_key} onChange={v => set('client_key', v)} placeholder="/home/you/.hannibal/certs/you.key" />
             <LabeledInput label="Team CA (PEM path)" value={cfg.ca_cert} onChange={v => set('ca_cert', v)} placeholder="/home/you/.hannibal/certs/team-ca.crt" />
           </div>
+          {cfg.ca_fingerprint && (
+            <div style={{ marginTop: 'var(--space-3)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)' }}>Team CA fingerprint</span>
+                <code style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', wordBreak: 'break-all' }} data-nogreek>{cfg.ca_fingerprint}</code>
+                <Button variant="ghost" size="sm" onClick={() => copyText(cfg.ca_fingerprint || '', 'CA fingerprint copied')}>Copy</Button>
+              </div>
+              <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)', lineHeight: 1.5 }}>
+                Confirm this matches the fingerprint your lead shares out-of-band — it proves you enrolled against the real Command Post, not an impostor.
+              </div>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
             <Toggle checked={cfg.verify_tls} onChange={v => set('verify_tls', v)} label="Verify TLS"
               description="Verify the Command Post's server certificate (keep on outside a trusted lab)." />

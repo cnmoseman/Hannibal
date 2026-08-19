@@ -13,6 +13,8 @@ can bind 0.0.0.0 (its default), so every route is gated to a loopback peer via
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import ipaddress
 import os
 import re
@@ -65,6 +67,7 @@ class CommandPostSettings(BaseModel):
     client_key: str = ""
     ca_cert: str = ""
     verify_tls: bool = True
+    ca_fingerprint: str = ""   # SHA-256 of the pinned team CA; display-only, verify out-of-band
 
 
 class CommandPostSettingsUpdate(BaseModel):
@@ -77,12 +80,30 @@ class CommandPostSettingsUpdate(BaseModel):
     verify_tls: bool | None = None
 
 
+def _ca_fingerprint(ca_path: str) -> str:
+    """SHA-256 fingerprint of the pinned team CA (first cert in the PEM), formatted like
+    'SHA256:AB:CD:...'. Display-only, so an operator can verify the CA out-of-band against a
+    value their lead shares. Best-effort: a missing/unreadable/garbage file yields ''."""
+    if not ca_path:
+        return ""
+    try:
+        pem = Path(ca_path).read_text(encoding="utf-8")
+        m = re.search(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", pem, re.S)
+        if not m:
+            return ""
+        der = base64.b64decode("".join(m.group(1).split()))
+        h = hashlib.sha256(der).hexdigest().upper()
+        return "SHA256:" + ":".join(h[i:i + 2] for i in range(0, len(h), 2))
+    except Exception:
+        return ""
+
+
 def _current() -> CommandPostSettings:
     cp = get_config().command_post
     return CommandPostSettings(
         enabled=cp.enabled, base_url=cp.base_url, operator_id=cp.operator_id,
         client_cert=cp.client_cert, client_key=cp.client_key, ca_cert=cp.ca_cert,
-        verify_tls=cp.verify_tls,
+        verify_tls=cp.verify_tls, ca_fingerprint=_ca_fingerprint(cp.ca_cert),
     )
 
 

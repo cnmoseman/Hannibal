@@ -2001,6 +2001,7 @@ export async function lockVault(): Promise<VaultStatus> {
 export interface CpConfig {
   enabled: boolean; base_url: string; operator_id: string;
   client_cert: string; client_key: string; ca_cert: string; verify_tls: boolean;
+  ca_fingerprint?: string;
 }
 export interface CpSyncResult {
   read: number; pushed: number; replayed: number; commands: number;
