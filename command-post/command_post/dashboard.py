@@ -1042,6 +1042,11 @@ async function refresh(){
 // ── tabs + operator management (one lead login gates the whole surface) ───────
 const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit'};
 let TAB='overview';
+// Per-tab record of {engagement, time} of the last on-demand load, so switching back
+// within _TAB_TTL skips the network round-trip (over the SSH tunnel to the box) and shows
+// the already-rendered panel instantly. Panels are never blanked on switch, so even a
+// stale tab shows its previous content while a fresh load (when due) lands.
+let _tabLoaded={}, _TAB_TTL=15000;
 function showTab(name){
   TAB=name;
   for(const n in _PANELS){
@@ -1054,10 +1059,15 @@ function showTab(name){
   const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit') && ENGS.length>1;
   pk.style.display=pkShow?'':'none';
   if(!pkShow) closePicker();
+  // Instant switch: skip the reload while this tab's data is still fresh for this engagement.
+  const t=_tabLoaded[name];
+  if(t && t.eng===ENG && (Date.now()-t.ts)<_TAB_TTL) return;
   if(name==='operators'){ loadOperators(); loadAssignments(); }
-  if(name==='assets'){ loadAssets(); }
-  if(name==='coverage'){ loadCoverage(); }
-  if(name==='audit'){ loadAudit(); }
+  else if(name==='assets'){ loadAssets(); }
+  else if(name==='coverage'){ loadCoverage(); }
+  else if(name==='audit'){ loadAudit(); }
+  else return;   // overview refreshes via the 8s poll — nothing to fetch on switch
+  _tabLoaded[name]={eng:ENG,ts:Date.now()};
 }
 async function opApi(method,path,body){
   const opt={method,headers:{}};
