@@ -941,9 +941,10 @@ function renderPicker(){
     if(e.engagement_type) badges+=engBadge(TYPE_HUE[e.engagement_type]||TYPE_HUE.pentest,e.engagement_type);
     if(e.current_phase) badges+=engBadge(PHASE_HUE[e.current_phase]||'#94a3b8',e.current_phase);
     badges+=`<span class="eng-badge">${n} findings</span>`;
-    // Reveal the id in the idrow when the name slot shows a friendly name (type present) or
-    // when active — so the raw id + copy affordance stay reachable either way.
-    const showId=on||!!e.engagement_type;
+    // Reveal the id row only when the friendly name differs from the id — for a
+    // name==id engagement (the new id=name scheme) the row would just repeat the title,
+    // so it's shown only for legacy engagements whose id is not the name.
+    const showId=!!(e.name&&e.name!==e.id);
     return `<div class="eng-card${on?' active':''}" role="option" tabindex="0" aria-selected="${on}" `+
       `data-id="${esc(e.id)}" title="${esc(e.id)}">`+
       `<div class="eng-card-top"><span class="eng-card-name">${esc(e.name||e.id)}</span>`+
