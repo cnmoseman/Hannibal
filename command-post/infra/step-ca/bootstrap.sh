@@ -16,12 +16,10 @@ OUT_DIR="${OUT_DIR:-/certs}"
 CA_URL="${CA_URL:-https://step-ca:9000}"
 PROVISIONER="${PROVISIONER:-admin@team}"
 PASS_FILE="${PASS_FILE:-/tmp/step-prov-pass}"  # cert-init.sh exports the real path
-CERT_TTL="${CERT_TTL:-23h}"                    # under the CA provisioner's default
-                                               # 24h maxTLSCertDuration. Production
-                                               # wants 90d leaves — raise the CA's
-                                               # maxTLSCertDuration (ca.json claims)
-                                               # and bump this. 23h is fine for the
-                                               # ephemeral end-to-end scenario.
+CERT_TTL="${CERT_TTL:-87600h}"                 # 10y default — effectively one-time. cert-init.sh
+                                               # raises admin@team + enroll@team max leaf duration
+                                               # to match, so server + operator leaves are long-lived;
+                                               # the lead's revoke is the kill switch, not expiry.
 
 # issue_server_cert CN CRT KEY SAN...   (serverAuth leaf; one --san per host)
 issue_server_cert() {

@@ -142,7 +142,7 @@ def _sign(csr_pem: str, operator_id: str) -> tuple[str, str] | None:
     provisioner = _cfg("SIGNER_PROVISIONER", "enroll@team")
     pass_file = _cfg("SIGNER_PASS_FILE", "/run/secrets/signer-prov-pass")
     ca_root = _cfg("CA_ROOT", "/certs/root_ca.crt")
-    ttl = _cfg("CERT_TTL", "23h")
+    ttl = _cfg("CERT_TTL", "87600h")   # 10y default — long-lived by design; revoke is the kill switch
 
     # Pre-flight: without the CA root we cannot return a complete {cert, ca}, so do
     # not sign at all (avoids minting a cert the client will reject + a burned token).

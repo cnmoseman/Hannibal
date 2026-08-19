@@ -58,18 +58,34 @@ trap 'rm -f "${PASS_FILE}"' EXIT
 # (DOCKER_STEPCA_INIT_REMOTE_MANAGEMENT=true). Idempotent + non-fatal: if it can't
 # be created the signer falls back to the admin provisioner (SIGNER_PROVISIONER).
 if ! step ca provisioner list 2>/dev/null | grep -q '"enroll@team"'; then
-  echo "[cert-init] adding constrained enroll@team provisioner ..."
+  echo "[cert-init] adding enroll@team provisioner ..."
   if step ca provisioner add enroll@team --type JWK --create \
         --password-file "${PASS_FILE}" \
         --admin-subject "${CA_ADMIN_SUBJECT:-step}" \
         --admin-provisioner "${PROVISIONER}" \
         --admin-password-file "${PASS_FILE}" \
-        --x509-max-dur 24h >/dev/null 2>&1; then
-    echo "[cert-init]   enroll@team added (client leaves, <=24h)"
+        --x509-max-dur "${CERT_TTL}" >/dev/null 2>&1; then
+    echo "[cert-init]   enroll@team added (max ${CERT_TTL})"
   else
     echo "[cert-init]   WARN: enroll@team add failed; signer will use ${PROVISIONER}" >&2
   fi
 fi
+
+# Ensure BOTH provisioners allow long-lived leaves up to CERT_TTL. Long-lived is DELIBERATE:
+# the lead's DB-backed revoke (revoke-operator.sh -> operator_certs.revoked_at, rejected on the
+# very next request) is the kill switch, NOT a 24h expiry. admin@team mints the server + bootstrap
+# certs; enroll@team mints the /v1/enroll operator leaves. Idempotent (update no-ops if already set).
+for _prov in "${PROVISIONER}" enroll@team; do
+  if step ca provisioner update "${_prov}" \
+        --x509-max-dur "${CERT_TTL}" --x509-default-dur "${CERT_TTL}" \
+        --admin-subject "${CA_ADMIN_SUBJECT:-step}" \
+        --admin-provisioner "${PROVISIONER}" \
+        --admin-password-file "${PASS_FILE}" >/dev/null 2>&1; then
+    echo "[cert-init]   ${_prov} max/default leaf dur -> ${CERT_TTL}"
+  else
+    echo "[cert-init]   WARN: could not raise ${_prov} leaf duration" >&2
+  fi
+done
 
 # 3.6 On CA-LEVEL enforcement of the enrollment shape (why it lives in the signer, not
 # here). The signer (signer/policy.py) is the authoritative gate: it refuses any CSR

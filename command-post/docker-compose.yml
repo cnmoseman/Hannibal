@@ -189,7 +189,9 @@ services:
       SIGNER_PROV_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
       SIGNER_PASS_FILE: /tmp/signer/prov-pass
       CA_ROOT: /certs/root_ca.crt
-      CERT_TTL: 23h
+      CERT_TTL: 87600h   # 10y — effectively one-time. The lead's revoke (revoke-operator.sh ->
+                         # operator_certs.revoked_at, rejected on the next request) is the kill
+                         # switch, not expiry. Raise the CA provisioner claims to match (cert-init.sh).
       STEPPATH: /tmp/step-signer
     volumes:
       - certs:/certs:ro
