@@ -158,6 +158,25 @@ class PushClient:
         data = resp.json() if resp.content else {}
         return int(data.get("accepted", len(entries)))
 
+    def push_meta(self, operator_id: str, engagement_id: str, meta: dict) -> dict:
+        """POST this engagement's metadata to /v1/meta so the CP switcher cards can render a
+        friendly name + type/phase badges. Body carries the operator + engagement ids (the CP
+        derives operator_id from the cert and must match) plus the display fields; a missing
+        field defaults to '' server-side. Same 403 handling as the other verbs."""
+        body = {
+            "operator_id": operator_id,
+            "engagement_id": engagement_id,
+            "engagement_name": meta.get("engagement_name") or "",
+            "engagement_type": meta.get("engagement_type") or "",
+            "engagement_phase": meta.get("engagement_phase") or "",
+        }
+        try:
+            resp = self._ensure().post("/v1/meta", json=body)
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        return resp.json() if resp.content else {}
+
     def healthz(self, path: str = "/healthz") -> dict:
         """Probe the CP over the SAME mTLS channel push uses. Returns the healthz
         JSON on success, raises PushError otherwise."""

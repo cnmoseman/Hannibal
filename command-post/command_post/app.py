@@ -226,6 +226,9 @@ class MemoryStore:
         # assignments table.
         self._assignments: list[dict] = []
         self._assignment_seq = 0
+        # Engagement metadata (HC -> CP): engagement_id -> {name, engagement_type,
+        # phase}. PgStore twins this over the engagements table (migration 011).
+        self._engagements: dict[str, dict] = {}
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -479,6 +482,24 @@ class MemoryStore:
         so the metrics picker can surface an engagement whose only activity so far is a
         synced command log."""
         return {eng for (eng, _op) in self.operator_audit}
+
+    # -- engagement metadata (HC -> CP; PgStore twins over the engagements table) --
+    def upsert_engagement(self, engagement_id: str, name: str = "",
+                          engagement_type: str = "", phase: str = "") -> None:
+        """Store (or refresh) one engagement's HC-pushed metadata, keyed by id. HC owns the
+        data and overwrites on every sync, so this is an idempotent upsert — a re-push of the
+        same values just replaces the dict."""
+        if not engagement_id:
+            return
+        self._engagements[engagement_id] = {
+            "name": name or "", "engagement_type": engagement_type or "",
+            "phase": phase or "",
+        }
+
+    def list_engagements(self) -> dict[str, dict]:
+        """All engagement metadata, keyed by id -> {name, engagement_type, phase}. The
+        metrics picker attaches this to each entry (empty strings when an id has no row)."""
+        return {eid: dict(meta) for eid, meta in self._engagements.items()}
 
     # -- Phase-2 batch-tip signatures (append/upsert; PgStore twins over the table) --
     def save_tip_signature(self, engagement_id: str, operator_id: str, seq: int,
@@ -1727,12 +1748,61 @@ def create_app() -> FastAPI:
             })
         return JSONResponse({"engagement_id": engagement_id, "operators": operators})
 
+    # -- Engagement metadata (HC -> CP; operator write: mTLS + RBAC) --------
+    @app.post("/v1/meta")
+    async def push_meta(request: Request) -> JSONResponse:
+        """Upsert one engagement's friendly metadata (name / type / phase) so the CP picker
+        renders a name + type badge + phase badge instead of a bare id. Identity is the
+        client cert (never the body); same trust + RBAC gate as /v1/push. HC owns the data
+        and re-pushes it on every sync, so this is an idempotent overwrite."""
+        # 1. Transport identity -> app-layer trust decision (core.certs).
+        subject, fingerprint = _client_identity(request)
+        if not store.is_trusted_fingerprint(fingerprint or ""):
+            return JSONResponse({"error": "untrusted client certificate"}, 403)
+
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        engagement_id = body.get("engagement_id")
+
+        # Identity is bound to the client certificate — NEVER taken from the body. A body
+        # operator_id that disagrees with the cert is a spoofing attempt.
+        operator_id = certs.operator_id_from_subject(subject)
+        if not operator_id:
+            return JSONResponse(
+                {"error": "client certificate carries no operator identity"}, 403)
+        claimed = body.get("operator_id")
+        if claimed is not None and claimed != operator_id:
+            return JSONResponse(
+                {"error": "operator_id in body does not match client certificate"}, 403)
+        if not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+
+        # 2. Engagement-scoped RBAC — an operator may only stamp metadata for an engagement
+        # they are enrolled in.
+        if not store.is_enrolled(operator_id, engagement_id):
+            return JSONResponse(
+                {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
+
+        # Missing/empty fields default to '' (the picker omits any badge whose field is empty).
+        store.upsert_engagement(
+            engagement_id,
+            name=body.get("engagement_name") or "",
+            engagement_type=body.get("engagement_type") or "",
+            phase=body.get("engagement_phase") or "")
+        return JSONResponse({"engagement_id": engagement_id, "ok": True}, 200)
+
     # -- P2 metrics (viewer Basic auth) — the ops-dashboard data source ------
     @app.get("/v1/metrics")
     async def get_metrics(engagement_id: str | None = None,
                           _viewer: str = Depends(require_viewer)) -> JSONResponse:
         if not engagement_id:
-            # No engagement selected -> the picker list (id + finding count).
+            # No engagement selected -> the picker list. Returns ALL engagements to any
+            # authenticated viewer (no per-caller scoping by design). Each entry carries a
+            # finding count plus HC-pushed metadata (name / type / phase) for the cards.
             counts: dict[str, int] = {}
             for a in store.list_findings():
                 counts[a.engagement_id] = counts.get(a.engagement_id, 0) + 1
@@ -1740,8 +1810,23 @@ def create_app() -> FastAPI:
             # findings yet), so the Audit tab is reachable early in an engagement.
             for eng in store.audit_engagements():
                 counts.setdefault(eng, 0)
-            engs = sorted(({"id": e, "findings": n} for e, n in counts.items()),
-                          key=lambda r: (-r["findings"], r["id"]))
+            # Surface enrolled-but-empty engagements (no findings AND no audit yet, e.g.
+            # Cannae): every engagement any operator is enrolled in, seeded at findings:0,
+            # so the picker card shows up the moment enrollment exists.
+            for op in store.list_operators():
+                for eng in op.get("engagements") or []:
+                    counts.setdefault(eng, 0)
+            meta = store.list_engagements()
+            engs = []
+            for e, n in counts.items():
+                m = meta.get(e, {})
+                engs.append({
+                    "id": e, "findings": n,
+                    "name": m.get("name", ""),
+                    "engagement_type": m.get("engagement_type", ""),
+                    "current_phase": m.get("phase", ""),
+                })
+            engs.sort(key=lambda r: (-r["findings"], r["id"]))
             return JSONResponse({"engagements": engs})
         findings = [_agg_to_dict(a) for a in store.list_findings(engagement_id=engagement_id)]
         commands = store.commands_for(engagement_id)

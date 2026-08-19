@@ -696,6 +696,32 @@ class PgStore:
         rows = self._all("SELECT DISTINCT engagement_id FROM operator_audit")
         return {r["engagement_id"] for r in rows}
 
+    # -- engagement metadata (HC -> CP; migration 011; twins MemoryStore) --------
+    def upsert_engagement(self, engagement_id: str, name: str = "",
+                          engagement_type: str = "", phase: str = "") -> None:
+        """Store (or refresh) one engagement's HC-pushed metadata, keyed on engagement_id.
+        HC owns the data and overwrites on every sync, so this is an idempotent upsert (mirror
+        of _upsert_agg): a re-push of the same values is harmless and bumps updated_at."""
+        if not engagement_id:
+            return
+        self._run(
+            "INSERT INTO engagements (engagement_id, name, engagement_type, phase) "
+            "VALUES (%s,%s,%s,%s) "
+            "ON CONFLICT (engagement_id) DO UPDATE SET "
+            "  name = EXCLUDED.name, engagement_type = EXCLUDED.engagement_type, "
+            "  phase = EXCLUDED.phase, updated_at = now()",
+            (engagement_id, name or "", engagement_type or "", phase or ""))
+
+    def list_engagements(self) -> dict[str, dict]:
+        """All engagement metadata, keyed by id -> {name, engagement_type, phase}. The
+        picker attaches this to each metrics entry (empty strings when an id has no row)."""
+        rows = self._all(
+            "SELECT engagement_id, name, engagement_type, phase FROM engagements")
+        return {r["engagement_id"]: {
+            "name": r["name"] or "", "engagement_type": r["engagement_type"] or "",
+            "phase": r["phase"] or "",
+        } for r in rows}
+
     # -- Phase-2 batch-tip signatures (operator_tip_sig; twins MemoryStore) --------
     _TS_COLS = ("engagement_id, operator_id, seq, entry_hash, alg, sig_b64, "
                 "signer_spki_b64")

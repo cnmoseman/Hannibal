@@ -115,6 +115,31 @@ def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
     }
 
 
+def _read_engagement_meta(engagement_id: str) -> dict | None:
+    """This engagement's display metadata for the CP switcher cards, mirroring the
+    engagement route's row→response mapping: name, scope_json["engagement_type"], and
+    scope_json.get("current_phase","recon"). Best-effort: a locked/missing table, an
+    absent row, or corrupt scope_json yields None and the meta push is simply skipped."""
+    try:
+        with get_conn() as conn:
+            row = conn.execute(
+                "SELECT name, scope_json FROM engagements WHERE id=?",
+                (engagement_id,)).fetchone()
+        if row is None:
+            return None
+        raw = row["scope_json"]
+        scope = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        if not isinstance(scope, dict):
+            scope = {}
+        return {
+            "engagement_name": row["name"] or "",
+            "engagement_type": scope.get("engagement_type") or "",
+            "engagement_phase": scope.get("current_phase", "recon"),
+        }
+    except Exception:
+        return None
+
+
 def _command_to_wire(row: dict) -> dict:
     return {
         "ts": row.get("timestamp") or "",
@@ -544,6 +569,17 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
         res.read = len(wire)
 
         with _client_for(cfg) as client:
+            # Engagement metadata → CP switcher cards. Pushed UNCONDITIONALLY (even with zero
+            # findings, so an enrolled-but-empty engagement still renders name + badges) and
+            # BEFORE the findings loop. FULLY auxiliary/best-effort: a read miss or a meta
+            # push failure must never fail an accepted findings push, so it is swallowed.
+            try:
+                meta = _read_engagement_meta(engagement_id)
+                if meta is not None:
+                    client.push_meta(cfg.operator_id, engagement_id, meta)
+            except Exception:
+                pass
+
             for batch in _chunk(wire, BATCH):
                 r = client.push(cfg.operator_id, engagement_id, batch)
                 if r["replayed"]:

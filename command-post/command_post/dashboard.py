@@ -211,10 +211,8 @@ _PAGE = r"""<!doctype html>
     border-radius:var(--radius-sm);padding:6px 10px;font-family:var(--font-sans);font-size:12px;}
 
   /* Engagement switcher — HC-style card list. HC uses a fixed left sidebar; the CP is a
-     top-bar app, so the same card FORMAT lives in a right-aligned popover here. Data note:
-     /v1/metrics exposes only {id, findings} per engagement, so each card shows the id + a
-     findings count. HC's type/phase/scope badges need engagement metadata not yet returned
-     by /v1/metrics — enrich that endpoint as a follow-up to light those up. */
+     top-bar app, so the same card FORMAT lives in a right-aligned popover here. Each card
+     renders the friendly name plus type/phase badges and a findings count from /v1/metrics. */
   .eng-picker{position:relative;display:inline-block;}
   .eng-picker-btn{display:inline-flex;align-items:center;gap:7px;max-width:260px;
     background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
@@ -772,6 +770,9 @@ const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:
 // single-quoted onclick handlers). Operator ids are also charset-validated
 // server-side; this is defense in depth.
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// mix(hue,pct[,base]) — shared color-mix helper mirrored from HC. Badge fills/borders blend a
+// hue toward transparent; labels blend it toward the primary text color for legibility.
+const mix=(hue,pct,base='transparent')=>`color-mix(in srgb, ${hue} ${pct}%, ${base})`;
 const n=x=>Number(x||0).toLocaleString();
 // Brand cipher (matches src/greekify.ts): ALL-CAPS chrome labels get the wordmark
 // letterforms. DATA (assets, CVEs, agents, engagement ids, numbers) is never ciphered.
@@ -920,17 +921,34 @@ function render(m){
 
 let ENG=null, ENGS=[], LAST='', SEQ=0, _pickerOpen=false;
 // ── engagement switcher (HC-style card list; the <select> became a card popover) ──
-// Each card = engagement id + findings count; the active card gets the accent border /
-// wash / ring treatment and expands to reveal its id (HC's "you are here" affordance).
+// Each card = friendly name + type/phase badges + findings count; the active card (or any
+// card carrying metadata) reveals its id in the idrow with a copy button. Hues mirror HC.
+const TYPE_HUE={red_team:'#ef4444',web_app:'#22c55e',pentest:'#a855f7',vuln_assessment:'#3b82f6'};
+const PHASE_HUE={recon:'#3b82f6',exploration:'#22c55e',exploitation:'#22c55e',
+  'post-exploitation':'#a855f7','lateral-movement':'#f97316',scripting:'#ef4444',
+  reporting:'#eab308',report:'#eab308'};
+// A hue-tinted badge: fill 14%, border 42%, label blended 64% toward --text-primary.
+const engBadge=(hue,label)=>`<span class="eng-badge" `+
+  `style="background:${mix(hue,14)};border-color:${mix(hue,42)};color:${mix(hue,64,'var(--text-primary)')}">`+
+  `${esc(label)}</span>`;
 function renderPicker(){
   const list=document.getElementById('picker-list');
   if(list) list.innerHTML=ENGS.map(e=>{
     const on=e.id===ENG, n=(+e.findings||0);
+    // Badges: type (default pentest hue) and phase (unknown → neutral gray, never blue) only
+    // when their field is present, then always the findings count. No empty pills.
+    let badges='';
+    if(e.engagement_type) badges+=engBadge(TYPE_HUE[e.engagement_type]||TYPE_HUE.pentest,e.engagement_type);
+    if(e.current_phase) badges+=engBadge(PHASE_HUE[e.current_phase]||'#94a3b8',e.current_phase);
+    badges+=`<span class="eng-badge">${n} findings</span>`;
+    // Reveal the id in the idrow when the name slot shows a friendly name (type present) or
+    // when active — so the raw id + copy affordance stay reachable either way.
+    const showId=on||!!e.engagement_type;
     return `<div class="eng-card${on?' active':''}" role="option" tabindex="0" aria-selected="${on}" `+
       `data-id="${esc(e.id)}" title="${esc(e.id)}">`+
-      `<div class="eng-card-top"><span class="eng-card-name">${esc(e.id)}</span>`+
-      `<span class="eng-badge">${n} findings</span></div>`+
-      (on?`<div class="eng-card-idrow"><span class="lbl">ID</span><code>${esc(e.id)}</code>`+
+      `<div class="eng-card-top"><span class="eng-card-name">${esc(e.name||e.id)}</span>`+
+      badges+`</div>`+
+      (showId?`<div class="eng-card-idrow"><span class="lbl">ID</span><code>${esc(e.id)}</code>`+
         `<button type="button" class="eng-card-copy" data-copy="${esc(e.id)}" title="Copy engagement id" aria-label="Copy engagement id">`+
         `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`+
         `</button></div>`:'')+

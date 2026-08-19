@@ -306,3 +306,102 @@ def test_activity_deduped_across_operators(monkeypatch):
     c.post("/v1/activity", headers=_bob, json={"engagement_id": "eng-1", "commands": [cmd]})
     m = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_VIEWER).json()
     assert m["kpis"]["commands"] == 1  # same command deduped, not double-counted
+
+
+# ── engagement metadata store twins (MemoryStore; PgStore twin is docker e2e) ──────
+from command_post.app import MemoryStore  # noqa: E402
+
+
+def test_upsert_engagement_insert_then_update_is_idempotent():
+    s = MemoryStore()
+    assert s.list_engagements() == {}                       # empty to start
+    s.upsert_engagement("eng-1", name="Cannae", engagement_type="red_team", phase="recon")
+    assert s.list_engagements() == {
+        "eng-1": {"name": "Cannae", "engagement_type": "red_team", "phase": "recon"}}
+    # Re-upsert (HC re-pushes every sync): same id overwrites in place, never duplicates.
+    s.upsert_engagement("eng-1", name="Cannae", engagement_type="pentest", phase="reporting")
+    assert s.list_engagements() == {
+        "eng-1": {"name": "Cannae", "engagement_type": "pentest", "phase": "reporting"}}
+
+
+def test_upsert_engagement_ignores_blank_id():
+    s = MemoryStore()
+    s.upsert_engagement("", name="nope")
+    assert s.list_engagements() == {}
+
+
+# ── /v1/meta write endpoint ───────────────────────────────────────────────────────
+_META = {"engagement_id": "eng-1", "engagement_name": "Cannae",
+         "engagement_type": "red_team", "engagement_phase": "recon"}
+
+
+def test_meta_untrusted_is_403(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.post("/v1/meta", json=_META)                      # no client identity
+    assert r.status_code == 403
+
+
+def test_meta_body_operator_mismatch_is_403(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.post("/v1/meta", headers=_ALICE, json={**_META, "operator_id": "bob"})
+    assert r.status_code == 403
+
+
+def test_meta_not_enrolled_is_403(monkeypatch):
+    c = _client(monkeypatch)                                # alice enrolled in eng-1 only
+    r = c.post("/v1/meta", headers=_ALICE, json={**_META, "engagement_id": "eng-9"})
+    assert r.status_code == 403
+
+
+def test_meta_happy_path_populates_picker(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.post("/v1/meta", headers=_ALICE, json=_META)
+    assert r.status_code == 200
+    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    row = next(e for e in d["engagements"] if e["id"] == "eng-1")
+    assert row["name"] == "Cannae" and row["engagement_type"] == "red_team"
+    assert row["current_phase"] == "recon"
+
+
+def test_meta_missing_fields_default_empty(monkeypatch):
+    c = _client(monkeypatch)
+    r = c.post("/v1/meta", headers=_ALICE, json={"engagement_id": "eng-1"})
+    assert r.status_code == 200
+    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    row = next(e for e in d["engagements"] if e["id"] == "eng-1")
+    assert row["name"] == "" and row["engagement_type"] == "" and row["current_phase"] == ""
+
+
+# ── metrics picker: unscoped list carries metadata + enrolled-empty engagements ────
+def test_metrics_unscoped_entries_include_metadata_fields(monkeypatch):
+    c = _client(monkeypatch)
+    _seed(c)
+    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    row = next(e for e in d["engagements"] if e["id"] == "eng-1")
+    # Every entry carries the metadata keys even before HC has pushed any (id-only fallback).
+    assert set(row) >= {"id", "findings", "name", "engagement_type", "current_phase"}
+    assert row["name"] == "" and row["engagement_type"] == "" and row["current_phase"] == ""
+
+
+def test_metrics_lists_enrolled_but_empty_engagement_at_zero(monkeypatch):
+    # alice enrolled in eng-1 AND eng-2 but has pushed nothing: BOTH appear at findings:0.
+    monkeypatch.setenv("COMMAND_POST_TRUSTED_FPS", "aabb")
+    monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1|eng-2")
+    monkeypatch.setenv("COMMAND_POST_VIEWER_USER", "admin")
+    monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "changeme")
+    c = TestClient(importlib.import_module("command_post.app").create_app())
+    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    by_id = {e["id"]: e for e in d["engagements"]}
+    assert by_id["eng-1"]["findings"] == 0 and by_id["eng-2"]["findings"] == 0
+
+
+def test_metrics_metadata_populated_after_meta_upsert(monkeypatch):
+    # Enrolled-empty engagement first shows id-only, then gains badges after a /v1/meta push.
+    c = _client(monkeypatch)
+    before = {e["id"]: e for e in c.get("/v1/metrics", auth=_VIEWER).json()["engagements"]}
+    assert before["eng-1"]["engagement_type"] == ""         # id-only fallback
+    c.post("/v1/meta", headers=_ALICE, json=_META)
+    after = {e["id"]: e for e in c.get("/v1/metrics", auth=_VIEWER).json()["engagements"]}
+    assert after["eng-1"]["name"] == "Cannae"
+    assert after["eng-1"]["engagement_type"] == "red_team"
+    assert after["eng-1"]["current_phase"] == "recon"
