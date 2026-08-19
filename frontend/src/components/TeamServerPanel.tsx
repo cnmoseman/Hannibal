@@ -157,44 +157,23 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         This Hannibal is a <strong style={{ color: 'var(--text-primary)' }}>client</strong>. Point it at your
         team's Command Post, then push this engagement's findings and command log up to it. Enrolling operators
         and the shared dashboard live on the Command Post itself — a separate service.
+        {' '}<strong style={{ color: 'var(--text-primary)' }}>To connect you need one operator certificate, obtained one of two ways — do just one:</strong>{' '}
+        paste a <strong style={{ color: 'var(--text-primary)' }}>cert bundle</strong> your lead gave you into the connection below,
+        or <strong style={{ color: 'var(--text-primary)' }}>enrol with a one-time token</strong> (which fills that connection for you).
       </div>
 
-      {/* Join */}
+      {/* Connection — the real config that actually syncs; BOTH paths land here, so it
+          comes first. Fill it from a cert bundle, or let token enrolment (below) fill it. */}
       <div>
-        <SectionLabel>Join a Command Post</SectionLabel>
+        <SectionLabel>1 · Command Post connection</SectionLabel>
         <Card padding="var(--space-4)">
           <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch', marginBottom: 'var(--space-3)' }}>
-            Have a one-time join token from your lead? Enrol in one step. A key + certificate request are
-            generated <strong style={{ color: 'var(--text-primary)' }}>on this machine</strong> (the private key never
-            leaves), redeemed at the Command Post, and the returned certificate is saved and wired into the
-            connection below.
+            Your team's Command Post URL and your operator certificate — this is what actually connects and syncs.
+            If your lead gave you a <strong style={{ color: 'var(--text-primary)' }}>cert bundle</strong>{' '}
+            (<code data-nogreek>.crt</code> / <code data-nogreek>.key</code> / <code data-nogreek>ca.crt</code> files),
+            point these at those files and hit Save. Only have a <strong style={{ color: 'var(--text-primary)' }}>token</strong>?
+            Skip to <em>token enrolment</em> below — it fills this in for you. <strong style={{ color: 'var(--text-primary)' }}>You need one path, not both.</strong>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
-            <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
-            <LabeledInput label="Your operator ID" value={join.operator_id} onChange={v => setJ('operator_id', v)} placeholder="as assigned by your lead" />
-            <LabeledInput label="Join token" value={join.token} onChange={v => setJ('token', v)} placeholder="one-time token from your lead" />
-          </div>
-          <div style={{ marginTop: 'var(--space-3)' }}>
-            <LabeledTextarea label="Team CA (PEM, from your lead)" value={join.ca_cert} onChange={v => setJ('ca_cert', v)}
-              placeholder="-----BEGIN CERTIFICATE-----&#10;paste the team CA to verify the Command Post's identity&#10;-----END CERTIFICATE-----" />
-          </div>
-          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
-            <Toggle checked={join.verify_tls} onChange={v => setJ('verify_tls', v)} label="Verify TLS"
-              description="Verify the Command Post using the team CA above. Only turn off in a trusted lab." />
-          </div>
-          <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
-            <Button variant="primary" size="sm" onClick={doJoin}
-              disabled={joining || !join.base_url || !join.operator_id || !join.token}>
-              {joining ? 'Joining…' : 'Join Command Post'}
-            </Button>
-          </div>
-        </Card>
-      </div>
-
-      {/* Connection */}
-      <div>
-        <SectionLabel>Command Post connection</SectionLabel>
-        <Card padding="var(--space-4)">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Base URL" value={cfg.base_url} onChange={v => set('base_url', v)} placeholder="https://command-post.team:8443" />
             <LabeledInput label="Operator ID" value={cfg.operator_id} onChange={v => set('operator_id', v)} placeholder="matches your client cert" />
@@ -217,6 +196,39 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               <Alert tone={reach.ok ? 'success' : 'error'}><span data-nogreek>{reach.text}</span></Alert>
             </div>
           )}
+        </Card>
+      </div>
+
+      {/* Token enrolment — OPTIONAL alternative to the cert bundle above; on success it
+          fills the connection form for you (setCfg). The private key never leaves this box. */}
+      <div>
+        <SectionLabel>Or · enrol with a one-time token</SectionLabel>
+        <Card padding="var(--space-4)">
+          <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch', marginBottom: 'var(--space-3)' }}>
+            <strong style={{ color: 'var(--text-primary)' }}>Only if you don't have a cert bundle.</strong> If your lead gave you a
+            one-time <strong style={{ color: 'var(--text-primary)' }}>token</strong> instead, enrol here: a key + certificate request are
+            generated <strong style={{ color: 'var(--text-primary)' }}>on this machine</strong> (your private key never leaves), redeemed at
+            the Command Post, and the returned certificate fills the connection above — no cert files to copy.
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
+            <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
+            <LabeledInput label="Your operator ID" value={join.operator_id} onChange={v => setJ('operator_id', v)} placeholder="as assigned by your lead" />
+            <LabeledInput label="Join token" value={join.token} onChange={v => setJ('token', v)} placeholder="one-time token from your lead" />
+          </div>
+          <div style={{ marginTop: 'var(--space-3)' }}>
+            <LabeledTextarea label="Team CA (PEM, from your lead)" value={join.ca_cert} onChange={v => setJ('ca_cert', v)}
+              placeholder="-----BEGIN CERTIFICATE-----&#10;paste the team CA to verify the Command Post's identity&#10;-----END CERTIFICATE-----" />
+          </div>
+          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-3)' }}>
+            <Toggle checked={join.verify_tls} onChange={v => setJ('verify_tls', v)} label="Verify TLS"
+              description="Verify the Command Post using the team CA above. Only turn off in a trusted lab." />
+          </div>
+          <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
+            <Button variant="primary" size="sm" onClick={doJoin}
+              disabled={joining || !join.base_url || !join.operator_id || !join.token}>
+              {joining ? 'Enrolling…' : 'Enrol with token'}
+            </Button>
+          </div>
         </Card>
       </div>
 
