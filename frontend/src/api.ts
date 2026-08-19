@@ -2022,18 +2022,6 @@ export async function tsGetConfig(): Promise<CpConfig> {
   return r.json();
 }
 
-export async function tsSaveConfig(cfg: Partial<CpConfig>): Promise<CpConfig> {
-  const r = await fetch(`${BASE}/team-server/config`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(cfg),
-  });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    throw new Error(e.detail ?? `Save failed: ${r.status}`);
-  }
-  return r.json();
-}
-
 export async function tsTestConnection(): Promise<CpTestResult> {
   const r = await fetch(`${BASE}/team-server/test`, { method: 'POST' });
   if (!r.ok) throw new Error(`Test failed: ${r.status}`);

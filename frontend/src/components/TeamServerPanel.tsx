@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { Engagement } from '../types';
 import {
-  tsGetConfig, tsSaveConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
+  tsGetConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
   tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus, tsGetDeconfliction,
   fetchOperatorSettings,
   type CpConfig, type CpSyncStatus, type CpAssignment, type CpDeconflictTarget,
@@ -24,7 +24,6 @@ const EMPTY_CFG: CpConfig = {
 
 export function TeamServerPanel({ engagement }: { engagement: Engagement | null }) {
   const [cfg, setCfg] = useState<CpConfig>(EMPTY_CFG);
-  const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [pushing, setPushing] = useState(false);
   const [reach, setReach] = useState<{ ok: boolean; text: string } | null>(null);
@@ -82,27 +81,18 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
 
-  const set = (k: keyof CpConfig, v: string | boolean) => setCfg(c => ({ ...c, [k]: v }));
   const setJ = (k: keyof typeof join, v: string | boolean) => setJoin(j => ({ ...j, [k]: v }));
 
   const doJoin = async () => {
     setJoining(true); setError(null);
     try {
       const result = await tsJoinCommandPost({ ...join, operator_id: operatorName || join.operator_id });
-      setCfg(result);                          // enrolled: fill the connection form
+      setCfg(result);                          // enrolled: connection is now configured
       setJoin(j => ({ ...j, token: '' }));     // one-time token is now spent
+      setEditing(false);                       // token enrol is the sole success path — close the spent form
       toast.success('Joined the Command Post — connection configured');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setJoining(false); }
-  };
-
-  const save = async () => {
-    setSaving(true); setError(null);
-    try {
-      setCfg(await tsSaveConfig({ ...cfg, operator_id: operatorName || cfg.operator_id }));
-      toast.success('Command Post connection saved');
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setSaving(false); }
   };
 
   const test = async () => {
@@ -214,12 +204,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 
       {editing && (
         <Modal onClose={() => setEditing(false)} ariaLabel="Command Post connection setup" maxWidth={600} scroll>
-          <h3 style={{ margin: '0 0 var(--space-1)', fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Command Post connection</h3>
+          <h3 style={{ margin: '0 0 var(--space-1)', fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Connect to the Command Post</h3>
           <p style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            Enrol with a one-time token, or paste the cert bundle your lead gave you — you only need one.
+            Enrol with the one-time token your lead gave you. Your key is generated here and never leaves this machine.
           </p>
 
-          {/* Enrol with a token — the primary, recommended path (the key never leaves this box). */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
             <ReadonlyInput label="Your operator ID" value={operatorName || '— set in Settings —'} hint="Tell your lead this exact name" />
@@ -235,41 +224,6 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               {joining ? 'Enrolling…' : 'Enrol with token'}
             </Button>
           </div>
-
-          <div style={{ height: 1, background: 'var(--border)', margin: 'var(--space-5) 0' }} />
-
-          {/* Cert bundle — the manual alternative; both paths land in this same config. */}
-          <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Or · paste a cert bundle</div>
-          <p style={{ margin: 'var(--space-1) 0 var(--space-3)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            Already have the cert files your lead minted? Point these at them and Save.
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-3)' }}>
-            <LabeledInput label="Base URL" value={cfg.base_url} onChange={v => set('base_url', v)} placeholder="https://command-post.team:8443" />
-            <ReadonlyInput label="Operator ID" value={operatorName || '— set in Settings —'} hint="From Settings › Operator" />
-            <LabeledInput label="Client cert (PEM path)" value={cfg.client_cert} onChange={v => set('client_cert', v)} placeholder="~/.hannibal/certs/you.crt" />
-            <LabeledInput label="Client key (PEM path)" value={cfg.client_key} onChange={v => set('client_key', v)} placeholder="~/.hannibal/certs/you.key" />
-            <LabeledInput label="Team CA (PEM path)" value={cfg.ca_cert} onChange={v => set('ca_cert', v)} placeholder="~/.hannibal/certs/team-ca.crt" />
-          </div>
-          {cfg.ca_fingerprint && (
-            <div style={{ marginTop: 'var(--space-3)', display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-              <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)' }}>Team CA</span>
-              <code style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', wordBreak: 'break-all' }} data-nogreek>{cfg.ca_fingerprint}</code>
-              <Button variant="ghost" size="sm" onClick={() => copyText(cfg.ca_fingerprint || '', 'CA fingerprint copied')}>Copy</Button>
-            </div>
-          )}
-          <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', marginTop: 'var(--space-4)' }}>
-            <Toggle checked={cfg.verify_tls} onChange={v => set('verify_tls', v)} label="Verify TLS" description="Verify the CP's server cert (keep on outside a lab)." />
-            <Toggle checked={cfg.enabled} onChange={v => set('enabled', v)} label="Enabled" description="Mark this connection active." />
-          </div>
-          <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)' }}>
-            <Button variant="primary" size="sm" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save'}</Button>
-            <Button variant="secondary" size="sm" onClick={test} disabled={testing}>{testing ? 'Testing…' : 'Test connection'}</Button>
-          </div>
-          {reach && (
-            <div style={{ marginTop: 'var(--space-3)' }}>
-              <Alert tone={reach.ok ? 'success' : 'error'}><span data-nogreek>{reach.text}</span></Alert>
-            </div>
-          )}
         </Modal>
       )}
 
