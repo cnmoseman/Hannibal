@@ -639,7 +639,16 @@ _PAGE = r"""<!doctype html>
   .notif-main{font-weight:500;color:var(--text-primary);}
   .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
   @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
-</style></head>
+</style><script>/* Apply the saved mode + accent BEFORE first paint so a non-default theme never
+flashes the default (bronze/dark) first. The accent vars are persisted by _applyAccent. */
+(function(){try{var d=document.documentElement;
+  var m=localStorage.getItem('cp.mode');
+  if(m==='light'||m==='dark'||(m==='beige'&&localStorage.getItem('cp.beige')==='1'))d.setAttribute('data-mode',m);
+  var a=localStorage.getItem('cp.accentvars');
+  if(a){var v=JSON.parse(a),s=d.style;
+    s.setProperty('--bronze',v[0]);s.setProperty('--bronze-bright',v[1]);
+    s.setProperty('--bronze-dim',v[2]);s.setProperty('--bronze-bg','rgba('+v[3]+',0.14)');}
+}catch(e){}})();</script></head>
 <body>
 <header>
   <h1 class="sr-only">Hannibal Command Post</h1>
@@ -1653,6 +1662,8 @@ function _applyAccent(t){
   const r=document.documentElement.style;
   r.setProperty('--bronze',t.primary);r.setProperty('--bronze-bright',t.bright);
   r.setProperty('--bronze-dim',t.dim);r.setProperty('--bronze-bg','rgba('+t.rgb+',0.14)');
+  // Persist the resolved vars so the pre-paint <head> script can apply them next load (no flash).
+  try{localStorage.setItem('cp.accentvars',JSON.stringify([t.primary,t.bright,t.dim,t.rgb]));}catch(e){}
 }
 function _saveAccent(id){try{localStorage.setItem('cp.accent',id);}catch(e){}}
 function _getAccent(){try{return localStorage.getItem('cp.accent')||_DEFAULT_ACCENT;}catch(e){return _DEFAULT_ACCENT;}}

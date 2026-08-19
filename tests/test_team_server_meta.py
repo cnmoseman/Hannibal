@@ -123,6 +123,34 @@ def test_read_engagement_meta_none_when_missing_or_error(monkeypatch):
     assert S._read_engagement_meta("eng-1") is None
 
 
+def test_read_all_engagement_meta_returns_every_row(monkeypatch):
+    rows = [
+        {"id": "eng-1", "name": "Cannae",
+         "scope_json": '{"engagement_type": "red_team", "current_phase": "recon"}'},
+        {"id": "eng-2", "name": "Zama", "scope_json": '{"engagement_type": "pentest"}'},
+    ]
+
+    class _Conn:
+        def execute(self, *a):
+            return type("C", (), {"fetchall": lambda self: rows})()
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    monkeypatch.setattr(S, "get_conn", lambda: _Conn())
+    got = dict(S._read_all_engagement_meta())
+    assert got["eng-1"] == {"engagement_name": "Cannae",
+                            "engagement_type": "red_team", "engagement_phase": "recon"}
+    assert got["eng-2"]["engagement_phase"] == "recon"  # defaulted
+    assert len(got) == 2
+
+
+def test_read_all_engagement_meta_empty_on_error(monkeypatch):
+    def boom():
+        raise RuntimeError("db locked")
+    monkeypatch.setattr(S, "get_conn", boom)
+    assert S._read_all_engagement_meta() == []
+
+
 # ── run_once wiring ──────────────────────────────────────────────────────────
 
 def _wire_common(monkeypatch, client):
@@ -133,10 +161,10 @@ def _wire_common(monkeypatch, client):
     monkeypatch.setattr(S.audit_trail, "get_audit_log", lambda *a, **k: [])
     monkeypatch.setattr(S, "_read_full_audit", lambda eng: [])
     monkeypatch.setattr(S, "_save", lambda eng, res: None)
-    monkeypatch.setattr(S, "_read_engagement_meta",
-                        lambda eng: {"engagement_name": "Cannae",
-                                     "engagement_type": "red_team",
-                                     "engagement_phase": "recon"})
+    monkeypatch.setattr(S, "_read_all_engagement_meta",
+                        lambda: [("eng-1", {"engagement_name": "Cannae",
+                                            "engagement_type": "red_team",
+                                            "engagement_phase": "recon"})])
 
 
 def test_run_once_pushes_meta_even_with_zero_findings(monkeypatch):
