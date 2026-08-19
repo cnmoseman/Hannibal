@@ -157,6 +157,14 @@ header "Cloud audit tools (pipx + npm + release)"
 for p in prowler scoutsuite checkov shodan; do
   try sudo env PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin USE_EMOJI=false pipx install "$p"
 done
+# The shodan CLI does `import pkg_resources` at startup, a module that ships with
+# setuptools. Python 3.12+ pipx venvs no longer seed setuptools, and setuptools>=81
+# dropped pkg_resources, so a fresh shodan venv crashes on launch with
+# "ModuleNotFoundError: No module named 'pkg_resources'" (every `shodan host <ip>`
+# fails identically). Inject a pkg_resources-providing setuptools into its venv.
+if command -v shodan >/dev/null 2>&1; then
+  try sudo env PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin USE_EMOJI=false pipx inject shodan "setuptools<81"
+fi
 # CloudSploit — Node app, run from its dir (invoked by absolute path from its yaml).
 if [ ! -d /opt/cloudsploit ]; then
   try sudo git clone --depth 1 https://github.com/aquasecurity/cloudsploit /opt/cloudsploit
