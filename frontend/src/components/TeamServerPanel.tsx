@@ -3,11 +3,12 @@ import type { Engagement } from '../types';
 import {
   tsGetConfig, tsSaveConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
   tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus, tsGetDeconfliction,
+  fetchOperatorSettings,
   type CpConfig, type CpSyncStatus, type CpAssignment, type CpDeconflictTarget,
 } from '../api';
 import { toast } from '../toast';
 import { copyText } from '../clipboard';
-import { Button, StatTile, Alert, Card, Toggle } from './ui';
+import { Button, StatTile, Alert, Card, Toggle, Modal } from './ui';
 
 // Team Server CLIENT tab. This Hannibal is a client of a remote Command Post: it
 // configures the connection (mTLS), then pushes THIS engagement's findings + command
@@ -31,7 +32,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [error, setError] = useState<string | null>(null);
   const [join, setJoin] = useState({ base_url: '', operator_id: '', token: '', ca_cert: '', verify_tls: true });
   const [joining, setJoining] = useState(false);
-  const [editing, setEditing] = useState(false);   // is the collapsible connection setup open
+  const [editing, setEditing] = useState(false);   // is the connection-setup modal open
+  const [operatorName, setOperatorName] = useState('');   // the human's name from Settings — the ONE operator id
   const [assignments, setAssignments] = useState<CpAssignment[]>([]);
   const [deconfliction, setDeconfliction] = useState<CpDeconflictTarget[]>([]);
   const [deconflictErr, setDeconflictErr] = useState<string | null>(null);
@@ -40,6 +42,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     tsGetConfig()
       .then(c => { setCfg(c); setEditing(!(c.base_url && c.client_cert)); })  // open setup only when unconfigured
       .catch(e => setError(e instanceof Error ? e.message : String(e)));
+    fetchOperatorSettings().then(o => setOperatorName(o.name || '')).catch(() => { /* name optional */ });
   }, []);
 
   const loadStatus = useCallback(() => {
@@ -85,7 +88,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const doJoin = async () => {
     setJoining(true); setError(null);
     try {
-      const result = await tsJoinCommandPost(join);
+      const result = await tsJoinCommandPost({ ...join, operator_id: operatorName || join.operator_id });
       setCfg(result);                          // enrolled: fill the connection form
       setJoin(j => ({ ...j, token: '' }));     // one-time token is now spent
       toast.success('Joined the Command Post — connection configured');
@@ -96,7 +99,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const save = async () => {
     setSaving(true); setError(null);
     try {
-      setCfg(await tsSaveConfig(cfg));
+      setCfg(await tsSaveConfig({ ...cfg, operator_id: operatorName || cfg.operator_id }));
       toast.success('Command Post connection saved');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setSaving(false); }
@@ -163,7 +166,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         {configured && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
             <StatusItem label="Operator" value={cfg.operator_id || '—'} />
-            <StatusItem label="Engagement" value={engagement ? engagement.name : 'none selected'} sub={engagement?.id} />
+            <StatusItem label="Engagement" value={engagement ? engagement.name : 'none selected'} sub={engagement && engagement.id !== engagement.name ? engagement.id : undefined} />
             <StatusItem label="Command Post" value={cfg.base_url || '—'} />
             {cfg.ca_fingerprint && <StatusItem label="Team CA · verify out-of-band" value={cfg.ca_fingerprint} small />}
           </div>
@@ -209,7 +212,9 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         )}
       </Card>
 
-      {editing && (<>
+      {editing && (
+        <Modal onClose={() => setEditing(false)} ariaLabel="Command Post connection setup" maxWidth={640} scroll>
+          <h3 style={{ margin: '0 0 var(--space-4)', fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Command Post connection</h3>
 
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-relaxed)', maxWidth: '64ch' }}>
         This Hannibal is a <strong style={{ color: 'var(--text-primary)' }}>client</strong>. Point it at your
@@ -234,7 +239,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Base URL" value={cfg.base_url} onChange={v => set('base_url', v)} placeholder="https://command-post.team:8443" />
-            <LabeledInput label="Operator ID" value={cfg.operator_id} onChange={v => set('operator_id', v)} placeholder="matches your client cert" />
+            <div>
+              <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>Operator ID</div>
+              <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-elevated)' }} data-nogreek>{operatorName || 'set your name in Settings'}</div>
+              <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)' }}>Your identity — set it in Settings &rsaquo; Operator, not here.</div>
+            </div>
             <LabeledInput label="Client cert (PEM path)" value={cfg.client_cert} onChange={v => set('client_cert', v)} placeholder="/home/you/.hannibal/certs/you.crt" />
             <LabeledInput label="Client key (PEM path)" value={cfg.client_key} onChange={v => set('client_key', v)} placeholder="/home/you/.hannibal/certs/you.key" />
             <LabeledInput label="Team CA (PEM path)" value={cfg.ca_cert} onChange={v => set('ca_cert', v)} placeholder="/home/you/.hannibal/certs/team-ca.crt" />
@@ -282,7 +291,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
-            <LabeledInput label="Your operator ID" value={join.operator_id} onChange={v => setJ('operator_id', v)} placeholder="as assigned by your lead" />
+            <div>
+              <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>Your operator ID</div>
+              <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', padding: '9px 11px', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-elevated)' }} data-nogreek>{operatorName || 'set your name in Settings'}</div>
+              <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-1)' }}>From Settings &rsaquo; Operator. Tell your lead this exact name.</div>
+            </div>
             <LabeledInput label="Join token" value={join.token} onChange={v => setJ('token', v)} placeholder="one-time token from your lead" />
           </div>
           <div style={{ marginTop: 'var(--space-3)' }}>
@@ -301,7 +314,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           </div>
         </Card>
       </div>
-      </>)}
+        </Modal>
+      )}
 
       {/* My Assignments — pulled from the Command Post (lead-directed work) */}
       <div>
