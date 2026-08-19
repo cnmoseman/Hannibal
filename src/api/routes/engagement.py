@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import sqlite3
 import uuid
 from datetime import datetime, timezone
 
@@ -23,6 +25,14 @@ router = APIRouter(prefix="/api/engagements", tags=["engagements"])
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _slugify_engagement_id(name: str) -> str:
+    """Human-meaningful engagement id derived from the name, so the id a lead enrolls
+    an operator into is the SAME string the operator sees in HC — no separate uuid to
+    hunt down. Keep letters/digits, collapse every other run to a single '-', and trim
+    stray '-'. Case is preserved: 'Test2' -> 'Test2', 'My Engagement' -> 'My-Engagement'."""
+    return re.sub(r"[^A-Za-z0-9]+", "-", (name or "").strip()).strip("-")
 
 
 def _row_to_response(row: dict) -> EngagementResponse:
@@ -50,7 +60,6 @@ def list_engagements():
 
 @router.post("/", response_model=EngagementResponse, status_code=201)
 def create_engagement(req: CreateEngagementRequest):
-    eid = str(uuid.uuid4())
     ts = _now()
     scope_data = req.scope.model_dump()
     scope_data["current_phase"] = req.current_phase
@@ -63,12 +72,30 @@ def create_engagement(req: CreateEngagementRequest):
 
     scope_json = json.dumps(scope_data)
 
+    # The id IS the name (slugified), not a random uuid — so the Command Post lead
+    # enrolls an operator with the exact string shown in HC. Fall back to a short uuid
+    # only when the name has no id-safe characters; append -2/-3 on a name collision.
+    base = _slugify_engagement_id(req.name) or ("engagement-" + uuid.uuid4().hex[:6])
+
     with get_conn() as conn:
-        conn.execute(
-            """INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'active', ?, ?)""",
-            (eid, req.name, req.description, scope_json, ts, ts),
-        )
+        # Claim the first free id (name, then name-2, name-3, ...). The INSERT is the
+        # real arbiter: a concurrent same-name create can slip past the SELECT probe, so
+        # a PK violation just means "taken" — advance the suffix and retry, never 500.
+        eid = base
+        for n in range(2, 10002):
+            if not conn.execute("SELECT 1 FROM engagements WHERE id=?", (eid,)).fetchone():
+                try:
+                    conn.execute(
+                        """INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at)
+                           VALUES (?, ?, ?, ?, 'active', ?, ?)""",
+                        (eid, req.name, req.description, scope_json, ts, ts),
+                    )
+                    break
+                except sqlite3.IntegrityError:
+                    pass  # lost the race for this id; fall through to the next suffix
+            eid = f"{base}-{n}"
+        else:
+            raise HTTPException(status_code=500, detail="could not allocate a unique engagement id")
 
     return EngagementResponse(
         id=eid, name=req.name, description=req.description,

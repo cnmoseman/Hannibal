@@ -39,9 +39,13 @@ def _friendly(exc: Exception) -> str:
             server_msg = ""
         if code == 403:
             if server_msg:
-                return (f"Command Post rejected the push (403): {server_msg}. "
-                        "This usually means the operator is enrolled for a different "
-                        "engagement — check the engagement ID (not its display name).")
+                msg = f"Command Post rejected the push (403): {server_msg}."
+                # Only the enrollment case gets the engagement-id hint; other 403s
+                # (e.g. body operator_id != cert) would be misled by it.
+                if "enrolled" in server_msg.lower():
+                    msg += (" This usually means the operator is enrolled for a different "
+                            "engagement — check the engagement ID (not its display name).")
+                return msg
             # No JSON body: an nginx-level cert rejection (untrusted / absent cert).
             return ("Command Post rejected the client cert (403): it is not trusted "
                     "or the operator is not enrolled for this engagement.")
