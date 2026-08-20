@@ -285,10 +285,19 @@ and writes a hand-off bundle to `~/operators/<id>/`:
 | `ca.crt` | yes | team CA — the client verifies the CP's TLS against this |
 | `CONNECT.txt` | reference | base URL + which file is which |
 
-Hand the operator their `~/operators/<id>/` folder. In the Hannibal client they set the
-Command Post base URL to `https://<ELASTIC_IP>:<CP_PUBLIC_PORT>`, their client cert + key,
-and the team CA, with **Verify TLS on**. A valid enrolled cert gets `200` on the operator
-API; anything else gets `403`. Certs are short-lived — re-run `mint-operator.sh` to reissue.
+Most of the time you just hand the operator a **one-time join token** and they self-enrol
+from the Team tab of their Hannibal client: they enter the Command Post URL
+(`https://<ELASTIC_IP>:<CP_PUBLIC_PORT>`), their operator id, and the token, and the client
+generates the key, enrols, and stores the returned cert on its own. That token enrol is the
+only in-app way to connect; the paste-a-cert-bundle form was removed. If you use
+`mint-operator.sh` to pre-mint the `~/operators/<id>/` bundle instead, the operator points
+their `config.yaml` at those cert/key/CA files by hand. A valid enrolled cert gets `200` on
+the operator API; anything else gets `403`. Re-run `mint-operator.sh` to reissue a cert.
+
+After enrolling, the operator can pause syncing (Disconnect), resume it (Reconnect), toggle
+Verify TLS, and paste a replacement team CA if you rotate it, all from the Team tab without a
+new token. None of that changes their identity, and none of it is a revoke: to actually cut
+an operator off, revoke on the Command Post (below).
 
 ### Offboard (revoke)
 

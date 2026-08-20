@@ -35,10 +35,20 @@ On the CP box, `scripts/mint-operator.sh <operator-id> [engagement-id]` scripts 
 | `ca.crt` | yes | the team CA, the client verifies the CP's TLS against this |
 | `CONNECT.txt` | reference | base URL + which file is which |
 
-The operator points their Hannibal Client at the CP base URL, sets their cert + key + the team CA, and turns **Verify TLS on**. A valid enrolled cert gets `200`; anything else gets `403`.
+In the Hannibal Client, the operator opens the **Team** tab, chooses **Set up connection**, and enters the Command Post URL, their operator id (the same name the lead enrolled), and the one-time join token. The client generates the key and CSR locally, enrols, and wires in the returned cert on its own, so there is nothing to copy by hand. A valid enrolled cert gets `200`; anything else gets `403`. Token enrolment is the only in-app way to connect: the older paste-a-cert-bundle form has been removed. If a lead pre-mints a bundle with `mint-operator.sh` instead, the operator points `config.yaml` at those files directly.
 
 > [!NOTE]
 > This helper runs the *real* enrollment path. It generates the key and CSR on the box for convenience, but in a stricter setup the operator runs the keygen + CSR themselves so the private key is never handled anywhere but their machine. The endpoint is identical either way.
+
+## Managing the connection after enrolling
+
+Once enrolled, the operator manages the connection from the Team tab without needing a fresh token:
+
+- **Disconnect / Reconnect.** Disconnect pauses syncing but keeps the enrolment, so pushes stop and the status console reads "disconnected." Reconnect turns it back on. This is a local pause, not a revoke: the cert stays valid and trusted on the Command Post.
+- **Verify TLS.** The operator can toggle server-cert verification after enrolling, from the "Manage this connection" panel.
+- **Rotate the team CA.** If the lead rotates the team CA, the operator pastes the new CA into that same panel to replace the pinned one. Verification is turned on when they do, since a pinned CA that is not checked buys nothing.
+
+None of these touch the operator's identity or key. Changing the identity still means a new enrolment with a new token. To cut an operator off for real, the lead revokes on the Command Post (below); a local Disconnect only pauses their own client.
 
 ## Offboarding: `revoke-operator.sh`
 
