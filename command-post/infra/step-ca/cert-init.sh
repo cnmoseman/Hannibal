@@ -23,15 +23,20 @@ CERT_TTL="${CERT_TTL:-87600h}"                # leaf lifetime for both provision
                                              # bootstrap.sh reads the same var.
 STEPPATH="${STEPPATH:-/tmp/step-init}"        # clean, writable ctx for bootstrap+issuance
 ROOT="${OUT_DIR}/root_ca.crt"
+TTL_MARKER="${OUT_DIR}/.cert_ttl_applied"     # records the CERT_TTL last synced to the CA's
+                                             # provisioner claims, so a restart only re-dials
+                                             # the CA when CERT_TTL actually CHANGED.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 export STEPPATH CA_URL OUT_DIR PROVISIONER
 
 mkdir -p "${OUT_DIR}" "${STEPPATH}"
 
 # Push CERT_TTL to both provisioners' x509 max+default leaf duration. Idempotent
-# (each update no-ops if already set); each failure is a non-fatal WARN so the caller
-# controls fatality. $1 = provisioner-password file. Requires trust already bootstrapped.
+# (each update no-ops if already set). $1 = provisioner-password file. Requires trust
+# already bootstrapped. Returns non-zero if ANY update failed, so the caller only
+# records the marker (below) on a FULL success — a partial/failed sync is retried next boot.
 _sync_claims() {
+  _sc_rc=0
   for _prov in "${PROVISIONER}" enroll@team; do
     if step ca provisioner update "${_prov}" \
           --x509-max-dur "${CERT_TTL}" --x509-default-dur "${CERT_TTL}" \
@@ -41,26 +46,48 @@ _sync_claims() {
       echo "[cert-init]   ${_prov} max/default leaf dur -> ${CERT_TTL}"
     else
       echo "[cert-init]   WARN: could not raise ${_prov} leaf duration" >&2
+      _sc_rc=1
     fi
   done
+  return "${_sc_rc}"
 }
 
-# Idempotent short-circuit: full cert set already minted. A restart must stay CA-
-# INDEPENDENT for availability (nginx/command-post/signer gate on this container
-# completing via service_completed_successfully), so we do a BEST-EFFORT, NON-FATAL
-# provisioner-claim resync — enough to push a changed CERT_TTL to the CA when it is
-# reachable — then exit 0 regardless of the CA's state. The root already exists in the
-# certs volume from the first init, so no 120s wait and no `exit 1` on this path.
+# Idempotent short-circuit: full cert set already minted.
 if [ -f "${OUT_DIR}/trust.json" ] && [ -f "${OUT_DIR}/command-post.crt" ] \
    && [ -f "${OUT_DIR}/alice.crt" ] && [ -f "${OUT_DIR}/bob.crt" ]; then
-  echo "[cert-init] certs already present -> best-effort provisioner-claim resync, then skip"
-  if [ -f "${ROOT}" ] && step ca bootstrap --ca-url "${CA_URL}" \
-        --fingerprint "$(step certificate fingerprint "${ROOT}")" --force >/dev/null 2>&1; then
-    _pf="$(mktemp)"; printf '%s' "${PROV_PASS}" > "${_pf}"
-    _sync_claims "${_pf}"
-    rm -f "${_pf}"
+  # Fast path: the provisioner caps were already synced at THIS CERT_TTL. Skip with ZERO
+  # CA I/O — a restart that changes nothing stays CA-INDEPENDENT (no fingerprint/bootstrap
+  # round-trip), preserving startup latency + availability (downstream services gate on
+  # this container via service_completed_successfully).
+  if [ -f "${TTL_MARKER}" ] && [ "$(cat "${TTL_MARKER}" 2>/dev/null)" = "${CERT_TTL}" ]; then
+    echo "[cert-init] certs present, CERT_TTL unchanged (${CERT_TTL}) -> skip"
+    exit 0
+  fi
+  # CERT_TTL changed (or was never recorded): push the new cap to the CA so the signer's
+  # matching --not-after request is not rejected. BOUNDED RETRY (not single-shot) so a
+  # momentarily-unreachable step-ca does not silently leave the cap stale; but still
+  # NON-FATAL — if the CA never answers we defer to the next boot (the marker is only
+  # written on success) rather than wedging the whole stack.
+  echo "[cert-init] certs present, CERT_TTL changed -> resyncing provisioner claims to ${CERT_TTL}"
+  if [ -f "${ROOT}" ]; then
+    _pf="$(mktemp)"; trap 'rm -f "${_pf}"' EXIT
+    printf '%s' "${PROV_PASS}" > "${_pf}"
+    _i=0; _boot=0
+    while [ "${_i}" -lt 30 ]; do
+      if step ca bootstrap --ca-url "${CA_URL}" \
+            --fingerprint "$(step certificate fingerprint "${ROOT}")" --force >/dev/null 2>&1; then
+        _boot=1; break
+      fi
+      _i=$((_i + 1)); sleep 1
+    done
+    if [ "${_boot}" = 1 ] && _sync_claims "${_pf}"; then
+      printf '%s' "${CERT_TTL}" > "${TTL_MARKER}"
+      echo "[cert-init]   provisioner claims resynced -> ${CERT_TTL}"
+    else
+      echo "[cert-init]   WARN: CA unreachable or sync incomplete; deferred to next boot (non-fatal)" >&2
+    fi
   else
-    echo "[cert-init]   WARN: CA not reachable; skipped claim resync (non-fatal)" >&2
+    echo "[cert-init]   WARN: no CA root present; claim resync skipped (non-fatal)" >&2
   fi
   exit 0
 fi
@@ -113,7 +140,10 @@ fi
 # the lead's DB-backed revoke (revoke-operator.sh -> operator_certs.revoked_at, rejected on the
 # very next request) is the kill switch, NOT a 24h expiry. admin@team mints the server + bootstrap
 # certs; enroll@team mints the /v1/enroll operator leaves. Idempotent (update no-ops if already set).
-_sync_claims "${PASS_FILE}"
+# Record the applied CERT_TTL on a full success so later restarts fast-skip the CA round-trip
+# (see the short-circuit above). A partial failure leaves no marker, so the next boot retries.
+# `if` (not bare call) keeps set -e from aborting on a non-fatal provisioner-update failure.
+if _sync_claims "${PASS_FILE}"; then printf '%s' "${CERT_TTL}" > "${TTL_MARKER}"; fi
 
 # 3.6 On CA-LEVEL enforcement of the enrollment shape (why it lives in the signer, not
 # here). The signer (signer/policy.py) is the authoritative gate: it refuses any CSR

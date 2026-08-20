@@ -37,5 +37,5 @@ mkdir -p "$(dirname "${SIGNER_PASS_FILE}")"
 printf '%s' "${SIGNER_PROV_PASSWORD:-}" > "${SIGNER_PASS_FILE}"
 chmod 600 "${SIGNER_PASS_FILE}" 2>/dev/null || true
 
-echo "[signer] ready (provisioner=${SIGNER_PROVISIONER:-admin@team}, ttl=${CERT_TTL:-23h})"
+echo "[signer] ready (provisioner=${SIGNER_PROVISIONER:-admin@team}, ttl=${CERT_TTL:-87600h})"
 exec uvicorn signer.app:app --host 0.0.0.0 --port 9001 --workers 1

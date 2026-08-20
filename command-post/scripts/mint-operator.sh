@@ -37,9 +37,9 @@ mkdir -p "${OUT}"; chmod 700 "${OUT}"
 # 403 "<operator> not enrolled in <id>". The CP has no engagement list to validate
 # against (it learns ids from pushes), so this is surfaced loudly rather than enforced.
 echo ">>> engagement id -> '${ENG}'"
-echo "    ^ must EXACTLY match the HC engagement ID (from HC -> Settings), which for a"
-echo "      real engagement may differ from its display name. The bundled demo"
-echo "      engagements use id == name (e.g. 'Cannae'), so there the two are the same."
+echo "    ^ must EXACTLY match the HC engagement ID the operator's client pushes under"
+echo "      (shown in HC -> Settings / on the engagement card), which may differ from"
+echo "      the display name. Copy it from there rather than assuming it equals the name."
 
 echo "[1/4] issuing join token for '${OP}' (engagements: ${ENG}) ..."
 # ENG may be a comma-separated list -> JSON array (the operator is enrolled in each).

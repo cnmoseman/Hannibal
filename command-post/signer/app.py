@@ -15,7 +15,7 @@ Config (env):
   SIGNER_PROVISIONER      constrained provisioner name (operator:* client, short TTL)
   SIGNER_PASS_FILE        provisioner password file (mounted secret)
   CA_ROOT                 /certs/root_ca.crt (returned to the operator as `ca`)
-  CERT_TTL                leaf lifetime (default 23h; matches the CA claims)
+  CERT_TTL                leaf lifetime (default 87600h/10y; matches the CA claims)
 """
 
 from __future__ import annotations
