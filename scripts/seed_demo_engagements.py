@@ -24,11 +24,19 @@ from src.osint.active_funnel.model import Funnel, Node, NodeType, Stage
 from src.osint.active_funnel.scoring import score_node
 from src.osint.active_funnel.store import save_funnel
 
-CANNAE = "demo-cannae-barca"
-ZAMA = "demo-zama-metellus"
-TREBIA = "demo-trebia-gisco"
-TRASIMENE = "demo-trasimene-hanno"
+# Engagement id == display name, so the id an operator enrols/pushes under is the
+# obvious human label (e.g. "Cannae"), killing the id-vs-display-name mismatch that
+# otherwise fails silently at push time with a 403 "<op> not enrolled in <id>".
+CANNAE = "Cannae"
+ZAMA = "Zama"
+TREBIA = "Trebia"
+TRASIMENE = "Trasimene"
 DEMO_IDS = (CANNAE, ZAMA, TREBIA, TRASIMENE)
+
+# Prior demo ids (before id==name). Wiped alongside the current ids on re-seed so a DB
+# seeded under the old scheme does not keep orphaned demo-* engagements next to the new ones.
+_LEGACY_DEMO_IDS = ("demo-cannae-barca", "demo-zama-metellus",
+                    "demo-trebia-gisco", "demo-trasimene-hanno")
 
 _T0 = datetime(2026, 7, 14, 14, 30, tzinfo=timezone.utc)
 
@@ -2220,13 +2228,16 @@ def _seed_cannae(conn) -> None:
                             "shipping company with a traditional on-prem web estate.",
         "tools": ["nmap", "httpx", "subfinder", "nuclei", "gowitness", "whois", "theHarvester"]}
 
-    for tbl in ("active_funnel_nodes", "active_funnel_state", "osint_findings", "osint_runs",
-                "findings", "audit_log", "report_overrides", "engagement_methodology",
-                "intel_chunks", "autopilot_runs", "pending_commands"):
-        conn.execute(f"DELETE FROM {tbl} WHERE engagement_id=?", (CANNAE,))
-    conn.execute("DELETE FROM engagements WHERE id=?", (CANNAE,))
-    shutil.rmtree(Path("data/engagements") / CANNAE, ignore_errors=True)
-    shutil.rmtree(Path("data/screenshots") / CANNAE, ignore_errors=True)
+    # Wipe the current id AND legacy ids (symmetric with seed()), so a first-run demo can
+    # never leave an orphaned demo-* Cannae row from a DB seeded under the old scheme.
+    for eid in (CANNAE, *_LEGACY_DEMO_IDS):
+        for tbl in ("active_funnel_nodes", "active_funnel_state", "osint_findings", "osint_runs",
+                    "findings", "audit_log", "report_overrides", "engagement_methodology",
+                    "intel_chunks", "autopilot_runs", "pending_commands"):
+            conn.execute(f"DELETE FROM {tbl} WHERE engagement_id=?", (eid,))
+        conn.execute("DELETE FROM engagements WHERE id=?", (eid,))
+        shutil.rmtree(Path("data/engagements") / eid, ignore_errors=True)
+        shutil.rmtree(Path("data/screenshots") / eid, ignore_errors=True)
 
     conn.execute(
         "INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at) "
@@ -2330,8 +2341,8 @@ def seed() -> None:
     ]
 
     with get_conn() as conn:
-        # Idempotent wipe of any prior demo rows.
-        for eid in DEMO_IDS:
+        # Idempotent wipe of any prior demo rows (current + legacy ids).
+        for eid in DEMO_IDS + _LEGACY_DEMO_IDS:
             for tbl in ("active_funnel_nodes", "active_funnel_state", "osint_findings",
                         "osint_runs", "findings", "audit_log", "report_overrides",
                         "engagement_methodology", "intel_chunks", "autopilot_runs",

@@ -192,9 +192,12 @@ services:
       SIGNER_PROV_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
       SIGNER_PASS_FILE: /tmp/signer/prov-pass
       CA_ROOT: /certs/root_ca.crt
-      CERT_TTL: 87600h   # 10y — effectively one-time. The lead's revoke (revoke-operator.sh ->
-                         # operator_certs.revoked_at, rejected on the next request) is the kill
-                         # switch, not expiry. Raise the CA provisioner claims to match (cert-init.sh).
+      CERT_TTL: ${CERT_TTL:-87600h}   # 10y default — effectively one-time; the lead's revoke
+                         # (revoke-operator.sh -> operator_certs.revoked_at, rejected on the next
+                         # request) is the kill switch, not expiry. Reads the SAME ${CERT_TTL} as
+                         # cert-init so the signer's requested leaf duration can never exceed the
+                         # provisioner cap cert-init sets (a mismatch => step-ca 403 "requested
+                         # duration ... more than authorized maximum" => enrollment signing failed).
       STEPPATH: /tmp/step-signer
     volumes:
       - certs:/certs:ro

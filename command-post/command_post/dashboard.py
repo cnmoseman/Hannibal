@@ -719,7 +719,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <h2>Invite an operator</h2>
       <div class="oprow">
         <label>Operator ID<input id="op_id" placeholder="e.g. dana" autocomplete="off"></label>
-        <label>Engagements (comma-separated)<input id="op_engs" placeholder="eng-1, demo-cannae-barca"></label>
+        <label>Engagements (comma-separated)<input id="op_engs" placeholder="Cannae, Zama"></label>
         <button id="op_issue" onclick="opIssue()">Issue join token</button>
       </div>
       <div id="op_msg" class="opmsg"></div>

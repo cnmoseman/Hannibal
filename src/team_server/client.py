@@ -29,7 +29,7 @@ def _friendly(exc: Exception) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         # The app-level rejection carries a JSON body that names the operator and
-        # engagement (e.g. "Carter not enrolled in demo-cannae-barca") — surface it
+        # engagement (e.g. "Carter not enrolled in Cannae") — surface it
         # so an engagement-id mismatch is obvious instead of a generic wall.
         server_msg = ""
         try:
