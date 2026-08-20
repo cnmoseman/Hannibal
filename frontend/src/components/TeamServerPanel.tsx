@@ -125,7 +125,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   };
 
   const setVerify = async (on: boolean) => {
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setReach(null);   // verification change invalidates any prior reach result
     try {
       setCfg(await tsUpdateConfig({ verify_tls: on }));
       toast.success(`TLS verification ${on ? 'on' : 'off'}`);
@@ -278,7 +278,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               <p style={{ margin: 'var(--space-1) 0 var(--space-3)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
                 Adjust an existing enrolment without a new token. Use Disconnect on the status console to pause syncing.
               </p>
-              <Toggle checked={cfg.verify_tls} onChange={setVerify} label="Verify TLS"
+              <Toggle checked={cfg.verify_tls} onChange={setVerify} disabled={busy} label="Verify TLS"
                 description="Check the Command Post's server cert against the pinned team CA (keep on outside a lab)." />
               <div style={{ marginTop: 'var(--space-3)' }}>
                 <LabeledTextarea label="Replace team CA (PEM)" value={newCa} onChange={setNewCa}

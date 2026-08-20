@@ -71,12 +71,10 @@ class CommandPostSettings(BaseModel):
 
 
 class CommandPostSettingsUpdate(BaseModel):
+    # Post-enrol tweaks only. Identity + cert paths are set by /join (from a token) and
+    # the CA by /config/ca (validated PEM) — never repointed through a raw PATCH, so a
+    # local caller can't swap in an arbitrary cert/key path or an unvalidated operator id.
     enabled: bool | None = None
-    base_url: str | None = None
-    operator_id: str | None = None
-    client_cert: str | None = None
-    client_key: str | None = None
-    ca_cert: str | None = None
     verify_tls: bool | None = None
 
 
@@ -96,6 +94,22 @@ def _ca_fingerprint(ca_path: str) -> str:
         return "SHA256:" + ":".join(h[i:i + 2] for i in range(0, len(h), 2))
     except Exception:
         return ""
+
+
+def _pem_has_cert(pem: str) -> bool:
+    """True only if `pem` carries a base64-decodable CERTIFICATE block whose DER begins
+    with an ASN.1 SEQUENCE (0x30) — a plausible X.509 cert, not just the right header
+    wrapped around garbage. Mirrors what _ca_fingerprint decodes, so anything that passes
+    here is a CA the console can also fingerprint. Guards /config/ca from pinning a broken
+    file that would force verify on and then fail every TLS handshake."""
+    m = re.search(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", pem, re.S)
+    if not m:
+        return False
+    try:
+        der = base64.b64decode("".join(m.group(1).split()), validate=True)
+    except Exception:
+        return False
+    return len(der) >= 1 and der[0] == 0x30
 
 
 def _current() -> CommandPostSettings:
@@ -149,8 +163,8 @@ def rotate_ca(payload: CaRotateRequest) -> CommandPostSettings:
     (same path join uses), repoints config, and forces verification on (a pasted CA
     that isn't checked is pointless). Requires an existing enrollment to name the file."""
     pem = (payload.ca_cert or "").strip()
-    if "-----BEGIN CERTIFICATE-----" not in pem:
-        raise HTTPException(400, "ca_cert must be a PEM certificate")
+    if not _pem_has_cert(pem):
+        raise HTTPException(400, "ca_cert must be a valid PEM certificate")
     op = get_config().command_post.operator_id
     if not _OPERATOR_ID_RE.match(op or ""):
         raise HTTPException(400, "not enrolled yet — join a Command Post first")

@@ -383,20 +383,28 @@ def test_get_config_returns_defaults():
                          "client_key", "ca_cert", "verify_tls"}
 
 
-def test_patch_config_roundtrips_to_yaml(tmp_path, monkeypatch):
+def test_patch_config_only_persists_enabled_and_verify(tmp_path, monkeypatch):
     import src.api.routes.team_server as ts_routes
     cfg = tmp_path / "config.yaml"
     cfg.write_text("operator:\n  name: tester\n", encoding="utf-8")
     monkeypatch.setattr(ts_routes, "_CONFIG_PATH", cfg)
 
     client = TestClient(create_app(), client=("127.0.0.1", 5))
+    # Post-enrol, PATCH accepts ONLY enabled + verify_tls. Identity/cert fields change
+    # via /join or /config/ca, so even if a local caller sends them here they are dropped
+    # (the narrowed model can't repoint client_cert to an arbitrary path).
     r = client.patch("/api/team-server/config", json={
-        "base_url": "https://cp.team:8443", "operator_id": "alice", "enabled": True})
+        "enabled": True, "verify_tls": False,
+        "base_url": "https://evil.example:8443", "operator_id": "attacker",
+        "client_cert": "/etc/shadow"})
     assert r.status_code == 200
     import yaml
     written = yaml.safe_load(cfg.read_text(encoding="utf-8"))
-    assert written["command_post"]["base_url"] == "https://cp.team:8443"
-    assert written["command_post"]["operator_id"] == "alice"
     assert written["command_post"]["enabled"] is True
+    assert written["command_post"]["verify_tls"] is False
+    # The narrowed model dropped the identity/cert fields entirely.
+    assert "base_url" not in written["command_post"]
+    assert "operator_id" not in written["command_post"]
+    assert "client_cert" not in written["command_post"]
     # untouched sections survive the atomic rewrite
     assert written["operator"]["name"] == "tester"

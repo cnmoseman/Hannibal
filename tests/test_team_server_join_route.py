@@ -105,11 +105,13 @@ def test_rotate_ca_writes_pem_and_repoints(tmp_path, monkeypatch):
     dummy = ts.CommandPostSettings(operator_id="carol")
     monkeypatch.setattr(ts, "_current", lambda: dummy)
 
-    pem = "-----BEGIN CERTIFICATE-----\nnewca\n-----END CERTIFICATE-----\n"
+    # A real, base64-decodable cert body (DER begins 0x30 0x82 -> ASN.1 SEQUENCE).
+    body = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA"
+    pem = f"-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n"
     out = ts.rotate_ca(ts.CaRotateRequest(ca_cert=pem))
     assert out is dummy
     # PEM landed beside the operator's certs and config repoints at it, verify forced on.
-    assert "newca" in (tmp_path / "cp_certs" / "carol-ca.crt").read_text()
+    assert body in (tmp_path / "cp_certs" / "carol-ca.crt").read_text()
     assert captured["ca_cert"].endswith("carol-ca.crt")
     assert captured["verify_tls"] is True
 
@@ -118,6 +120,16 @@ def test_rotate_ca_rejects_non_pem(monkeypatch):
     monkeypatch.setattr(ts, "get_config", lambda: _CfgOp("carol"))
     with pytest.raises(HTTPException) as e:
         ts.rotate_ca(ts.CaRotateRequest(ca_cert="not a certificate"))
+    assert e.value.status_code == 400
+
+
+def test_rotate_ca_rejects_header_with_garbage_body(monkeypatch):
+    # The footgun: right PEM header, undecodable body. Must be refused BEFORE it is
+    # written + pinned + verify forced on (which would then break every handshake).
+    monkeypatch.setattr(ts, "get_config", lambda: _CfgOp("carol"))
+    bad = "-----BEGIN CERTIFICATE-----\n@@@ not base64 @@@\n-----END CERTIFICATE-----\n"
+    with pytest.raises(HTTPException) as e:
+        ts.rotate_ca(ts.CaRotateRequest(ca_cert=bad))
     assert e.value.status_code == 400
 
 
