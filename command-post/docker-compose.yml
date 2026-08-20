@@ -73,6 +73,9 @@ services:
       PROVISIONER: ${CA_PROVISIONER:-admin@team}
       STEPCA_INIT_PASSWORD: ${STEPCA_INIT_PASSWORD:-changeit-dev-only}
       ENGAGEMENT_ID: ${ENGAGEMENT_ID:-eng-1}
+      # Leaf lifetime cert-init raises both provisioners to (10y = effectively one-time;
+      # the lead's revoke is the kill switch, not expiry). Must match signer/bootstrap.
+      CERT_TTL: ${CERT_TTL:-87600h}
       # Public hostname for the server cert SANs (remote operators verify against
       # the team CA). Empty = in-network names only (lab). See docs/deploy-aws.md.
       SERVER_FQDN: ${SERVER_FQDN:-}

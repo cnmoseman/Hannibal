@@ -13,6 +13,12 @@ CA_HOME="${CA_HOME:-/stepca}"                 # step-ca's shared home (ro); root
 PROVISIONER="${PROVISIONER:-admin@team}"
 PROV_PASS="${STEPCA_INIT_PASSWORD:-}"         # == step-ca's DOCKER_STEPCA_INIT_PASSWORD
 ENGAGEMENT="${ENGAGEMENT_ID:-eng-1}"
+CERT_TTL="${CERT_TTL:-87600h}"                # leaf lifetime for both provisioners (10y =
+                                             # effectively one-time; revoke is the kill switch).
+                                             # Default here so `set -u` never kills the script
+                                             # if compose/.env forgets to pass it (matches
+                                             # bootstrap.sh + signer). Referenced below + sourced
+                                             # bootstrap.sh reads the same var.
 STEPPATH="${STEPPATH:-/tmp/step-init}"        # clean, writable ctx for bootstrap+issuance
 ROOT="${OUT_DIR}/root_ca.crt"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
