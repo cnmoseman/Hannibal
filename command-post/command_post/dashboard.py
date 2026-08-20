@@ -1166,8 +1166,9 @@ async function loadAssets(){
       opApi('GET','/admin/assets?engagement_id='+encodeURIComponent(ENG)),
       opApi('GET','/admin/operators').catch(()=>({operators:[]}))]);
     ASSETS=a.assets||[];
-    // Only operators enrolled in THIS engagement can take an assignment here.
-    const eligible=(ops.operators||[]).filter(o=>(o.engagements||[]).includes(ENG));
+    // Only ACTIVE operators enrolled in THIS engagement can take an assignment here —
+    // a revoked operator's certs are untrusted, so assigning them work is a dead end.
+    const eligible=(ops.operators||[]).filter(o=>o.status!=='revoked'&&(o.engagements||[]).includes(ENG));
     document.getElementById('asset_op').innerHTML='<option value="">assign selected to&hellip;</option>'+
       eligible.map(o=>`<option value="${esc(o.id)}">${esc(o.id)}</option>`).join('');
     ASSET_SEL.clear(); renderAssets();

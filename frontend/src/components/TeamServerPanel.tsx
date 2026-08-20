@@ -75,6 +75,15 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   }, [cfg.enabled, cfg.base_url, engagement?.id]);
   useEffect(() => { loadDeconfliction(); }, [loadDeconfliction]);
 
+  // Poll both panels while connected so lead-directed work appears without a manual
+  // reload. Without this, My Assignments only refetches on a config change and Team
+  // Coverage only on an engagement switch, so a mid-session assignment stays invisible.
+  useEffect(() => {
+    if (!cfg.enabled || !cfg.base_url) return;
+    const id = setInterval(() => { loadAssignments(); loadDeconfliction(); }, 30000);
+    return () => clearInterval(id);
+  }, [cfg.enabled, cfg.base_url, loadAssignments, loadDeconfliction]);
+
   const setAssignStatus = async (id: number, status: string) => {
     try {
       const updated = await tsSetAssignmentStatus(id, status);
