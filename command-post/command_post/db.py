@@ -8,14 +8,18 @@ infra/postgres/001_schema.sql and every write persists there. The handler in
 app.py is UNCHANGED; swap the store and the same code runs on Postgres.
 
 It stores what `core/` computes; it never re-derives merge/idempotency/audit
-logic. psycopg (v3), synchronous, single autocommit connection under a lock.
+logic. psycopg (v3), synchronous, over a bounded connection pool (a connection
+borrowed per operation) — no longer one shared connection behind a global lock.
 
 TWO P0 CONSTRAINTS baked into this design, to lift before real load:
-  * SINGLE WORKER ONLY. One connection under an RLock is safe only at
-    `--workers 1` (the compose CMD). With multiple workers/processes, concurrent
-    pushes race on the `audit_chain.seq` PK and can lose a merge. Raising workers
-    requires per-request connections + a DB-side merge (SELECT ... FOR UPDATE or
-    an upsert that unions in-DB) instead of read-all / write-all here.
+  * SEQ-ASSIGNED WRITES STILL NEED A DB-SIDE GUARD BEFORE >1 WORKER. Independent
+    DB ops now run concurrently via the pool, but the audit writers whose `seq` is
+    computed in app.py (read chain-tip, then INSERT here) are not yet serialized in
+    the DB, so with multiple workers/threads two concurrent same-(engagement,
+    operator) batches can compute the same seq and collide on the `audit_chain` /
+    `operator_audit` PK. Raising workers requires a per-(engagement,operator)
+    advisory lock spanning read-tip + insert (see add_operator_audit) — a change
+    that reaches into app.py's seq assignment, so it is deliberately left out here.
   * O(N) PER PUSH. The `aggregates` getter SELECTs every findings_agg row and the
     setter upserts the whole merged map, so a push costs O(table), not O(batch) —
     fine for prototype volumes, a quadratic cliff for a long engagement. Fix is to
@@ -151,64 +155,165 @@ class _AuditList(list):
 
 
 # --------------------------------------------------------------------------- #
+# Connection pool — one borrowed connection PER operation, so independent DB ops
+# run concurrently instead of serializing on a single connection under a global
+# lock. Autocommit connections carry no cross-op state, so a healthy one returns
+# to the free list for reuse; a connection that errored or dropped is closed and
+# a fresh one opened on the next borrow (preserving the old reconnect-on-drop).
+# --------------------------------------------------------------------------- #
+def _conn_closed(conn: Any) -> bool:
+    return bool(getattr(conn, "closed", False))
+
+
+def _conn_usable(conn: Any) -> bool:
+    """Reusable unless closed or the driver flagged it broken. psycopg3 sets ``.broken`` only
+    when a connection is unrecoverable (network drop / protocol desync); an ordinary statement
+    or transaction error leaves the connection healthy and reusable."""
+    if conn is None or _conn_closed(conn):
+        return False
+    return not bool(getattr(conn, "broken", False))
+
+
+def _conn_needs_rollback(conn: Any) -> bool:
+    """True only when the connection sits in an open/aborted transaction (psycopg
+    TransactionStatus INTRANS=2 / INERROR=3) that must be cleared before reuse. Autocommit
+    connections are IDLE=0 after a failed statement, so this returns False — no rollback,
+    no churn."""
+    try:
+        return int(getattr(getattr(conn, "info", None), "transaction_status", 0)) in (2, 3)
+    except Exception:
+        return False
+
+
+def _safe_close(conn: Any) -> None:
+    if conn is None:
+        return
+    try:
+        conn.close()
+    except Exception:  # pragma: no cover - best-effort teardown
+        pass
+
+
+class _ConnectionPool:
+    """Small thread-safe pool of connections. `connect` opens a fresh connection;
+    `maxsize` bounds how many are checked out at once (a BoundedSemaphore blocks a
+    borrow past the cap until one is returned). The internal lock guards only the
+    free list, never DB I/O, so borrowers never serialize on each other."""
+
+    def __init__(self, connect, maxsize: int = 10) -> None:
+        if maxsize < 1:
+            raise ValueError("pool maxsize must be >= 1")
+        self._connect = connect
+        self._sem = threading.BoundedSemaphore(maxsize)
+        self._lock = threading.Lock()
+        self._free: list = []
+
+    def _take(self):
+        with self._lock:
+            while self._free:
+                conn = self._free.pop()
+                if not _conn_closed(conn):
+                    return conn
+        return self._connect()
+
+    @contextmanager
+    def connection(self):
+        self._sem.acquire()
+        conn = None
+        try:
+            conn = self._take()
+            yield conn
+        except BaseException:
+            # Only a genuinely BROKEN connection is dropped. A healthy connection whose op
+            # merely raised (a rolled-back transaction, a unique-violation the caller catches)
+            # is reset if needed and RETURNED to the pool — not churned open/closed on every
+            # error the way the first cut did.
+            if _conn_usable(conn):
+                if _conn_needs_rollback(conn):
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        _safe_close(conn)
+                        conn = None
+                if conn is not None:
+                    with self._lock:
+                        self._free.append(conn)
+                    conn = None
+            else:
+                _safe_close(conn)
+                conn = None
+            raise
+        else:
+            if conn is not None and not _conn_closed(conn):
+                with self._lock:
+                    self._free.append(conn)
+            else:
+                _safe_close(conn)
+        finally:
+            self._sem.release()
+
+    def close(self) -> None:
+        with self._lock:
+            free, self._free = self._free, []
+        for conn in free:
+            _safe_close(conn)
+
+
+# --------------------------------------------------------------------------- #
 # PgStore
 # --------------------------------------------------------------------------- #
 class PgStore:
     """Postgres-backed store with MemoryStore's exact interface."""
 
-    def __init__(self, dsn: str) -> None:
+    def __init__(self, dsn: str, max_connections: int = 10) -> None:
         # Lazy driver import — never at module load (pure-core tests need none).
         import psycopg
         from psycopg.rows import dict_row
         from psycopg.types.json import Json
 
-        self._psycopg = psycopg
-        self._dict_row = dict_row
         self._Json = Json
         self.dsn = dsn
-        self._lock = threading.RLock()
-        self._conn = psycopg.connect(dsn, autocommit=True, row_factory=dict_row)
+        # A connection per operation from a bounded pool — no more single shared
+        # connection serialized behind a process-global lock. Each connection is
+        # autocommit; multi-statement atomic ops use _transaction() below.
+        self._pool = _ConnectionPool(
+            lambda: psycopg.connect(dsn, autocommit=True, row_factory=dict_row),
+            maxsize=max_connections,
+        )
         self.ledger = _PgLedger(self)
         # Off-box audit mirror sink; wired by create_app after the sink is built. None
         # means mirroring is disabled — PgStore behaves exactly as before.
         self.mirror: Any = None
 
-    # -- low-level (single connection, lock-guarded, reconnect-on-drop) -------
+    # -- low-level (pooled connection per op, reconnect-on-drop) --------------
     def _json(self, obj: Any):
         return self._Json(obj)
 
-    def _cursor(self):
-        # Revive a dropped connection so a restarted Postgres doesn't wedge the app.
-        if self._conn.closed:
-            self._conn = self._psycopg.connect(
-                self.dsn, autocommit=True, row_factory=self._dict_row)
-        return self._conn.cursor()
-
     def _all(self, sql: str, params: tuple = ()) -> list[dict]:
-        with self._lock:
-            with self._cursor() as cur:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
                 cur.execute(sql, params)
                 return cur.fetchall()
 
     def _run(self, sql: str, params: tuple = ()) -> None:
-        with self._lock:
-            with self._cursor() as cur:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
                 cur.execute(sql, params)
 
     @contextmanager
     def _transaction(self):
-        """Run several statements atomically. The connection is autocommit, so
-        psycopg's transaction() issues an explicit BEGIN/COMMIT (ROLLBACK on error)
-        around the block — used by multi-write ops like add_operator."""
-        with self._lock:
-            with self._conn.transaction():
-                with self._cursor() as cur:
+        """Run several statements atomically on ONE borrowed connection. The
+        connection is autocommit, so psycopg's transaction() issues an explicit
+        BEGIN/COMMIT (ROLLBACK on error) around the block — used by multi-write
+        ops like add_operator. Because the whole block holds a single connection,
+        the statements are on the same transaction, not spread across the pool."""
+        with self._pool.connection() as conn:
+            with conn.transaction():
+                with conn.cursor() as cur:
                     yield cur
 
     def close(self) -> None:
-        with self._lock:
-            if not self._conn.closed:
-                self._conn.close()
+        self._pool.close()
 
     # -- schema migrations: bring an existing pgdata volume up to date -------
     def apply_migrations(self, directory=None) -> list[str]:
@@ -238,8 +343,8 @@ class PgStore:
         available = mig.discover_migrations(directory)
         if not available:
             return []
-        with self._lock:
-            with self._cursor() as cur:
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
                 cur.execute(
                     "CREATE TABLE IF NOT EXISTS schema_migrations ("
                     "  filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())")
@@ -851,5 +956,45 @@ class PgStore:
 
     @property
     def events(self) -> list[_EventRow]:
-        # Only /healthz reads this (len). Kept for interface parity.
+        # Kept for interface parity with MemoryStore; /healthz uses health_stats().
         return self.events_for(None)
+
+    def health_stats(self) -> dict[str, int]:
+        """Cheap row counts for /healthz — ONE round-trip of COUNT(*) subselects,
+        so the 5s poll never SELECTs + materializes every findings/events/audit row
+        (which the aggregates/events/audit properties would do just to len() them)."""
+        rows = self._all(
+            "SELECT (SELECT COUNT(*) FROM findings_agg) AS findings, "
+            "       (SELECT COUNT(*) FROM event_log)    AS events, "
+            "       (SELECT COUNT(*) FROM audit_chain)  AS audit")
+        r = rows[0]
+        return {"findings": int(r["findings"]), "events": int(r["events"]),
+                "audit_len": int(r["audit"])}
+
+    # -- retention / rollup (R4) --------------------------------------------
+    # High-volume tables grow without bound. This prunes ONLY the safe-to-expire
+    # transient ledger — the `idempotency` table, whose rows are replay-suppression
+    # markers with no value once their window has passed. It is deliberately
+    # NARROW:
+    #   * NEVER the hash-chained audit tables (operator_audit, audit_chain).
+    #     Deleting or rolling up rows there breaks chain verification
+    #     (core.operator_audit.verify_operator_chain / the management chain), so
+    #     safe archival of those is DEFERRED, not done here.
+    #   * NOT event_log — it is the pull cursor's backing store; dropping aged rows
+    #     would strand a lagging operator mid-cursor.
+    #   * NOT command_log — it is a deduped cross-operator aggregate, not transient.
+    # Not auto-wired: no background deleter is started here. CP invokes this
+    # explicitly (a maintenance route / operator-run sweep) when it wants a prune.
+    def prune_expired(self, retention_days: int = 30) -> int:
+        """Delete `idempotency` rows older than `retention_days`; return the row
+        count removed. A non-positive window is rejected so this can never become a
+        prune-everything footgun. Autocommit pooled op — atomic on its own."""
+        if retention_days <= 0:
+            raise ValueError("retention_days must be >= 1")
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "DELETE FROM idempotency "
+                    "WHERE created_at < now() - make_interval(days => %s)",
+                    (retention_days,))
+                return int(cur.rowcount)

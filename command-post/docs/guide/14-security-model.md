@@ -53,7 +53,7 @@ These must always hold:
 - **Management is lead-auth only** and unreachable through the operator door.
 - **Operators are scoped to themselves**: they read and patch **only their own** assignments, may set status only (`in_progress`/`done`, never `assigned`), and can never assign work to anyone.
 - **Push is engagement-scoped**: an operator may push only to engagements it is enrolled in, checked live per request.
-- **Every add / revoke / grant / assign / push is audited** into the hash-chained log.
+- **Every add / revoke / grant / assign / push is audited** into the hash-chained log. This management chain is **keyless and self-anchored** by design (accepted, tracked): the hash linkage alone catches only an in-place edit/reorder/splice of a store you already hold — real tamper-evidence against a wholesale rewrite or tail truncation comes from the **off-box mirror + reconciliation**, which must be configured in production. See [15. Audit chain](15-audit-chain.md).
 
 ## Trust is live
 

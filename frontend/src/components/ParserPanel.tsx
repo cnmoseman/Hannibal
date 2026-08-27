@@ -381,7 +381,7 @@ export function ParserPanel({ engagement }: Props) {
           ScoutSuite / Prowler / CloudFox, gowitness captures, and more.
           Takes <code>.json</code>, <code>.xml</code>, <code>.csv</code>, <code>.db</code>, or <code>.zip</code>. Click to browse.
         </div>
-        <input ref={inputRef} type="file" multiple accept=".json,.zip,.db,.csv" style={{ display: 'none' }}
+        <input ref={inputRef} type="file" multiple accept=".json,.xml,.zip,.db,.csv" style={{ display: 'none' }}
           onChange={e => { addFiles(e.target.files); e.target.value = ''; }} />
 
         {files.length > 0 && (
@@ -592,15 +592,18 @@ export function ParserPanel({ engagement }: Props) {
 function TargetRow({ t, selected, onSelect }: { t: ParseTarget; selected: boolean; onSelect: () => void }) {
   return (
     <div style={{ paddingBottom: 6 }}>
-      <div onClick={onSelect}
-        style={{ ...CARD, cursor: 'pointer', borderColor: selected ? 'var(--purple)' : 'var(--border)', display: 'flex', gap: 10, alignItems: 'center' }}>
+      {/* Real <button> (not a bare div): keyboard-operable, and opens the detail drawer —
+          hence aria-haspopup="dialog". Native button chrome neutralized to keep the card look. */}
+      <button type="button" onClick={onSelect} aria-haspopup="dialog" aria-label={`Target ${t.name} — open details`}
+        style={{ ...CARD, appearance: 'none', font: 'inherit', textAlign: 'left', width: '100%', cursor: 'pointer',
+          borderColor: selected ? 'var(--purple)' : 'var(--border)', display: 'flex', gap: 10, alignItems: 'center' }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: SEV_COLOR[t.severity], flexShrink: 0 }} />
         <span style={{ ...MONO, fontSize: 'var(--text-base)', color: t.enabled ? 'var(--text-primary)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
         <Badge color="var(--text-muted)" title={typeInfo(t.type)}>{t.type}</Badge>
         {t.tags.map(tag => <Badge key={tag} color={tagColor(tag)} title={tagInfo(tag)}>{tag}</Badge>)}
         <span style={{ marginLeft: 'auto', ...MONO, fontSize: 'var(--text-base)', color: SEV_COLOR[t.severity], flexShrink: 0 }}>{t.score}</span>
         <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-base)', flexShrink: 0 }}>›</span>
-      </div>
+      </button>
     </div>
   );
 }

@@ -12,7 +12,7 @@ import {
   loadTemplates, addTemplate, removeTemplate, type EngTemplate,
 } from '../engagementMeta';
 import { subscribeScans, scanningKey } from '../scanManager';
-import { Button, Modal } from './ui';
+import { Button, Disclosure, Modal, Toggle } from './ui';
 
 type SortKey = 'recent' | 'created' | 'name' | 'type' | 'manual';
 
@@ -127,24 +127,24 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
   return (
     <div style={{ borderTop: '1px solid var(--border)', paddingTop: 0 }}>
       {/* Header row - click to expand/collapse entire tools section */}
-      <div
-        onClick={() => setToolsOpen(x => !x)}
-        style={{
-          cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+      <Disclosure
+        open={toolsOpen}
+        onToggle={() => setToolsOpen(x => !x)}
+        summaryStyle={{
+          display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
           padding: '10px 0', userSelect: 'none',
         }}
+        summary={<>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--purple)' }}>{toolsOpen ? '▾' : '▸'}</span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', flex: 1 }}>
+            Tools
+          </span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
+            color: totalEnabled === availableTools.length ? 'var(--green)' : totalEnabled === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
+            {totalEnabled}/{availableTools.length} enabled
+          </span>
+        </>}
       >
-        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--purple)' }}>{toolsOpen ? '▾' : '▸'}</span>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', flex: 1 }}>
-          Tools
-        </span>
-        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-          color: totalEnabled === availableTools.length ? 'var(--green)' : totalEnabled === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
-          {totalEnabled}/{availableTools.length} enabled
-        </span>
-      </div>
-
-      {toolsOpen && (
         <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflow: 'hidden', marginBottom: 'var(--space-1)' }}>
           {/* Global all/none */}
           <div style={{ display: 'flex', gap: 'var(--space-1-5)', padding: '7px 10px', background: 'var(--bg-surface)', borderBottom: '1px solid var(--border)' }}>
@@ -163,26 +163,26 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
               return (
                 <div key={cat} style={{ borderBottom: '1px solid var(--border)' }}>
                   {/* Category header */}
-                  <div
-                    onClick={() => setOpenCategory(isOpen ? null : cat)}
-                    style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)', padding: '9px 12px',
-                             cursor: 'pointer', background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                  <Disclosure
+                    open={isOpen}
+                    onToggle={() => setOpenCategory(isOpen ? null : cat)}
+                    summaryStyle={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)', padding: '9px 12px',
+                             background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                    summary={<>
+                      <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', fontSize: 'var(--text-md)', width: 16, textAlign: 'center', flexShrink: 0 }}>
+                        {CAT_ICON[cat] ?? '○'}
+                      </span>
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
+                        {cat}
+                      </span>
+                      <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)',
+                        color: enabledInCat === catTools.length ? 'var(--green)' : enabledInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
+                        {enabledInCat}/{catTools.length}
+                      </span>
+                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginLeft: 'var(--space-1)' }}>{isOpen ? '▾' : '▸'}</span>
+                    </>}
                   >
-                    <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', fontSize: 'var(--text-md)', width: 16, textAlign: 'center', flexShrink: 0 }}>
-                      {CAT_ICON[cat] ?? '○'}
-                    </span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
-                      {cat}
-                    </span>
-                    <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)',
-                      color: enabledInCat === catTools.length ? 'var(--green)' : enabledInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
-                      {enabledInCat}/{catTools.length}
-                    </span>
-                    <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginLeft: 'var(--space-1)' }}>{isOpen ? '▾' : '▸'}</span>
-                  </div>
-
-                  {/* Tools inside category */}
-                  {isOpen && (
+                    {/* Tools inside category */}
                     <div style={{ background: 'var(--bg-black)', padding: 'var(--space-1) var(--space-2-5) var(--space-2) var(--space-2-5)' }}>
                       <div style={{ display: 'flex', gap: 'var(--space-1-5)', marginBottom: 'var(--space-1-5)', paddingLeft: 'var(--space-1)' }}>
                         <Button variant="secondary" size="sm" style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
@@ -201,12 +201,12 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
                               opacity: isEnabled ? 1 : 0.6,
                             }}>
                               {/* Toggle switch */}
-                              <button onClick={() => onToggle(tool.name)}
-                                style={{ marginTop: 2, flexShrink: 0, width: 32, height: 18, borderRadius: 9, border: 'none',
-                                         cursor: 'pointer', background: isEnabled ? 'var(--purple)' : 'var(--border)', position: 'relative' }}>
-                                <span style={{ position: 'absolute', top: 2, left: 2, width: 14, height: 14, borderRadius: '50%',
-                                               background: '#fff', transform: `translateX(${isEnabled ? 14 : 0}px)`, transition: 'transform 0.15s var(--ease-out)' }} />
-                              </button>
+                              <Toggle
+                                checked={isEnabled}
+                                onChange={() => onToggle(tool.name)}
+                                ariaLabel={`${tool.name} — ${isEnabled ? 'enabled' : 'disabled'}`}
+                                style={{ marginTop: 1 }}
+                              />
                               <div style={{ flex: 1, minWidth: 0 }}>
                                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-1-5)', flexWrap: 'wrap', marginBottom: 1 }}>
                                   <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-primary)', fontWeight: 600 }}>{tool.name}</span>
@@ -229,13 +229,13 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
                         })}
                       </div>
                     </div>
-                  )}
+                  </Disclosure>
                 </div>
               );
             })}
           </div>
         </div>
-      )}
+      </Disclosure>
     </div>
   );
 }
@@ -245,6 +245,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const [engagements, setEngagements] = useState<Engagement[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [purgeConfirm, setPurgeConfirm] = useState(false);   // gate the irreversible data purge
 
   // Modal form state
   const [engType, setEngType] = useState<EngagementType>('pentest');
@@ -277,6 +278,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const [showArchived, setShowArchived] = useState(false);
   const [templates, setTemplates] = useState<EngTemplate[]>(loadTemplates);
   const [tplMenuOpen, setTplMenuOpen] = useState(false);
+  const [tplNameModal, setTplNameModal] = useState(false);   // in-app replacement for window.prompt
+  const [tplNameInput, setTplNameInput] = useState('');
   const [customOrder, setCustomOrder] = useState<string[]>(loadOrder);
   const [dragId, setDragId] = useState<string | null>(null);
   // Live "currently scanning" set, sourced from the global scan manager.
@@ -413,7 +416,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         setEditingId(null);
       }
     } catch (err) {
-      alert(String(err));
+      toast.error(String(err));
       setLoading(false);
     }
   }
@@ -440,7 +443,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
       setShowModal(false);
       setEditingId(null);
     } catch (err) {
-      alert(String(err));
+      toast.error(String(err));
     } finally {
       setLoading(false);
     }
@@ -488,6 +491,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   }
 
   async function handlePurgeData() {
+    setPurgeConfirm(false);   // close the confirm dialog — the user has approved
     if (!editingId) return;
     const target = engagements.find(e => e.id === editingId);
     try {
@@ -536,13 +540,19 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
     } catch (err) { toast.error(String(err)); }
   }
 
-  // Save the current modal config as a reusable template.
+  // Save the current modal config as a reusable template. Opens an in-app name
+  // prompt (stacked Modal) instead of the blocking window.prompt.
   function handleSaveTemplate() {
-    const tplName = window.prompt('Template name:', name.trim() || 'Untitled template');
+    setTplNameInput(name.trim() || 'Untitled template');
+    setTplNameModal(true);
+  }
+
+  function confirmSaveTemplate() {
+    const tplName = tplNameInput.trim();
     if (!tplName) return;
     const next = addTemplate({
       id: crypto.randomUUID(),
-      name: tplName.trim(),
+      name: tplName,
       engagement_type: engType,
       brief: brief.trim() || undefined,
       ips, domains, cidrs, phase,
@@ -550,7 +560,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
       auto_config: autoToConfig(auto),
     });
     setTemplates(next);
-    toast.success(`Saved template "${tplName.trim()}"`);
+    setTplNameModal(false);
+    toast.success(`Saved template "${tplName}"`);
   }
 
   // Open the create modal pre-filled from a template.
@@ -719,10 +730,10 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                 // label blends the hue toward --text-primary so it reads as a light
                 // tint in dark mode and a dark tint in light/beige mode (AA in both).
                 const ENG_META: Record<string, { label: string; hue: string }> = {
-                  red_team:        { label: 'Red Team',    hue: '#ef4444' },
-                  web_app:         { label: 'Web App',     hue: '#22c55e' },
-                  pentest:         { label: 'Pen Test',    hue: '#a855f7' },
-                  vuln_assessment: { label: 'Vuln Assess', hue: '#3b82f6' },
+                  red_team:        { label: 'Red Team',    hue: 'var(--red)' },
+                  web_app:         { label: 'Web App',     hue: 'var(--green)' },
+                  pentest:         { label: 'Pen Test',    hue: 'var(--purple)' },
+                  vuln_assessment: { label: 'Vuln Assess', hue: 'var(--blue)' },
                 };
                 const m = ENG_META[e.scope.engagement_type ?? 'pentest'] ?? ENG_META['pentest'];
                 return (
@@ -935,7 +946,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               {isEdit && (
                 <Button
                   variant="secondary"
-                  onClick={handlePurgeData}
+                  onClick={() => setPurgeConfirm(true)}
                   disabled={loading || generatingMemory}
                   style={{ marginRight: 'auto' }}
                   title="Clear uploaded parser data and chat history to keep private info off disk — leaves audit log, screenshots, and config intact"
@@ -960,6 +971,66 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                   : (isEdit ? 'Save Changes' : `Create ${ENG_TYPES.find(t => t.key === engType)?.label ?? ''}`)}
               </Button>
             </div>
+        </Modal>
+      )}
+
+      {/* Irreversible-purge confirmation. Names exactly what is destroyed vs. kept so an
+          accidental click can't silently wipe engagement data. */}
+      {purgeConfirm && isEdit && (
+        <Modal
+          onClose={() => setPurgeConfirm(false)}
+          ariaLabel="Confirm data purge"
+          align="center"
+          maxWidth={440}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Purge data for "{engagements.find(e => e.id === editingId)?.name ?? 'this engagement'}"?
+            </div>
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-normal)' }}>
+              This permanently clears, for this engagement:
+              <ul style={{ margin: 'var(--space-2) 0', paddingLeft: '1.2em', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                <li>Parser context (uploaded file data)</li>
+                <li>Agent memory</li>
+                <li>Chat history</li>
+              </ul>
+              The audit log, screenshots, and engagement config are kept. This cannot be undone.
+            </div>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
+              <Button variant="secondary" onClick={() => setPurgeConfirm(false)}>Cancel</Button>
+              <Button variant="danger" onClick={handlePurgeData}>Purge Data</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Template-name prompt — in-app replacement for the blocking window.prompt.
+          Stacks over the open editor (Modal LIFO stack). */}
+      {tplNameModal && (
+        <Modal
+          onClose={() => setTplNameModal(false)}
+          ariaLabel="Save as template"
+          align="center"
+          maxWidth={420}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Save as template
+            </div>
+            <div className="form-group" style={{ margin: 0 }}>
+              <label>Template name</label>
+              <input
+                value={tplNameInput}
+                onChange={e => setTplNameInput(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); confirmSaveTemplate(); } }}
+                autoFocus
+              />
+            </div>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
+              <Button variant="secondary" onClick={() => setTplNameModal(false)}>Cancel</Button>
+              <Button variant="primary" onClick={confirmSaveTemplate} disabled={!tplNameInput.trim()}>Save Template</Button>
+            </div>
+          </div>
         </Modal>
       )}
     </>

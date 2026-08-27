@@ -3,7 +3,7 @@ import {
   fetchDoctorReport, fetchDoctorPreflight, runDoctorStream,
   type DoctorReport, type DoctorCheck, type DoctorPreflight, type DoctorStatus,
 } from '../api';
-import { Alert, Button } from './ui';
+import { Alert, Button, Modal } from './ui';
 
 // The Hannibal Doctor: a fast read-only self-check plus a GUARDED maintenance
 // cycle (git pull --ff-only → uv sync → tool refresh → self-check → fast test
@@ -76,6 +76,7 @@ export function DoctorPanel() {
   const [runError, setRunError] = useState<string | null>(null);
   const [done, setDone] = useState<{ overall: string; restart_required: boolean } | null>(null);
   const [skipTests, setSkipTests] = useState(false);
+  const [confirmUpdate, setConfirmUpdate] = useState(false);   // gate the guarded update/self-heal
 
   const abortRef = useRef<null | (() => void)>(null);
 
@@ -105,17 +106,8 @@ export function DoctorPanel() {
     return () => { abortRef.current?.(); };
   }, []);
 
-  function startUpdate() {
-    const msg =
-      'Update & verify will run on THIS server:\n\n' +
-      '  • git pull --ff-only (aborts if you have uncommitted changes)\n' +
-      '  • uv sync (update dependencies)\n' +
-      '  • refresh tool availability\n' +
-      '  • self-check + a fast test subset\n\n' +
-      'New code/dependencies will NOT take effect until you restart the backend.\n\n' +
-      'Continue?';
-    if (!window.confirm(msg)) return;
-
+  function runUpdate() {
+    setConfirmUpdate(false);   // close the confirm dialog — the user has approved
     setRunning(true);
     setRunError(null);
     setDone(null);
@@ -263,7 +255,7 @@ export function DoctorPanel() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 12 }}>
           <Button
             variant="primary"
-            onClick={startUpdate}
+            onClick={() => setConfirmUpdate(true)}
             disabled={running || (preflight ? !preflight.can_update : false)}
             title="git pull --ff-only → uv sync → refresh tools → self-check → fast tests"
           >
@@ -310,6 +302,36 @@ export function DoctorPanel() {
           </div>
         )}
       </section>
+
+      {/* Confirm the guarded update before it touches the working tree / dependencies. */}
+      {confirmUpdate && (
+        <Modal
+          onClose={() => setConfirmUpdate(false)}
+          ariaLabel="Confirm update and verify"
+          align="center"
+          maxWidth={460}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
+              Update &amp; verify on this server?
+            </div>
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-normal)' }}>
+              This will run on THIS server:
+              <ul style={{ margin: 'var(--space-2) 0', paddingLeft: '1.2em', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                <li>git pull --ff-only (aborts if you have uncommitted changes)</li>
+                <li>uv sync (update dependencies)</li>
+                <li>refresh tool availability</li>
+                <li>self-check + a fast test subset</li>
+              </ul>
+              New code/dependencies will NOT take effect until you restart the backend.
+            </div>
+            <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
+              <Button variant="secondary" onClick={() => setConfirmUpdate(false)}>Cancel</Button>
+              <Button variant="primary" onClick={runUpdate}>Update &amp; verify</Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

@@ -89,7 +89,7 @@ class PanelBoundary extends Component<{ label: string; children: ReactNode }, { 
 
 // Blank tabs (no engagement) — uniform centred message over the watermark.
 const BLANK_TAB_MSG: Record<string, string> = {
-  chat: 'Select an engagement to brief ĦΔΠΠΙΒΔŁ.',
+  hannibal: 'Select an engagement to brief ĦΔΠΠΙΒΔŁ.',
   command: 'Select an engagement to issue commands.',
   osint: 'Select an engagement to begin reconnaissance.',
   active: 'Select an engagement to run the active-recon funnel.',
@@ -108,6 +108,14 @@ export default function App() {
     try { const s = localStorage.getItem(TAB_KEY) as TabId | null; if (s && TAB_IDS.includes(s)) return s; } catch { /* ignore */ }
     return 'hannibal';
   });
+  // P4: lazy-mount tab panels. A panel is rendered only once its tab has been
+  // visited, then kept mounted (hidden) so its in-flight state survives later tab
+  // switches. A never-visited tab pays zero render/effect cost, and on boot only
+  // the active (restored) tab mounts. We keep-alive rather than unmount-on-switch
+  // because several panels hold live work that unmounting would abort — chat
+  // streaming, OSINT/Active scans, Surus autonomous runs, the Report AI Scribe,
+  // and (when enabled) a running Autopilot.
+  const [mountedTabs, setMountedTabs] = useState<Set<TabId>>(() => new Set([centerTab]));
   const [themeId, setThemeId] = useState<string>(() => {
     const t = loadSavedTheme();
     applyTheme(t);
@@ -211,6 +219,11 @@ export default function App() {
 
   // Persist the active tab so a reload returns you to where you were.
   useEffect(() => { try { localStorage.setItem(TAB_KEY, centerTab); } catch { /* ignore */ } }, [centerTab]);
+
+  // Mark the active tab mounted the first time it's shown (keep-alive; see mountedTabs
+  // above). Done during render, not in an effect, so a newly-visited panel mounts in
+  // the same commit as the tab switch — no blank frame between switch and paint.
+  if (!mountedTabs.has(centerTab)) setMountedTabs(prev => new Set(prev).add(centerTab));
 
   // Pivot a host (from an OSINT finding) → switch to Commands (CommandPane prefills
   // the scan itself) and fold the host into the engagement scope so it becomes a
@@ -383,19 +396,19 @@ export default function App() {
       {/* Center: Chat + Command */}
       <main style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg-black)', borderRight: '1px solid var(--border)', overflow: 'hidden' }}>
         <div className="tab-bar" role="tablist" aria-label="Workspace tabs">
-          <button type="button" role="tab" data-tour="tab-hannibal" aria-label="Hannibal" aria-selected={centerTab === 'hannibal'} className={`tab ${centerTab === 'hannibal' ? 'active' : ''}`} onClick={() => setCenterTab('hannibal')}><span className="tab-ico"><TabIcon name="laurel" /></span>ĦΔΠΠΙΒΔŁ</button>
-          <button type="button" role="tab" data-tour="tab-command" aria-selected={centerTab === 'command'} className={`tab ${centerTab === 'command' ? 'active' : ''}`} onClick={() => setCenterTab('command')}><span className="tab-ico"><TabIcon name="jupiter" /></span>COMMANDS</button>
-          <button type="button" role="tab" data-tour="tab-osint" aria-selected={centerTab === 'osint'} className={`tab ${centerTab === 'osint' ? 'active' : ''}`} onClick={() => setCenterTab('osint')}>
+          <button type="button" role="tab" id="tab-hannibal" aria-controls="panel-hannibal" data-tour="tab-hannibal" aria-label="Hannibal" aria-selected={centerTab === 'hannibal'} className={`tab ${centerTab === 'hannibal' ? 'active' : ''}`} onClick={() => setCenterTab('hannibal')}><span className="tab-ico"><TabIcon name="laurel" /></span>ĦΔΠΠΙΒΔŁ</button>
+          <button type="button" role="tab" id="tab-command" aria-controls="panel-command" data-tour="tab-command" aria-selected={centerTab === 'command'} className={`tab ${centerTab === 'command' ? 'active' : ''}`} onClick={() => setCenterTab('command')}><span className="tab-ico"><TabIcon name="jupiter" /></span>COMMANDS</button>
+          <button type="button" role="tab" id="tab-osint" aria-controls="panel-osint" data-tour="tab-osint" aria-selected={centerTab === 'osint'} className={`tab ${centerTab === 'osint' ? 'active' : ''}`} onClick={() => setCenterTab('osint')}>
             <span className="tab-ico"><TabIcon name="mercury" /></span>OSINT{badges.osint ? <span className="tab-badge" aria-label="scan finished" /> : null}
           </button>
-          <button type="button" role="tab" data-tour="tab-active" aria-selected={centerTab === 'active'} className={`tab ${centerTab === 'active' ? 'active' : ''}`} onClick={() => setCenterTab('active')}><span className="tab-ico"><TabIcon name="diana" /></span>ACTIVE</button>
-          <button type="button" role="tab" data-tour="tab-surus" aria-selected={centerTab === 'surus'} className={`tab ${centerTab === 'surus' ? 'active' : ''}`} onClick={() => setCenterTab('surus')}><span className="tab-ico"><TabIcon name="mars" /></span>SURUS</button>
-          <button type="button" role="tab" data-tour="tab-parser" aria-selected={centerTab === 'parser'} className={`tab ${centerTab === 'parser' ? 'active' : ''}`} onClick={() => setCenterTab('parser')}><span className="tab-ico"><TabIcon name="ceres" /></span>PARSER</button>
-          <button type="button" role="tab" data-tour="tab-tools" aria-selected={centerTab === 'tools'} className={`tab ${centerTab === 'tools' ? 'active' : ''}`} onClick={() => setCenterTab('tools')}><span className="tab-ico"><TabIcon name="vulcan" /></span>TOOLS</button>
-          <button type="button" role="tab" data-tour="tab-report" aria-selected={centerTab === 'report'} className={`tab ${centerTab === 'report' ? 'active' : ''}`} onClick={() => setCenterTab('report')}><span className="tab-ico"><TabIcon name="apollo" /></span>REPORT</button>
-          <button type="button" role="tab" data-tour="tab-teamserver" aria-selected={centerTab === 'teamserver'} className={`tab ${centerTab === 'teamserver' ? 'active' : ''}`} onClick={() => setCenterTab('teamserver')}><span className="tab-ico"><TabIcon name="janus" /></span>TEΔM</button>
+          <button type="button" role="tab" id="tab-active" aria-controls="panel-active" data-tour="tab-active" aria-selected={centerTab === 'active'} className={`tab ${centerTab === 'active' ? 'active' : ''}`} onClick={() => setCenterTab('active')}><span className="tab-ico"><TabIcon name="diana" /></span>ACTIVE</button>
+          <button type="button" role="tab" id="tab-surus" aria-controls="panel-surus" data-tour="tab-surus" aria-selected={centerTab === 'surus'} className={`tab ${centerTab === 'surus' ? 'active' : ''}`} onClick={() => setCenterTab('surus')}><span className="tab-ico"><TabIcon name="mars" /></span>SURUS</button>
+          <button type="button" role="tab" id="tab-parser" aria-controls="panel-parser" data-tour="tab-parser" aria-selected={centerTab === 'parser'} className={`tab ${centerTab === 'parser' ? 'active' : ''}`} onClick={() => setCenterTab('parser')}><span className="tab-ico"><TabIcon name="ceres" /></span>PARSER</button>
+          <button type="button" role="tab" id="tab-tools" aria-controls="panel-tools" data-tour="tab-tools" aria-selected={centerTab === 'tools'} className={`tab ${centerTab === 'tools' ? 'active' : ''}`} onClick={() => setCenterTab('tools')}><span className="tab-ico"><TabIcon name="vulcan" /></span>TOOLS</button>
+          <button type="button" role="tab" id="tab-report" aria-controls="panel-report" data-tour="tab-report" aria-selected={centerTab === 'report'} className={`tab ${centerTab === 'report' ? 'active' : ''}`} onClick={() => setCenterTab('report')}><span className="tab-ico"><TabIcon name="apollo" /></span>REPORT</button>
+          <button type="button" role="tab" id="tab-teamserver" aria-controls="panel-teamserver" data-tour="tab-teamserver" aria-selected={centerTab === 'teamserver'} className={`tab ${centerTab === 'teamserver' ? 'active' : ''}`} onClick={() => setCenterTab('teamserver')}><span className="tab-ico"><TabIcon name="janus" /></span>TEΔM</button>
           {SHOW_AUTOPILOT && (
-            <button type="button" role="tab" aria-selected={centerTab === 'autopilot'} className={`tab ${centerTab === 'autopilot' ? 'active' : ''}`} onClick={() => setCenterTab('autopilot')}><span className="tab-ico"><TabIcon name="neptune" /></span>AUTOPILOT</button>
+            <button type="button" role="tab" id="tab-autopilot" aria-controls="panel-autopilot" aria-selected={centerTab === 'autopilot'} className={`tab ${centerTab === 'autopilot' ? 'active' : ''}`} onClick={() => setCenterTab('autopilot')}><span className="tab-ico"><TabIcon name="neptune" /></span>AUTOPILOT</button>
           )}
           <button type="button" data-tour="audit-toggle" className={`tab tab-icon ${auditOpen ? 'active' : ''}`} onClick={() => setAuditOpen(o => !o)}
             style={{ marginLeft: 'auto' }} title={auditOpen ? 'Hide audit log' : 'Show audit log'} aria-label="Toggle audit log" aria-pressed={auditOpen}>
@@ -407,7 +420,7 @@ export default function App() {
             title={panelOpen ? 'Hide ĦΔΠΠΙΒΔŁ panel' : 'Show ĦΔΠΠΙΒΔŁ on any tab'} aria-label="Toggle ĦΔΠΠΙΒΔŁ panel" aria-pressed={panelOpen}>
             <span className="tab-ico"><TabIcon name="laurel" /></span>
           </button>
-          <button type="button" role="tab" data-tour="tab-settings" aria-selected={centerTab === 'settings'} className={`tab tab-icon ${centerTab === 'settings' ? 'active' : ''}`} onClick={() => setCenterTab('settings')} title="Settings" aria-label="Settings">
+          <button type="button" role="tab" id="tab-settings" aria-controls="panel-settings" data-tour="tab-settings" aria-selected={centerTab === 'settings'} className={`tab tab-icon ${centerTab === 'settings' ? 'active' : ''}`} onClick={() => setCenterTab('settings')} title="Settings" aria-label="Settings">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="3" />
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -417,29 +430,36 @@ export default function App() {
 
         <div className="center-row" style={{ display: 'flex', flex: 1, minHeight: 0, overflow: 'hidden' }}>
         <div className="tab-deck" style={{ flex: 1, minWidth: 0 }}>
-          <div className={`tab-panel ${centerTab === 'hannibal' ? 'active' : ''}`}>
+          {mountedTabs.has('hannibal') && (
+          <div id="panel-hannibal" role="tabpanel" aria-labelledby="tab-hannibal" className={`tab-panel ${centerTab === 'hannibal' ? 'active' : ''}`}>
             <PanelBoundary label="ĦΔΠΠΙΒΔŁ">
               <ChatConsole engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          {SHOW_AUTOPILOT && (
-            <div className={`tab-panel ${centerTab === 'autopilot' ? 'active' : ''}`}>
+          )}
+          {SHOW_AUTOPILOT && mountedTabs.has('autopilot') && (
+            <div id="panel-autopilot" role="tabpanel" aria-labelledby="tab-autopilot" className={`tab-panel ${centerTab === 'autopilot' ? 'active' : ''}`}>
               <PanelBoundary label="Autopilot">
                 <HannibalPanel engagement={activeEngagement} />
               </PanelBoundary>
             </div>
           )}
-          <div className={`tab-panel ${centerTab === 'command' ? 'active' : ''}`}>
+          {mountedTabs.has('command') && (
+          <div id="panel-command" role="tabpanel" aria-labelledby="tab-command" className={`tab-panel ${centerTab === 'command' ? 'active' : ''}`}>
             <PanelBoundary label="Command">
               <CommandPane engagement={activeEngagement} onCommandRun={handleCommandRun} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'osint' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('osint') && (
+          <div id="panel-osint" role="tabpanel" aria-labelledby="tab-osint" className={`tab-panel ${centerTab === 'osint' ? 'active' : ''}`}>
             <PanelBoundary label="OSINT">
               <OSINTPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'active' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('active') && (
+          <div id="panel-active" role="tabpanel" aria-labelledby="tab-active" className={`tab-panel ${centerTab === 'active' ? 'active' : ''}`}>
             <PanelBoundary label="Active">
               {/* ActiveFunnelPanel stays content-sized and relies on its parent for the
                   scroll container + padding (it was lifted out of the OSINT sub-tab, which
@@ -449,36 +469,49 @@ export default function App() {
               </div>
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'surus' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('surus') && (
+          <div id="panel-surus" role="tabpanel" aria-labelledby="tab-surus" className={`tab-panel ${centerTab === 'surus' ? 'active' : ''}`}>
             <PanelBoundary label="Surus">
               <SurusPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'parser' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('parser') && (
+          <div id="panel-parser" role="tabpanel" aria-labelledby="tab-parser" className={`tab-panel ${centerTab === 'parser' ? 'active' : ''}`}>
             <PanelBoundary label="Parser">
               <ParserPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'tools' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('tools') && (
+          <div id="panel-tools" role="tabpanel" aria-labelledby="tab-tools" className={`tab-panel ${centerTab === 'tools' ? 'active' : ''}`}>
             <PanelBoundary label="Tools">
               <ToolsPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel scroll ${centerTab === 'report' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('report') && (
+          <div id="panel-report" role="tabpanel" aria-labelledby="tab-report" className={`tab-panel scroll ${centerTab === 'report' ? 'active' : ''}`}>
             <PanelBoundary label="Report">
               <ReportPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel scroll ${centerTab === 'teamserver' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('teamserver') && (
+          <div id="panel-teamserver" role="tabpanel" aria-labelledby="tab-teamserver" className={`tab-panel scroll ${centerTab === 'teamserver' ? 'active' : ''}`}>
             <PanelBoundary label="Team Server">
               <TeamServerPanel engagement={activeEngagement} />
             </PanelBoundary>
           </div>
-          <div className={`tab-panel ${centerTab === 'settings' ? 'active' : ''}`}>
+          )}
+          {mountedTabs.has('settings') && (
+          <div id="panel-settings" role="tabpanel" aria-labelledby="tab-settings" className={`tab-panel ${centerTab === 'settings' ? 'active' : ''}`}>
             <PanelBoundary label="Settings">
               <SettingsPanel currentThemeId={themeId} onThemeChange={setThemeId} mode={mode} onModeChange={selectMode} beigeUnlocked={beigeUnlocked} />
             </PanelBoundary>
           </div>
+          )}
           {!activeEngagement && BLANK_TAB_MSG[centerTab] && (
             <div className="center-blank">
               <span className="center-blank-text">{BLANK_TAB_MSG[centerTab]}</span>

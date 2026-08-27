@@ -4,6 +4,7 @@ import { surusRunStart, autopilotReportUrl, openSurusReport } from '../api';
 import { Button } from './ui';
 import TabIcon from './TabIcons';
 import { chime } from '../chime';
+import { parseWireFrame } from '../wireEvent';
 
 // The domain/IP under test for an engagement — first in-scope host, IP, then CIDR.
 function primaryTarget(engagement: Engagement | null): string {
@@ -46,17 +47,22 @@ export function SurusPanel({ engagement }: Props) {
   const [done, setDone] = useState<{ status: string; reason?: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const engIdRef = useRef(engagement?.id);   // latest engagement id — guards the start()-await race
   const logRef = useRef<HTMLDivElement | null>(null);
+  // Auto-scroll the log only while pinned to the bottom, so a new event never fights an operator
+  // who has scrolled up to read an earlier step (matches AutopilotRunner / OSINTPanel).
+  const logPinnedRef = useRef(true);
 
   const running = runId !== null && done === null;
   const phraseOk = normOath(phrase) === normOath(AUTH_PHRASE);
 
-  useEffect(() => () => { wsRef.current?.close(); }, []);
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [events]);
+  useEffect(() => () => { wsRef.current?.close(); wsRef.current = null; }, []);
+  useEffect(() => { if (logPinnedRef.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [events]);
 
   // Reset when the engagement changes.
   useEffect(() => {
-    wsRef.current?.close();
+    engIdRef.current = engagement?.id;
+    wsRef.current?.close(); wsRef.current = null;
     setTarget(primaryTarget(engagement));
     setPhrase(''); setRunId(null); setEvents([]); setPaused(null); setDone(null); setError(null);
   }, [engagement?.id]);
@@ -66,22 +72,40 @@ export function SurusPanel({ engagement }: Props) {
   async function start() {
     if (!engagement || running || !target.trim() || !phraseOk) return;
     setError(null); setEvents([]); setPaused(null); setDone(null);
-    wsRef.current?.close();   // close any socket left open by a prior finished run before relaunching
+    wsRef.current?.close(); wsRef.current = null;   // close any socket left open by a prior finished run before relaunching
+    const startedFor = engagement.id;
     try {
       const { run_id } = await surusRunStart(engagement.id, target.trim(), mode, phrase);
+      if (engIdRef.current !== startedFor) return;   // engagement switched during the await — abandon this run
       setRunId(run_id);
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/autopilot`);
       wsRef.current = ws;
       ws.onopen = () => ws.send(JSON.stringify({ type: 'start', run_id }));
       ws.onmessage = (ev) => {
-        const data: WireEvent = JSON.parse(ev.data);
+        if (wsRef.current !== ws) return;   // ignore frames from a superseded socket
+        const data = parseWireFrame<WireEvent>(ev.data);
+        if (!data) return;                  // malformed frame — drop it, don't freeze the run (C2)
         if (data.type === 'auto_paused') setPaused(data);
         else if (data.type === 'auto_done') { setDone({ status: data.status || 'done', reason: data.reason }); chime('surus'); }
         else if (data.type === 'error') { setError(data.reason || 'run error'); return; }
         setEvents((prev) => [...prev, data]);
       };
-      ws.onerror = () => setError('WebSocket error');
+      // A dropped/errored socket must reach a terminal state so the spinner stops (C1).
+      // `prev ?? …` never overwrites a status the server already reported via auto_done.
+      ws.onerror = () => {
+        if (wsRef.current !== ws) return;
+        setError('WebSocket error');
+        setDone((prev) => prev ?? { status: 'error', reason: 'connection error' });
+      };
+      // An UNEXPECTED close (no auto_done first) does NOT mean the run stopped — the autonomous
+      // engine keeps executing server-side. Report an honest 'disconnected' (not 'aborted') so
+      // the operator knows to reopen to reconnect rather than believing the run ended.
+      ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        setDone((prev) => prev ?? { status: 'disconnected',
+          reason: 'connection lost — the run may still be executing on the server; reopen to reconnect' });
+      };
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Surus start failed');
       setRunId(null);
@@ -170,7 +194,9 @@ export function SurusPanel({ engagement }: Props) {
 
       {/* live adaptive-step stream */}
       {(running || events.length > 0) && (
-        <div ref={logRef} style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 10, maxHeight: 360, overflowY: 'auto' }}>
+        <div ref={logRef}
+          onScroll={(ev) => { const el = ev.currentTarget; logPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
+          style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 10, maxHeight: 360, overflowY: 'auto' }}>
           {running && events.length === 0 && (
             <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>Marshalling Surus against {target}…</div>
           )}

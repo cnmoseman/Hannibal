@@ -18,17 +18,25 @@ function estimateTokens(messages: { content: string }[]): number {
 }
 
 // Best-effort context-window size (tokens) inferred from the model name so the
-// meter can show a denominator. Unknown models → null (show the count alone).
-function contextWindowFor(model: string): number | null {
-  const m = model.toLowerCase();
+// meter can show a denominator. Includes the local/default models the app ships
+// with (Granite / Gemini / Grok / Llama) so the meter isn't blind to them.
+// Truly unknown models → a sane 32k default so the meter still renders a bar
+// rather than breaking or showing nothing.
+export function contextWindowFor(model: string): number | null {
+  const m = (model ?? '').toLowerCase();
   if (m.includes('claude')) return 200_000;
   if (m.includes('gpt-4o') || m.includes('gpt-4.1') || /\bo[13]\b/.test(m)) return 128_000;
   if (m.includes('gpt-4-turbo') || m.includes('gpt-4-1106')) return 128_000;
   if (m.includes('gpt-3.5')) return 16_000;
-  if (m.includes('qwen2.5') || m.includes('qwen3')) return 32_000;
-  if (m.includes('llama-3') || m.includes('llama3')) return 128_000;
+  if (m.includes('gemini')) return 1_000_000;           // Gemini 1.5/2.0 Flash & Pro
+  if (m.includes('grok')) return 256_000;               // Grok 4 (xAI)
+  if (m.includes('granite')) return 128_000;            // IBM Granite 4 (default local)
+  if (m.includes('qwen2.5') || m.includes('qwen3') || m.includes('qwen')) return 32_000;
+  if (m.includes('llama-3') || m.includes('llama3') || m.includes('llama')) return 128_000;
   if (m.includes('mistral') || m.includes('mixtral')) return 32_000;
   if (m.includes('gemma')) return 8_000;
+  // Unknown model → null (honest): the meter shows the raw token count with NO denominator,
+  // rather than a confident-wrong 32k that would hide a small model overflowing its real window.
   return null;
 }
 
@@ -137,6 +145,7 @@ export function ChatComposer({
   // Slash-command typeahead state (derived each render; read by handleKeyDown too).
   const slashMatches = filterSlash(input);
   const slashOpen = !sending && slashMatches.length > 0;
+  const slashActive = Math.min(slashIdx, slashMatches.length - 1);
 
   return (
     <>
@@ -230,24 +239,23 @@ export function ChatComposer({
             messy — the main HANNIBAL tab still shows it. */}
         {!compact && llm && (() => {
           const tok = estimateTokens(messages);
-          const win = contextWindowFor(llm.model);
-          const pct = win ? Math.min(100, Math.round((tok / win) * 100)) : null;
-          const title = `LLM: ${llm.provider} · ${llm.model}` +
-            (win ? ` — ~${fmtTokens(tok)} of ${fmtTokens(win)} context tokens` : ` — ~${fmtTokens(tok)} tokens in context`);
+          const win = contextWindowFor(llm.model);   // null = window unknown → show tokens only, no bar
+          const pct = win ? Math.min(100, Math.round((tok / win) * 100)) : 0;
+          const title = win
+            ? `LLM: ${llm.provider} · ${llm.model} — ~${fmtTokens(tok)} of ${fmtTokens(win)} context tokens`
+            : `LLM: ${llm.provider} · ${llm.model} — ~${fmtTokens(tok)} tokens (context window unknown)`;
           return (
             <span title={title} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
               <span style={{ color: 'var(--purple-bright)' }}>◈</span>
               <span>{llm.model}</span>
-              {pct !== null ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                {win !== null && (
                   <span style={{ width: 46, height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden' }}>
                     <span style={{ display: 'block', height: '100%', width: `${pct}%`, background: pct > 85 ? 'var(--red)' : 'var(--purple)' }} />
                   </span>
-                  <span>~{fmtTokens(tok)}/{fmtTokens(win!)}</span>
-                </span>
-              ) : (
-                <span>~{fmtTokens(tok)} tok</span>
-              )}
+                )}
+                <span>~{fmtTokens(tok)}{win !== null ? `/${fmtTokens(win)}` : ''}</span>
+              </span>
             </span>
           );
         })()}
@@ -255,15 +263,18 @@ export function ChatComposer({
 
       {/* Slash-command typeahead — deterministic, client-side; no LLM call. */}
       {slashOpen && (
-        <div data-nogreek style={{
+        <div data-nogreek id="slash-listbox" role="listbox" aria-label="Slash commands" style={{
           margin: '0 var(--space-3)', border: '1px solid var(--border)', borderBottom: 'none',
           borderTopLeftRadius: 'var(--radius-sm)', borderTopRightRadius: 'var(--radius-sm)',
           background: 'var(--bg-panel)', boxShadow: '0 -6px 20px rgba(0,0,0,0.28)', overflow: 'hidden',
         }}>
           {slashMatches.map((c, i) => {
-            const on = i === Math.min(slashIdx, slashMatches.length - 1);
+            const on = i === slashActive;
             return (
               <div key={c.name}
+                id={`slash-opt-${i}`}
+                role="option"
+                aria-selected={on}
                 onMouseEnter={() => setSlashIdx(i)}
                 onMouseDown={e => { e.preventDefault(); if (c.takesArg) setInput('/' + c.name + ' '); else runSlash(c, ''); }}
                 style={{
@@ -301,6 +312,11 @@ export function ChatComposer({
       <div className="chat-input-area">
         <textarea ref={inputRef} className="chat-input" value={input} onChange={e => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
+          role="combobox"
+          aria-expanded={slashOpen}
+          aria-controls={slashOpen ? 'slash-listbox' : undefined}
+          aria-activedescendant={slashOpen ? `slash-opt-${slashActive}` : undefined}
+          aria-autocomplete="list"
           placeholder={sending
             ? 'ĦΔΠΠΙΒΔŁ is marshalling a response… (sound the Halt to edit)'
             : !connected

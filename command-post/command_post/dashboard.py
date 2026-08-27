@@ -7,14 +7,13 @@ donut, exploitability + CVE/KEV exposure, blast-radius assets, tool mix, command
 tempo, discovery timeline, operator contribution, and off-box audit integrity. All
 charts are hand-drawn SVG (no external libraries, CSP-safe).
 
-render() takes the aggregates only to keep the app-factory call site unchanged; the
-real data comes from the metrics endpoint the client fetches on load.
+render() takes no data — the real numbers come from the metrics endpoint the client
+fetches on load. It renders only the server-side shell (styling + one frieze variant).
 """
 
 from __future__ import annotations
 
 import random
-from typing import Iterable
 
 
 # ── frieze — ported VERBATIM from the Hannibal app's Phalanx.tsx so the Command
@@ -124,7 +123,7 @@ def _meander_svg() -> str:
             f'{variant()}</svg>')
 
 
-def render(aggregates: Iterable) -> str:  # noqa: ARG001 (data comes from /v1/metrics)
+def render() -> str:  # data comes from /v1/metrics; the shell is data-free
     # One variant per load, used for BOTH friezes (like the app's ACTIVE).
     return _PAGE.replace("__MEANDER__", _meander_svg())
 
@@ -1195,8 +1194,8 @@ function renderAssets(){
       const col=SEVBG[r.worst]||'var(--text-muted)';
       const ops=(r.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
       return `<tr class="${on?'sel':''}">
-        <td class="c-sel"><input type="checkbox" ${on?'checked':''} onclick="toggleAssetSel('${esc(r.asset)}',this)" aria-label="Select ${esc(r.asset)}"></td>
-        <td><span class="id asset-link" onclick="openAssetDetail('${esc(r.asset)}')" title="View all findings & details">${esc(r.asset)}</span></td>
+        <td class="c-sel"><input type="checkbox" ${on?'checked':''} data-asset-sel="${esc(r.asset)}" aria-label="Select ${esc(r.asset)}"></td>
+        <td><span class="id asset-link" data-asset-open="${esc(r.asset)}" title="View all findings & details">${esc(r.asset)}</span></td>
         <td class="c-prio"><span class="prio">${r.priority}<span class="bar"><i style="width:${bar}%"></i></span></span></td>
         <td>${tech}</td><td>${cves}</td>
         <td class="c-sev"><span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(r.worst)}</span></td>
@@ -1208,6 +1207,17 @@ function renderAssets(){
   document.getElementById('asset_all').checked=shown.length>0 && shown.every(r=>ASSET_SEL.has(r.asset));
   document.getElementById('asset_assign_btn').disabled=ASSET_SEL.size===0;
 }
+// Asset rows carry operator-controlled names via data-asset-* attributes (HTML-attr
+// escaped by esc) and dispatch through event delegation — the name never lands in an
+// inline JS handler where entity-decoding would let it break out of the string literal.
+(function(){const tb=document.getElementById('asset_rows'); if(!tb)return;
+  tb.addEventListener('click',e=>{
+    const sel=e.target.closest('[data-asset-sel]');
+    if(sel){toggleAssetSel(sel.getAttribute('data-asset-sel'),sel);return;}
+    const open=e.target.closest('[data-asset-open]');
+    if(open){openAssetDetail(open.getAttribute('data-asset-open'));}
+  });
+})();
 function toggleAssetSel(asset,cb){ if(cb.checked)ASSET_SEL.add(asset); else ASSET_SEL.delete(asset); renderAssets(); }
 function toggleAllAssets(cb){
   const q=(document.getElementById('asset_q').value||'').trim();
@@ -1345,7 +1355,9 @@ function renderAssetDetail(d){
     _kvrow('Vulns', shVulns),
   ].join('')||_AM_DASH;
   // 9. Screenshots
-  const shot=(h.shot&&String(h.shot).startsWith('data:image/'))
+  // Validate the WHOLE data-URI against a strict image allowlist — a prefix check alone
+  // lets an attacker smuggle a script-bearing value past it and out of the src attribute.
+  const shot=(h.shot&&/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(String(h.shot)))
     ?`<img src="${h.shot}" alt="host screenshot" loading="lazy" style="max-width:100%;border-radius:6px;border:1px solid var(--border);display:block">`
     :(h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH);
   // 10. Coverage

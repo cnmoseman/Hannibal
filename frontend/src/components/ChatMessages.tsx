@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, Fragment, type ReactNode } from 'react';
+import { useState, useEffect, useRef, useMemo, memo, Fragment, type ReactNode } from 'react';
 import type { ChatMessage, Engagement } from '../types';
 import { runCommandStream, checkBinaries, fetchTools } from '../api';
 import { SudoModal } from './SudoModal';
@@ -49,6 +49,25 @@ function CmdOutput({ dep, children }: { dep: number; children: ReactNode }) {
   );
 }
 
+// One message's rendered content, isolated behind React.memo. During a stream, the
+// `messages` array (and so the whole list) re-renders on every token; without this,
+// every message re-parses/re-renders each token (P3). `render` is a useMemo'd closure
+// whose identity is stable across streamed tokens — it changes only when state that
+// affects the output changes (targets, mode, inline command state, binary availability),
+// none of which move mid-stream. So a memo keyed on {content, msgId, render} lets the
+// message currently receiving tokens re-render while every completed message above it
+// skips reconciliation entirely. Rendering output is unchanged (same `.message-content`
+// div, same renderer).
+const MessageContent = memo(function MessageContent({
+  content, msgId, render,
+}: {
+  content: string;
+  msgId: string;
+  render: (content: string, msgKey: string) => ReactNode;
+}) {
+  return <div className="message-content">{render(content, msgId)}</div>;
+});
+
 // The message list + renderer + inline-:::cmd execution machinery. Rendered by both
 // the HANNIBAL tab (ChatConsole) and the side panel; the shared conversation itself
 // lives in the chatSession store — this component owns only per-view render state
@@ -63,6 +82,11 @@ export function ChatMessages({
   // reports [SUDO_REQUIRED]; the modal collects the password and re-runs.
   const [sudoReq, setSudoReq] = useState<{ command: string; retry: (pw: string) => void } | null>(null);
   const [inlineCmdValues, setInlineCmdValues] = useState<Map<string, string>>(new Map());
+  // Edit-and-resend: id of the user message being edited + its live draft text.
+  // Resending routes the edited text through the normal send path (appended as a
+  // NEW turn — the store exposes no resend-from-midpoint, so earlier turns stay put).
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatStick = useRef(true);   // auto-scroll only when the operator is already at the bottom
@@ -125,6 +149,8 @@ export function ChatMessages({
   useEffect(() => {
     setInlineCmdOutputs(new Map());
     setInlineCmdValues(new Map());
+    setEditingMsgId(null);
+    setEditDraft('');
     inlineAbortsRef.current.forEach(c => c.abort());
     inlineAbortsRef.current.clear();
     chatStick.current = true;
@@ -279,6 +305,26 @@ export function ChatMessages({
     });
   }
 
+  // Open the inline editor for a user message (seed the draft with its text).
+  function startEdit(msgId: string, content: string) {
+    setEditingMsgId(msgId);
+    setEditDraft(content);
+  }
+
+  // Resend an edited operator message. The shared store has no resend-from-midpoint,
+  // so this appends the edited text as a new turn via the normal send path (which
+  // regenerates from there); sessionSend self-guards on connected/sending/empty.
+  function resendEdit() {
+    const text = editDraft.trim();
+    // Guard BEFORE clearing the editor: the Cmd/Ctrl+Enter path is otherwise unguarded, so
+    // pressing it while disconnected or mid-send would close the editor and drop the edit with
+    // nothing sent (sessionSend no-ops when !connected||sending). Keep the draft until it can go.
+    if (!text || !connected || sending) return;
+    setEditingMsgId(null);
+    setEditDraft('');
+    sessionSend(engagement, text, selectedTargets());
+  }
+
   function cmdBlockState(rawCmd: string, rawDescLines: string[], key: string) {
     const cmd = injectTargets(rawCmd);
     const editableCmd = inlineCmdValues.get(key) ?? cmd;
@@ -362,6 +408,104 @@ export function ChatMessages({
               <td key={ci}>{renderInlineText(c, `${tkey}-r${ri}c${ci}`)}</td>)}</tr>)}</tbody>
         </table>);
     });
+  }
+
+  // Shared render for a runnable command block — used by BOTH the :::cmd fence path
+  // and the ``` code-fence promotion path (which passes no description lines). Factored
+  // out of two ~130-line near-duplicates so the wordmark + run behavior live in one place.
+  function renderCmdBlock(reactKey: string | number, key: string, rawCmd: string, rawDescLines: string[]) {
+    const { editableCmd, inlineOut, isRunning, injectedDescLines, showDesc } =
+      cmdBlockState(rawCmd, rawDescLines, key);
+    const gui = isGuiCommand(editableCmd);
+    const guiBin = gui ? firstBinary(editableCmd) : '';
+    return (
+      <div key={reactKey}
+        ref={el => {
+          if (el) cmdBlockRefs.current.set(key, el);
+          else cmdBlockRefs.current.delete(key);
+        }}
+        style={{
+          background: 'var(--bg-black)', border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-xs)', margin: 'var(--space-1-5) 0',
+        }}>
+        <div style={{
+          fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em',
+          color: 'var(--purple-bright)', padding: '5px var(--space-2-5)',
+          display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
+          borderBottom: '1px solid var(--border)',
+        }}>
+          <span>{gui ? '▣ GUI TOOL' : '▶ COMMΔΠD'}</span>
+          <button
+            onClick={() => runInlineCmd(editableCmd, key)}
+            disabled={isRunning}
+            title={gui ? `Opens ${guiBin} on the Kali desktop` : undefined}
+            style={{
+              marginLeft: 'auto',
+              background: isRunning ? 'transparent' : 'rgba(var(--purple-rgb),0.2)',
+              border: '1px solid rgba(var(--purple-rgb),0.5)', color: 'var(--purple-bright)',
+              borderRadius: 3, padding: '2px var(--space-2-5)', cursor: isRunning ? 'not-allowed' : 'pointer',
+              fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
+            }}
+          >{isRunning
+              ? (gui ? '⟳ opening…' : '⟳ running…')
+              : (gui ? `▣ Open ${guiBin}` : (mode === 'advise' ? '▶ Run & advise next' : '▶ Run'))}</button>
+          {isRunning && (
+            <button
+              onClick={() => cancelInlineCmd(key)}
+              style={{
+                background: 'rgba(239,68,68,0.15)',
+                border: '1px solid rgba(239,68,68,0.5)', color: 'var(--red)',
+                borderRadius: 3, padding: '2px var(--space-2-5)', cursor: 'pointer',
+                fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
+              }}
+            >■ Halt</button>
+          )}
+        </div>
+        <textarea
+          value={editableCmd}
+          onChange={e => setInlineCmdValues(prev => new Map(prev).set(key, e.target.value))}
+          rows={editableCmd.split('\n').length || 1}
+          style={{
+            display: 'block', width: '100%', margin: 0,
+            fontSize: 'var(--text-sm)', lineHeight: 1.35,
+            fontFamily: 'var(--font-mono)', padding: 'var(--space-1) var(--space-2-5)',
+            color: 'var(--text-primary)', background: 'transparent',
+            border: 'none', resize: 'none', outline: 'none', boxSizing: 'border-box',
+          }}
+        />
+        {showDesc && (
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: 'var(--space-1) var(--space-2-5)',
+            fontFamily: 'var(--font-mono)', borderTop: '1px solid var(--border)',
+            display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <div>{injectedDescLines[0]}</div>
+            {injectedDescLines.slice(1).map((line, j) => (
+              <div key={j} style={{ color: 'var(--text-secondary)', paddingLeft: 'var(--space-2-5)' }}>{line}</div>
+            ))}
+          </div>
+        )}
+        {inlineOut && (
+          <div style={{ borderTop: '1px solid var(--border)' }}>
+            <CmdOutput dep={inlineOut.lines.length}>
+              {isRunning && !inlineOut.lines.length && '⟳ Starting…\n'}
+              {inlineOut.lines.join('')}
+              {isRunning && inlineOut.lines.length > 0 && ' ⟳'}
+            </CmdOutput>
+            {!isRunning && (
+              <div style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)',
+                padding: '3px var(--space-2-5)', borderTop: '1px solid var(--border)',
+                display: 'flex', justifyContent: 'space-between' }}>
+                <span>Done</span>
+                <button
+                  onClick={() => runInlineCmd(editableCmd, key)}
+                  style={{ background: 'none', border: 'none', color: 'var(--purple-bright)',
+                    cursor: 'pointer', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: 0 }}
+                >↻ re-run</button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
   }
 
   function renderContent(content: string, msgKey: string) {
@@ -556,98 +700,7 @@ export function ChatMessages({
           );
         }
         const key = `${msgKey}-${cmdIdx++}`;
-        const { editableCmd, inlineOut, isRunning, injectedDescLines, showDesc } =
-          cmdBlockState(rawCmd, rawDescLines, key);
-        const gui = isGuiCommand(editableCmd);
-        const guiBin = gui ? firstBinary(editableCmd) : '';
-        return (
-          <div key={i}
-            ref={el => {
-              if (el) cmdBlockRefs.current.set(key, el);
-              else cmdBlockRefs.current.delete(key);
-            }}
-            style={{
-              background: 'var(--bg-black)', border: '1px solid var(--border)',
-              borderRadius: 'var(--radius-xs)', margin: 'var(--space-1-5) 0',
-            }}>
-            <div style={{
-              fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em',
-              color: 'var(--purple-bright)', padding: '5px var(--space-2-5)',
-              display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
-              borderBottom: '1px solid var(--border)',
-            }}>
-              <span>{gui ? '▣ GUI TOOL' : '▶ COMMΔΠD'}</span>
-              <button
-                onClick={() => runInlineCmd(editableCmd, key)}
-                disabled={isRunning}
-                title={gui ? `Opens ${guiBin} on the Kali desktop` : undefined}
-                style={{
-                  marginLeft: 'auto',
-                  background: isRunning ? 'transparent' : 'rgba(var(--purple-rgb),0.2)',
-                  border: '1px solid rgba(var(--purple-rgb),0.5)', color: 'var(--purple-bright)',
-                  borderRadius: 3, padding: '2px var(--space-2-5)', cursor: isRunning ? 'not-allowed' : 'pointer',
-                  fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
-                }}
-              >{isRunning
-                  ? (gui ? '⟳ opening…' : '⟳ running…')
-                  : (gui ? `▣ Open ${guiBin}` : (mode === 'advise' ? '▶ Run & advise next' : '▶ Run'))}</button>
-              {isRunning && (
-                <button
-                  onClick={() => cancelInlineCmd(key)}
-                  style={{
-                    background: 'rgba(239,68,68,0.15)',
-                    border: '1px solid rgba(239,68,68,0.5)', color: 'var(--red)',
-                    borderRadius: 3, padding: '2px var(--space-2-5)', cursor: 'pointer',
-                    fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
-                  }}
-                >■ Halt</button>
-              )}
-            </div>
-            <textarea
-              value={editableCmd}
-              onChange={e => setInlineCmdValues(prev => new Map(prev).set(key, e.target.value))}
-              rows={editableCmd.split('\n').length || 1}
-              style={{
-                display: 'block', width: '100%', margin: 0,
-                fontSize: 'var(--text-sm)', lineHeight: 1.35,
-                fontFamily: 'var(--font-mono)', padding: 'var(--space-1) var(--space-2-5)',
-                color: 'var(--text-primary)', background: 'transparent',
-                border: 'none', resize: 'none', outline: 'none', boxSizing: 'border-box',
-              }}
-            />
-            {showDesc && (
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: 'var(--space-1) var(--space-2-5)',
-                fontFamily: 'var(--font-mono)', borderTop: '1px solid var(--border)',
-                display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <div>{injectedDescLines[0]}</div>
-                {injectedDescLines.slice(1).map((line, j) => (
-                  <div key={j} style={{ color: 'var(--text-secondary)', paddingLeft: 'var(--space-2-5)' }}>{line}</div>
-                ))}
-              </div>
-            )}
-            {inlineOut && (
-              <div style={{ borderTop: '1px solid var(--border)' }}>
-                <CmdOutput dep={inlineOut.lines.length}>
-                  {isRunning && !inlineOut.lines.length && '⟳ Starting…\n'}
-                  {inlineOut.lines.join('')}
-                  {isRunning && inlineOut.lines.length > 0 && ' ⟳'}
-                </CmdOutput>
-                {!isRunning && (
-                  <div style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)',
-                    padding: '3px var(--space-2-5)', borderTop: '1px solid var(--border)',
-                    display: 'flex', justifyContent: 'space-between' }}>
-                    <span>Done</span>
-                    <button
-                      onClick={() => runInlineCmd(editableCmd, key)}
-                      style={{ background: 'none', border: 'none', color: 'var(--purple-bright)',
-                        cursor: 'pointer', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: 0 }}
-                    >↻ re-run</button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        );
+        return renderCmdBlock(i, key, rawCmd, rawDescLines);
       }
       if (part.startsWith('```') && part.endsWith('```')) {
         const codeRaw = part.slice(3, -3).replace(/^\w+\n/, '').trim();
@@ -711,87 +764,7 @@ export function ChatMessages({
             );
           }
           const key = `${msgKey}-${cmdIdx++}`;
-          const { editableCmd, inlineOut, isRunning } = cmdBlockState(codeRaw, [], key);
-          const guiCmd = isGuiCommand(editableCmd);
-          const guiCmdBin = guiCmd ? firstBinary(editableCmd) : '';
-          return (
-            <div key={i}
-              ref={el => {
-                if (el) cmdBlockRefs.current.set(key, el);
-                else cmdBlockRefs.current.delete(key);
-              }}
-              style={{
-                background: 'var(--bg-black)', border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-xs)', margin: 'var(--space-1-5) 0',
-              }}>
-              <div style={{
-                fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.08em',
-                color: 'var(--purple-bright)', padding: '5px var(--space-2-5)',
-                display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
-                borderBottom: '1px solid var(--border)',
-              }}>
-                <span>{guiCmd ? '▣ GUI TOOL' : '▶ COMMAND'}</span>
-                <button
-                  onClick={() => runInlineCmd(editableCmd, key)}
-                  disabled={isRunning}
-                  title={guiCmd ? `Opens ${guiCmdBin} on the Kali desktop` : undefined}
-                  style={{
-                    marginLeft: 'auto',
-                    background: isRunning ? 'transparent' : 'rgba(var(--purple-rgb),0.2)',
-                    border: '1px solid rgba(var(--purple-rgb),0.5)', color: 'var(--purple-bright)',
-                    borderRadius: 3, padding: '2px var(--space-2-5)', cursor: isRunning ? 'not-allowed' : 'pointer',
-                    fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
-                  }}
-                >{isRunning
-                    ? (guiCmd ? '⟳ opening…' : '⟳ running…')
-                    : (guiCmd ? `▣ Open ${guiCmdBin}` : (mode === 'advise' ? '▶ Run & advise next' : '▶ Run'))}</button>
-                {isRunning && (
-                  <button
-                    onClick={() => cancelInlineCmd(key)}
-                    style={{
-                      background: 'rgba(239,68,68,0.15)',
-                      border: '1px solid rgba(239,68,68,0.5)', color: 'var(--red)',
-                      borderRadius: 3, padding: '2px var(--space-2-5)', cursor: 'pointer',
-                      fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', letterSpacing: '0.05em',
-                    }}
-                  >■ Halt</button>
-                )}
-              </div>
-              <textarea
-                value={editableCmd}
-                onChange={e => setInlineCmdValues(prev => new Map(prev).set(key, e.target.value))}
-                rows={editableCmd.split('\n').length || 1}
-                style={{
-                  display: 'block', width: '100%', margin: 0,
-                  fontSize: 'var(--text-sm)', lineHeight: 1.35,
-                  fontFamily: 'var(--font-mono)', padding: 'var(--space-1) var(--space-2-5)',
-                  color: 'var(--text-primary)', background: 'transparent',
-                  border: 'none', resize: 'none', outline: 'none', boxSizing: 'border-box',
-                }}
-              />
-              {inlineOut && (
-                <div style={{ borderTop: '1px solid var(--border)' }}>
-                  <CmdOutput dep={inlineOut.lines.length}>
-                    {isRunning && !inlineOut.lines.length && '⟳ Starting…\n'}
-                    {inlineOut.lines.join('')}
-                    {isRunning && inlineOut.lines.length > 0 && ' ⟳'}
-                  </CmdOutput>
-                  {!isRunning && (
-                    <div style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)',
-                      padding: '3px var(--space-2-5)', borderTop: '1px solid var(--border)',
-                      display: 'flex', justifyContent: 'space-between' }}>
-                      <span>Done</span>
-                      <button
-                        onClick={() => runInlineCmd(editableCmd, key)}
-                        style={{ background: 'none', border: 'none', color: 'var(--purple-bright)',
-                          cursor: 'pointer', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: 0 }}
-                      >↻ re-run</button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          );
+          return renderCmdBlock(i, key, codeRaw, []);
         }
         const code = injectTargets(codeRaw);
         return <pre key={i} style={{ marginBottom: 'var(--space-1)' }}>{code}</pre>;
@@ -812,6 +785,15 @@ export function ChatMessages({
       return <Fragment key={i}>{renderRichText(stripped, String(i))}</Fragment>;
     });
   }
+
+  // Stable render closure for <MessageContent>. Identity only changes when state that
+  // affects a message's output changes — NOT when `messages`/streaming content changes —
+  // so streamed tokens don't invalidate the memo on completed messages. renderContent is
+  // a hoisted declaration; it doesn't close over `messages`, so the cached closure stays
+  // correct while these deps are unchanged.
+  const render = useMemo(() => renderContent, [
+    engagement, selTargets, mode, inlineCmdValues, inlineCmdOutputs, binAvail,
+  ]);
 
   return (
     <>
@@ -841,13 +823,61 @@ export function ChatMessages({
                   style={{ color: 'var(--text-muted)', fontSize: 'var(--text-xs)', padding: 0 }}
                 />
               )}
+              {msg.role === 'user' && msg.content && !msg.streaming && editingMsgId !== msg.id && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => startEdit(msg.id, msg.content)}
+                  title="Edit this order and resend it"
+                  style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', padding: 0 }}
+                >✎ Edit</Button>
+              )}
             </div>
-            {msg.streaming && msg.content === '' ? (
+            {editingMsgId === msg.id ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1-5)', marginTop: 'var(--space-1)' }}>
+                <textarea
+                  value={editDraft}
+                  onChange={e => setEditDraft(e.target.value)}
+                  autoFocus
+                  rows={Math.max(2, editDraft.split('\n').length)}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); resendEdit(); }
+                    else if (e.key === 'Escape') { setEditingMsgId(null); setEditDraft(''); }
+                  }}
+                  style={{
+                    width: '100%', boxSizing: 'border-box',
+                    fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', lineHeight: 1.4,
+                    color: 'var(--text-primary)', background: 'var(--bg-black)',
+                    border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)',
+                    padding: 'var(--space-1-5) var(--space-2)', resize: 'vertical', outline: 'none',
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 'var(--space-1-5)', alignItems: 'center' }}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={resendEdit}
+                    disabled={!connected || sending || !editDraft.trim()}
+                    title="Resend the edited order as a new turn"
+                    style={{ fontFamily: 'var(--font-mono)' }}
+                  >▸ Resend</Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => { setEditingMsgId(null); setEditDraft(''); }}
+                    style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
+                  >Cancel</Button>
+                  <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                    Resends as a new turn
+                  </span>
+                </div>
+              </div>
+            ) : msg.streaming && msg.content === '' ? (
               <span className="thinking-dots" role="status" aria-label="Generating reply" style={{ padding: 'var(--space-1-5) 0', display: 'flex' }}>
                 <span className="dot" /><span className="dot" /><span className="dot" />
               </span>
             ) : (
-              <div className="message-content">{renderContent(msg.content, msg.id)}</div>
+              <MessageContent content={msg.content} msgId={msg.id} render={render} />
             )}
             {/* Regenerate: only on the last, completed assistant turn. Re-runs the
                 last operator order through the normal send path. */}

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentials, mitreUrl,
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
-import { Button } from './ui';
+import { Button, Toggle } from './ui';
 import type { ToolStatus, ToolHealth, ApiService } from '../api';
 
 // Install-health badge styling per Doctor status. Monochrome glyphs; theme-aware
@@ -215,12 +215,12 @@ export function ToolsPanel({ engagement }: Props) {
         border: `1px solid ${isEnabled ? 'var(--purple-dim)' : 'var(--border)'}`,
         opacity: isEnabled ? 1 : 0.6,
       }}>
-        <button onClick={() => toggle(tool.name, !isEnabled)}
-          style={{ marginTop: 2, flexShrink: 0, width: 32, height: 18, borderRadius: 9, border: 'none', cursor: 'pointer',
-                   background: isEnabled ? 'var(--purple)' : 'var(--border)', position: 'relative' }}>
-          <span style={{ position: 'absolute', top: 2, left: 2, width: 14, height: 14, borderRadius: '50%', background: '#fff',
-                         transform: `translateX(${isEnabled ? 14 : 0}px)`, transition: 'transform 0.15s var(--ease-out)' }} />
-        </button>
+        <Toggle
+          checked={isEnabled}
+          onChange={v => toggle(tool.name, v)}
+          ariaLabel={`${tool.name} — ${isEnabled ? 'enabled' : 'disabled'}`}
+          style={{ marginTop: 1 }}
+        />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, marginBottom: 1, flexWrap: 'wrap' }}>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--text-primary)', fontWeight: 600 }}>{tool.name}</span>

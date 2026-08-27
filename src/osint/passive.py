@@ -1106,6 +1106,8 @@ async def dnstwist_scan(target: str) -> dict:
     only). Passive: it permutes the name and DNS-resolves, never touching the target.
     Lookalikes that have MX are flagged — they can receive mail (phishing-capable)."""
     domain = _host_of(target)
+    if not domain or domain.startswith("-"):
+        return {"installed": True, "registered": [], "count": 0, "with_mx": 0}
     binary = shutil.which("dnstwist")
     if not binary:
         return {"installed": False, "registered": [], "count": 0, "with_mx": 0}
@@ -1115,7 +1117,7 @@ async def dnstwist_scan(target: str) -> dict:
     proc = None
     try:
         proc = await audit_exec.create_subprocess_exec(
-            binary, "-r", "-f", "json", "-t", "50", "--fuzzers", fuzzers, domain,
+            binary, "-r", "-f", "json", "-t", "50", "--fuzzers", fuzzers, "--", domain,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=90)

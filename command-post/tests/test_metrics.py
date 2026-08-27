@@ -242,6 +242,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 _ALICE = {"x-ssl-client-fingerprint": "AABB", "x-ssl-client-s-dn": "CN=operator:alice"}
 _VIEWER = ("admin", "changeme")
+# The engagement roster (unscoped /v1/metrics) is lead-only (S8); the plain viewer cred is
+# NOT a lead, so picker reads authenticate as the named lead.
+_LEAD = ("cp-lead", "lead-pw")
 
 
 def _client(monkeypatch) -> TestClient:
@@ -249,6 +252,8 @@ def _client(monkeypatch) -> TestClient:
     monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1")
     monkeypatch.setenv("COMMAND_POST_VIEWER_USER", "admin")
     monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "changeme")
+    monkeypatch.setenv("COMMAND_POST_LEAD_USER", "cp-lead")
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "lead-pw")
     return TestClient(importlib.import_module("command_post.app").create_app())
 
 
@@ -274,8 +279,69 @@ def test_metrics_requires_viewer_auth(monkeypatch):
 def test_metrics_lists_engagements(monkeypatch):
     c = _client(monkeypatch)
     _seed(c)
-    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    d = c.get("/v1/metrics", auth=_LEAD).json()
     assert any(e["id"] == "eng-1" for e in d["engagements"])
+
+
+def test_metrics_picker_is_lead_only_not_leaked_to_viewer(monkeypatch):
+    # S8: the unscoped roster enumerates every engagement id -> lead-only. A plain viewer
+    # must not enumerate engagements, but may still read one it is handed the id for.
+    c = _client(monkeypatch)
+    _seed(c)
+    assert any(e["id"] == "eng-1"
+               for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"])
+    assert c.get("/v1/metrics", auth=_VIEWER).json()["engagements"] == []  # no leak
+    scoped = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_VIEWER)
+    assert scoped.status_code == 200 and scoped.json()["kpis"]["findings"] == 2
+
+
+def test_security_headers_present_on_response(monkeypatch):
+    # S4: every response carries the anti-clickjacking / nosniff / CSP baseline.
+    c = _client(monkeypatch)
+    r = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_VIEWER)
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["x-frame-options"] == "DENY"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_push_sanitizes_over_long_and_control_char_fields(monkeypatch):
+    # S5 (review-hardened): an over-length / control-bearing DISPLAY field is SANITIZED, not
+    # rejected — a client re-pushing its full log must never be permanently wedged by one bad
+    # field, so every push succeeds.
+    c = _client(monkeypatch)
+    over = c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "fp1", "severity": "low", "title": "A" * 5000,
+         "asset": "h", "source": "s"}]})
+    assert over.status_code == 200
+    ctrl = c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "fp2", "severity": "low", "title": "ok\x00bad",
+         "asset": "h", "source": "s"}]})
+    assert ctrl.status_code == 200
+    ok = c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [
+        {"fingerprint": "fp3", "severity": "low", "title": "fine",
+         "asset": "h", "source": "s"}]})
+    assert ok.status_code == 200
+
+
+def test_bounded_field_sanitizes_and_never_raises():
+    from command_post.app import _MAX_FIELD_LEN, _bounded_field
+    assert _bounded_field("A" * (_MAX_FIELD_LEN + 100), "t") == "A" * _MAX_FIELD_LEN  # truncated
+    assert _bounded_field("ok\x00\x1bbad", "t") == "okbad"        # C0 control chars stripped
+    assert _bounded_field("keep\ttab\nnl", "t") == "keep\ttab\nnl"  # tab/newline/CR kept
+    assert _bounded_field(123, "t") == "123"                      # non-string coerced, not rejected
+    assert _bounded_field(None, "t") == ""
+
+
+def test_activity_stores_long_command_verbatim_not_rejected(monkeypatch):
+    # The command log is a full-resync path — a long / encoded command must be accepted and
+    # stored verbatim (rejecting it would wedge the operator's sync).
+    c = _client(monkeypatch)
+    _seed(c)
+    long_cmd = "powershell -enc " + "Q" * 6000
+    r = c.post("/v1/activity", headers=_ALICE, json={"engagement_id": "eng-1", "commands": [
+        {"ts": "2026-07-14T10:00:00Z", "agent_name": "recon", "command": long_cmd, "exit_code": 0}]})
+    assert r.status_code == 200 and r.json()["accepted"] == 1
 
 
 def test_activity_and_metrics_flow(monkeypatch):
@@ -357,7 +423,7 @@ def test_meta_happy_path_populates_picker(monkeypatch):
     c = _client(monkeypatch)
     r = c.post("/v1/meta", headers=_ALICE, json=_META)
     assert r.status_code == 200
-    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    d = c.get("/v1/metrics", auth=_LEAD).json()
     row = next(e for e in d["engagements"] if e["id"] == "eng-1")
     assert row["name"] == "Cannae" and row["engagement_type"] == "red_team"
     assert row["current_phase"] == "recon"
@@ -367,7 +433,7 @@ def test_meta_missing_fields_default_empty(monkeypatch):
     c = _client(monkeypatch)
     r = c.post("/v1/meta", headers=_ALICE, json={"engagement_id": "eng-1"})
     assert r.status_code == 200
-    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    d = c.get("/v1/metrics", auth=_LEAD).json()
     row = next(e for e in d["engagements"] if e["id"] == "eng-1")
     assert row["name"] == "" and row["engagement_type"] == "" and row["current_phase"] == ""
 
@@ -376,7 +442,7 @@ def test_meta_missing_fields_default_empty(monkeypatch):
 def test_metrics_unscoped_entries_include_metadata_fields(monkeypatch):
     c = _client(monkeypatch)
     _seed(c)
-    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    d = c.get("/v1/metrics", auth=_LEAD).json()
     row = next(e for e in d["engagements"] if e["id"] == "eng-1")
     # Every entry carries the metadata keys even before HC has pushed any (id-only fallback).
     assert set(row) >= {"id", "findings", "name", "engagement_type", "current_phase"}
@@ -389,8 +455,10 @@ def test_metrics_lists_enrolled_but_empty_engagement_at_zero(monkeypatch):
     monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1|eng-2")
     monkeypatch.setenv("COMMAND_POST_VIEWER_USER", "admin")
     monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "changeme")
+    monkeypatch.setenv("COMMAND_POST_LEAD_USER", "cp-lead")
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "lead-pw")
     c = TestClient(importlib.import_module("command_post.app").create_app())
-    d = c.get("/v1/metrics", auth=_VIEWER).json()
+    d = c.get("/v1/metrics", auth=_LEAD).json()
     by_id = {e["id"]: e for e in d["engagements"]}
     assert by_id["eng-1"]["findings"] == 0 and by_id["eng-2"]["findings"] == 0
 
@@ -398,10 +466,10 @@ def test_metrics_lists_enrolled_but_empty_engagement_at_zero(monkeypatch):
 def test_metrics_metadata_populated_after_meta_upsert(monkeypatch):
     # Enrolled-empty engagement first shows id-only, then gains badges after a /v1/meta push.
     c = _client(monkeypatch)
-    before = {e["id"]: e for e in c.get("/v1/metrics", auth=_VIEWER).json()["engagements"]}
+    before = {e["id"]: e for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"]}
     assert before["eng-1"]["engagement_type"] == ""         # id-only fallback
     c.post("/v1/meta", headers=_ALICE, json=_META)
-    after = {e["id"]: e for e in c.get("/v1/metrics", auth=_VIEWER).json()["engagements"]}
+    after = {e["id"]: e for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"]}
     assert after["eng-1"]["name"] == "Cannae"
     assert after["eng-1"]["engagement_type"] == "red_team"
     assert after["eng-1"]["current_phase"] == "recon"

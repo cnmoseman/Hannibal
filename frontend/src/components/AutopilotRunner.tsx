@@ -5,6 +5,7 @@ import {
   type AutopilotPreview,
 } from '../api';
 import { Alert, Button } from './ui';
+import { parseWireFrame } from '../wireEvent';
 
 /**
  * L3 autonomous run surface (ADR 0001-0006). Preview the scope/tier/budget, authorize with
@@ -25,6 +26,10 @@ type WireEvent = {
   finding?: { title: string; severity: string; target: string; description: string };
 };
 
+// A long run can emit thousands of events; render only the most recent slice as DOM rows
+// (the tail is what matters in a live log) and note the count rather than drop them silently.
+const MAX_LOG_EVENTS = 500;
+
 const SEV_COLOR: Record<string, string> = {
   critical: 'var(--red)', high: 'var(--red)', medium: 'var(--orange)',
   low: 'var(--yellow, #eab308)', info: 'var(--text-muted)',
@@ -41,7 +46,11 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
   const [paused, setPaused] = useState<WireEvent | null>(null);
   const [done, setDone] = useState<{ status: string; reason?: string | null } | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const engIdRef = useRef(engagement?.id);   // latest engagement id — guards the start()-await race
   const logRef = useRef<HTMLDivElement | null>(null);
+  // Auto-scroll the log only while pinned to the bottom, so a new event never fights an
+  // operator who has scrolled up to read an earlier step.
+  const logPinnedRef = useRef(true);
 
   // Liveness clock: ticks once a second while a run is active so silence from a
   // slow, output-less tool (nmap -sC, ffuf…) doesn't read as "frozen".
@@ -49,8 +58,8 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
   const runStartTs = useRef(0);
   const lastEventTs = useRef(0);
 
-  useEffect(() => () => { wsRef.current?.close(); }, []);
-  useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [events]);
+  useEffect(() => () => { wsRef.current?.close(); wsRef.current = null; }, []);
+  useEffect(() => { if (logPinnedRef.current) logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [events]);
   useEffect(() => {
     if (!runId || done) return;
     const id = setInterval(() => setNowTs(Date.now()), 1000);
@@ -61,7 +70,8 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
 
   // Reset everything when the selected engagement changes.
   useEffect(() => {
-    wsRef.current?.close();
+    engIdRef.current = engagement?.id;
+    wsRef.current?.close(); wsRef.current = null;
     setPreview(null); setPhrase(''); setError(null); setRunId(null);
     setEvents([]); setPaused(null); setDone(null);
     runStartTs.current = 0; lastEventTs.current = 0;
@@ -86,8 +96,10 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
   async function handleStart() {
     if (!engagement || !preview) return;
     setLoading(true); setError(null);
+    const startedFor = engagement.id;
     try {
       const { run_id } = await autopilotStart(engagement.id, phrase);
+      if (engIdRef.current !== startedFor) return;   // engagement switched during the await — abandon this run
       setRunId(run_id);
       setEvents([]); setDone(null); setPaused(null);
       const t0 = Date.now();
@@ -97,13 +109,29 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
       wsRef.current = ws;
       ws.onopen = () => ws.send(JSON.stringify({ type: 'start', run_id }));
       ws.onmessage = (ev) => {
-        const data: WireEvent = JSON.parse(ev.data);
+        if (wsRef.current !== ws) return;   // ignore frames from a superseded socket
+        const data = parseWireFrame<WireEvent>(ev.data);
+        if (!data) return;                  // malformed frame — drop it, don't freeze the run (C2)
         if (data.type === 'auto_paused') setPaused(data);
         else if (data.type === 'auto_done') setDone({ status: data.status || 'done', reason: data.reason });
         else if (data.type === 'error') setError(data.reason || 'run error');
         if (data.type !== 'error') setEvents((prev) => [...prev, data]);
       };
-      ws.onerror = () => setError('WebSocket error');
+      // A dropped/errored socket must reach a terminal state so the spinner stops (C1).
+      // `prev ?? …` never overwrites a status the server already reported via auto_done.
+      ws.onerror = () => {
+        if (wsRef.current !== ws) return;
+        setError('WebSocket error');
+        setDone((prev) => prev ?? { status: 'error', reason: 'connection error' });
+      };
+      // An UNEXPECTED close (no auto_done first) does NOT mean the run stopped — the autonomous
+      // engine keeps executing server-side. Report an honest 'disconnected' (not 'aborted', which
+      // would falsely claim the run ended) so the operator knows to reopen to reconnect.
+      ws.onclose = () => {
+        if (wsRef.current !== ws) return;
+        setDone((prev) => prev ?? { status: 'disconnected',
+          reason: 'connection lost — the run may still be executing on the server; reopen to reconnect' });
+      };
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Start failed');
     } finally {
@@ -197,8 +225,15 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
 
         {runId && (
           <>
-            <div ref={logRef} style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
-              {events.map((e, i) => <EventRow key={i} e={e} />)}
+            <div ref={logRef}
+              onScroll={(ev) => { const el = ev.currentTarget; logPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
+              style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
+              {events.length > MAX_LOG_EVENTS && (
+                <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                  showing last {MAX_LOG_EVENTS} of {events.length} events
+                </div>
+              )}
+              {events.slice(-MAX_LOG_EVENTS).map((e, i) => <EventRow key={i} e={e} />)}
             </div>
 
             {running && !paused && (() => {

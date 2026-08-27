@@ -86,3 +86,32 @@ def test_auto_warns_on_unknown(client):
     body = r.json()
     assert body["detected"] == {"unknown": 1}
     assert body["warnings"] and "unrecognized" in body["warnings"][0]
+
+
+def test_auto_rejects_oversize_without_buffering(client, monkeypatch):
+    """An over-cap upload is rejected on the declared size (f.size) BEFORE the
+    whole body is read into RAM — a size guard, not a post-buffer check."""
+    monkeypatch.setattr(parser_route, "MAX_TOTAL_BYTES", 8)
+
+    import starlette.datastructures as sd
+    read_calls = {"n": 0}
+    orig_read = sd.UploadFile.read
+
+    async def spy_read(self, *a, **k):
+        read_calls["n"] += 1
+        return await orig_read(self, *a, **k)
+
+    monkeypatch.setattr(sd.UploadFile, "read", spy_read)
+
+    big = b"x" * 4096                          # far over the 8-byte cap
+    r = client.post("/api/parser/auto", files={"files": ("big.json", big, "application/json")})
+    assert r.status_code == 413
+    assert "too large" in r.json()["detail"]
+    assert read_calls["n"] == 0                # oversized body was never buffered
+
+
+def test_auto_under_cap_still_parses(client):
+    """A file within the cap parses normally — the size guard doesn't over-block."""
+    r = client.post("/api/parser/auto", files={"files": ("bh.json", BLOODHOUND, "application/json")})
+    assert r.status_code == 200
+    assert r.json()["parse"] is not None

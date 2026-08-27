@@ -19,6 +19,7 @@ import {
   mitreUrl, fetchOsintApiStatus, runBreachCheck, type BreachCheckResult,
 } from '../api';
 import { SudoModal } from './SudoModal';
+import { mergeBreachEmailSelection, type BreachEmailSeed } from '../breachSelection';
 import { Alert, Button, Card, Modal, Toggle } from './ui';
 import { AttributionPanel } from './AttributionPanel';
 import { useAppEvent } from '../appEvents';
@@ -85,7 +86,9 @@ function identifyHash(raw: string): string {
 }
 
 function pill(active: boolean): CSSProperties {
-  return { background: active ? 'var(--purple)' : 'var(--bg-black)', color: active ? '#fff' : 'var(--text-muted)', border: `1px solid ${active ? 'var(--purple)' : 'var(--border)'}`, borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontFamily: 'var(--font-mono)' };
+  // Active state mirrors the tokenised `.palette-item.active` selection idiom (accent tint +
+  // primary text + accent border) so pills rebind cleanly in light/beige — no hardcoded hex.
+  return { background: active ? 'var(--purple-bg)' : 'var(--bg-black)', color: active ? 'var(--text-primary)' : 'var(--text-muted)', border: `1px solid ${active ? 'var(--purple)' : 'var(--border)'}`, borderRadius: 'var(--radius-xs)', cursor: 'pointer', fontFamily: 'var(--font-mono)' };
 }
 
 export function OSINTPanel({ engagement }: Props) {
@@ -148,7 +151,18 @@ export function OSINTPanel({ engagement }: Props) {
   const slot = useSyncExternalStore(subscribeScans, () => getSlot(engId), () => getSlot(engId));
   const { running, completed, log, nextSteps, diff, runId, foundEmails } = slot;
   // Default-select every discovered email, and default provider to a configured one.
-  useEffect(() => { setBreachEmailSel(new Set(foundEmails)); }, [foundEmails]);
+  // Seed the selection once per engagement, then UNION newly-arrived emails into it —
+  // re-seeding on every scan update would wipe the operator's picks mid-scan (bug C3).
+  // breachSelRef mirrors the live selection (incl. operator toggles) so the merge below
+  // reads current state without an impure ref-write inside a state updater (StrictMode).
+  const breachSeedRef = useRef<BreachEmailSeed>({ engId: null, seen: new Set() });
+  const breachSelRef = useRef<Set<string>>(breachEmailSel);
+  useEffect(() => { breachSelRef.current = breachEmailSel; }, [breachEmailSel]);
+  useEffect(() => {
+    const { sel, seed, changed } = mergeBreachEmailSelection(breachSelRef.current, breachSeedRef.current, engId, foundEmails);
+    breachSeedRef.current = seed;
+    if (changed) { breachSelRef.current = sel; setBreachEmailSel(sel); }
+  }, [foundEmails, engId]);
   useEffect(() => {
     setBreachProviders(p => p.size ? p : new Set(apiStatus.dehashed ? ['dehashed'] : apiStatus.hibp ? ['hibp'] : []));
   }, [apiStatus.dehashed, apiStatus.hibp]);
@@ -187,6 +201,10 @@ export function OSINTPanel({ engagement }: Props) {
   useEffect(() => { engIdRef.current = engagement?.id; }, [engagement?.id]);
   const inlineCmdAbortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const logScrollRef = useRef<HTMLDivElement>(null);
+  // Whether the log is pinned to the bottom — true unless the operator has scrolled up.
+  // Auto-scroll only when pinned so a new line never yanks the viewport out from under them.
+  const logPinnedRef = useRef(true);
   // Dorks
   const [dorkCats, setDorkCats] = useState<Record<string, string>>(DEFAULT_DORK_CATS);
   const [dorkSelected, setDorkSelected] = useState<Set<string>>(new Set());   // default: none selected
@@ -219,6 +237,9 @@ export function OSINTPanel({ engagement }: Props) {
   const [breachLoading, setBreachLoading] = useState(false);
   const [breachResult, setBreachResult] = useState<Awaited<ReturnType<typeof breachLookup>> | null>(null);
   const [breachError, setBreachError] = useState<string | null>(null);
+  // Plaintext breach passwords are masked by default; this holds the row indices the
+  // operator has explicitly revealed, so a screen-share/shoulder-surf never leaks creds.
+  const [pwRevealed, setPwRevealed] = useState<Set<number>>(new Set());
 
   // Abort the inline command when the component unmounts. OSINT scans are owned by
   // the global scanManager and intentionally keep running across engagement switches.
@@ -235,9 +256,9 @@ export function OSINTPanel({ engagement }: Props) {
     const s = engagement.scope;
     const first = (s.domains?.[0] || s.ips?.[0] || s.cidrs?.[0] || '').replace(/^\*\./, '');
     setTarget(first); setBreachQuery(first); setBreachType('domain');
-    setBreachResult(null); setBreachError(null);
+    setBreachResult(null); setBreachError(null); setPwRevealed(new Set());
   }, [engagement?.id]);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [log]);
+  useEffect(() => { if (logPinnedRef.current) bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [log]);
   useEffect(() => {
     if (tab === 'screens' && engagement) {
       const eid = engagement.id;
@@ -471,6 +492,7 @@ export function OSINTPanel({ engagement }: Props) {
   async function searchBreaches() {
     if (!engagement || !breachQuery.trim()) return;
     setBreachLoading(true); setBreachError(null);
+    setPwRevealed(new Set());
     try { setBreachResult(await breachLookup(engagement.id, breachQuery.trim(), breachType, [...breachSources])); }
     catch (err) { setBreachError(String(err)); }
     finally { setBreachLoading(false); }
@@ -527,7 +549,7 @@ export function OSINTPanel({ engagement }: Props) {
           onCancel={() => setSudoReq(null)}
         />
       )}
-      <div className="tab-bar" role="tablist" style={{ flexShrink: 0, position: 'relative', zIndex: 1, paddingTop: 'var(--space-3)', alignItems: 'center' }}>
+      <div className="tab-bar" role="tablist" aria-label="OSINT tools" style={{ flexShrink: 0, position: 'relative', zIndex: 1, paddingTop: 'var(--space-3)', alignItems: 'center' }}>
         {TABS.map(t => <button type="button" key={t.key} role="tab" aria-selected={tab === t.key} className={`tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}><span className="tab-ico">{t.icon}</span>{t.label}</button>)}
         {/* Codex — a reference, not a config step. Lives as a ghost utility at the right of the strip
             (same place Codex sits on the Active tab), shown for the passive-scan RECON view. */}
@@ -844,7 +866,9 @@ export function OSINTPanel({ engagement }: Props) {
 
 
       {log.length > 0 && (
-        <div data-nogreek style={{ flex: 1, background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflowY: 'auto', padding: 'var(--space-2) var(--space-2-5)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minHeight: 120 }}>
+        <div ref={logScrollRef}
+          onScroll={e => { const el = e.currentTarget; logPinnedRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}
+          data-nogreek style={{ flex: 1, background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflowY: 'auto', padding: 'var(--space-2) var(--space-2-5)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)', minHeight: 120 }}>
           {log.map((line, i) => (
             <div key={i}>
               <div style={{ color: LOG_COLOR[line.kind] ?? 'var(--text-primary)', display: 'flex', gap: 'var(--space-1-5)' }}>
@@ -1239,11 +1263,20 @@ export function OSINTPanel({ engagement }: Props) {
                   <tbody>
                     {dehashed.map((row, i) => {
                       const hash = str(row.hashed_password) || str(row.hash);
+                      const pw = str(row.password);
+                      const pwShown = pwRevealed.has(i);
                       return (
                       <tr key={i} style={{ color: 'var(--text-secondary)' }}>
                         <td style={{ padding: 'var(--space-1) var(--space-1-5)' }}>{str(row.email)}</td>
                         <td style={{ padding: 'var(--space-1) var(--space-1-5)' }}>{str(row.username)}</td>
-                        <td style={{ padding: 'var(--space-1) var(--space-1-5)', color: str(row.password) ? 'var(--red)' : 'inherit' }}>{str(row.password) || '—'}</td>
+                        <td style={{ padding: 'var(--space-1) var(--space-1-5)', color: pw ? 'var(--red)' : 'inherit' }}>
+                          {pw ? (
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)' }}>
+                              <span style={{ userSelect: pwShown ? 'text' : 'none', letterSpacing: pwShown ? 'normal' : '0.15em' }}>{pwShown ? pw : '••••••••'}</span>
+                              <button type="button" onClick={() => setPwRevealed(p => toggle(p, i))} title={pwShown ? 'Hide password' : 'Reveal password'} aria-label={pwShown ? 'Hide password' : 'Reveal password'} aria-pressed={pwShown} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-muted)', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{pwShown ? 'hide' : 'show'}</button>
+                            </span>
+                          ) : '—'}
+                        </td>
                         <td style={{ padding: 'var(--space-1) var(--space-1-5)', wordBreak: 'break-all', color: hash ? 'var(--yellow)' : 'inherit' }}>{hash || '—'}</td>
                         <td style={{ padding: 'var(--space-1) var(--space-1-5)', color: 'var(--text-muted)' }}>{hash ? identifyHash(hash) : '—'}</td>
                         <td style={{ padding: 'var(--space-1) var(--space-1-5)' }}>{str(row.phone) || '—'}</td>
@@ -1632,6 +1665,10 @@ function srcColor(status: string): string {
   return 'var(--red)';
 }
 
+// Cert-transparency can surface thousands of subdomains; render a sane cap as DOM chips
+// (the scroll box already clips them visually) and note the remainder rather than drop them.
+const MAX_SUB_CHIPS = 300;
+
 function CertBlock({ d }: { d: Record<string, unknown> }) {
   const subs = (d.unique_names ?? d.subdomains ?? []) as string[];
   const total = (d.total ?? subs.length) as number;
@@ -1653,7 +1690,12 @@ function CertBlock({ d }: { d: Record<string, unknown> }) {
       )}
       {subs.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1)', maxHeight: 140, overflowY: 'auto' }}>
-          {subs.map(s => <span key={s} style={CHIP_SD}>{s}</span>)}
+          {subs.slice(0, MAX_SUB_CHIPS).map(s => <span key={s} style={CHIP_SD}>{s}</span>)}
+          {subs.length > MAX_SUB_CHIPS && (
+            <span style={{ ...CHIP_SD, color: 'var(--text-muted)', borderStyle: 'dashed' }}>
+              showing {MAX_SUB_CHIPS} of {subs.length}
+            </span>
+          )}
         </div>
       )}
       {issuers.length > 0 && (

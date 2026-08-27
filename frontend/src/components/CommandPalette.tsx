@@ -57,26 +57,41 @@ export function CommandPalette({ open, onClose, actions }: Props) {
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(s => Math.max(s - 1, 0)); }
     else if (e.key === 'Enter') { e.preventDefault(); run(filtered[sel]); }
     else if (e.key === 'Escape') { e.preventDefault(); onClose(); }
+    // Focus trap: the input is the sole focusable control, so keep Tab from
+    // leaking to the app mounted behind the modal.
+    else if (e.key === 'Tab') { e.preventDefault(); }
   }
+
+  const hasResults = filtered.length > 0;
+  const activeId = hasResults ? `palette-opt-${sel}` : undefined;
 
   return (
     <div className="palette-backdrop" data-nogreek onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-label="Command palette" onMouseDown={e => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={e => e.stopPropagation()}>
         <input
           ref={inputRef}
           className="palette-input"
           type="text"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="palette-listbox"
+          aria-activedescendant={activeId}
+          aria-autocomplete="list"
+          aria-label="Type a command or search"
           placeholder="Type a command or search…"
           value={q}
           onChange={e => { setQ(e.target.value); setSel(0); }}
           onKeyDown={onKey}
         />
-        <div className="palette-list" ref={listRef}>
+        <div className="palette-list" id="palette-listbox" role="listbox" aria-label="Commands" ref={listRef}>
           {filtered.length === 0 && <div className="palette-empty">No matching commands</div>}
           {filtered.map((a, i) => (
             <div
               key={a.id}
+              id={`palette-opt-${i}`}
               data-idx={i}
+              role="option"
+              aria-selected={i === sel}
               className={`palette-item${i === sel ? ' active' : ''}`}
               onMouseEnter={() => setSel(i)}
               onClick={() => run(a)}

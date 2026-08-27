@@ -71,6 +71,59 @@ def test_merge_unparseable_last_seen_never_wins():
     assert m2[("eng-1", "fp1")].severity == "high"
 
 
+# ── CP stored-XSS regressions in the ops dashboard (S1 + S2) ───────────────────
+#
+# The dashboard is a server-rendered shell whose client JS hydrates operator-
+# controlled data (asset names, host screenshots). Both sinks below let a malicious
+# operator's value execute script in a LEAD's session (privilege escalation), so we
+# pin the fixed sinks structurally in the rendered shell, and prove the S2 allowlist
+# regex (extracted from the shipped shell) actually rejects a smuggled value.
+
+def _dashboard_html() -> str:
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
+    from command_post.dashboard import render
+    return render()
+
+
+def test_s1_asset_name_not_inlined_into_onclick():
+    """S1: asset rows must dispatch via delegation on data-* attributes, never via
+    an inline onclick that interpolates the operator-controlled asset name (entity
+    decoding would let `');...//` break out of the JS string literal)."""
+    html = _dashboard_html()
+    # the vulnerable inline handlers must be gone
+    assert "onclick=\"toggleAssetSel('" not in html
+    assert "onclick=\"openAssetDetail('" not in html
+    # replaced by attribute-escaped data-* hooks + a delegated listener
+    assert 'data-asset-sel="${esc(r.asset)}"' in html
+    assert 'data-asset-open="${esc(r.asset)}"' in html
+    assert "getElementById('asset_rows')" in html and "addEventListener('click'" in html
+    assert "closest('[data-asset-sel]')" in html
+    assert "closest('[data-asset-open]')" in html
+
+
+def test_s2_screenshot_data_uri_strictly_allowlisted():
+    """S2: the host screenshot data-URI must be validated whole against a strict
+    image allowlist, not by prefix — otherwise `data:image/png"><script>…` slips
+    past `.startsWith('data:image/')` and out of the src attribute."""
+    import re
+    html = _dashboard_html()
+    # prefix-only check must be gone from the screenshot sink
+    assert "startsWith('data:image/')" not in html
+    # the strict allowlist literal must be present, guarding the <img src=...>
+    js_pat = r"/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/"
+    assert js_pat in html, "strict data-URI allowlist regex missing from dashboard"
+
+    # Prove the shipped pattern's behavior with the Python-equivalent regex.
+    py = re.compile(r"^data:image/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$")
+    good = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    assert py.match(good), "a legitimate PNG data-URI must still render"
+    # malicious value that passes a prefix check but must be rejected whole
+    assert not py.match('data:image/png"><script>alert(document.cookie)</script>')
+    assert not py.match("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=")  # svg not on allowlist
+    assert not py.match("data:image/png;base64,AAAA<script>")          # non-base64 payload
+
+
 # ── The app-layer fixes (need FastAPI + httpx TestClient) ──────────────────────
 
 pytest.importorskip("fastapi")

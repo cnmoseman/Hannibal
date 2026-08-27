@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import type { PostureData } from '../api';
-import { Badge } from './ui';
+import { Badge, Disclosure } from './ui';
 
 type ToolbarProps = {
   onCopy?: () => void;
@@ -44,16 +44,20 @@ function Subsection({ title, count, children, style, defaultOpen = true, maxHeig
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div style={{ ...CARD, ...style }}>
-      <div onClick={() => setOpen(o => !o)}
-        style={{ ...MONO, fontSize: 'var(--text-2xs)', color: 'var(--purple)', letterSpacing: '0.06em', marginBottom: open ? 4 : 0,
-          cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}>
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', width: 8 }}>{open ? '▾' : '▸'}</span>
-        {title}
-        {count != null && <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', fontWeight: 400 }}>({count})</span>}
-      </div>
-      {open && (maxHeight ? (
-        <div style={{ maxHeight, overflowY: 'auto', overflowX: 'hidden' }}>{children}</div>
-      ) : children)}
+      <Disclosure
+        open={open}
+        onToggle={() => setOpen(o => !o)}
+        summaryStyle={{ ...MONO, fontSize: 'var(--text-2xs)', color: 'var(--purple)', letterSpacing: '0.06em', marginBottom: open ? 4 : 0,
+          display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
+        regionStyle={maxHeight ? { maxHeight, overflowY: 'auto', overflowX: 'hidden' } : undefined}
+        summary={<>
+          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', width: 8 }}>{open ? '▾' : '▸'}</span>
+          {title}
+          {count != null && <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', fontWeight: 400 }}>({count})</span>}
+        </>}
+      >
+        {children}
+      </Disclosure>
     </div>
   );
 }
@@ -189,18 +193,21 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
 
   return (
     <div data-nogreek style={{ ...SECTION, borderColor: 'color-mix(in srgb, var(--purple) 30%, var(--border))' }}>
-      <div onClick={() => setMainOpen(o => !o)}
-        style={{ ...LABEL, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, marginBottom: mainOpen ? 8 : 0 }}>
-        <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{mainOpen ? '▾' : '▸'}</span>
-        ENVIRONMENT POSTURE · ROADRECON
-        <span style={{ marginLeft: 'auto', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', letterSpacing: 0, textTransform: 'none' }}>
-          {ca ? `${(ca.enforced_mfa?.length ?? 0) + (ca.reporting_mfa?.length ?? 0)} CA policies` : ''}
-          {devices ? ` · ${devices.total.toLocaleString()} devices` : ''}
-          {oauth.length ? ` · ${oauth.length} risky grants` : ''}
-        </span>
-      </div>
-      {mainOpen && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <Disclosure
+        open={mainOpen}
+        onToggle={() => setMainOpen(o => !o)}
+        summaryStyle={{ ...LABEL, display: 'flex', alignItems: 'center', gap: 8, marginBottom: mainOpen ? 8 : 0 }}
+        regionStyle={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+        summary={<>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{mainOpen ? '▾' : '▸'}</span>
+          ENVIRONMENT POSTURE · ROADRECON
+          <span style={{ marginLeft: 'auto', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', letterSpacing: 0, textTransform: 'none' }}>
+            {ca ? `${(ca.enforced_mfa?.length ?? 0) + (ca.reporting_mfa?.length ?? 0)} CA policies` : ''}
+            {devices ? ` · ${devices.total.toLocaleString()} devices` : ''}
+            {oauth.length ? ` · ${oauth.length} risky grants` : ''}
+          </span>
+        </>}
+      >
           {/* Toolbar + Search */}
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <input value={search} onChange={e => setSearch(e.target.value)}
@@ -491,8 +498,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
             );
           })()}
 
-        </div>
-      )}
+      </Disclosure>
     </div>
   );
 }

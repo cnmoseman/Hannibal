@@ -255,6 +255,117 @@ def test_ingest_zip_no_path_traversal(tmp_path, monkeypatch):
     assert not (tmp_path.parent / "evil.png").exists()         # never escapes the dir
 
 
+# ── zip-bomb decompressed-size cap (S10) ─────────────────────────────────────
+
+def _deflated_zip(files: dict) -> bytes:
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for name, data in files.items():
+            z.writestr(name, data if isinstance(data, (bytes, bytearray)) else data.encode())
+    return buf.getvalue()
+
+
+def test_ingest_zip_bomb_refused_and_extracts_nothing(tmp_path, monkeypatch):
+    # A .zip whose member declares a huge decompressed size (highly compressible, so the
+    # archive itself is tiny) is refused with the error result and NOTHING is written.
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    monkeypatch.setattr(screenshots, "_ZIP_MAX_TOTAL_BYTES", 1 * 1024 * 1024)  # 1 MB cap
+    bomb = b"\x00" * (4 * 1024 * 1024)   # 4 MB of zeros -> declared file_size 4 MB > 1 MB
+    z = _deflated_zip({"bomb.png": bomb, "gowitness.jsonl": "{}\n"})
+    assert len(z) < 64 * 1024            # deflated archive on disk is tiny (well under cap)
+
+    r = screenshots.ingest_gowitness_zip("e1", z)
+    assert r == {"installed": True, "results": [], "count": 0, "error": "archive too large"}
+    # Guard fires before extraction: no image bytes land on disk.
+    eng = tmp_path / "e1"
+    assert not any(p.suffix.lower() in screenshots._IMG_EXTS for p in eng.glob("*"))
+
+
+def test_ingest_zip_per_member_cap_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    monkeypatch.setattr(screenshots, "_ZIP_MAX_FILE_BYTES", 1 * 1024 * 1024)  # 1 MB / member
+    z = _make_zip({"big.png": b"\x00" * (2 * 1024 * 1024)})   # 2 MB member > 1 MB cap
+    r = screenshots.ingest_gowitness_zip("e1", z)
+    assert r["count"] == 0 and r.get("error") == "archive too large"
+    assert not (tmp_path / "e1" / "big.png").exists()
+
+
+def test_ingest_zip_entry_count_cap_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    monkeypatch.setattr(screenshots, "_ZIP_MAX_ENTRIES", 5)
+    z = _make_zip({f"s{i}.png": b"\x89PNG" for i in range(6)})   # 6 members > 5 cap
+    r = screenshots.ingest_gowitness_zip("e1", z)
+    assert r["count"] == 0 and r.get("error") == "archive too large"
+
+
+def test_ingest_zip_normal_small_zip_still_ingests(tmp_path, monkeypatch):
+    # A benign small capture is unaffected by the caps.
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    z = _make_zip({"screenshots/ok.png": b"\x89PNG" * 100})
+    r = screenshots.ingest_gowitness_zip("e1", z)
+    assert r["count"] == 1 and r["results"][0]["file"] == "ok.png"
+    assert (tmp_path / "e1" / "ok.png").exists()
+
+
+# ── engagement_id path-traversal containment (S3) ────────────────────────────
+
+import pytest
+
+
+@pytest.mark.parametrize("bad", ["../../etc", "a/../../b", "", ".", "..", "../evil",
+                                 "a/b", "a\\b", "eng/../..", "   "])
+def test_engagement_data_dir_rejects_traversal_ids(tmp_path, monkeypatch, bad):
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    with pytest.raises(ValueError):
+        screenshots.engagement_data_dir(bad)
+
+
+def test_engagement_data_dir_accepts_normal_id_and_stays_contained(tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    d = screenshots.engagement_data_dir("cannae")
+    assert d == (tmp_path / "cannae").resolve()
+    assert tmp_path.resolve() in d.parents        # contained under the data root
+
+
+def test_delete_screenshots_traversal_id_no_rmtree(tmp_path, monkeypatch):
+    # A malicious id must not rmtree a sibling tree outside the screenshot root.
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", root)
+    outside = tmp_path / "precious"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("do not delete", encoding="utf-8")
+    screenshots.delete_screenshots("../precious")   # swallowed, not executed
+    assert (outside / "keep.txt").exists()          # untouched
+
+
+def test_read_helpers_reject_traversal_ids(tmp_path, monkeypatch):
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    assert screenshots.list_screenshots("../../etc") == []
+    assert screenshots.screenshot_path("../../etc", "a.png") is None
+
+
+def test_write_paths_degrade_on_bad_id_instead_of_raising(tmp_path, monkeypatch):
+    # Review finding #5: write paths must not turn a malformed id into an unhandled 500 while
+    # the read paths swallow it — they degrade consistently, returning an error result.
+    monkeypatch.setattr(screenshots, "SHOT_ROOT", tmp_path)
+    monkeypatch.setattr(screenshots.shutil, "which", lambda n: "/usr/bin/gowitness")
+
+    r_zip = screenshots.ingest_gowitness_zip("../evil", b"whatever")
+    assert r_zip["count"] == 0 and r_zip.get("error") == "invalid engagement_id"
+
+    r_shot = asyncio.run(screenshots.capture_screenshots("../evil", ["http://x.example.com"]))
+    assert r_shot["count"] == 0 and r_shot.get("error") == "invalid engagement_id"
+
+    r_intel = asyncio.run(screenshots.capture_web_intel("a/../../b", ["http://x.example.com"]))
+    assert r_intel["count"] == 0 and r_intel.get("error") == "invalid engagement_id"
+
+    # A bad id must not create anything under the screenshot root.
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_parse_gowitness_jsonl_tolerates_alt_field_names(tmp_path):
     p = tmp_path / "g.jsonl"
     p.write_text(json.dumps({

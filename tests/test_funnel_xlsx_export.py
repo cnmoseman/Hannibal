@@ -121,6 +121,55 @@ def test_eliminated_scope_has_no_screenshot(funnel):
     assert _media(data) == 0                       # it has no screenshot
 
 
+def test_escape_formula_neutralizes_dangerous_leads():
+    # Each dangerous lead char (incl. tab/CR) gets a single-quote prefix; the payload survives.
+    for lead in ("=", "+", "-", "@", "\t", "\r"):
+        payload = f"{lead}cmd|' /c calc'!A1"
+        out = xe.escape_formula(payload)
+        assert out == "'" + payload
+    # Ordinary text and numbers pass through untouched.
+    assert xe.escape_formula("nginx") == "nginx"
+    assert xe.escape_formula("1.2.3.4") == "1.2.3.4"
+    assert xe.escape_formula("") == ""
+    # A plain negative/positive number is NOT a formula — must not be mangled (review fix #6).
+    assert xe.escape_formula("-5") == "-5"
+    assert xe.escape_formula("-5.5") == "-5.5"
+    assert xe.escape_formula("+10") == "+10"
+    assert xe.escape_formula("1,234.5") == "1,234.5"
+    # …but a '-'/'+'-led value that isn't a plain number is still neutralized.
+    assert xe.escape_formula("-1+cmd") == "'-1+cmd"
+    assert xe.escape_formula("-cmd") == "'-cmd"
+
+
+def test_xlsx_export_neutralizes_formula_injection(funnel):
+    # A target-derived cell (the server banner is attacker-controllable) starting with `=`.
+    funnel.nodes["a.example.com"].data["server"] = "=cmd|' /c calc'!A1"
+    funnel.nodes["b.example.com"].data["server"] = "Apache"    # benign, must stay unchanged
+    data = xe.build_workbook(funnel, "e1", scope="live")
+    wb = load_workbook(io.BytesIO(data))
+    ws = wb.active
+    header = [c.value for c in ws[2]]
+    col = header.index("Server") + 1
+    hosts = {ws.cell(row=r, column=1).value: ws.cell(row=r, column=col).value
+             for r in range(3, ws.max_row + 1)}
+    assert hosts["a.example.com"] == "'=cmd|' /c calc'!A1"     # neutralized
+    assert hosts["b.example.com"] == "Apache"                  # untouched
+
+
+def test_csv_cell_neutralizes_formula_injection():
+    # The CSV export path runs every cell through _csv_cell → escape_formula.
+    from src.api.routes.active_funnel import _csv_cell
+    assert _csv_cell("=cmd|' /c calc'!A1") == "'=cmd|' /c calc'!A1"
+    assert _csv_cell("+1+1") == "'+1+1"         # not a plain number → neutralized
+    assert _csv_cell("-1+1") == "'-1+1"         # not a plain number → neutralized
+    assert _csv_cell("@SUM(A1)") == "'@SUM(A1)"
+    assert _csv_cell("\tTAB") == "'\tTAB"
+    assert _csv_cell("-2") == "-2"              # plain negative number → NOT mangled (fix #6)
+    assert _csv_cell("nginx") == "nginx"        # benign text unchanged
+    assert _csv_cell(200) == "200"              # benign number unchanged
+    assert _csv_cell(None) == ""
+
+
 def test_cells_are_colour_coded(funnel):
     data = xe.build_workbook(funnel, "e1", scope="all")
     wb = load_workbook(io.BytesIO(data))

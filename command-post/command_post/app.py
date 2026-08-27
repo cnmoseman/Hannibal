@@ -21,6 +21,7 @@ import hashlib
 import logging
 import re
 import secrets
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -65,6 +66,28 @@ _OPERATOR_STATUSES = {"in_progress", "done"}
 # is base64-decoded (a cheap DoS guard on an unauthenticated-shaped field).
 _MAX_TIP_SIG_B64 = 4096
 _MAX_TIP_SIG_ALG = 64  # advisory scheme label; real algs are short (e.g. "ecdsa-p256-sha256")
+
+# Per-field cap on operator-pushed string fields (S5). A trust-passing operator can push
+# arbitrary descriptive text (finding title/asset/source, command/target, engagement name…);
+# unbounded it both grows rows without limit and widens the stored-XSS surface the dashboard
+# renders. A few KB is far more than any legitimate one-line field needs.
+_MAX_FIELD_LEN = 4096
+
+
+def _bounded_field(value: Any, field: str, max_len: int = _MAX_FIELD_LEN) -> str:
+    """Coerce an operator-pushed DISPLAY field to a safe stored form (S5): stringify a scalar,
+    strip C0 control chars (keep tab/newline/CR), then truncate to `max_len`. It SANITIZES and
+    NEVER raises — rejecting would 400 the whole batch and, because a client re-pushes its full
+    log every sync, could permanently wedge that operator's push on one over-long or
+    control-bearing field. Use ONLY for non-hash-chained display fields (findings, engagement
+    metadata); the hash-chained audit/command entries are stored VERBATIM so their chain- and
+    signature-verification stays intact. `field` is retained for call-site readability."""
+    if value is None:
+        return ""
+    s = value if isinstance(value, str) else str(value)
+    if any(ord(ch) < 0x20 and ch not in "\t\n\r" for ch in s):
+        s = "".join(ch for ch in s if ord(ch) >= 0x20 or ch in "\t\n\r")
+    return s[:max_len]
 
 
 # --------------------------------------------------------------------------- #
@@ -387,6 +410,15 @@ class MemoryStore:
             return [e for e in self.events if e.engagement_id == engagement_id]
         return list(self.events)
 
+    def health_stats(self) -> dict[str, int]:
+        """Cheap row counts for /healthz. In-memory here; the PgStore twin uses
+        COUNT(*) so the 5s poll never materializes the full tables just to len() them."""
+        return {
+            "findings": len(self.aggregates),
+            "events": len(self.events),
+            "audit_len": len(self.audit),
+        }
+
     # -- P1 read/triage queries (mirrored by PgStore) -----------------------
     def list_findings(self, engagement_id: str | None = None,
                       severity: str | None = None,
@@ -649,6 +681,8 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
     fp = d.get("fingerprint")
     if not isinstance(fp, str) or not fp:
         raise KeyError("fingerprint")  # missing OR explicit null/empty -> 400, not 500
+    if len(fp) > _MAX_FIELD_LEN:  # S5: cap the (operator-pushed) fingerprint too
+        raise ValueError(f"fingerprint exceeds max length {_MAX_FIELD_LEN}")
     # `x or default` (not get-with-default) so an explicit JSON null still coerces to
     # a valid value — findings_agg's text columns are NOT NULL and a None would raise
     # an IntegrityError (unhandled 500) on the Postgres path.
@@ -661,10 +695,10 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
     return Finding(
         engagement_id=engagement_id,
         fingerprint=fp,
-        source=d.get("source") or "",
-        severity=d.get("severity") or "unknown",
-        title=d.get("title") or "",
-        asset=d.get("asset") or "",
+        source=_bounded_field(d.get("source"), "source"),
+        severity=_bounded_field(d.get("severity"), "severity") or "unknown",
+        title=_bounded_field(d.get("title"), "title"),
+        asset=_bounded_field(d.get("asset"), "asset"),
         operator_id=operator_id,
         last_seen=_clamp_future(d.get("last_seen") or _now()),
         data=data,
@@ -883,6 +917,36 @@ def _operator_signed_state(store: Any, mirror: Any, engagement_id: str, operator
 # --------------------------------------------------------------------------- #
 def create_app() -> FastAPI:
     app = FastAPI(title="Hannibal Command Post", version="0.1.0")
+
+    # Security headers on EVERY response (S4). The dashboard is inline-JS by design — an
+    # inline bootstrap <script> plus inline onclick handlers — and pulls a Google-Fonts
+    # stylesheet, so script/style must keep 'unsafe-inline' (dropping it would break the
+    # dashboard entirely; stored-XSS is contained by the dashboard's output-escaping, not by
+    # CSP). The hard win here is frame-ancestors 'none' (+ X-Frame-Options: DENY): the CP
+    # dashboard must never be framed. img-src allows same-origin/data/https so host screenshots
+    # still render. nosniff + no-referrer round out the baseline.
+    _CSP = (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "img-src 'self' data: https:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'"
+    )
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        response = await call_next(request)
+        # setdefault so a handler that intentionally sets one of these is never clobbered.
+        response.headers.setdefault("Content-Security-Policy", _CSP)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
+
     store = _make_store()
     viewer = config.viewer_auth()
 
@@ -947,14 +1011,100 @@ def create_app() -> FastAPI:
     # operator write surface (push/pull/promote) is mTLS-only and does NOT use this.
     _basic = HTTPBasic(auto_error=False)
 
-    def require_lead(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
+    # Failed-attempt limiter for the PBKDF2 lead-auth path. Keyed on (username,
+    # client-IP): an unauthenticated attacker gets a bounded number of guesses per
+    # window before we short-circuit BEFORE the expensive PBKDF2 verify (both a
+    # brute-force brake and a CPU/DoS brake). In-process, closure-local (per
+    # app-instance => test isolation) and lock-guarded for thread safety.
+    _LOCKOUT_THRESHOLD = 5      # failures within the window before lockout
+    _LOCKOUT_WINDOW = 300.0     # sliding window / lockout duration, seconds
+    _LOCKOUT_MAX_KEYS = 4096    # hard cap on tracked keys — bounds memory (see _auth_record_fail)
+    _lockout_lock = threading.Lock()
+    _lockout_fails: dict[str, list[float]] = {}
+
+    def _client_ip(request: Request | None) -> str:
+        if request is None:
+            return "-"
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            # Trust ONLY the hop our own reverse proxy appended — the RIGHTMOST value — never
+            # the client-controlled leftmost one. Otherwise an unauthenticated attacker rotates
+            # X-Forwarded-For to mint a fresh lockout key per guess and defeats both the
+            # brute-force and PBKDF2-DoS brakes. (nginx appends the real peer via
+            # $proxy_add_x_forwarded_for; CP always sits behind that mTLS front door.)
+            hops = [p.strip() for p in xff.split(",") if p.strip()]
+            if hops:
+                return hops[-1]
+        return request.client.host if request.client else "-"
+
+    def _lockout_key(username: str, request: Request | None) -> str:
+        return f"{username}\x00{_client_ip(request)}"
+
+    def _auth_locked(key: str) -> bool:
+        """True when this (username, IP) has hit the failure threshold inside the
+        window. Prunes aged-out failures so the lock clears itself after the window."""
+        now = time.monotonic()
+        with _lockout_lock:
+            fails = [t for t in _lockout_fails.get(key, []) if t > now - _LOCKOUT_WINDOW]
+            if fails:
+                _lockout_fails[key] = fails
+            else:
+                _lockout_fails.pop(key, None)
+            return len(fails) >= _LOCKOUT_THRESHOLD
+
+    def _auth_record_fail(key: str) -> None:
+        now = time.monotonic()
+        with _lockout_lock:
+            fails = [t for t in _lockout_fails.get(key, []) if t > now - _LOCKOUT_WINDOW]
+            fails.append(now)
+            _lockout_fails[key] = fails
+            # Bound memory: if the table has grown large, evict every key whose failures
+            # have all aged out of the window. With the IP now taken from the trusted proxy
+            # hop the key space is already bounded, so this is belt-and-suspenders.
+            if len(_lockout_fails) > _LOCKOUT_MAX_KEYS:
+                cutoff = now - _LOCKOUT_WINDOW
+                for k in [k for k, v in _lockout_fails.items()
+                          if not any(t > cutoff for t in v)]:
+                    _lockout_fails.pop(k, None)
+
+    def _auth_record_success(key: str) -> None:
+        with _lockout_lock:
+            _lockout_fails.pop(key, None)
+
+    # Per-(engagement, operator) ingest lock for the operator-audit chain. That chain is built
+    # read-tip -> assign seq -> INSERT (the /v1/audit handler below). Now that the DB is a
+    # connection pool and FastAPI runs sync store calls on a threadpool, two concurrent
+    # same-(eng,op) pushes could read the same tip, compute the same seq and collide on the
+    # audit PK — the race the old process-global DB lock used to mask. Serialize just that
+    # section per (eng,op), so distinct operators still ingest concurrently. Single-process
+    # (--workers 1) is fully covered; a multi-worker deploy additionally needs a DB advisory
+    # lock spanning read-tip+insert (documented in db.add_operator_audit).
+    _audit_ingest_locks: dict[tuple, threading.Lock] = {}
+    _audit_ingest_registry_lock = threading.Lock()
+
+    def _audit_ingest_lock(engagement_id: str, operator_id: str) -> threading.Lock:
+        key = (engagement_id, operator_id)
+        with _audit_ingest_registry_lock:
+            lk = _audit_ingest_locks.get(key)
+            if lk is None:
+                lk = threading.Lock()
+                _audit_ingest_locks[key] = lk
+            return lk
+
+    def require_lead(request: Request,
+                     creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
         """HTTP Basic against NAMED lead accounts (not the shared viewer cred). The
         returned username stamps the audit's created_by, so management actions are
         attributable to a person."""
         if creds is not None:
-            rec = store.find_lead(creds.username)
-            if rec and leads.verify_password(creds.password, rec["password_hash"]):
-                return creds.username
+            key = _lockout_key(creds.username, request)
+            # Locked out => generic failure WITHOUT running PBKDF2 (brute-force + DoS brake).
+            if not _auth_locked(key):
+                rec = store.find_lead(creds.username)
+                if rec and leads.verify_password(creds.password, rec["password_hash"]):
+                    _auth_record_success(key)
+                    return creds.username
+                _auth_record_fail(key)
         raise HTTPException(status_code=401, detail="lead auth required",
                             headers={"WWW-Authenticate": "Basic"})
 
@@ -964,18 +1114,26 @@ def create_app() -> FastAPI:
     # populate it), TTL 60s. Closure-local => per-app-instance (test isolation).
     _lead_cache: dict[str, float] = {}
 
-    def _lead_ok(username: str, password: str) -> bool:
+    def _lead_ok(username: str, password: str, request: Request | None = None) -> bool:
         key = hashlib.sha256(f"{username}\x00{password}".encode()).hexdigest()
         now = time.monotonic()
         if _lead_cache.get(key, 0.0) > now:
             return True
+        lkey = _lockout_key(username, request)
+        # Short-circuit BEFORE PBKDF2 while locked out (brute-force + DoS brake).
+        if _auth_locked(lkey):
+            return False
         rec = store.find_lead(username)
         ok = bool(rec and leads.verify_password(password, rec["password_hash"]))
         if ok:
             _lead_cache[key] = now + 60.0
+            _auth_record_success(lkey)
+        else:
+            _auth_record_fail(lkey)
         return ok
 
-    def require_viewer(creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
+    def require_viewer(request: Request,
+                       creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
         # ONE account by default: the LEAD credential gates everything (dashboard + read APIs +
         # admin), so the human logs in exactly ONCE — same realm as require_lead, no re-prompt.
         # An optional separate read-only viewer cred is still honored WHEN configured (tests /
@@ -985,10 +1143,24 @@ def create_app() -> FastAPI:
                 secrets.compare_digest(creds.username.encode(), viewer.user.encode()) and \
                 secrets.compare_digest(creds.password.encode(), viewer.password.encode()):
             return creds.username
-        if creds is not None and _lead_ok(creds.username, creds.password):
+        if creds is not None and _lead_ok(creds.username, creds.password, request):
             return creds.username
         raise HTTPException(status_code=401, detail="lead auth required",
                             headers={"WWW-Authenticate": "Basic"})
+
+    def _is_lead(creds: HTTPBasicCredentials | None,
+                 request: Request | None = None) -> bool:
+        """True only when creds authenticate a NAMED lead — NOT the optional shared read-only
+        viewer cred. Short-circuits a match on the viewer cred so probing a lead-only surface
+        as the viewer never records a lead-auth failure toward the lockout. Used to gate the
+        engagement roster (S8): a plain viewer must not enumerate every engagement id."""
+        if creds is None:
+            return False
+        if viewer.enabled and \
+                secrets.compare_digest(creds.username.encode(), viewer.user.encode()) and \
+                secrets.compare_digest(creds.password.encode(), viewer.password.encode()):
+            return False
+        return _lead_ok(creds.username, creds.password, request)
 
     def _operator(request: Request, engagement_id: str | None) -> tuple[str, JSONResponse | None]:
         """Resolve + authorize the mTLS operator for a write. Returns
@@ -1053,6 +1225,8 @@ def create_app() -> FastAPI:
             ]
         except KeyError as exc:
             return JSONResponse({"error": f"finding missing {exc}"}, 400)
+        except ValueError as exc:  # S5: over-length / control-char field
+            return JSONResponse({"error": str(exc)}, 400)
 
         # 3. Idempotency: header key wins; else derive deterministically.
         key = request.headers.get("idempotency-key") or idem.idempotency_key(
@@ -1572,7 +1746,15 @@ def create_app() -> FastAPI:
         if err is not None:
             return err
         rows = []
-        for c in (body.get("commands") or []):
+        try:
+            command_entries = list(body.get("commands") or [])
+        except TypeError:
+            return JSONResponse({"error": "commands must be a list"}, 400)
+        for c in command_entries:
+            # Stored verbatim: `command`/`target` are the recorded command line (routinely
+            # large, may carry control bytes) and feed compute_fingerprint. Rejecting/altering
+            # them would wedge or de-sync a full-log resync — the dashboard escapes them, and
+            # bulk growth is handled by retention (R4), not a per-field cap.
             ts = c.get("ts") or _now()
             agent = c.get("agent_name") or ""
             cmd = c.get("command") or ""
@@ -1609,6 +1791,12 @@ def create_app() -> FastAPI:
 
         raw_entries = body.get("entries") or []
 
+        # NOTE (S5): audit entries are hash-chained AND covered by the optional Phase-2 tip
+        # signature, so they are stored VERBATIM here — bounding/altering a field would break
+        # chain- or signature-verification, and rejecting a batch would permanently wedge this
+        # operator's full-log resync. Field bounding is applied only to non-chained DISPLAY
+        # fields (findings, engagement metadata). The dashboard escapes what it renders.
+
         # Phase-2 (optional) batch-tip signature. VERIFY-AFTER-TRUST: only now that the
         # _operator trust+RBAC gate has passed. An ABSENT tip_sig ingests unsigned (D3,
         # rollout compat); a PRESENT-but-invalid one is a hard 4xx and NOTHING is stored
@@ -1629,24 +1817,27 @@ def create_app() -> FastAPI:
         # Rows are normalized via operator_audit.normalize_row — the SAME normalization
         # compute_tip used above — so the stored chain tip is bit-for-bit the signed tip
         # (the badge can later re-verify the persisted signature against the stored chain).
-        chain = store.operator_audit_chain(engagement_id, operator_id)
-        seen = store.operator_audit_fingerprints(engagement_id, operator_id)
-        new_rows: list[dict] = []
-        for e in raw_entries:
-            if not isinstance(e, dict):
-                continue
-            row = operator_audit_mod.normalize_row(e)
-            fp = operator_audit_mod.entry_fingerprint(engagement_id, row)
-            if fp in seen:
-                continue  # replay / duplicate — the chain is immutable once written
-            seen.add(fp)
-            ae = operator_audit_mod.append_entry(chain, operator_id, row)
-            new_rows.append({
-                **row, "engagement_id": engagement_id, "operator_id": operator_id,
-                "fingerprint": fp, "seq": ae.seq, "payload_hash": ae.payload_hash,
-                "prev_hash": ae.prev_hash, "entry_hash": ae.entry_hash,
-            })
-        accepted = store.add_operator_audit(new_rows)
+        # Hold the per-(eng,op) ingest lock across read-tip -> assign seq -> INSERT so two
+        # concurrent pushes for the same operator can't compute the same seq and collide.
+        with _audit_ingest_lock(engagement_id, operator_id):
+            chain = store.operator_audit_chain(engagement_id, operator_id)
+            seen = store.operator_audit_fingerprints(engagement_id, operator_id)
+            new_rows: list[dict] = []
+            for e in raw_entries:
+                if not isinstance(e, dict):
+                    continue
+                row = operator_audit_mod.normalize_row(e)
+                fp = operator_audit_mod.entry_fingerprint(engagement_id, row)
+                if fp in seen:
+                    continue  # replay / duplicate — the chain is immutable once written
+                seen.add(fp)
+                ae = operator_audit_mod.append_entry(chain, operator_id, row)
+                new_rows.append({
+                    **row, "engagement_id": engagement_id, "operator_id": operator_id,
+                    "fingerprint": fp, "seq": ae.seq, "payload_hash": ae.payload_hash,
+                    "prev_hash": ae.prev_hash, "entry_hash": ae.entry_hash,
+                })
+            accepted = store.add_operator_audit(new_rows)
 
         # Persist + mirror the verified signature AFTER the entries are stored (D4/D5).
         # Both are bound to the tip the signature covered; the mirror publish is best-
@@ -1788,21 +1979,28 @@ def create_app() -> FastAPI:
                 {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
 
         # Missing/empty fields default to '' (the picker omits any badge whose field is empty).
+        # S5: sanitize+bound each operator-pushed metadata field (rendered on the picker cards).
+        _name = _bounded_field(body.get("engagement_name"), "engagement_name")
+        _etype = _bounded_field(body.get("engagement_type"), "engagement_type")
+        _phase = _bounded_field(body.get("engagement_phase"), "engagement_phase")
         store.upsert_engagement(
-            engagement_id,
-            name=body.get("engagement_name") or "",
-            engagement_type=body.get("engagement_type") or "",
-            phase=body.get("engagement_phase") or "")
+            engagement_id, name=_name, engagement_type=_etype, phase=_phase)
         return JSONResponse({"engagement_id": engagement_id, "ok": True}, 200)
 
     # -- P2 metrics (viewer Basic auth) — the ops-dashboard data source ------
     @app.get("/v1/metrics")
-    async def get_metrics(engagement_id: str | None = None,
+    async def get_metrics(request: Request,
+                          engagement_id: str | None = None,
+                          creds: HTTPBasicCredentials | None = Depends(_basic),
                           _viewer: str = Depends(require_viewer)) -> JSONResponse:
         if not engagement_id:
-            # No engagement selected -> the picker list. Returns ALL engagements to any
-            # authenticated viewer (no per-caller scoping by design). Each entry carries a
-            # finding count plus HC-pushed metadata (name / type / phase) for the cards.
+            # No engagement selected -> the picker list, which enumerates EVERY engagement id.
+            # S8: that full roster is lead-only. A plain (shared read-only) viewer must not
+            # enumerate engagements it was never handed an id for; it gets an empty roster and
+            # can still read any specific engagement it is given below (scoped access).
+            if not _is_lead(creds, request):
+                return JSONResponse({"engagements": []})
+            # Each entry carries a finding count plus HC-pushed metadata (name/type/phase).
             counts: dict[str, int] = {}
             for a in store.list_findings():
                 counts[a.engagement_id] = counts.get(a.engagement_id, 0) + 1
@@ -1851,16 +2049,13 @@ def create_app() -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def index(_viewer: str = Depends(require_viewer)) -> HTMLResponse:
-        return HTMLResponse(dashboard.render(store.aggregates.values()))
+        return HTMLResponse(dashboard.render())
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
-        return JSONResponse({
-            "status": "ok",
-            "findings": len(store.aggregates),
-            "events": len(store.events),
-            "audit_len": len(store.audit),
-        })
+        # Cheap counts (COUNT(*) on PgStore, len() on MemoryStore) — never
+        # materialize the full findings/events/audit tables just to poll.
+        return JSONResponse({"status": "ok", **store.health_stats()})
 
     return app
 

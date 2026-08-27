@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useCallback, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useState, useCallback, useRef, type CSSProperties } from 'react';
 import { Button } from './ui';
 
 // A lightweight, self-contained guided tour. Each step optionally switches the center
@@ -136,6 +136,8 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
   const step = STEPS[i];
   const last = i === STEPS.length - 1;
   const CARD_W = 340;
+  const cardRef = useRef<HTMLDivElement>(null);
+  const titleId = 'tour-title';
 
   const measure = useCallback(() => {
     const sel = STEPS[i].selector;
@@ -165,10 +167,29 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
       if (e.key === 'Escape') onClose();
       else if (e.key === 'ArrowRight') setI(x => Math.min(x + 1, STEPS.length - 1));
       else if (e.key === 'ArrowLeft') setI(x => Math.max(x - 1, 0));
+      else if (e.key === 'Tab') {
+        // Focus trap: contain Tab within the coach card so it can't reach the
+        // app dimmed behind the spotlight.
+        const root = cardRef.current;
+        if (!root) return;
+        const f = root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+        if (!f.length) return;
+        const first = f[0], lastEl = f[f.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus(); }
+        else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus(); }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+
+  // Pull focus into the coach card on open so the dialog is announced and the
+  // keyboard controls (Esc, ← →, Tab) act on it rather than whatever was focused.
+  useEffect(() => {
+    const el = cardRef.current;
+    if (el && !el.contains(document.activeElement)) el.focus();
+  }, []);
 
   // Card placement: prefer below the target, then above. For a TALL target with no room
   // either way (e.g. the full-height engagements panel) place the card BESIDE it, vertically
@@ -212,8 +233,8 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
       )}
 
       {/* coach card */}
-      <div style={{
-        position: 'fixed', width: CARD_W, maxWidth: 'calc(100vw - 24px)',
+      <div ref={cardRef} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1} style={{
+        position: 'fixed', width: CARD_W, maxWidth: 'calc(100vw - 24px)', outline: 'none',
         background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 10,
         padding: '16px 18px', boxShadow: '0 12px 40px rgba(0,0,0,0.5)', ...cardStyle,
       }}>
@@ -221,7 +242,7 @@ export function TourOverlay({ setTab, setLeftCollapsed, onClose }: { setTab: (t:
           fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '0.08em',
           textTransform: 'uppercase', color: 'var(--purple-bright)', marginBottom: 6,
         }}>{step.eyebrow}</div>
-        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>{step.title}</div>
+        <div id={titleId} style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 8 }}>{step.title}</div>
         <div style={{ fontSize: 'var(--text-md)', lineHeight: 1.55, color: 'var(--text-secondary)' }}>{step.body}</div>
 
         {/* progress dots */}

@@ -162,6 +162,12 @@ async def auto_parse(
     gw_names: list[str] = []
     total = 0
     for f in files:
+        # Reject before f.read() buffers the whole part into RAM when the size is known
+        # up front (Starlette spools each part to disk, so f.size is the full size here),
+        # so a single oversized file can't OOM the box before the running total is checked.
+        fsize = getattr(f, "size", None)
+        if fsize is not None and total + fsize > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="upload too large (max 2 GB total)")
         data = await f.read()
         total += len(data)
         if total > MAX_TOTAL_BYTES:

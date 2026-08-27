@@ -3,8 +3,9 @@
 // docs/handoff / memory project_design_system_uniformity): Button/Card/StatTile/Alert/
 // Badge/IconButton. Buttons wrap the existing .btn-* CSS (drop-in, identical look); the
 // rest are token-based (--space-*/--text-*/--radius-*). Migrate panels onto these.
-import { forwardRef, useEffect, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
+import { forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { disclosureRegionId } from './disclosure';
 
 // A small uppercase mono chip in the same filled-tint format as the engagement
 // tags: `color` is the hue — a translucent fill + border, with the label blended
@@ -149,6 +150,11 @@ export function Alert({ tone = 'info', title, children, style }: {
 // (header, body, buttons); this owns the shell.
 //
 // Not for the full-bleed screenshot lightbox or the spotlight tour — those aren't card dialogs.
+// LIFO stack of open modals (see the Esc/Tab handler): only the topmost reacts to keys, so a
+// stacked confirmation dialog dismisses one layer at a time instead of also closing the modal
+// beneath it. Tokens are pushed on mount and removed on unmount.
+const _modalStack: symbol[] = [];
+
 export function Modal({
   onClose, ariaLabel, labelledById, children,
   maxWidth = 460, width = '100%', align = 'top', accent = true,
@@ -188,8 +194,19 @@ export function Modal({
     const overlayNode = overlayRef.current;   // captured for the exit-clone on unmount
     document.body.style.overflow = 'hidden';
 
+    // Only the TOPMOST modal reacts to Esc / Tab, so a stacked confirmation dismisses one
+    // layer at a time instead of also closing the modal beneath it. (These are same-target
+    // capture-phase listeners, which fire in registration order, so stopPropagation alone
+    // can't stop the underlying modal's listener — hence the explicit LIFO stack.)
+    const token = Symbol('modal');
+    _modalStack.push(token);
+    const isTop = () => _modalStack[_modalStack.length - 1] === token;
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && dismissableRef.current) { e.stopPropagation(); onCloseRef.current(); return; }
+      if (!isTop()) return;
+      if (e.key === 'Escape' && dismissableRef.current) {
+        e.stopPropagation(); e.stopImmediatePropagation(); onCloseRef.current(); return;
+      }
       if (e.key !== 'Tab') return;
       const el = cardRef.current;
       if (!el) return;
@@ -209,6 +226,8 @@ export function Modal({
     }, 0);
 
     return () => {
+      const i = _modalStack.indexOf(token);
+      if (i >= 0) _modalStack.splice(i, 1);
       document.removeEventListener('keydown', onKey, true);
       document.body.style.overflow = prevOverflow;
       window.clearTimeout(t);
@@ -273,6 +292,62 @@ export function Modal({
   );
 }
 
+// Pure id/keyboard helpers live in a React-free module (unit-testable in the node test env);
+// re-exported here so callers can pull them from the shared ui barrel alongside <Disclosure>.
+export { disclosureRegionId, isActivationKey } from './disclosure';
+
+// The one expand/collapse disclosure. Replaces the many hand-rolled `<div onClick>` section
+// headers that had no keyboard access and no ARIA. Renders a real <button> trigger (so Enter/
+// Space and focus come for free) carrying aria-expanded + aria-controls, and — while open — a
+// content region with the matching id. The trigger's native button chrome is neutralized so it
+// looks byte-for-byte like the old clickable div; pass `summaryStyle`/`regionStyle` to reproduce
+// the exact header/body styling. Body renders only when `open` (matches the old `{open && …}`).
+export function Disclosure({
+  open, onToggle, summary, children, id,
+  summaryStyle, summaryTitle, regionStyle, className,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  summary: ReactNode;            // header content (chevron + label)
+  children?: ReactNode;          // body, rendered only when open
+  id?: string;                   // base id; the region gets `${id}-region`
+  summaryStyle?: CSSProperties;  // styles for the trigger, to match the old header div
+  summaryTitle?: string;         // native tooltip on the trigger
+  regionStyle?: CSSProperties;   // styles for the content region wrapper
+  className?: string;            // optional class on the trigger
+}) {
+  const autoId = useId();
+  const regionId = disclosureRegionId(id ?? autoId);
+  return (
+    <>
+      <button
+        type="button"
+        className={className}
+        aria-expanded={open}
+        aria-controls={open ? regionId : undefined}
+        onClick={onToggle}
+        title={summaryTitle}
+        style={{
+          // Neutralize the global `button` chrome (padding/border/radius/font) so the trigger
+          // is a byte-for-byte stand-in for the old clickable <div>; callers add back what the
+          // header needs via summaryStyle.
+          appearance: 'none', background: 'none', border: 'none', borderRadius: 0, margin: 0, padding: 0,
+          font: 'inherit', color: 'inherit', textAlign: 'left', width: '100%',
+          cursor: 'pointer', ...summaryStyle,
+        }}
+      >
+        {summary}
+      </button>
+      {open && children != null && (
+        // With no regionStyle the wrapper is layout-transparent (display:contents), so children
+        // stay direct children of the parent exactly as when a caller rendered them bare — the
+        // extra div carries only the aria-controls id, not a box that could shift spacing/sizing.
+        <div id={regionId} style={regionStyle ?? { display: 'contents' }}>{children}</div>
+      )}
+    </>
+  );
+}
+
 // A borderless icon/glyph button. `title` doubles as the accessible name.
 export const IconButton = forwardRef<HTMLButtonElement, {
   title?: string;
@@ -303,12 +378,13 @@ export const IconButton = forwardRef<HTMLButtonElement, {
 // semantics) restyled as a track+knob via `.ui-switch` CSS (:has() drives the on-state,
 // reduced-motion-safe). Use for boolean options with a label (+ optional description);
 // keep native checkboxes for data-grid row selection, which isn't a switch.
-export function Toggle({ checked, onChange, label, description, disabled = false, style }: {
+export function Toggle({ checked, onChange, label, description, disabled = false, ariaLabel, style }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
   label?: ReactNode;
   description?: ReactNode;
   disabled?: boolean;
+  ariaLabel?: string;    // accessible name when there's no visible `label` (icon-only switch)
   style?: CSSProperties;
 }) {
   return (
@@ -320,7 +396,7 @@ export function Toggle({ checked, onChange, label, description, disabled = false
       }}
     >
       <span className="ui-switch">
-        <input type="checkbox" role="switch" checked={checked} disabled={disabled}
+        <input type="checkbox" role="switch" aria-label={ariaLabel} checked={checked} disabled={disabled}
           onChange={e => onChange(e.target.checked)} />
         <span className="ui-switch-knob" aria-hidden="true" />
       </span>

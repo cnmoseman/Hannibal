@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from pathlib import Path
 
 from src.osint.screenshots import SHOT_ROOT   # data/screenshots/<engagement_id>/<file>
@@ -45,6 +46,24 @@ _SHOT_HEADER = "Screenshot"
 # workbook stays a few MB (emailable), not tens.
 _THUMB_W = 480
 _THUMB_H = 360
+
+
+# CSV/spreadsheet formula-injection guard. A cell whose text begins with one of these lead
+# chars is executed as a formula when opened in Excel/Sheets; prefix a single quote to
+# neutralize it (the standard mitigation). Applied to every user/target-derived export cell.
+_FORMULA_TRIGGERS = ("=", "+", "-", "@", "\t", "\r")
+# A plain number (incl. a negative like -5 or a thousands-grouped 1,234.5) is NOT a formula, so
+# a leading + / - on a bare number must not be escaped — that would mangle legitimate values.
+_PLAIN_NUMBER_RE = re.compile(r"^[+-]?\d[\d,]*(?:\.\d+)?$")
+
+
+def escape_formula(text: str) -> str:
+    """Neutralize a spreadsheet formula-injection payload by prefixing a single quote when the
+    cell text starts with a dangerous lead char AND isn't just a plain number. Ordinary
+    text/numbers are returned unchanged."""
+    if text and text[0] in _FORMULA_TRIGGERS and not _PLAIN_NUMBER_RE.match(text):
+        return "'" + text
+    return text
 
 
 def _flatten(value) -> str:
@@ -247,9 +266,9 @@ def build_workbook(funnel, engagement_id: str, *, scope: str = "all",
                 cell = ws.cell(row=row, column=col, value=val)
                 cell.number_format = "0"
             elif key == "score_breakdown":
-                cell = ws.cell(row=row, column=col, value=_fmt_breakdown(val))
+                cell = ws.cell(row=row, column=col, value=escape_formula(_fmt_breakdown(val)))
             else:
-                cell = ws.cell(row=row, column=col, value=_flatten(val))
+                cell = ws.cell(row=row, column=col, value=escape_formula(_flatten(val)))
             cell.border = border
             cell.alignment = Alignment(horizontal="center" if key in _CENTER else "left",
                                        vertical="top", wrap_text=key in _WRAP)

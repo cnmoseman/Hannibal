@@ -96,8 +96,11 @@ def test_dashboard_hosts_operators_tab(monkeypatch):
     assert 'onclick="showTab(\'assets\')"' in r.text
     assert 'id="asset_q"' in r.text and 'onclick="assignSelected()"' in r.text
     assert "/admin/assets" in r.text
-    # click an asset -> detail modal wired to the per-asset endpoint
-    assert 'onclick="openAssetDetail(' in r.text and 'id="asset_modal"' in r.text
+    # click an asset -> detail modal wired to the per-asset endpoint via a
+    # delegated listener on a data- attribute (no inline onclick, so the asset
+    # value is never interpolated into a JS handler string -> no stored XSS)
+    assert 'data-asset-open=' in r.text and 'id="asset_modal"' in r.text
+    assert "openAssetDetail(" in r.text  # the handler function is still defined
     assert "/admin/assets/detail" in r.text
 
 

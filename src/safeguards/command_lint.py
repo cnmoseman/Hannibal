@@ -121,11 +121,17 @@ def lint_command(cmd: str) -> list[str]:
     """Return advisory issues for a single command line. Empty = clean / unknown."""
     from src.safeguards.scope_gate import check_command_chaining
     issues: list[str] = []
-    # Surface command chaining/substitution up front — the executor hard-blocks it, so warn
-    # before the operator runs (matches the "one command per step" containment rule).
+    # Surface command chaining/substitution/pipe-into-shell up front. NOTE: containment only
+    # HARD-BLOCKS unattended (autopilot) runs — an operator running this interactively is not
+    # blocked — so lint is advisory here. The pipe-into-interpreter case is reworded to a
+    # caution (not "not allowed") to avoid claiming a block that doesn't happen for attended.
     chain = check_command_chaining(cmd or "")
     if chain:
-        issues.append(chain)
+        if "piping into an interpreter" in chain:
+            issues.append("piping target output into a shell/interpreter runs it as code — "
+                          "avoid unless you fully trust the upstream source")
+        else:
+            issues.append(chain)
     seg = re.split(r"[|;&]", (cmd or "").strip(), maxsplit=1)[0].strip()  # first pipeline segment
     if not seg:
         return issues

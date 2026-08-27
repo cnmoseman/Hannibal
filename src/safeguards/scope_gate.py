@@ -39,6 +39,9 @@ class Scope:
     domains: list[str]      # exact or wildcard, e.g. "*.example.com"
     extra_ips: list[str]    # individual IPs not covered by a CIDR
     time_window: Optional[dict]  # {"start": ISO, "end": ISO} or None
+    resolve_dns: bool = True      # resolve scope domains to IPs so scanning an authorized
+                                  # domain's own A-record is in scope; set
+                                  # resolve_dns_expansion:false to harden against rebinding/CDN
 
 
 def parse_scope(scope_json: dict) -> Scope:
@@ -59,8 +62,14 @@ def parse_scope(scope_json: dict) -> Scope:
 
     domains = scope_json.get("domains", [])
     time_window = scope_json.get("time_window")
+    # DNS-based scope expansion is ON by default: scanning the IP an authorized domain resolves
+    # to is the same authorized host, and domain-only engagements rely on it. It can be turned
+    # OFF per engagement (resolve_dns_expansion:false) to harden against DNS rebinding / shared-
+    # CDN records admitting an out-of-scope IP (audit S7 — made configurable, safe default kept).
+    resolve_dns = bool(scope_json.get("resolve_dns_expansion", True))
 
-    return Scope(cidrs=cidrs, domains=domains, extra_ips=extra_ips, time_window=time_window)
+    return Scope(cidrs=cidrs, domains=domains, extra_ips=extra_ips,
+                 time_window=time_window, resolve_dns=resolve_dns)
 
 
 def _ip_in_scope(ip_str: str, scope: Scope) -> bool:
@@ -116,7 +125,13 @@ def _resolve_domain_ips(domain: str) -> frozenset[str]:
 
 
 def _ip_matches_scope_domains(ip_str: str, scope: Scope) -> bool:
-    """True if the target IP is one that an authorized domain resolves to."""
+    """True if the target IP is one that an authorized domain resolves to.
+
+    Gated behind the engagement's explicit opt-in (default OFF): with it off, resolving a
+    scope domain never widens the authorized IP set, so DNS rebinding / shared-CDN records
+    can't admit an out-of-scope IP (audit S7)."""
+    if not scope.resolve_dns:
+        return False
     for d in scope.domains:
         host = d[2:] if d.startswith("*.") else d
         if ip_str in _resolve_domain_ips(host):
@@ -274,6 +289,111 @@ def extract_targets(command: str) -> list[str]:
 _SUBST_RE = re.compile(r"\$\(|`|<\(|>\(")          # $( … )  `…`  <( )  >( )
 _SEP_RE = re.compile(r";|&&|\|\|")                 # ;  &&  ||   (NOT a single | pipe)
 
+# Interpreter / shell sinks: a segment that pipes INTO one of these executes whatever the
+# upstream stage emitted. e.g. `httpx -u <in-scope-target> | bash` pipes the target's HTTP
+# RESPONSE BODY straight into bash on the operator's box = remote code execution on the
+# operator (audit S1). A single "|" is otherwise legitimate (nmap … | grep), so we don't ban
+# pipes wholesale — we ban a pipe whose DOWNSTREAM binary is an interpreter sink. Names are
+# compared lowercased and path-stripped, so `/bin/bash`, `sudo sh`, `xargs python3` all match.
+_SINK_BINS = frozenset({
+    "bash", "sh", "zsh", "dash", "ksh", "csh", "tcsh", "ash", "fish",
+    "python", "python2", "python3", "perl", "ruby", "node", "nodejs", "deno", "bun",
+    "php", "lua", "luajit", "tclsh", "wish", "rscript", "osascript",
+    "powershell", "pwsh", "eval", "exec", "source",
+})
+# Wrappers that precede the real binary in a pipe segment and must be skipped to find it.
+_SEG_WRAPPERS = frozenset({
+    "sudo", "doas", "env", "nice", "ionice", "nohup", "stdbuf", "time", "timeout",
+    "proxychains", "proxychains4", "xargs", "command", "builtin", "exec",
+})
+# Other tokens that can sit in front of the real binary and must be skipped so a sink can't
+# hide behind them (audit follow-up: `timeout 5 bash`, `FOO=1 bash`, `2>&1 bash`, the `&` of
+# `|&`). Wrapper FLAGS (`-n`) and quotes are handled inline in _segment_binary.
+_SEG_STRAY_OPS = frozenset({"&", "(", ")", "{", "}", "!"})   # stray shell operators
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")     # VAR=val env-assignment prefix
+_DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhdSMHD]?$")     # a wrapper's numeric arg: 5 / 5s / 1.5h
+_REDIR_RE = re.compile(r"^\d*[<>]|^&>")                       # a redirection token: 2>&1, >f, <f, &>f
+
+
+def _split_pipeline(cmd: str) -> list[str]:
+    """Split `cmd` on top-level single `|` (pipe), keeping `||` intact and ignoring any pipe
+    inside single/double quotes. Returns the raw pipeline segments (>=1)."""
+    segs: list[str] = []
+    buf: list[str] = []
+    quote: Optional[str] = None
+    i, n = 0, len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "|":
+            if i + 1 < n and cmd[i + 1] == "|":      # `||` is a separator, not a pipe
+                buf.append("||")
+                i += 2
+                continue
+            # A single `|` — or bash's `|&`, which pipes stdout+stderr — starts a new segment.
+            # Drop the trailing `&` of `|&` so it can't leave a stray `&` in front of the
+            # downstream binary and disguise a sink (`httpx <t> |& bash`).
+            segs.append("".join(buf))
+            buf = []
+            i += 2 if (i + 1 < n and cmd[i + 1] == "&") else 1
+            continue
+        buf.append(ch)
+        i += 1
+    segs.append("".join(buf))
+    return segs
+
+
+def _segment_binary(seg: str) -> str:
+    """Leading binary of a pipeline segment, lowercased, unquoted and path-stripped, skipping
+    every token that can precede the real binary so a sink can't hide behind one: wrappers
+    (sudo, env, timeout, xargs, …), their flags (`-n`), `VAR=val` env-assignments, a wrapper's
+    numeric/duration arg (`timeout 5`, `5s`), redirections (`2>&1`), a stray leading operator
+    (the `&` of `|&`), and surrounding/embedded quotes. So `timeout 5 bash`, `FOO=1 bash`,
+    `"bash"`, `b"as"h`, `2>&1 bash` and `|& bash` all resolve to their sink binary instead of
+    returning a decoy token. `sudo -n /usr/bin/python3 -c …` → `python3`."""
+    for raw in seg.strip().split():
+        t = raw.replace("'", "").replace('"', "").replace("\\", "")  # b"as"h / "bash" / b\ash → bash
+        low = t.lower()
+        if (not t
+                or t in _SEG_STRAY_OPS
+                or low in _SEG_WRAPPERS
+                or t.startswith("-")                 # a flag
+                or _ENV_ASSIGN_RE.match(t)           # VAR=val
+                or _DURATION_RE.match(t)             # a wrapper's 5 / 5s / 1.5h
+                or _REDIR_RE.match(t)):              # 2>&1, >f, <f
+            continue
+        return low.rsplit("/", 1)[-1]
+    return ""
+
+
+_VERSION_SUFFIX_RE = re.compile(r"[-.]?\d[\d.\-]*$")   # python3.11 / php8.2 / node20 → base name
+
+
+def _is_sink_binary(binary: str) -> bool:
+    """True if `binary` (already lowercased + path-stripped) is an interpreter/shell sink.
+    Matches version-suffixed real names too — python3.11, php8.2, perl5.36, node20 all
+    normalize to a base that is in _SINK_BINS — so a versioned interpreter can't slip the
+    pipe-into-shell guard (audit S1 follow-up)."""
+    # A downstream binary that is an unexpanded shell variable or positional ($SHELL, ${SHELL},
+    # $0) could expand to ANY interpreter when the line runs — it can't be statically cleared, so
+    # block a pipe into it conservatively (closes the `… | $SHELL` bypass of the S1 sink guard).
+    if binary.startswith("$"):
+        return True
+    if binary in _SINK_BINS:
+        return True
+    base = _VERSION_SUFFIX_RE.sub("", binary)
+    return bool(base) and base in _SINK_BINS
+
 
 def check_command_chaining(command: str) -> Optional[str]:
     """Return a block reason if `command` chains or substitutes another command, else None.
@@ -286,6 +406,15 @@ def check_command_chaining(command: str) -> Optional[str]:
     m = _SUBST_RE.search(subst_scan)
     if m:
         return f"command substitution `{m.group(0)}` is not allowed — run one command per step"
+    # Pipe-into-interpreter (audit S1): a single `|` is allowed, but not when it feeds an
+    # interpreter sink — that turns target-controlled output into code on the operator's box.
+    segs = _split_pipeline(cmd)
+    for seg in segs[1:]:                                            # only DOWNSTREAM segments
+        b = _segment_binary(seg)
+        if _is_sink_binary(b):
+            return (f"piping into an interpreter (`{b}`) is not allowed — a pipe into a "
+                    f"shell/interpreter can execute target-controlled output as code; "
+                    f"run one command per step")
     sep_scan = re.sub(r"'[^']*'|\"[^\"]*\"", " ", cmd)             # both quote styles quiet ; && &
     m = _SEP_RE.search(sep_scan)
     if m:
@@ -300,8 +429,15 @@ def check_command_chaining(command: str) -> Optional[str]:
     return None
 
 
-def check_scope(command: str, scope_json: dict) -> ScopeResult:
-    """Gate a command against authorized scope. Returns ScopeResult with allowed=False if any target is out of scope."""
+def check_scope(command: str, scope_json: dict, *, unattended: bool = False) -> ScopeResult:
+    """Gate a command against authorized scope. Returns ScopeResult with allowed=False if any target is out of scope.
+
+    `unattended` (keyword-only, default False) is accepted for the autopilot call site. A
+    command with NO identifiable network target is a local/agent op (extract_targets finds no
+    host to gate) and is allowed in BOTH modes — the unattended defence against a hijacked
+    autopilot emitting a destructive local command is the tier gate (an unknown binary is
+    Tier 2 → confirm) plus command-chaining containment, not a blanket no-target block, which
+    would stall the autopilot on every legitimate local step (audit S8: reconsidered)."""
     scope = parse_scope(scope_json)
 
     if not _in_time_window(scope.time_window):

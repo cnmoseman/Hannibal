@@ -178,14 +178,17 @@ class TestScopeFacets:
         import src.safeguards.scope_gate as sg
         monkeypatch.setattr(sg, "_resolve_domain_ips",
                             lambda d: frozenset({"44.238.29.244"}))
-        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        # DNS-based scope expansion is opt-in (audit S7) — the engagement must enable it.
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": [],
+                 "resolve_dns_expansion": True}
         assert check_scope("nmap -sV 44.238.29.244", scope).allowed is True
 
     def test_unrelated_ip_still_blocked(self, monkeypatch):
         import src.safeguards.scope_gate as sg
         monkeypatch.setattr(sg, "_resolve_domain_ips",
                             lambda d: frozenset({"44.238.29.244"}))
-        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": []}
+        scope = {"domains": ["testasp.vulnweb.com"], "ips": [], "cidrs": [],
+                 "resolve_dns_expansion": True}
         # A different IP (not what the domain resolves to) is still out of scope.
         assert check_scope("nmap -sV 8.8.8.8", scope).allowed is False
 

@@ -23,6 +23,28 @@ log = logging.getLogger(__name__)
 
 SHOT_ROOT = Path("data/screenshots")
 
+# A caller-supplied engagement_id is used to build filesystem paths (screenshot
+# storage, listing, and rmtree-on-delete), so it MUST NOT be able to traverse out
+# of SHOT_ROOT. Allow only a conservative slug charset — no '/', '\', or NUL can
+# appear — and reject the empty string and the '.'/'..' path elements outright.
+_ENGAGEMENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def engagement_data_dir(engagement_id: str) -> Path:
+    """Resolve the screenshot storage dir for one engagement, validating the id so a
+    caller-supplied value can't traverse out of SHOT_ROOT (e.g. '../../etc' → an
+    arbitrary rmtree/read). Rejects empty / '.' / '..' and anything outside
+    ^[A-Za-z0-9._-]+$, then asserts the resolved path stays contained under the
+    resolved screenshot root. Raises ValueError on a bad id."""
+    eid = (engagement_id or "").strip()
+    if not eid or eid in (".", "..") or not _ENGAGEMENT_ID_RE.match(eid):
+        raise ValueError(f"invalid engagement_id: {engagement_id!r}")
+    root = SHOT_ROOT.resolve()
+    d = (root / eid).resolve()
+    if root not in d.parents:
+        raise ValueError(f"engagement_id escapes data root: {engagement_id!r}")
+    return d
+
 # Seconds gowitness waits after navigation before screenshotting. The default (~1s) fires
 # before JS single-page apps (Kibana, Grafana, most React consoles) have rendered their
 # login form, yielding a blank shot AND empty tech/title — so the app never becomes a find.
@@ -32,6 +54,10 @@ _SHOT_DELAY_SEC = 10
 # We force PNG for our own captures, but an uploaded gowitness zip may hold JPEGs
 # (gowitness's default), so ingest/serving/listing accept either.
 _IMG_EXTS = (".png", ".jpg", ".jpeg")
+# Zip-bomb guardrails (S10): an attacker-controlled .zip can decompress to gigabytes.
+_ZIP_MAX_TOTAL_BYTES = 512 * 1024 * 1024   # 512 MB decompressed across the whole archive
+_ZIP_MAX_FILE_BYTES = 128 * 1024 * 1024    # 128 MB for any single member
+_ZIP_MAX_ENTRIES = 10_000                  # member-count cap
 
 
 def _host_of(target: str) -> str:
@@ -65,7 +91,11 @@ async def capture_screenshots(engagement_id: str, urls: list[str], *, threads: i
     if not urls:
         return {"installed": True, "shots": [], "count": 0}
 
-    eng_dir = (SHOT_ROOT / engagement_id).resolve()
+    try:
+        eng_dir = engagement_data_dir(engagement_id)
+    except ValueError as exc:
+        log.warning("screenshot capture rejected invalid engagement_id: %s", exc)
+        return {"installed": True, "shots": [], "count": 0, "error": "invalid engagement_id"}
     eng_dir.mkdir(parents=True, exist_ok=True)
     urlfile = eng_dir / "_targets.txt"
     urlfile.write_text("\n".join(urls), encoding="utf-8")
@@ -233,14 +263,17 @@ def ingest_gowitness_zip(engagement_id: str, zip_bytes: bytes) -> dict:
     """Ingest an uploaded gowitness capture .zip: extract the PNGs into the engagement's
     screenshot dir and parse whatever metadata file is present (SQLite/JSONL/CSV, auto-
     detected). Returns the same {installed, results, count} shape as capture_web_intel so
-    the ranking engine consumes it identically. PNGs with no metadata still come back
-    (host guessed from the filename)."""
+    the ranking engine consumes it identically. PNGs with no metadata still come back."""
     import io
     import os
     import tempfile
     import zipfile
 
-    eng_dir = (SHOT_ROOT / engagement_id).resolve()
+    try:
+        eng_dir = engagement_data_dir(engagement_id)
+    except ValueError as exc:
+        log.warning("gowitness zip ingest rejected invalid engagement_id: %s", exc)
+        return {"installed": True, "results": [], "count": 0, "error": "invalid engagement_id"}
     eng_dir.mkdir(parents=True, exist_ok=True)
     try:
         zf = zipfile.ZipFile(io.BytesIO(zip_bytes))
@@ -248,6 +281,15 @@ def ingest_gowitness_zip(engagement_id: str, zip_bytes: bytes) -> dict:
         return {"installed": True, "results": [], "count": 0, "error": "not a valid .zip file"}
 
     names = zf.namelist()
+    # Zip-bomb guard (S10): reject BEFORE extracting on member count, per-member size, or
+    # decompressed total. zipfile never returns more than a member's declared uncompressed
+    # size, so bounding the declared sizes bounds what we buffer/write; nothing on disk yet.
+    infos = zf.infolist()
+    if (len(infos) > _ZIP_MAX_ENTRIES
+            or any(i.file_size > _ZIP_MAX_FILE_BYTES for i in infos)
+            or sum(i.file_size for i in infos) > _ZIP_MAX_TOTAL_BYTES):
+        return {"installed": True, "results": [], "count": 0, "error": "archive too large"}
+
     meta: dict[str, dict] = {}
     for n in names:
         low = n.lower()
@@ -343,7 +385,11 @@ async def capture_web_intel(engagement_id: str, urls: list[str], *, cap: int = 5
     if not urls:
         return {"installed": True, "results": [], "count": 0}
 
-    eng_dir = (SHOT_ROOT / engagement_id).resolve()
+    try:
+        eng_dir = engagement_data_dir(engagement_id)
+    except ValueError as exc:
+        log.warning("web-intel capture rejected invalid engagement_id: %s", exc)
+        return {"installed": True, "results": [], "count": 0, "error": "invalid engagement_id"}
     eng_dir.mkdir(parents=True, exist_ok=True)
     urlfile = eng_dir / "_intel_targets.txt"
     urlfile.write_text("\n".join(urls), encoding="utf-8")
@@ -418,7 +464,10 @@ async def capture_web_intel(engagement_id: str, urls: list[str], *, cap: int = 5
 
 def list_screenshots(engagement_id: str) -> list[dict]:
     """Existing screenshots for an engagement (filenames only)."""
-    d = (SHOT_ROOT / engagement_id).resolve()
+    try:
+        d = engagement_data_dir(engagement_id)
+    except ValueError:
+        return []
     if not d.exists():
         return []
     imgs = sorted(p for p in d.glob("*") if p.suffix.lower() in _IMG_EXTS)
@@ -427,7 +476,10 @@ def list_screenshots(engagement_id: str) -> list[dict]:
 
 def delete_screenshots(engagement_id: str) -> None:
     """Remove an engagement's screenshot directory and all captured PNGs."""
-    d = SHOT_ROOT / engagement_id
+    try:
+        d = engagement_data_dir(engagement_id)
+    except ValueError:
+        return
     if d.exists():
         shutil.rmtree(d, ignore_errors=True)
 
@@ -437,7 +489,10 @@ def screenshot_path(engagement_id: str, filename: str) -> Path | None:
     safe = Path(filename).name              # strip any directory components
     if not safe.lower().endswith(_IMG_EXTS):
         return None
-    d = (SHOT_ROOT / engagement_id).resolve()
+    try:
+        d = engagement_data_dir(engagement_id)
+    except ValueError:
+        return None
     p = (d / safe).resolve()
     if d in p.parents and p.exists():
         return p

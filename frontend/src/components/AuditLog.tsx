@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import type { Engagement, AuditEntry } from '../types';
 import { fetchAuditLog, fetchOperatorSettings } from '../api';
 import { CopyButton } from './CopyButton';
+import { isActivationKey } from './ui';
 import { formatTs, useTimePrefVersion, getAuditPageSize } from '../time';
 
 interface Props {
@@ -189,7 +190,19 @@ export function AuditLog({ engagement, refreshSignal, active = true }: Props) {
           <div
             key={entry.id}
             className="audit-entry"
+            // role=button + keyboard: the whole card toggles the output detail. It carries its
+            // own copy <button>s, so it stays a div (a real <button> can't nest buttons). The
+            // key guard fires only when the card itself is focused, never when a copy button is.
+            role="button"
+            tabIndex={0}
+            aria-expanded={expanded === entry.id}
             onClick={() => setExpanded(expanded === entry.id ? null : entry.id)}
+            onKeyDown={e => {
+              if (e.target === e.currentTarget && isActivationKey(e.key)) {
+                e.preventDefault();
+                setExpanded(expanded === entry.id ? null : entry.id);
+              }
+            }}
             style={{ cursor: 'pointer' }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>

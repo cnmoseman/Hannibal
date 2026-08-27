@@ -66,6 +66,22 @@ _DEFAULT_THEME = {
     "green": "#22c55e", "red": "#ef4444", "orange": "#ff9f0a", "yellow": "#eab308", "blue": "#3b82f6",
 }
 
+# Theme values arrive from URL query params (attacker-controllable) and are spliced
+# straight into the stylesheet, so they must be strictly color-shaped. Allowlist ONLY:
+# hex colors, plain keywords (e.g. transparent), numbers+units, and the safe color
+# functions rgb/rgba/hsl/hsla whose interior is limited to digits, commas, dots, %,
+# slashes and whitespace. Everything else is rejected — notably url(...), @import,
+# expression(...), javascript:, backslashes, or any other function — so a crafted
+# value can't inject an active/beaconing CSS token (privacy/SSRF) into the report.
+_SAFE_THEME_VALUE = re.compile(
+    r"^(?:"
+    r"#[0-9a-fA-F]{3,8}"                            # hex color
+    r"|[a-zA-Z][a-zA-Z-]{0,30}"                     # keyword (transparent, currentColor, …)
+    r"|-?\d+(?:\.\d+)?(?:%|px|em|rem|deg|vh|vw)?"    # number + optional unit
+    r"|(?:rgb|rgba|hsl|hsla)\([0-9.,%/\s]{1,40}\)"  # safe color function
+    r")$"
+)
+
 
 def _report_root_css(theme: dict | None) -> str:
     """Build the :root color block, overriding defaults with the caller-supplied
@@ -73,8 +89,9 @@ def _report_root_css(theme: dict | None) -> str:
     t = dict(_DEFAULT_THEME)
     if theme:
         for k, v in theme.items():
-            # Only accept known keys and color-shaped values (prevents CSS injection).
-            if k in t and isinstance(v, str) and re.match(r"^#?[0-9a-zA-Z(),.%/\s-]{1,40}$", v):
+            # Only accept known keys and strictly color-shaped values (prevents CSS
+            # injection — see _SAFE_THEME_VALUE; rejects url()/@import/expression()/…).
+            if k in t and isinstance(v, str) and _SAFE_THEME_VALUE.match(v.strip()):
                 t[k] = v.strip()
     return (
         ":root{"

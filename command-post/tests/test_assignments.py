@@ -449,7 +449,7 @@ def test_dashboard_settings_panel_structure():
     import sys
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
     from command_post.dashboard import render
-    html = render([])
+    html = render()
     # CSS mode blocks
     assert 'html[data-mode="light"]' in html
     assert 'html[data-mode="beige"]' in html
@@ -483,7 +483,7 @@ def test_dashboard_all_12_hues_present():
     import sys
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
     from command_post.dashboard import render
-    html = render([])
+    html = render()
     hues = ["scarlet", "ember", "saffron", "laurel", "aegean", "lapis",
             "amethyst", "oxblood", "bronze", "verdigris", "tyrian", "steel"]
     for h in hues:
@@ -495,7 +495,7 @@ def test_dashboard_light_mode_overrides_neutral_palette():
     import sys
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
     from command_post.dashboard import render
-    html = render([])
+    html = render()
     # light mode key values from the HC
     assert "--bg-black:#f2f2f6" in html
     assert "--bg-panel:#fbfbfd" in html
@@ -507,6 +507,6 @@ def test_dashboard_beige_mode_parchment_palette():
     import sys
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
     from command_post.dashboard import render
-    html = render([])
+    html = render()
     assert "--bg-black:#e7dcc4" in html
     assert "--text-primary:#2a2014" in html

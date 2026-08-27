@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Engagement } from '../types';
 import {
   addTargetsToEngagement, advanceFunnelStage, buildCveDb, bulkSelectFunnel, classifyFunnelTypes, correlateFunnelVersionCves, cveDbStatus, enrichFunnelCveSeverity, enrichFunnelShodan, funnelCsvUrl, funnelXlsxUrl, funnelHtmlUrl, funnelNodeAction, getFunnel,
@@ -10,6 +10,7 @@ import {
 import { SudoModal } from './SudoModal';
 import { Button, Modal } from './ui';
 import { toast, updateToast } from '../toast';
+import { nodeMatchesFilter } from '../funnelFilter';
 
 // Curated site types the operator can hand-assign (mirrors SITE_TYPES in
 // active_funnel/scoring.py — the four score-nudging ones plus the neutral rest).
@@ -135,6 +136,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   const [running, setRunning] = useState<string | null>(null);   // stage currently advancing
   const [busy, setBusy] = useState(false);
   const [showElim, setShowElim] = useState(false);
+  const [hostFilter, setHostFilter] = useState('');   // free-text filter over the alive host table
+  const [elimSel, setElimSel] = useState<Set<string>>(new Set());   // eliminated hosts checked for bulk re-include
   const [codexOpen, setCodexOpen] = useState(false);   // report key/legend modal
   const [cveDb, setCveDb] = useState<CveDbStatus>({ built: false, count: 0, built_at: '', years: '' });
 
@@ -161,6 +164,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   const [showAdd, setShowAdd] = useState(false);   // manual "add host" modal open
   const stepAnchor = useRef<number | null>(null);  // last-clicked row index, for shift-click range select
   const abortRef = useRef<(() => void) | null>(null);
+  const lightboxRef = useRef<HTMLDivElement>(null);   // screenshot dialog container — focused on open
+  const visibleAliveRef = useRef<FunnelNode[]>([]);   // live visible rows — for shift-select from a memo-skipped row
 
   // Reset per-host expansion state SYNCHRONOUSLY when the engagement changes — during render, not in
   // an effect. An effect runs too late: the ScanPanel would render once with the NEW engagement id but
@@ -173,6 +178,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     setScanExpanded(new Set());
     setOpenTool(new Map());
     setExpandedClusters(new Set());
+    setHostFilter('');
+    setElimSel(new Set());
   }
 
   // Tracks the engagement currently shown, so an in-flight getFunnel() that resolves
@@ -238,13 +245,16 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   useEffect(() => { if (engId) getFunnelEgress(engId).then(r => setEgress(r.ip)).catch(() => {}); }, [engId]);
   useEffect(() => () => abortRef.current?.(), []);
   // Esc closes the screenshot lightbox; while it's open, hide the page watermark so it
-  // doesn't show through the backdrop over the screenshot.
+  // doesn't show through the backdrop over the screenshot. Also move focus into the dialog on
+  // open and restore it to the trigger (the thumbnail button) on close, for keyboard/AT users.
   useEffect(() => {
     document.body.classList.toggle('af-lightbox-open', !!shot);
     if (!shot) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    lightboxRef.current?.focus();
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setShot(null); };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => { window.removeEventListener('keydown', onKey); prevFocus?.focus?.(); };
   }, [shot]);
   // Hide the persistent brand watermark while the Codex popup is open (it would otherwise
   // show through the modal's translucent backdrop).
@@ -517,7 +527,37 @@ export function ActiveFunnelPanel({ engagement }: Props) {
 
   async function nodeAct(value: string, action: 'eliminate' | 'reinstate' | 'select' | 'deselect') {
     if (!engId) return;
-    try { await funnelNodeAction(engId, value, action); await load(); } catch { /* ignore */ }
+    // funnelNodeAction returns the single updated node — splice it in place instead of refetching
+    // the whole funnel (the optimistic pattern applySelect already uses). Keep eliminated_summary
+    // in step with the row's move so the stat strip + funnel rail track it without a full reload.
+    const prev = state?.nodes.find(n => n.value === value);
+    try {
+      const updated = await funnelNodeAction(engId, value, action);
+      setState(s => {
+        if (!s) return s;
+        const nodes = s.nodes.map(n => (n.value === value ? updated : n));
+        const summary = { ...s.eliminated_summary };
+        const was = prev?.eliminated_stage, now = updated.eliminated_stage;
+        if (was && !now) summary[was] = Math.max(0, (summary[was] ?? 0) - 1);
+        else if (!was && now) summary[now] = (summary[now] ?? 0) + 1;
+        return { ...s, nodes, eliminated_summary: summary };
+      });
+    } catch { load(); }
+  }
+
+  // Bulk re-include: flip a batch of eliminated hosts back to active, reusing the optimistic
+  // single-node nodeAct plumbing per host (each splices its own node + keeps eliminated_summary
+  // in step). Clears the eliminated-bucket selection once fired.
+  async function reincludeMany(values: string[]) {
+    if (!engId || values.length === 0) return;
+    setElimSel(new Set());
+    // Bounded concurrency, not one POST per host at once: "re-include all" over a large
+    // eliminated bucket would otherwise be a thundering herd (there is no bulk-reinstate
+    // endpoint yet). Process in small batches so the backend isn't hit with N requests at once.
+    const LIMIT = 6;
+    for (let i = 0; i < values.length; i += LIMIT) {
+      await Promise.all(values.slice(i, i + LIMIT).map(v => nodeAct(v, 'reinstate')));
+    }
   }
 
   // AI auto site-type classification over the alive cohort (one LLM pass, text signals).
@@ -597,7 +637,10 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     return Math.max(byRate, byHost);
   };
   const findingsTotal = alive.reduce((n, x) => n + (x.findings ?? 0), 0);
-  const selectedCount = state?.counts?.['select'] ?? 0;
+  // Derive from live nodes, NOT state.counts['select']: the optimistic nodeAct splice updates
+  // nodes but not counts, so a counts-backed stat would over-report after an eliminate/reinstate
+  // that also deselects a host, diverging from the nodes-derived picked count until a full reload.
+  const selectedCount = state?.nodes.filter(n => n.selected).length ?? 0;
 
   function toggleSort(key: SortKey) {
     setSort(s => s.key === key
@@ -618,7 +661,16 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       membersByRep.set(n.duplicate_of, arr);
     }
   }
-  const visibleAlive = sortedAlive.filter(n => !n.duplicate_of);
+  const visibleAliveAll = sortedAlive.filter(n => !n.duplicate_of);
+  // Apply the operator's free-text filter over the (non-duplicate) rows. Empty query = all.
+  const filterActive = hostFilter.trim() !== '';
+  const visibleAlive = filterActive
+    ? visibleAliveAll.filter(n => nodeMatchesFilter(n, hostFilter))
+    : visibleAliveAll;
+  // Current visible rows behind a ref: a memo-skipped NodeRow keeps a stale onStepSelect closure,
+  // so shift-select must read the LIVE list (not the array captured when that row last rendered),
+  // else a row inserted after the anchor is silently missed from the range.
+  visibleAliveRef.current = visibleAlive;
   // Select-all state for the leading step-selection column (over the visible, non-duplicate rows).
   const allStepSel = visibleAlive.length > 0 && visibleAlive.every(n => n.selected);
   const someStepSel = visibleAlive.some(n => n.selected);
@@ -640,7 +692,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     stepAnchor.current = index;   // this click becomes the anchor for the next shift-click
     if (shift && anchor != null) {
       const lo = Math.min(anchor, index), hi = Math.max(anchor, index);
-      applySelect(visibleAlive.slice(lo, hi + 1).map(n => n.value), checked);
+      applySelect(visibleAliveRef.current.slice(lo, hi + 1).map(n => n.value), checked);
     } else {
       applySelect([value], checked);
     }
@@ -969,6 +1021,27 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         </div>
       )}
 
+      {/* free-text filter over the alive table — matches host/IP, title, server, tech, type,
+          owner, status & stage (see nodeMatchesFilter). Narrows the visible rows only; the
+          eliminated bucket and the funnel rail are untouched. */}
+      {seeded && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>FILTER</span>
+          <input type="text" value={hostFilter} onChange={e => setHostFilter(e.target.value)}
+            placeholder="host · title · tech · status · owner…" aria-label="Filter hosts"
+            style={{ fontFamily: MONO, fontSize: 'var(--text-base)', padding: '3px 8px', width: 'auto', minWidth: 260,
+              background: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4 }} />
+          {filterActive && (
+            <>
+              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>
+                {visibleAlive.length} of {visibleAliveAll.length} shown
+              </span>
+              <Button variant="ghost" size="sm" onClick={() => setHostFilter('')} title="Clear the filter">✕ Clear</Button>
+            </>
+          )}
+        </div>
+      )}
+
       {/* alive host table — bounded scroll box: maxHeight caps the table so its horizontal
           scrollbar sits at the bottom of a visible region rather than thousands of px down at
           the end of every row (otherwise a narrow pane hides the right-hand columns with no
@@ -1067,6 +1140,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
             </tbody>
           </table>
           {alive.length === 0 && <div className="empty-state">All hosts eliminated — check the bucket below.</div>}
+          {alive.length > 0 && visibleAlive.length === 0 && filterActive && (
+            <div className="empty-state">No hosts match “{hostFilter.trim()}”.</div>
+          )}
           <div style={{ marginTop: 6, fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
             display: 'flex', gap: 16, flexWrap: 'wrap' }}>
             <span>hover a priority bar for the score breakdown · ×N = duplicate hosts (same app, scanned once) · ↻ = re-run a stage · ◈ = loud stage</span>
@@ -1080,12 +1156,50 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           <Button variant="secondary" size="sm" onClick={() => setShowElim(v => !v)}>
             {showElim ? '▾' : '▸'} Eliminated ({eliminated.length})
           </Button>
-          {showElim && (
+          {showElim && (() => {
+            // Only count checks that still refer to a currently-eliminated host (a prior
+            // re-include may have emptied some out from under the selection).
+            const elimSelValid = eliminated.filter(n => elimSel.has(n.value)).map(n => n.value);
+            const allElimSel = eliminated.length > 0 && elimSelValid.length === eliminated.length;
+            return (
             <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-base)', marginTop: 6 }}>
+            {/* bulk re-include — flip a batch (checked, or all) back to active at once */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 4px', flexWrap: 'wrap' }}>
+              <Button variant="secondary" size="sm" disabled={elimSelValid.length === 0 || !!running}
+                onClick={() => reincludeMany(elimSelValid)}
+                title="Re-include the checked eliminated hosts — flips them back to active at the Seed stage">
+                ↺ Re-include selected{elimSelValid.length ? ` (${elimSelValid.length})` : ''}
+              </Button>
+              <Button variant="secondary" size="sm" disabled={!!running}
+                onClick={() => reincludeMany(eliminated.map(n => n.value))}
+                title="Re-include every eliminated host — flips the whole bucket back to active">
+                ↺ Re-include all ({eliminated.length})
+              </Button>
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-base)', marginTop: 2 }}>
+              <thead>
+                <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
+                  <th style={{ padding: '3px 4px 3px 8px', width: 24 }}>
+                    <input type="checkbox" aria-label="Select all eliminated hosts"
+                      ref={el => { if (el) el.indeterminate = elimSelValid.length > 0 && !allElimSel; }}
+                      checked={allElimSel}
+                      onChange={e => setElimSel(e.target.checked ? new Set(eliminated.map(n => n.value)) : new Set())} />
+                  </th>
+                  <th style={{ padding: '3px 8px' }}>Host / IP</th>
+                  <th style={{ padding: '3px 8px' }}>Eliminated at</th>
+                  <th />
+                </tr>
+              </thead>
               <tbody>
                 {eliminated.map(n => (
                   <tr key={n.value} style={{ color: 'var(--text-secondary)' }}>
+                    <td style={{ padding: '3px 4px 3px 8px', width: 24 }}>
+                      <input type="checkbox" aria-label={`Select ${n.value}`}
+                        checked={elimSel.has(n.value)}
+                        onChange={e => setElimSel(s => {
+                          const next = new Set(s); e.target.checked ? next.add(n.value) : next.delete(n.value); return next;
+                        })} />
+                    </td>
                     <td style={{ padding: '3px 8px', fontFamily: MONO }}>
                       <a className="af-hostlink" href={hostUrl(n)} target="_blank" rel="noopener noreferrer"
                         title={`Open ${hostUrl(n)} in a new tab`}>{n.value}</a>
@@ -1101,7 +1215,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               </tbody>
             </table>
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -1115,8 +1230,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           paddingTop: 'max(80px, 10vh)', paddingBottom: 24, paddingLeft: 24, paddingRight: 24,
           cursor: 'zoom-out', background: 'rgba(0,0,0,0.85)',
         }}>
-          <div onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: '95vw',
-            maxHeight: 'calc(100vh - max(80px, 10vh) - 24px)', cursor: 'default' }}>
+          <div ref={lightboxRef} role="dialog" aria-modal="true" aria-label={`Screenshot of ${shot.host}`} tabIndex={-1}
+            onClick={e => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: 8, maxWidth: '95vw',
+            maxHeight: 'calc(100vh - max(80px, 10vh) - 24px)', cursor: 'default', outline: 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontFamily: MONO, fontSize: 'var(--text-base)', color: '#f5f5f7' }}>
               {shot.status != null && (
                 <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '1px 8px', borderRadius: 999,
@@ -2035,7 +2151,7 @@ function scanToggleFlag(cmd: string, flag: string): string {
   return toks.join(' ');
 }
 
-function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onToggleScan, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, enterIndex = 0 }: {
+interface NodeRowProps {
   n: FunnelNode; engId: string;
   clusterCount?: number; clusterOpen?: boolean; onToggleCluster?: () => void;
   scanOpen?: boolean; onToggleScan?: () => void;
@@ -2048,7 +2164,13 @@ function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleClus
   onShot: (s: { file: string; host: string; tech: string[] }) => void;
   onInfo: (n: FunnelNode, kind: string) => void;
   enterIndex?: number;   // position in the list, for the first-paint stagger delay
-}) {
+}
+
+// Memoised so a change to one row (or to the parent's per-render callback identities) doesn't
+// re-render every other row. The parent hands fresh closures each render, so the comparator
+// ignores function props and compares only the data props — every one is reflected in the
+// immutable `n` node object (ref-swapped on change) or a primitive, so this stays correct.
+const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onToggleScan, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, enterIndex = 0 }: NodeRowProps) {
   const scored = n.score != null;
   const [showFind, setShowFind] = useState(false);
 
@@ -2225,7 +2347,11 @@ function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleClus
       </td>
     </tr>
   );
-}
+}, (a, b) =>
+  a.n === b.n && a.engId === b.engId
+  && a.clusterCount === b.clusterCount && a.clusterOpen === b.clusterOpen
+  && a.scanOpen === b.scanOpen && a.stepSelected === b.stepSelected
+  && a.stepRunning === b.stepRunning && a.enterIndex === b.enterIndex);
 
 // Streaming output for one scan command: appended chunks + a running flag. `blocked`
 // marks a scope/authorization refusal so the pre reads as a stopped state, not a run.

@@ -30,7 +30,7 @@ from src.osint.active_funnel.stages import (
 from src.osint.active_funnel.scoring import score_node
 from src.osint.active_funnel.typer import classify_types
 from src.osint.active_funnel.store import load_funnel, save_funnel
-from src.osint.active_funnel.xlsx_export import EXPORT_SCOPES, build_workbook, filter_nodes
+from src.osint.active_funnel.xlsx_export import EXPORT_SCOPES, build_workbook, escape_formula, filter_nodes
 from src.osint.active_funnel.html_export import build_html
 
 log = logging.getLogger(__name__)
@@ -237,17 +237,21 @@ def _web_ports_str(ports) -> str:
 
 
 def _csv_cell(value) -> str:
-    """Flatten the richer node fields (lists, dicts, bools) into spreadsheet-friendly text."""
+    """Flatten the richer node fields (lists, dicts, bools) into spreadsheet-friendly text.
+    Every cell is passed through escape_formula so a target-derived value beginning with
+    `= + - @` (or a tab/CR) can't execute as a formula when the CSV is opened in Excel/Sheets."""
     if value is None:
         return ""
     if isinstance(value, bool):
-        return "yes" if value else "no"
-    if isinstance(value, list):
-        return ", ".join(str(v) for v in value)
-    if isinstance(value, dict):
+        text = "yes" if value else "no"
+    elif isinstance(value, list):
+        text = ", ".join(str(v) for v in value)
+    elif isinstance(value, dict):
         # e.g. score_breakdown {"tls": 10, "waf": -5} -> "tls=10; waf=-5"
-        return "; ".join(f"{k}={v}" for k, v in value.items())
-    return str(value)
+        text = "; ".join(f"{k}={v}" for k, v in value.items())
+    else:
+        text = str(value)
+    return escape_formula(text)
 
 
 @router.get("/{engagement_id}/export.csv")

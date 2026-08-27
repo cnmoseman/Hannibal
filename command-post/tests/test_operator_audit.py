@@ -122,6 +122,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 _ALICE = {"x-ssl-client-fingerprint": "AABB", "x-ssl-client-s-dn": "CN=operator:alice"}
 _VIEWER = ("admin", "changeme")
+# The engagement roster (unscoped /v1/metrics) is lead-only (S8).
+_LEAD = ("cp-lead", "lead-pw")
 
 
 def _client(monkeypatch) -> TestClient:
@@ -129,6 +131,8 @@ def _client(monkeypatch) -> TestClient:
     monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1")
     monkeypatch.setenv("COMMAND_POST_VIEWER_USER", "admin")
     monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "changeme")
+    monkeypatch.setenv("COMMAND_POST_LEAD_USER", "cp-lead")
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "lead-pw")
     return TestClient(importlib.import_module("command_post.app").create_app())
 
 
@@ -180,7 +184,7 @@ def test_audit_only_engagement_appears_in_picker(monkeypatch):
     c = _client(monkeypatch)
     c.post("/v1/audit", headers=_ALICE, json={"engagement_id": "eng-1",
                                               "entries": [_e("2026-07-14T10:00:00Z")]})
-    d = c.get("/v1/metrics", auth=_VIEWER).json()  # no engagement_id -> the picker list
+    d = c.get("/v1/metrics", auth=_LEAD).json()  # no engagement_id -> the lead-only picker list
     assert any(e["id"] == "eng-1" and e["findings"] == 0 for e in d["engagements"])
 
 

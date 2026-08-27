@@ -351,6 +351,26 @@ def _extra_env_for_command(command: str) -> tuple[dict[str, str], str]:
     return {"WPSCAN_API_TOKEN": token}, note
 
 
+# Unattended (autopilot-driven) commands must ALWAYS be time-capped: with no operator
+# watching, a hung or streaming tool given `timeout 0`/None would run forever (audit S4).
+# `timeout 0` means "never auto-kill" ONLY for an attended operator run — they halt it by
+# hand. Resolved for an unattended run, a 0/None/negative falls back to the configured
+# default, and if that is also non-positive, to this hard safety cap. Never "never kill".
+_UNATTENDED_MIN_TIMEOUT = 300  # seconds
+
+
+def _resolve_timeout(timeout: Optional[int], unattended: bool) -> Optional[int]:
+    """Effective per-command timeout. None → the configured default. An attended run keeps
+    0 = 'no limit'. An unattended run can never run uncapped: a 0/None/negative there is
+    forced to a positive cap (configured default, else _UNATTENDED_MIN_TIMEOUT)."""
+    default = get_config().execution.timeout_seconds
+    if timeout is None:
+        timeout = default
+    if unattended and (not timeout or timeout < 0):
+        timeout = default if (default and default > 0) else _UNATTENDED_MIN_TIMEOUT
+    return timeout
+
+
 @dataclass
 class ExecutionResult:
     command: str
@@ -379,13 +399,27 @@ async def stream_command(
     is command-chaining containment enforced (an operator running a command interactively
     reviews it, so loops / $( ) / pipes stay available to them)."""
     cfg = get_config()
-    # None → the configured default; 0 → NO limit (operator-interactive runs are never auto-killed;
-    # the operator halts them manually). A positive value caps the run as before.
-    timeout = cfg.execution.timeout_seconds if timeout is None else timeout
+    # None → the configured default; 0 → NO limit for an ATTENDED run (the operator halts it
+    # manually). An UNATTENDED (autopilot) step is always given a positive cap so a hung tool
+    # can't run forever (audit S4). A positive value caps the run as before.
+    timeout = _resolve_timeout(timeout, unattended)
 
     src_ip = await asyncio.to_thread(source_ip)  # off the loop — may do a cached HTTP echo
 
-    gate = scope_gate.check_scope(command, scope_json)
+    # Containment (unattended only) runs FIRST: a single autopilot-driven command must not
+    # smuggle a second one (a local side-effect or an obfuscated off-scope target) past the
+    # target scan. This is a structural check independent of targets, so it precedes scope —
+    # a chained command is rejected as malformed whether or not it names an in-scope host.
+    if unattended:
+        chain_reason = scope_gate.check_command_chaining(command)
+        if chain_reason:
+            audit_trail.record_blocked(engagement_id, agent_name, command, chain_reason, source_ip=src_ip)
+            yield f"[BLOCKED] {chain_reason}\n"
+            return
+
+    # A no-target command is a local/agent op and is allowed in both modes; the unattended
+    # defence is the chaining containment above + the tier gate (unknown binary → confirm).
+    gate = scope_gate.check_scope(command, scope_json, unattended=unattended)
     # Scope enforcement is ALWAYS on for the autonomous engine (unattended); for the operator
     # command tab it can be disabled via Settings (execution.enforce_scope). `or unattended`
     # guarantees an unattended run can never skip the gate, whatever the flag says.
@@ -402,15 +436,6 @@ async def stream_command(
                     gate.blocked_targets, engagement_id)
         yield ("[SCOPE OFF] Scope enforcement is disabled — running out-of-scope "
                f"target(s): {', '.join(gate.blocked_targets)}\n")
-
-    # Containment (unattended only): a single autopilot-driven command must not smuggle a
-    # second one (a local side-effect or an obfuscated off-scope target) past the target scan.
-    if unattended:
-        chain_reason = scope_gate.check_command_chaining(command)
-        if chain_reason:
-            audit_trail.record_blocked(engagement_id, agent_name, command, chain_reason, source_ip=src_ip)
-            yield f"[BLOCKED] {chain_reason}\n"
-            return
 
     # Non-leading sudo (piped `… | sudo tee`, or wrapped `proxychains sudo …`) is not
     # detected as sudo, so the password is never wired to stdin and the process hangs on
@@ -477,10 +502,9 @@ async def execute_approved(
     unattended: bool = False,
 ) -> AsyncIterator[str]:
     """Execute a command that has already been operator-approved."""
-    cfg = get_config()
-    # None → the configured default; 0 → NO limit (operator-interactive runs are never auto-killed;
-    # the operator halts them manually). A positive value caps the run as before.
-    timeout = cfg.execution.timeout_seconds if timeout is None else timeout
+    # None → the configured default; 0 → NO limit for an ATTENDED run. An UNATTENDED step is
+    # always given a positive cap so a hung tool can't run forever (audit S4).
+    timeout = _resolve_timeout(timeout, unattended)
     if unattended:
         src_ip_pre = await asyncio.to_thread(source_ip)
         chain_reason = scope_gate.check_command_chaining(command)

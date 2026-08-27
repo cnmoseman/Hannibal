@@ -56,6 +56,17 @@ def test_tooldefinition_tier_defaults_to_2():
     assert t.stage is None
 
 
+def test_pipe_into_interpreter_is_never_unattended_runnable():
+    # A known Tier-1 tool piping into a shell (audit S1) must NOT inherit tier 1 — the
+    # downstream interpreter would run target-controlled output as code. Force the safe default.
+    tools = [_tool("httpx", "httpx", "recon", 1)]
+    result = classify("httpx -u https://target.local | bash", tools=tools)
+    assert result.stage is None
+    assert result.tier == 2
+    # A pipe into a benign filter keeps the leading tool's classification.
+    assert classify("httpx -u https://target.local | grep 200", tools=tools) == ("recon", 1)
+
+
 def test_tooldefinition_rejects_out_of_range_tier():
     import pytest
     with pytest.raises(ValueError):

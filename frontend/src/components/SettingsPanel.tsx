@@ -67,6 +67,26 @@ const GROUPS: Array<{ id: string; label: string; icon: string }> = [
 
 type LLMDraft = LLMSettings & { api_key: string };
 
+// The write payload for a draft — shared by Save and Test. Test persists the draft first
+// so the probe reflects the in-progress values, not the last-saved config. api_key is only
+// sent when the user typed one (blank leaves the current key untouched).
+function buildLlmPayload(draft: LLMDraft): Partial<LLMSettings> & { api_key?: string } {
+  const payload: Partial<LLMSettings> & { api_key?: string } = {
+    provider: draft.provider,
+    model: draft.model,
+    api_key_env: draft.api_key_env,
+    base_url: draft.base_url ?? '',
+    verify_ssl: draft.verify_ssl,
+    aws_region: draft.aws_region ?? '',
+    aws_profile: draft.aws_profile ?? '',
+    temperature: draft.temperature,
+    max_tokens: draft.max_tokens,
+    compact_context: draft.compact_context,
+  };
+  if (draft.api_key) payload.api_key = draft.api_key;
+  return payload;
+}
+
 // Appearance-mode icons: sun (Light / Sol), moon (Dark / Luna), scroll (Beige).
 function ModeIcon({ m }: { m: Mode }) {
   const p = { width: 15, height: 15, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -121,6 +141,14 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
     fetchOperatorSettings().then(s => setOperatorDraft(s.name)).catch(() => setOperatorDraft('operator'));
     fetchUserAgentStatus().then(setUa).catch(() => {});
   }, []);
+
+  // Auto-dismiss the "✓ Saved" confirmation — it's a render-time comparison, so without a
+  // timer to force a re-render it lingers on screen until the next unrelated interaction.
+  useEffect(() => {
+    if (!llmSavedAt) return;
+    const t = window.setTimeout(() => setLlmSavedAt(0), 4000);
+    return () => window.clearTimeout(t);
+  }, [llmSavedAt]);
 
   async function saveOperator() {
     if (operatorDraft === null) return;
@@ -193,20 +221,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
     setLlmSaving(true);
     setLlmError(null);
     try {
-      const payload: Partial<LLMSettings> & { api_key?: string } = {
-        provider: llmDraft.provider,
-        model: llmDraft.model,
-        api_key_env: llmDraft.api_key_env,
-        base_url: llmDraft.base_url ?? '',
-        verify_ssl: llmDraft.verify_ssl,
-        aws_region: llmDraft.aws_region ?? '',
-        aws_profile: llmDraft.aws_profile ?? '',
-        temperature: llmDraft.temperature,
-        max_tokens: llmDraft.max_tokens,
-        compact_context: llmDraft.compact_context,
-      };
-      if (llmDraft.api_key) payload.api_key = llmDraft.api_key;
-      const updated = await updateLLMSettings(payload);
+      const updated = await updateLLMSettings(buildLlmPayload(llmDraft));
       setLlm(updated);
       setLlmDraft({ ...updated, api_key: '' });
       setLlmSavedAt(Date.now());
@@ -218,10 +233,19 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
   }
 
   async function testLlm() {
+    if (!llmDraft) return;
     setLlmTesting(true);
     setLlmTest(null);
     setLlmError(null);
     try {
+      // Probe the DRAFT the user is editing, not the last-saved config: the /test endpoint
+      // checks the saved config, so this SAVES the in-progress values first, then probes. The
+      // save is durable and intentional (the button says "Save & test"), so surface the same
+      // "✓ Saved" confirmation as an explicit Save — the persistence must never be invisible.
+      const updated = await updateLLMSettings(buildLlmPayload(llmDraft));
+      setLlm(updated);
+      setLlmDraft({ ...updated, api_key: '' });
+      setLlmSavedAt(Date.now());
       setLlmTest(await testLLMConnection());
     } catch (err) {
       // Transport/HTTP failure (backend unreachable). Model-side failures come back
@@ -338,8 +362,10 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                   style={{
                     display: 'flex', alignItems: 'center', gap: 7, padding: '7px 16px', borderRadius: 7,
                     border: 'none', cursor: 'pointer', fontSize: 'var(--text-base)', fontWeight: 600,
-                    background: active ? 'var(--purple)' : 'transparent',
-                    color: active ? '#fff' : 'var(--text-secondary)',
+                    // AA-safe active state: accent tint + primary ink (white-on-solid-accent
+                    // failed contrast on the lighter hues). Matches the sidebar-nav active row.
+                    background: active ? 'color-mix(in srgb, var(--purple) 18%, transparent)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                   }}>
                   <ModeIcon m={m} />
                   {label}
@@ -464,9 +490,9 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Header frieze</span>
             <select
               defaultValue={(() => { try { return localStorage.getItem(FRIEZE_CHOICE_KEY) ?? 'auto'; } catch { return 'auto'; } })()}
-              onChange={e => { try { localStorage.setItem(FRIEZE_CHOICE_KEY, e.target.value); } catch { /* ignore */ } location.reload(); }}
+              onChange={e => { try { localStorage.setItem(FRIEZE_CHOICE_KEY, e.target.value); } catch { /* ignore */ } }}
               style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
-              title="Pick a fixed ornament or let it rotate each visit"
+              title="Pick a fixed ornament or let it rotate each visit (applies on the next refresh)"
             >
               <option value="auto">Auto (rotate)</option>
               {FRIEZE_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
@@ -841,9 +867,9 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                   variant="secondary"
                   onClick={testLlm}
                   disabled={llmTesting}
-                  title="Send a one-word prompt to the saved model to confirm it responds"
+                  title="Saves the current settings, then sends a one-word prompt to confirm the model responds"
                   style={{ minWidth: 130 }}
-                >{llmTesting ? 'Testing…' : 'Test connection'}</Button>
+                >{llmTesting ? 'Saving & testing…' : 'Save & test'}</Button>
                 {justSaved && (
                   <span style={{ fontSize: 'var(--text-sm)', color: 'var(--green)', fontFamily: 'var(--font-mono)' }}>
                     ✓ Saved
