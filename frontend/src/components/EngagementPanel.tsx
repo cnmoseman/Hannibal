@@ -276,10 +276,12 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const [pinned, setPinned] = useState<Set<string>>(loadPinned);
   const [archived, setArchived] = useState<Set<string>>(loadArchived);
   const [showArchived, setShowArchived] = useState(false);
-  const [templates, setTemplates] = useState<EngTemplate[]>(loadTemplates);
+  const [templates, setTemplates] = useState<EngTemplate[]>([]);   // loaded from the HC backend below
   const [tplMenuOpen, setTplMenuOpen] = useState(false);
   const [tplNameModal, setTplNameModal] = useState(false);   // in-app replacement for window.prompt
   const [tplNameInput, setTplNameInput] = useState('');
+  // Templates now live on the HC backend (durable per operator box); load them once on mount.
+  useEffect(() => { loadTemplates().then(setTemplates).catch(() => {}); }, []);
   const [customOrder, setCustomOrder] = useState<string[]>(loadOrder);
   const [dragId, setDragId] = useState<string | null>(null);
   // Live "currently scanning" set, sourced from the global scan manager.
@@ -550,7 +552,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   function confirmSaveTemplate() {
     const tplName = tplNameInput.trim();
     if (!tplName) return;
-    const next = addTemplate({
+    setTplNameModal(false);
+    addTemplate({
       id: crypto.randomUUID(),
       name: tplName,
       engagement_type: engType,
@@ -558,10 +561,9 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
       ips, domains, cidrs, phase,
       tools: Array.from(selectedTools),
       auto_config: autoToConfig(auto),
-    });
-    setTemplates(next);
-    setTplNameModal(false);
-    toast.success(`Saved template "${tplName}"`);
+    })
+      .then(next => { setTemplates(next); toast.success(`Saved template "${tplName}"`); })
+      .catch(() => toast.error('Failed to save template'));
   }
 
   // Open the create modal pre-filled from a template.
@@ -578,7 +580,9 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   }
 
   function handleDeleteTemplate(id: string) {
-    setTemplates(removeTemplate(id));
+    removeTemplate(id)
+      .then(setTemplates)
+      .catch(() => toast.error('Failed to delete template'));
   }
 
   // Derived list: archive filter → search filter → sort, pinned always first.

@@ -18,7 +18,9 @@ Postgres-durable — with the push handler unchanged.
 from __future__ import annotations
 
 import hashlib
+import asyncio
 import logging
+from contextlib import asynccontextmanager
 import re
 import secrets
 import threading
@@ -915,8 +917,53 @@ def _operator_signed_state(store: Any, mirror: Any, engagement_id: str, operator
 # --------------------------------------------------------------------------- #
 # App factory
 # --------------------------------------------------------------------------- #
+# -- periodic maintenance sweep (drives the app lifespan) -----------------------------------
+# Prune aged idempotency dedup rows so that table can't grow unbounded on a long-running server.
+# Runs shortly AFTER startup (not interval-first) so a box that redeploys/restarts more often than
+# the interval — deploys are `git reset --hard && docker compose up` — still prunes at least once
+# per boot; then once a day. Best-effort, single-worker (--workers 1). Only PgStore prunes;
+# MemoryStore (tests/dev) is skipped. It only ever DELETEs from `idempotency`, never the audit chains.
+_PRUNE_INTERVAL_SECS = 24 * 60 * 60     # daily thereafter
+_PRUNE_STARTUP_DELAY_SECS = 60          # let the app settle, then prune once per boot
+_PRUNE_RETENTION_DAYS = 30
+
+
+async def _maintenance_sweep(app: FastAPI) -> None:
+    delay = _PRUNE_STARTUP_DELAY_SECS   # first sweep soon after boot…
+    while True:
+        try:
+            await asyncio.sleep(delay)
+            delay = _PRUNE_INTERVAL_SECS   # …then daily
+            prune = getattr(app.state.store, "prune_expired", None)
+            if prune is None:
+                continue
+            deleted = await asyncio.to_thread(prune, _PRUNE_RETENTION_DAYS)  # sync + pooled
+            if deleted:
+                _log.info("maintenance sweep pruned %d expired idempotency row(s)", deleted)
+        except asyncio.CancelledError:
+            break
+        except Exception:   # a sweep failure must never take the server down
+            _log.exception("maintenance sweep failed (continuing)")
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    # Forward-compatible lifespan (not the deprecated @app.on_event): start the sweep on startup,
+    # cancel it on shutdown. store is on app.state by the time the app is served.
+    app.state._maintenance_task = asyncio.create_task(_maintenance_sweep(app))
+    try:
+        yield
+    finally:
+        task = app.state._maintenance_task
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 def create_app() -> FastAPI:
-    app = FastAPI(title="Hannibal Command Post", version="0.1.0")
+    app = FastAPI(title="Hannibal Command Post", version="0.1.0", lifespan=_lifespan)
 
     # Security headers on EVERY response (S4). The dashboard is inline-JS by design — an
     # inline bootstrap <script> plus inline onclick handlers — and pulls a Google-Fonts

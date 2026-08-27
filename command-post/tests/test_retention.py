@@ -102,3 +102,23 @@ def test_prune_default_window_is_bounded():
     assert removed == 3
     _, params = cur.executed[0]
     assert params == (30,)  # default retention window
+
+
+def test_maintenance_sweep_started_on_startup_and_cancelled_on_shutdown(monkeypatch):
+    # The daily maintenance sweep is wired as a startup background task and torn down on
+    # shutdown. (It sleeps until the daily tick, so it never touches the DB during the test.)
+    monkeypatch.setenv("COMMAND_POST_TRUSTED_FPS", "")
+    monkeypatch.setenv("COMMAND_POST_RBAC", "")
+    monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "changeme")
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    import importlib
+
+    from fastapi.testclient import TestClient
+    app = importlib.import_module("command_post.app").create_app()
+    with TestClient(app) as c:              # entering runs the ASGI startup event
+        assert c.get("/healthz").status_code == 200
+        task = app.state._maintenance_task
+        assert task is not None and not task.done()   # running (sleeping until the daily tick)
+    # Leaving the context runs shutdown, which cancels the sweep.
+    assert app.state._maintenance_task.done()

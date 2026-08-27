@@ -46,6 +46,7 @@ from src.api.routes import (
     findings as findings_route,
     doctor as doctor_route,
     team_server as team_server_route,
+    templates as templates_route,
 )
 from src.api.websocket import chat_websocket, autopilot_websocket
 
@@ -213,6 +214,7 @@ def create_app() -> FastAPI:
     app.include_router(memory_route.router)
     app.include_router(skills_route.router)
     app.include_router(settings_route.router)
+    app.include_router(templates_route.router)
     app.include_router(auto_route.router)
     app.include_router(parser_route.router)
     app.include_router(autopilot_report_route.router)
