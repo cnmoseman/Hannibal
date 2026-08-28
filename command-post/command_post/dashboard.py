@@ -240,23 +240,17 @@ _PAGE = r"""<!doctype html>
   .eng-card:focus-visible{outline:2px solid var(--bronze);outline-offset:2px;}
   .eng-card.active{border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
     background:var(--bronze-bg);box-shadow:0 0 0 1px var(--bronze-bg),var(--shadow-sm);}
-  .eng-card-top{display:flex;align-items:center;gap:8px;}
-  .eng-card-name{flex:1;min-width:0;font-size:13px;font-weight:600;color:var(--text-primary);
+  .eng-card-top{min-width:0;}
+  .eng-card-name{display:block;min-width:0;font-size:13px;font-weight:600;color:var(--text-primary);
     font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  /* Tags sit on their OWN row under the name, wrapping — so the title is never squeezed/truncated
+     by the badges and the picker card can't overflow horizontally. */
+  .eng-card-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
   .eng-badge{flex-shrink:0;font-family:var(--font-mono);font-size:10px;padding:1px 6px;border-radius:3px;
     text-transform:uppercase;letter-spacing:0.05em;white-space:nowrap;
     background:color-mix(in srgb,var(--bronze) 14%,transparent);
     color:color-mix(in srgb,var(--bronze) 64%,var(--text-primary));
     border:1px solid color-mix(in srgb,var(--bronze) 42%,transparent);}
-  .eng-card-idrow{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:9px;
-    border-top:1px solid var(--border);}
-  .eng-card-idrow .lbl{font-family:var(--font-mono);font-size:9px;letter-spacing:0.08em;text-transform:uppercase;
-    color:var(--text-muted);flex-shrink:0;}
-  .eng-card-idrow code{font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);min-width:0;
-    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .eng-card-copy{margin-left:auto;flex-shrink:0;background:none;border:none;padding:2px;cursor:pointer;
-    color:var(--text-muted);border-radius:var(--radius-sm);display:inline-flex;line-height:1;}
-  .eng-card-copy:hover{color:var(--text-primary);background:color-mix(in srgb,var(--text-primary) 8%,transparent);}
   @media(max-width:560px){.eng-picker-btn{max-width:150px;}.eng-picker-menu{width:260px;}}
   .live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);white-space:nowrap;}
   .live .dot{width:7px;height:7px;border-radius:50%;background:var(--green);
@@ -953,18 +947,13 @@ function renderPicker(){
     // for hover and screen readers even though the visible text is only the number.
     const fLbl=`${n} ${n===1?'finding':'findings'}`;
     badges+=`<span class="eng-badge" title="${fLbl}" aria-label="${fLbl}">${n}</span>`;
-    // Reveal the id row only when the friendly name differs from the id — for a
-    // name==id engagement (the new id=name scheme) the row would just repeat the title,
-    // so it's shown only for legacy engagements whose id is not the name.
-    const showId=!!(e.name&&e.name!==e.id);
+    // No visible id row: the card shows the friendly name + tags only. The engagement id is
+    // still available on hover (card title) and via the header picker; it is not shown as its
+    // own row (operator asked to drop it — and with the demo ids now == names, it was redundant).
     return `<div class="eng-card${on?' active':''}" role="option" tabindex="0" aria-selected="${on}" `+
       `data-id="${esc(e.id)}" title="${esc(e.id)}">`+
-      `<div class="eng-card-top"><span class="eng-card-name">${esc(e.name||e.id)}</span>`+
-      badges+`</div>`+
-      (showId?`<div class="eng-card-idrow"><span class="lbl">ID</span><code>${esc(e.id)}</code>`+
-        `<button type="button" class="eng-card-copy" data-copy="${esc(e.id)}" title="Copy engagement id" aria-label="Copy engagement id">`+
-        `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`+
-        `</button></div>`:'')+
+      `<div class="eng-card-top"><span class="eng-card-name">${esc(e.name||e.id)}</span></div>`+
+      `<div class="eng-card-badges">`+badges+`</div>`+
       `</div>`;
   }).join('');
   const lbl=document.getElementById('picker-label');
@@ -991,8 +980,6 @@ function _wirePicker(){
   const menu=document.getElementById('picker-menu');
   if(menu){
     menu.addEventListener('click',ev=>{
-      const cp=ev.target.closest('.eng-card-copy');
-      if(cp){ ev.stopPropagation(); try{navigator.clipboard.writeText(cp.dataset.copy);}catch(e){} return; }
       const c=ev.target.closest('.eng-card');
       if(c) selectEngagement(c.dataset.id);
     });
