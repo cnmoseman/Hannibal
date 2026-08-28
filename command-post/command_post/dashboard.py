@@ -948,7 +948,11 @@ function renderPicker(){
     let badges='';
     if(e.engagement_type) badges+=engBadge(TYPE_HUE[e.engagement_type]||TYPE_HUE.pentest,e.engagement_type);
     if(e.current_phase) badges+=engBadge(PHASE_HUE[e.current_phase]||'#94a3b8',e.current_phase);
-    badges+=`<span class="eng-badge">${n} findings</span>`;
+    // Findings badge = just the count (the widest chip was "N findings", which overran the
+    // fixed-width card and clipped/scrolled the picker). title + aria-label keep the meaning
+    // for hover and screen readers even though the visible text is only the number.
+    const fLbl=`${n} ${n===1?'finding':'findings'}`;
+    badges+=`<span class="eng-badge" title="${fLbl}" aria-label="${fLbl}">${n}</span>`;
     // Reveal the id row only when the friendly name differs from the id — for a
     // name==id engagement (the new id=name scheme) the row would just repeat the title,
     // so it's shown only for legacy engagements whose id is not the name.
