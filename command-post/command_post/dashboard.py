@@ -240,7 +240,6 @@ _PAGE = r"""<!doctype html>
   .eng-card:focus-visible{outline:2px solid var(--bronze);outline-offset:2px;}
   .eng-card.active{border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
     background:var(--bronze-bg);box-shadow:0 0 0 1px var(--bronze-bg),var(--shadow-sm);}
-  .eng-card-top{min-width:0;}
   .eng-card-name{display:block;min-width:0;font-size:13px;font-weight:600;color:var(--text-primary);
     font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   /* Tags sit on their OWN row under the name, wrapping — so the title is never squeezed/truncated
@@ -923,8 +922,8 @@ function render(m){
 
 let ENG=null, ENGS=[], LAST='', SEQ=0, _pickerOpen=false;
 // ── engagement switcher (HC-style card list; the <select> became a card popover) ──
-// Each card = friendly name + type/phase badges + findings count; the active card (or any
-// card carrying metadata) reveals its id in the idrow with a copy button. Hues mirror HC.
+// Each card = friendly name + type/phase badges + findings count (name row + tags row only;
+// the id row and its copy button were dropped — id stays on the card's hover title). Hues mirror HC.
 const TYPE_HUE={red_team:'#ef4444',web_app:'#22c55e',pentest:'#a855f7',vuln_assessment:'#3b82f6'};
 const PHASE_HUE={recon:'#3b82f6',exploration:'#22c55e',exploitation:'#22c55e',
   'post-exploitation':'#a855f7','lateral-movement':'#f97316',scripting:'#ef4444',
@@ -952,7 +951,7 @@ function renderPicker(){
     // own row (operator asked to drop it — and with the demo ids now == names, it was redundant).
     return `<div class="eng-card${on?' active':''}" role="option" tabindex="0" aria-selected="${on}" `+
       `data-id="${esc(e.id)}" title="${esc(e.id)}">`+
-      `<div class="eng-card-top"><span class="eng-card-name">${esc(e.name||e.id)}</span></div>`+
+      `<span class="eng-card-name">${esc(e.name||e.id)}</span>`+
       `<div class="eng-card-badges">`+badges+`</div>`+
       `</div>`;
   }).join('');

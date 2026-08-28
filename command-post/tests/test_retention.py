@@ -122,3 +122,79 @@ def test_maintenance_sweep_started_on_startup_and_cancelled_on_shutdown(monkeypa
         assert task is not None and not task.done()   # running (sleeping until the daily tick)
     # Leaving the context runs shutdown, which cancels the sweep.
     assert app.state._maintenance_task.done()
+
+
+# ── the on-demand prune route: POST /admin/maintenance/prune (lead auth) ────────
+# The daily sweep runs this on its own; the route lets a lead reclaim the idempotency
+# table without waiting for the tick or a redeploy. Same narrow guarantees as the store
+# method (only idempotency, never the audit chains), enforced by prune_expired itself.
+
+_LEAD = ("alice-lead", "lead-pw")
+
+
+def _route_client(monkeypatch):
+    monkeypatch.setenv("COMMAND_POST_TRUSTED_FPS", "")
+    monkeypatch.setenv("COMMAND_POST_RBAC", "")
+    monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "changeme")
+    monkeypatch.setenv("COMMAND_POST_LEAD_USER", "alice-lead")
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "lead-pw")
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    import importlib
+
+    from fastapi.testclient import TestClient
+    return TestClient(importlib.import_module("command_post.app").create_app())
+
+
+def test_prune_route_requires_lead_auth(monkeypatch):
+    with _route_client(monkeypatch) as c:
+        assert c.post("/admin/maintenance/prune").status_code == 401
+        assert c.post("/admin/maintenance/prune", auth=("alice-lead", "wrong")).status_code == 401
+        # The shared viewer cred is NOT a lead.
+        assert c.post("/admin/maintenance/prune", auth=("admin", "changeme")).status_code == 401
+
+
+def test_prune_route_reports_unsupported_on_memorystore(monkeypatch):
+    # MemoryStore (dev/test) has no idempotency ledger — the route says so honestly
+    # instead of pretending it pruned 0 rows from a table that isn't there.
+    with _route_client(monkeypatch) as c:
+        r = c.post("/admin/maintenance/prune", auth=_LEAD)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body == {"pruned": 0, "supported": False, "retention_days": 30}
+
+
+def test_prune_route_invokes_store_with_default_and_custom_window(monkeypatch):
+    calls: list[int] = []
+
+    def fake_prune(retention_days=30):
+        calls.append(retention_days)
+        return 5
+
+    with _route_client(monkeypatch) as c:
+        c.app.state.store.prune_expired = fake_prune  # a store backend that can prune
+        # Bare POST -> default 30d window.
+        r = c.post("/admin/maintenance/prune", auth=_LEAD)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"pruned": 5, "supported": True, "retention_days": 30}
+        # Explicit window is passed straight through to the store.
+        r2 = c.post("/admin/maintenance/prune", json={"retention_days": 7}, auth=_LEAD)
+        assert r2.status_code == 200, r2.text
+        assert r2.json() == {"pruned": 5, "supported": True, "retention_days": 7}
+        assert calls == [30, 7]
+
+
+def test_prune_route_rejects_bad_window_without_touching_store(monkeypatch):
+    calls: list[int] = []
+
+    def fake_prune(retention_days=30):
+        calls.append(retention_days)
+        return 0
+
+    with _route_client(monkeypatch) as c:
+        c.app.state.store.prune_expired = fake_prune
+        for bad in (0, -1, "abc"):
+            r = c.post("/admin/maintenance/prune", json={"retention_days": bad}, auth=_LEAD)
+            assert r.status_code == 400, (bad, r.text)
+        # A non-positive / non-int window is refused BEFORE the store is ever called.
+        assert calls == []

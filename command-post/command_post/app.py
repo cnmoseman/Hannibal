@@ -1579,6 +1579,48 @@ def create_app() -> FastAPI:
         })
         return JSONResponse({"operator_id": operator_id, "revoked": True})
 
+    # -- admin: maintenance (lead runs the retention prune on demand) --------
+    @app.post("/admin/maintenance/prune")
+    async def prune_idempotency(request: Request,
+                                lead: str = Depends(require_lead)) -> JSONResponse:
+        """Run the idempotency-ledger prune the daily sweep runs on its own (audit
+        R4/S6), on demand. Deletes `idempotency` dedup rows older than `retention_days`
+        (default 30) so a long-running server's transient ledger can't grow unbounded —
+        and NEVER the hash-chained audit tables, the pull-cursor event_log, or the
+        command_log aggregate (see PgStore.prune_expired). Lets a lead reclaim the table
+        without waiting for the daily tick or a redeploy."""
+        # Body is OPTIONAL: an absent / empty / non-JSON body means "use the default
+        # window", so a bare POST just works.
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        raw = body.get("retention_days", _PRUNE_RETENTION_DAYS)
+        try:
+            retention_days = int(raw)
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "retention_days must be an integer"}, 400)
+        # Reject a non-positive window here (a clean 400) rather than letting
+        # prune_expired raise ValueError -> 500: it must never be a prune-everything footgun.
+        if retention_days < 1:
+            return JSONResponse({"error": "retention_days must be >= 1"}, 400)
+
+        prune = getattr(store, "prune_expired", None)
+        if prune is None:
+            # MemoryStore (tests/dev) keeps no idempotency ledger to prune — report that
+            # honestly rather than pretending 0 rows aged out of a table that isn't there.
+            return JSONResponse({"pruned": 0, "supported": False,
+                                 "retention_days": retention_days})
+        # Sync + pooled DB op — keep it off the event loop exactly like the daily sweep.
+        deleted = int(await asyncio.to_thread(prune, retention_days))
+        audit.append(store.audit, _now(), lead, "prune_idempotency", {
+            "retention_days": retention_days, "pruned": deleted,
+        })
+        return JSONResponse({"pruned": deleted, "supported": True,
+                             "retention_days": retention_days})
+
     # -- admin: assignments (lead directs an operator to a target) ----------
     @app.post("/admin/assignments")
     async def create_assignment(request: Request,

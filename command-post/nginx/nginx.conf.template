@@ -145,4 +145,91 @@ http {
             proxy_set_header X-SSL-Client-Escaped-Cert "";  # PEM-source alias mtls.py reads
         }
     }
+
+    # ── TLS 1.3 CANARY door (audit S6) ────────────────────────────────────────
+    # A SECOND listener, identical to the production :8443 door above EXCEPT it also
+    # offers TLSv1.3. Its whole purpose is to let a live operator-agent push/pull PROVE
+    # that TLS 1.3 client-cert auth works on THIS deployed nginx/OpenSSL image before 1.3
+    # is promoted to the production door — closing out the S6 deferral without risking a
+    # fleet-wide mTLS outage (the historical failure: TLS 1.3 + `ssl_verify_client
+    # optional` deferred the client-cert request to post-handshake auth, so nginx 400'd a
+    # VALID operator). NOT internet-exposed by default: docker-compose publishes this port
+    # to loopback only (set CP_CANARY_PUBLISH to expose it while running
+    # scripts/tls13-canary.sh). Production traffic never points here.
+    #
+    # KEEP IN SYNC with the production server block above — the ONLY intended difference
+    # is the `listen` port and the added TLSv1.3 in `ssl_protocols`.
+    server {
+        listen 8444 ssl;
+        server_name command-post nginx localhost;
+
+        ssl_certificate     /certs/command-post.crt;
+        ssl_certificate_key /certs/command-post.key;
+
+        ssl_client_certificate /certs/root_ca.crt;
+        ssl_verify_client optional;
+        ssl_verify_depth 2;
+
+        # The ONE deliberate difference from production: TLS 1.3 is offered here so the
+        # canary can exercise 1.3 client-cert auth. Deprecated versions stay off.
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_prefer_server_ciphers on;
+
+        location = /v1/enroll {
+            limit_req zone=enroll burst=20 nodelay;
+
+            proxy_pass http://command_post;
+            proxy_http_version 1.1;
+            proxy_set_header Host              $host;
+            proxy_set_header X-Real-IP         $remote_addr;
+            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+
+            proxy_set_header X-SSL-Client-Verify       "";
+            proxy_set_header X-SSL-Client-S-DN         "";
+            proxy_set_header X-SSL-Client-Cert         "";
+            proxy_set_header X-SSL-Client-Fingerprint  "";
+            proxy_set_header X-SSL-Client-Sha256       "";
+            proxy_set_header X-Client-Cert-Sha256      "";
+            proxy_set_header X-SSL-Client-San          "";
+            proxy_set_header X-SSL-Client-Sans         "";
+            proxy_set_header X-SSL-Client-Subject      "";
+            proxy_set_header X-SSL-Client-Dn           "";
+            proxy_set_header X-SSL-Client-Escaped-Cert "";
+            proxy_set_header X-CP-Proxy-Auth           "";
+        }
+
+        location /admin {
+            return 404;
+        }
+
+        location / {
+            if ($ssl_client_verify != SUCCESS) {
+                return 403;
+            }
+
+            proxy_pass http://command_post;
+            proxy_http_version 1.1;
+
+            proxy_set_header Host              $host;
+            proxy_set_header X-Real-IP         $remote_addr;
+            proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+
+            proxy_set_header X-SSL-Client-Verify $ssl_client_verify;
+            proxy_set_header X-SSL-Client-S-DN   $ssl_client_s_dn;
+            proxy_set_header X-SSL-Client-Cert   $ssl_client_escaped_cert;
+
+            proxy_set_header X-CP-Proxy-Auth "${CP_PROXY_SECRET}";
+
+            proxy_set_header X-SSL-Client-Fingerprint  "";
+            proxy_set_header X-SSL-Client-Sha256       "";
+            proxy_set_header X-Client-Cert-Sha256      "";
+            proxy_set_header X-SSL-Client-San          "";
+            proxy_set_header X-SSL-Client-Sans         "";
+            proxy_set_header X-SSL-Client-Subject      "";
+            proxy_set_header X-SSL-Client-Dn           "";
+            proxy_set_header X-SSL-Client-Escaped-Cert "";
+        }
+    }
 }
