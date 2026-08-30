@@ -29,7 +29,7 @@ make up                      # docker compose up -d --build
 
 `make up` builds and starts every service on a private `cp-net` network. The startup order is enforced by health checks and completion gates:
 
-1. **`postgres`** comes up and passes `pg_isready`. On a fresh volume it runs migrations `001` to `007` from `infra/postgres/` via initdb.
+1. **`postgres`** comes up and passes `pg_isready`. On a fresh volume, initdb runs the migrations mounted into it (`001`–`007` plus `011`) from `infra/postgres/`; the app applies the rest (`008`–`010`) at boot (see [Data model](17-data-model.md#the-migration-runner)).
 2. **`step-ca`** self-initializes the team certificate authority.
 3. **`cert-init`** (a one-shot, runs as root) mints the CA root, the server cert, the operator leaf certs, and writes `trust.json` into the shared `certs` volume, then **exits 0**. That `Exited (0)` status is correct; everything downstream waited on its successful completion.
 4. **`nginx`** renders its config with `envsubst` and starts terminating mTLS on `:8443`.

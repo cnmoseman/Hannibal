@@ -37,7 +37,7 @@ Hannibal is a single-page app with three columns.
 - **Center: the tabs.** The main work surface. One tab per subsystem (see the tour below).
 - **Right: Audit log.** The immutable trail of what has run in the active engagement. Toggle it with the clock icon in the tab bar, or press `Esc` to close it. It, too, is resizable.
 
-The header carries the `ĦΔΠΠΙΒΔŁ` wordmark and the version string (currently **v1.24.0**).
+The header carries the `ĦΔΠΠΙΒΔŁ` wordmark and the version string (currently **v1.25.9**).
 
 ### Tab tour
 
@@ -51,8 +51,9 @@ The center panel's tabs, left to right:
 | Active | The staged, stealth-governed active-recon funnel (seed → resolve → liveness → visual → fingerprint → select). Loud per-host scanning lives in the Scan panel you open by expanding a host. See [OSINT](08-osint.md#active-the-recon-funnel). |
 | Surus | Loud, sequenced web-app / vulnerability testing against an in-scope target. See [Surus](09-surus.md). |
 | Parser | Ingest BloodHound / AzureHound / RoadRecon dumps into ranked targets and attack paths. See [Parser](10-parser.md). |
-| Tools | Browse and run the 114-tool Kali registry. See [Tools](11-tools.md). |
-| Report | Assemble the deliverable as themed HTML: a full **Technical** report and an editable **Executive** report, with findings triage. See [Report](12-report.md). |
+| Tools | Browse and run the 115-tool Kali registry. See [Tools](11-tools.md). |
+| Report | Assemble the deliverable as themed HTML: the client-facing **Findings Report** and the full **Technical Report**, with findings triage. See [Report](12-report.md). |
+| Team Server | Connect this operator to a Command Post: enroll with a one-time token, then push findings and audit up to the team. Disconnect/reconnect, a verify-TLS toggle, and team-CA rotation live here. |
 | Settings | Themes and LLM/API configuration. See [Settings](13-settings.md). |
 
 The **Audit log** opens from the clock icon rather than being a tab of its own. An **Autopilot** tab exists but is hidden by default (see [Autonomous mode](16-autonomous-mode.md)).

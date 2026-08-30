@@ -44,21 +44,21 @@ These fire anywhere in the app. Tab switches and the palette work even while a f
 
 ### Alt+number tab mapping
 
-The number keys map to tabs by their left-to-right order, so **Alt+1** is the first tab and **Alt+8** is the last:
+The number keys map to tabs by their left-to-right order. **Alt+1** is the first tab and **Alt+8** is the eighth (Report). The **Team Server** and **Settings** tabs sit past position 8, so they have no Alt shortcut — reach them from the palette:
 
 | Key | Tab |
 |---|---|
 | Alt+1 | ĦΔΠΠΙΒΔŁ (Chat) |
 | Alt+2 | Commands |
 | Alt+3 | OSINT |
-| Alt+4 | Surus |
-| Alt+5 | Parser |
-| Alt+6 | Tools |
-| Alt+7 | Report |
-| Alt+8 | Settings |
+| Alt+4 | Active |
+| Alt+5 | Surus |
+| Alt+6 | Parser |
+| Alt+7 | Tools |
+| Alt+8 | Report |
 
 > [!NOTE]
-> Hannibal uses **Alt**+number rather than Ctrl/Cmd+number because browsers reserve Ctrl/Cmd+1..9 for switching browser tabs. The mapping is also keyboard-layout-independent: it reads the physical `Digit1` through `Digit8` keys, so it works even on layouts where Alt remaps the character. There is no Alt shortcut for the hidden Autopilot tab; reach it from the palette instead.
+> Hannibal uses **Alt**+number rather than Ctrl/Cmd+number because browsers reserve Ctrl/Cmd+1..9 for switching browser tabs. The mapping is also keyboard-layout-independent: it reads the physical `Digit1` through `Digit8` keys, so it works even on layouts where Alt remaps the character. There is no Alt shortcut for the Team Server, Settings, or hidden Autopilot tabs; reach them from the palette instead.
 
 ## Layout: resizable and collapsible panels
 

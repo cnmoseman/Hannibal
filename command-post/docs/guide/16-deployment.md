@@ -40,10 +40,10 @@ This is a **stateful, single-instance** design: the team CA and the Postgres dat
 
 ## The self-healing server certificate
 
-step-ca issues short-lived (~24h) server certs, and the cert's SAN must match the public IP operators connect to. On a cloud box whose public IP can change on stop/start, `scripts/cp-cert-refresh.sh` keeps this current:
+step-ca issues long-lived (10y) server certs, and the cert's SAN must match the public IP operators connect to. On a fixed IP the cert needs no attention; but on a cloud box whose public IP can change on stop/start, `scripts/cp-cert-refresh.sh` keeps the SAN current:
 
 - It reads the box's current public IP from cloud instance metadata (IMDSv2).
-- It re-mints the server cert **only when** the SAN is stale (the IP changed) or the cert is within 8h of expiry, then reloads nginx.
+- It re-mints the server cert **when** the SAN is stale (the IP changed), or as a safety net if the cert is within 8h of expiry (rare on a 10y cert), then reloads nginx.
 - A systemd timer runs it at boot and every 6 hours.
 
 So the **server half** of an IP change is automatic. Trust is by fingerprint, not hostname, so operators never re-enroll. At most a lead tells them the new IP, a one-field change on their side. An Elastic/static IP avoids even that.

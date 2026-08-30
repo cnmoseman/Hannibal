@@ -113,8 +113,18 @@ sudo systemctl enable --now docker
 
 ## 4. Get the code onto the box
 
-The Command Post lives in `command-post/`. Copy that directory up (exclude the
-local venv/caches). From a machine that has the repo:
+> **Fast path.** Once the code is on the box, `scripts/install.sh` does §5–§7 in one shot:
+> it writes a `.env` with strong secrets and `COMMAND_POST_ENV=production`, brings up the mTLS
+> stack, waits for health, and verifies the door. Run `./scripts/install.sh` (interactive) or
+> `./scripts/install.sh --yes` (accept defaults, auto-detect the public IP), then jump to §8.
+
+The Command Post lives in `command-post/` inside the Hannibal repo. Put it on the box either way:
+
+- **git clone** the repo — the box then tracks a branch, and later updates are `git fetch && git
+  reset --hard <branch>` followed by `docker compose up -d --build` (rebuilds only what changed).
+  This is how the live box is maintained; it gives a full checkout at `~/Hannibal/command-post`.
+- **tar-over-ssh** from a machine that already has the repo (no repo credentials needed on the
+  box), which gives `~/command-post`:
 
 ```bash
 tar czf - --exclude='command-post/.venv' --exclude='__pycache__' \
@@ -125,7 +135,7 @@ tar czf - --exclude='command-post/.venv' --exclude='__pycache__' \
 ## 5. Configure `.env`
 
 ```bash
-cd ~/command-post
+cd ~/Hannibal/command-post      # or ~/command-post if you used the tar copy
 cp .env.example .env
 ```
 
@@ -180,13 +190,13 @@ ssh -i key.pem -L 8009:localhost:8009 ubuntu@<ELASTIC_IP>
 # then browse http://localhost:8009  (log in with the LEAD account)
 ```
 
-## 8. Keep the server cert current (IP changes + 24h expiry)
+## 8. Keep the server cert current (IP changes)
 
-step-ca issues short-lived (~24h) server certs, and the SAN must match the public IP
+step-ca issues long-lived (10y) server certs, but the SAN must match the public IP
 operators connect to. `scripts/cp-cert-refresh.sh` reads the box's current public IP from
-EC2 IMDS and re-mints the cert **only when** the SAN is stale (the IP changed) or the cert
-is within 8h of expiry, then reloads nginx. A systemd timer runs it at boot and every 6h,
-so the **server half of an IP change is automatic**. Install it:
+EC2 IMDS and re-mints the cert **when** the SAN is stale (the IP changed), or as a safety
+net if the cert is within 8h of expiry (rare on a 10y cert), then reloads nginx. A systemd
+timer runs it at boot and every 6h, so the **server half of an IP change is automatic**. Install it:
 
 ```bash
 sudo install -m 0644 infra/systemd/cp-cert-refresh.service /etc/systemd/system/
@@ -281,7 +291,7 @@ and writes a hand-off bundle to `~/operators/<id>/`:
 | File | Give to operator? | Notes |
 |------|-------------------|-------|
 | `<id>.key` | yes — **secret** | private key; never leaves their machine in the real flow |
-| `<id>.crt` | yes | client cert, mTLS identity `operator:<id>` (~24h TTL by default) |
+| `<id>.crt` | yes | client cert, mTLS identity `operator:<id>` (10y TTL; revoke is the kill switch, not expiry) |
 | `ca.crt` | yes | team CA — the client verifies the CP's TLS against this |
 | `CONNECT.txt` | reference | base URL + which file is which |
 

@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / API reference
 
-**What it is.** Every HTTP endpoint the Command Post serves, grouped by door, with its auth requirement and shape. There are 22 handlers and no `PUT`/`DELETE` routes: the surface is intentionally small. For *how* auth is established, see [Security model](14-security-model.md); this page is the endpoint catalogue.
+**What it is.** Every HTTP endpoint the Command Post serves, grouped by door, with its auth requirement and shape. There are 26 handlers and no `PUT`/`DELETE` routes: the surface is intentionally small. For *how* auth is established, see [Security model](14-security-model.md); this page is the endpoint catalogue.
 
 ## The five auth mechanisms
 
@@ -40,6 +40,12 @@ Ingest the operator's full local Hannibal `audit_log` into a per-operator, hash-
 - **200:** `{engagement_id, accepted, signed}`, where `accepted` counts only newly-chained entries (a replayed or duplicate entry is deduped, so a retry returns fewer or 0) and `signed` is `true` when a valid `tip_sig` was verified and stored.
 - **Errors:** 403 (untrusted cert / no cert identity / not enrolled), 400 (not JSON, not an object, missing `engagement_id`; or a present `tip_sig` that is malformed / empty / over-long / signed over an empty batch / not verifiable against the presented leaf — the batch is **not** ingested).
 
+### `POST /v1/meta`
+Upsert one engagement's friendly metadata (name / type / phase) so the CP engagement picker renders a name with type and phase badges instead of a bare id. The Hannibal client owns this data and re-pushes it on every sync, so it is an idempotent overwrite.
+- **Auth:** mTLS trust + cert operator id + engagement RBAC (the same gate as `/v1/push`).
+- **Body:** `{engagement_id, operator_id?, name?, type?, phase?}`; identity is the cert, and a body `operator_id` that disagrees with it is rejected.
+- **Errors:** 403 (untrusted cert / no cert identity / body `operator_id` ≠ cert), 400 (not JSON, not an object, or missing `engagement_id`).
+
 ### `GET /v1/audit`
 The consolidated per-operator audit view for the lead (drives the Audit tab).
 - **Auth:** viewer/lead Basic.
@@ -67,6 +73,7 @@ Redeem a one-time token for a signed operator cert. Validates and atomically cla
 | `GET /admin/assignments/export` | CSV of the deconfliction map (`format=csv`). | 200; 400 unsupported format |
 | `GET /admin/assets` | The per-asset triage grid. | 200 |
 | `GET /admin/assets/detail` | All findings + enrichment for one `asset`. | 200; **404** no findings |
+| `POST /admin/maintenance/prune` | Run the idempotency-ledger prune on demand: deletes `idempotency` dedup rows older than `retention_days` (default 30). Never touches the hash-chained audit tables or the pull-cursor `event_log`. | 200 |
 
 ## Operator self-scoped endpoints (operator door)
 

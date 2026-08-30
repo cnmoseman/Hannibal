@@ -15,7 +15,7 @@ nginx also **blocks `/admin` on the operator door** (returns 404 there), so even
 
 ## Establishing mTLS identity
 
-nginx terminates TLS with `ssl_verify_client optional` (so the pre-cert `/v1/enroll` route stays reachable) pinned to TLS 1.2 (TLS 1.3's post-handshake client auth breaks valid clients). On a verified request it passes the app exactly **three** identity headers:
+nginx terminates TLS with `ssl_verify_client optional` (so the pre-cert `/v1/enroll` route stays reachable) and offers TLS 1.2 and 1.3. On a verified request it passes the app exactly **three** identity headers:
 
 - `X-SSL-Client-Verify` (the handshake result),
 - `X-SSL-Client-S-DN` (the subject),

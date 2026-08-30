@@ -1,9 +1,13 @@
 # Command Post — Operator Management & Task Assignment (roadmap)
 
-> Status: **planned, not built.** A roadmap to pull from later. Written 2026-08-11.
+> Status: **superseded design history** (written 2026-08-11). Operator management and task
+> assignment shipped; the current behavior lives in the guide — see
+> [Enrolling operators](guide/12-enrolling-operators.md), the [Operators tab](guide/07-operators-tab.md),
+> and the [API reference](guide/18-api-reference.md). This page is kept for the reasoning behind
+> those choices; some endpoint shapes and open questions below were resolved differently in the
+> shipped version (named `LEAD_USER`/`LEAD_PASS` lead accounts, not `admin/changeme`).
 > Grounded in the architecture from the pivot: the CP is this Docker service; the
-> Hannibal app is a **client (HC)** that pushes findings up. See the repo memory
-> `project_team_server_plan` and `reference_hc_cp_glossary`.
+> Hannibal app is a **client (HC)** that pushes findings up.
 
 ## Goal
 

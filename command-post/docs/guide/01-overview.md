@@ -30,7 +30,7 @@ Everything in the CP hangs off an **engagement**: one authorized testing effort 
 
 ## The workspace layout
 
-The dashboard is a single server-rendered page with a header, an engagement picker, and four tabs.
+The dashboard is a single server-rendered page with a header, an engagement picker, and five tabs.
 
 | Tab | What it shows |
 |---|---|
@@ -38,6 +38,7 @@ The dashboard is a single server-rendered page with a header, an engagement pick
 | **Operators** | Invite / grant / revoke operators, assign work, and the deconfliction map. See [Operators tab](07-operators-tab.md). |
 | **Coverage** | Who's on what, per-operator progress bars, and the unassigned priority gaps. See [Coverage tab](08-coverage-tab.md). |
 | **Assets** | The per-asset triage grid and the tactical-bento detail view. See [Assets tab](09-assets-tab.md). |
+| **Audit** | The consolidated per-operator audit log, each operator carrying a verified or tampered badge. See [Audit chain](15-audit-chain.md). |
 
 A **Settings** gear sits in the sub-bar (modes, themes, notifications, locale; see [Settings](11-settings.md)). The board polls every 8 seconds and re-renders only when the data actually changed.
 

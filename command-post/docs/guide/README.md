@@ -39,7 +39,7 @@ Everything the Command Post does, one page per subsystem. New here? Read **[Over
 | [14. Security model](14-security-model.md) | The two doors, mTLS, the proxy-auth secret, fail-closed boot, and the RBAC invariants. |
 | [15. Audit chain](15-audit-chain.md) | The hash-chained, tamper-evident activity log, plus the per-operator audit log operators sync up (the Audit tab). |
 | [16. Deployment](16-deployment.md) | The compose services, the Makefile, and the AWS runbook. |
-| [17. Data model & schema](17-data-model.md) | The Postgres tables and every migration, 001 to 008. |
+| [17. Data model & schema](17-data-model.md) | The Postgres tables and every migration, 001 to 011. |
 
 ## Reference
 

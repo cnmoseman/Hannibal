@@ -1,7 +1,8 @@
-# Command Post — Team-Server Prototype (P0 walking skeleton)
+# Command Post — Hannibal Team Server
 
-Hannibal is a single-operator offensive-security desktop app. This prototype extends it into a
-client/server team model without changing any Hannibal app code.
+Hannibal is a single-operator offensive-security desktop app. The Command Post extends it into a
+client/server team model without changing any Hannibal app code. It runs as a Docker Compose stack
+behind a mutual-TLS door and is deployed in production.
 
 - **Each operator** runs local Hannibal — executes tools locally, offline-first.
 - **A sync agent** pushes **data only** (findings) up to a central **Command Post** server.
@@ -12,7 +13,7 @@ client/server team model without changing any Hannibal app code.
 - **Server runs no tools.** The Command Post never executes offensive tooling. A server compromise
   leaks aggregated *data*, not fleet RCE.
 - **Aggregate-first, one-way.** Operators push append-only facts up. Two-way sync and coordination
-  are out of scope for P0.
+  are out of scope by design.
 - **mTLS everywhere.** Operators authenticate with client certs minted by step-ca. Unknown certs are
   rejected at the door.
 - **Engagement-scoped RBAC.** An operator may push only to engagements it is enrolled in.
@@ -59,14 +60,16 @@ core/            PURE, stdlib-only, fully unit-tested logic (the P0 keystone)
   certs.py         app-layer identity/authz: operator_id_from_subject, is_trusted, authorize
 tests/           zero-infra pytest suite (stdlib only) + conftest.py (puts root on sys.path)
 command_post/    FastAPI server (push / pull / audit / dashboard) — thin wiring over core/
-  app.py  db.py  mtls.py  dashboard.py
+  app.py  config.py  db.py  migrations.py  mtls.py  dashboard.py  signer_client.py  s3_sink.py  Dockerfile
 operator_agent/  local sync agent — reads local SQLite findings and audit_log, pushes data-only
   sync.py  client.py
+nginx/           mTLS terminator config (nginx.conf.template) — verifies client certs, proxies data-only pushes
+signer/          cert-signing service (app.py entrypoint.sh) — mints operator leaves via step-ca on enrollment
 infra/
-  postgres/001..008_*.sql    step-ca/bootstrap.sh
+  postgres/001..011_*.sql    step-ca/bootstrap.sh
   systemd/                   cp-cert-refresh.{service,timer} (self-healing server cert on a timer)
-scripts/           mint-operator.sh  revoke-operator.sh  cp-cert-refresh.sh (tailnet cert self-heal)
-docker-compose.yml  Makefile  .env.example  .gitignore  pyproject.toml  README.md
+scripts/           mint-operator.sh  revoke-operator.sh  cp-cert-refresh.sh  smoke-tls13-door.sh  e2e.sh  install.sh
+docker-compose.yml  docker-compose.livedata.yml  Makefile  .env.example  pyproject.toml  requirements.txt  uv.lock  README.md
 ```
 ## Documentation
 
@@ -78,11 +81,11 @@ and the **[operator-management design history](docs/roadmap-operator-management.
 `core/` and `tests/` import **only the Python stdlib** — no external deps — so the suite runs in the
 existing venv with nothing installed.
 
-## Run the P0 pure-logic tests today
+## Pure-logic test suite (`core/`)
 
 ```
-cd /home/testone/Hannibal-dev/command-post
-/home/testone/Hannibal-dev/.venv/bin/python -m pytest -q
+cd command-post
+python -m pytest -q
 ```
 
 This exercises every `core/` module: fingerprint merge dedupes across two operators into one row with
@@ -91,17 +94,21 @@ and a replayed batch is a no-op; `verify_chain` returns True for a clean chain a
 tamper; `cursor.page` pages correctly at boundaries; `is_trusted` rejects unknown fingerprints and
 `operator_id_from_subject` handles CN / SAN / malformed subjects.
 
-## Deferred: Docker / compose loops
+## Docker / compose stack
 
-`docker-compose.yml` defines `postgres`, `step-ca`, `minio`, `localstack`, `command-post`, and two
-operator agents (`operator-alice`, `operator-bob`) on a private network. The `Makefile` exposes
-`test`, `up`, `down`, and `ca-bootstrap`.
+`docker-compose.yml` runs the full stack on a private network: `postgres`; `step-ca` + `cert-init`
+(CA bootstrap and server/operator cert issuance); `nginx` (the mTLS terminator door); `command-post`
+(the FastAPI aggregator); `signer` (mints operator leaves on enrollment); and two demo operator
+agents (`operator-alice`, `operator-bob`). The `Makefile` exposes `test`, `up`, `down`, and
+`ca-bootstrap`.
 
-**Docker is not yet wired into the `kali-linux` WSL distro.** The compose stack is scaffolding for the
-deferred integration loops — it must be well-formed but is **not run** in this pass. Wire Docker into
-the WSL distro before attempting `make up`.
+The stack runs in production via `docker compose up -d`. On the box the deploy is git-based: fetch
+the deployed branch, `git reset --hard`, then `docker compose up -d` rebuilds only what changed.
+nginx is stock `nginx:alpine` with the config volume-mounted and rendered at container start, so an
+nginx-config change is a container recreate, not an image build. The full procedure — SSH access,
+security groups, first-boot, and cert bootstrap — is in the [AWS deployment runbook](docs/deploy-aws.md).
 
-## P0 acceptance criteria
+## Acceptance invariants
 
 1. **step-ca bootstraps** a CA and issues an operator client cert (`make ca-bootstrap`).
 2. **One mTLS push** from an enrolled operator lands as a **row in Postgres** (`findings_agg` +
@@ -112,10 +119,10 @@ the WSL distro before attempting `make up`.
 
 | Phase | Scope | Status |
 |-------|-------|--------|
-| P0    | Walking skeleton: mTLS push, aggregate/dedupe, audit chain, dashboard | this prototype |
-| P1–P2 | Aggregate-first hardening: cursor pull, RBAC, idempotency, rollups | now |
+| P0    | Walking skeleton: mTLS push, aggregate/dedupe, audit chain, dashboard | shipped |
+| P1–P2 | Aggregate-first hardening: cursor pull, RBAC, idempotency, rollups | shipped |
 | P3    | Two-way sync (server → operator) | deferred |
 | P5    | Cross-operator coordination / tasking | deferred |
 
-Aggregate-first (P0→P2) is what this prototype delivers. Two-way sync (P3) and coordination (P5) are
+Aggregate-first (P0→P2) is shipped and deployed. Two-way sync (P3) and coordination (P5) are
 explicitly out of scope.

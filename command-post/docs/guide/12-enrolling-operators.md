@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / Enrolling operators
 
-**What it is.** How an operator goes from "not on the team" to "pushing findings over mTLS," and how a lead takes them off again. The mechanism is a **token + CSR** self-enrollment: the lead issues a one-time join token, the operator's machine generates its own keypair and certificate request, and the signer mints a short-lived client cert whose fingerprint is recorded in the live trust store. The operator's private key never leaves their box.
+**What it is.** How an operator goes from "not on the team" to "pushing findings over mTLS," and how a lead takes them off again. The mechanism is a **token + CSR** self-enrollment: the lead issues a one-time join token, the operator's machine generates its own keypair and certificate request, and the signer mints a client cert whose fingerprint is recorded in the live trust store. The operator's private key never leaves their box.
 
 ## Why token + CSR
 
@@ -13,7 +13,7 @@ The design goal was "add an operator from the dashboard" without weakening the m
 1. **Lead issues a token.** From the [Operators tab](07-operators-tab.md) (or `POST /admin/operators`), the lead names the operator and the engagement(s) to grant. The CP stores only the token's **hash** and shows the plaintext **once**. Tokens are single-use and expire (24h default).
 2. **Operator generates a keypair + CSR locally.** An EC P-256 key and a **CN-only** CSR with subject `CN=operator:<id>` and **no SANs**, exactly the shape the signer's policy requires.
 3. **Operator redeems the token.** They POST `{token, csr}` to `/v1/enroll`, the one endpoint reachable without a client cert. The operator id and engagements come from the **token**, never the request body.
-4. **The signer mints the cert.** The CP forwards the CSR to the internal signer sidecar, which re-checks the CN/SAN policy and has step-ca sign a short-lived leaf.
+4. **The signer mints the cert.** The CP forwards the CSR to the internal signer sidecar, which re-checks the CN/SAN policy and has step-ca sign the leaf.
 5. **Trust is recorded live.** The CP stores the new cert's fingerprint in the `operator_certs` trust store and returns `{cert, ca}`. The operator is now live on mTLS, no restart.
 
 > [!IMPORTANT]
@@ -31,7 +31,7 @@ On the CP box, `scripts/mint-operator.sh <operator-id> [engagement-id]` scripts 
 | File | Give to operator? | Notes |
 |---|---|---|
 | `<id>.key` | yes, **secret** | the private key |
-| `<id>.crt` | yes | the client cert, identity `operator:<id>` (~24h TTL) |
+| `<id>.crt` | yes | the client cert, identity `operator:<id>` (10y TTL; revoke is the kill switch, not expiry) |
 | `ca.crt` | yes | the team CA, the client verifies the CP's TLS against this |
 | `CONNECT.txt` | reference | base URL + which file is which |
 
@@ -58,7 +58,7 @@ Revocation is a tombstone, not a delete: history stays auditable, and re-running
 
 ## Tips & gotchas
 
-- **Certs are short-lived (~24h).** That is deliberate. Re-mint to reissue. It also means an IP change on the server never requires operators to re-enroll; trust is by fingerprint (see [Deployment](16-deployment.md)).
+- **Certs are long-lived (10y default), revoke-gated.** Expiry is not the control: the lead's **revoke** is the kill switch, and it takes effect on the operator's next request. Re-mint only to rotate a key. An IP change on the server never forces a re-enroll either; trust is by fingerprint (see [Deployment](16-deployment.md)).
 - **CN-only CSRs only.** The signer refuses any CSR carrying a SAN (dNSName, IP, URI, or even an email) because those are server-cert and impersonation vectors. A real enrollment CSR is CN-only.
 - **Revoke kills all certs at once.** To rotate one compromised key without offboarding, tombstone that single fingerprint in the DB (see the [AWS runbook](../deploy-aws.md) §10).
 - **After revoking, delete the stale bundle** from `~/operators/<id>`.

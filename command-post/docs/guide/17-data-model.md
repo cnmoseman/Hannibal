@@ -11,6 +11,7 @@
 | `operators` | The roster: `id`, `cert_fingerprint`, `display_name`, `status` (`active`/`revoked`), `created_at`. | `id` |
 | `operator_certs` | The runtime trust store: one row per (operator, cert) with `enrolled_at` and `revoked_at` (NULL = live). | `(operator_id, fingerprint)` |
 | `engagement_enrollment` | Engagement-scoped RBAC: which operator is enrolled in which engagement. | `(operator_id, engagement_id)` |
+| `engagements` | HC-pushed engagement metadata (`name`, `engagement_type`, `phase`) so the picker shows a name + badges instead of a bare id. Upserted every sync. | `engagement_id` |
 | `enrollment_tokens` | One-time join tokens: `token_hash`, `operator_id`, `engagements[]`, `created_by`, `expires_at`, `used_at`. | `token_hash` |
 | `lead_accounts` | Named lead logins: `username`, `password_hash` (`pbkdf2_sha256$…`). | `username` |
 | `findings_agg` | The reconciled cross-operator aggregate: identity + `reported_by[]`, `first_seen`, `last_seen`, `data`, `data_operator`, `promoted`. | `(engagement_id, fingerprint)` |
@@ -18,11 +19,13 @@
 | `command_log` | Deduplicated operator command activity: `agent_name`, `command`, `target`, `exit_code`, `blocked`, `reported_by[]`. | `(engagement_id, fingerprint)` |
 | `audit_chain` | The hash-chained audit log: `seq`, `ts`, `operator_id`, `action`, `payload_hash`, `prev_hash`, `entry_hash`. | `seq` |
 | `operator_audit` | Each operator's local Hannibal audit log, synced up: `seq`, `event_type`, `command`, `target`, `output`, `source_ip`, `exit_code`, plus the chain hashes. One hash chain per engagement and operator. | `(engagement_id, operator_id, seq)` |
+| `operator_tip_sig` | Phase-2 per-batch tip signatures: `seq`, `entry_hash`, `sig_b64`, `signer_spki_b64` — an operator's signature over its audit-chain tip, re-verified for the Audit-tab origin badge. | `(engagement_id, operator_id, seq)` |
+| `operator_cert_keys` | Phase-2 key-anchor cache: an enrolled operator leaf's SPKI keyed by cert fingerprint, used to re-verify a stored tip signature against an enrolled key. Fast-path cache; the off-box mirror is authoritative. | `(operator_id, fingerprint)` |
 | `assignments` | Lead → operator target directives: `target_type`, `target_value`, `note`, `status`, `assigned_by`, timestamps. | `id` |
 | `idempotency` | The push replay ledger: `key`, `result`, `created_at`. | `key` |
 | `schema_migrations` | Migration bookkeeping: which SQL files have been applied. | `filename` |
 
-## The migrations, 001 to 008
+## The migrations, 001 to 011
 
 Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`) and self-contained in one transaction:
 
@@ -34,6 +37,9 @@ Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT E
 - **006: data ownership.** Adds `findings_agg.data_operator` (default `''`), the column that makes the merge converge: at a `last_seen` tie only the owner may change `data`; a strictly-newer scan transfers ownership. Legacy rows start ownerless.
 - **007: backfill data ownership.** Seeds `data_operator` on pre-006 rows to the operator the old `max(reported_by)` tie-break would have picked, behavior-preserving, closing the ownerless window in one idempotent pass.
 - **008: per-operator audit log.** The `operator_audit` table: each operator's full local Hannibal audit log, synced up and hash-chained per engagement and operator. Append-only, deduped on `(engagement_id, operator_id, fingerprint)`, with `ts` stored as text so the hashed value round-trips and verification holds. Backs the Audit tab and `GET /v1/audit`.
+- **009: operator tip signatures.** The `operator_tip_sig` table (Phase 2): an operator's signature over its audit-chain batch **tip**, keyed `(engagement_id, operator_id, seq)` with `entry_hash`, `sig_b64`, and the signer leaf `signer_spki_b64` for post-request re-verify. Proves **origin** on the Audit tab: only the operator key can produce a tip signature that verifies against the enrolled leaf.
+- **010: operator key anchors.** The `operator_cert_keys` table (Phase 2): the enrolled leaf's SPKI keyed by cert fingerprint, so the badge re-verifies a stored tip signature against an *enrolled* key rather than the (tamperable) SPKI carried in the signature row. A fast-path cache; the off-box mirror stays authoritative.
+- **011: engagement metadata.** The `engagements` table: each engagement's friendly `name`, `engagement_type`, and `phase`, pushed by the Hannibal client at `POST /v1/meta` so the picker renders a name with type and phase badges. HC-owned and upserted every sync; no other table has a foreign key to it.
 
 ## The migration runner
 

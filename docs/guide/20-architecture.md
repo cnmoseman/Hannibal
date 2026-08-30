@@ -62,7 +62,7 @@ The database schema is engagement-centric: nearly every row is keyed by an `enga
 
 ## The API routers
 
-The application mounts eighteen routers (`src/main.py`), one per subsystem:
+The application mounts 21 routers (`src/main.py`), one per subsystem:
 
 | Router | Responsibility |
 |---|---|
@@ -75,6 +75,7 @@ The application mounts eighteen routers (`src/main.py`), one per subsystem:
 | `memory` | Per-engagement memory. |
 | `skills` | The bundled technique skills index. |
 | `settings` | Appearance and LLM/API configuration. |
+| `templates` | Reusable engagement and report templates. |
 | `auto` | The L2 guided-loop / advise plumbing. |
 | `parser` | BloodHound / AzureHound / RoadRecon ingestion. |
 | `autopilot_report` | The dedicated Autonomous Pentest Report. |
@@ -84,6 +85,8 @@ The application mounts eighteen routers (`src/main.py`), one per subsystem:
 | `attribution` | Name → owned-domain attribution (the ATTRIB tab). |
 | `surus` | The loud, sequenced web-app/vuln pentest surface. |
 | `findings` | The unified findings store and triage. |
+| `doctor` | Environment diagnostics and self-checks (the Doctor panel). |
+| `team_server` | Operator-side Command Post integration: enrollment, push, and connection management. |
 
 Two WebSocket endpoints sit alongside the routers: `/ws/chat` (the Hannibal chat) and `/ws/autopilot` (driving and streaming an L3 autonomous run).
 
