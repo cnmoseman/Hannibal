@@ -262,6 +262,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("last_seen", "TEXT"),
         ("closed_at", "TEXT"),
         ("reopened_at", "TEXT"),
+        ("status_updated_at", "TEXT"),   # monotonic stamp bumped on a retraction-flag change; folds into the CP push idempotency key
         ("data_json", "TEXT"),
     ]
     for col, decl in _add_finding_cols:

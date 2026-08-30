@@ -121,9 +121,18 @@ async def flag_finding(engagement_id: str, body: FlagRequest):
         raise HTTPException(status_code=400, detail=f"unknown flag: {body.flag}")
     with get_conn() as conn:
         _require_engagement(conn, engagement_id)
-        cur = conn.execute(
-            f"UPDATE findings SET {body.flag}=? WHERE engagement_id=? AND id=?",
-            (1 if body.value else 0, engagement_id, body.id))
+        # A retraction-relevant flag change (active / false_positive / out_of_scope) also
+        # bumps a monotonic status_updated_at, so the Command Post push idempotency key for
+        # this finding changes — active -> withdrawn -> re-active are three distinct events.
+        # Other flags leave the stamp alone so an un-rescanned finding keeps a stable key.
+        if body.flag in ("active", "false_positive", "out_of_scope"):
+            cur = conn.execute(
+                f"UPDATE findings SET {body.flag}=?, status_updated_at=? WHERE engagement_id=? AND id=?",
+                (1 if body.value else 0, findings_store._now(), engagement_id, body.id))
+        else:
+            cur = conn.execute(
+                f"UPDATE findings SET {body.flag}=? WHERE engagement_id=? AND id=?",
+                (1 if body.value else 0, engagement_id, body.id))
         if not cur.rowcount:
             raise HTTPException(status_code=404, detail="Finding not found")
     return {"id": body.id, "flag": body.flag, "value": body.value}

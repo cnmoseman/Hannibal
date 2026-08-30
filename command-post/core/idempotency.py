@@ -29,6 +29,11 @@ def idempotency_key(operator_id: str, engagement_id: str,
     items = sorted(
         (
             f.fingerprint, f.source, f.severity, f.title, f.asset, f.last_seen,
+            # Retraction fields — a withdrawal (and a later re-activation, distinguished by the
+            # monotonic status_updated_at) gets a NEW key so it is not swallowed as a replay.
+            # MUST match the HC authoritative key (src/team_server/wire.py): same position, same
+            # types (bool + str). The header key wins in prod; this keeps the fallback in lockstep.
+            bool(f.withdrawn), f.status_updated_at,
             json.dumps(f.data, sort_keys=True, separators=(",", ":")),
         )
         for f in findings

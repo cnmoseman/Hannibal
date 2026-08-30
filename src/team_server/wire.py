@@ -37,6 +37,12 @@ def idempotency_key(operator_id: str, engagement_id: str, findings) -> str:
             f.get("title", ""),
             f.get("asset", ""),
             f.get("last_seen", ""),
+            # Retraction fields — a withdrawal (and a later re-activation, distinguished by
+            # the monotonic status_updated_at) gets a NEW key so it flows through the CP
+            # merge instead of being swallowed as a replay. MUST match the CP fallback
+            # (command_post/core/idempotency.py): same position, same types (bool + str).
+            bool(f.get("withdrawn", False)),
+            str(f.get("status_updated_at", "")),
             json.dumps(f.get("data", {}), sort_keys=True, separators=(",", ":")),
         )
         for f in findings

@@ -155,7 +155,7 @@ def test_read_all_engagement_meta_empty_on_error(monkeypatch):
 
 def _wire_common(monkeypatch, client):
     monkeypatch.setattr(S, "_config_problem", lambda cfg: None)
-    monkeypatch.setattr(S.findings_store, "list_findings", lambda eng: [])
+    monkeypatch.setattr(S.findings_store, "list_findings", lambda eng, **kw: [])
     monkeypatch.setattr(S, "_funnel_maps", lambda eng: ({}, {}))
     monkeypatch.setattr(S, "_client_for", lambda cfg: client)
     monkeypatch.setattr(S.audit_trail, "get_audit_log", lambda *a, **k: [])
@@ -219,8 +219,8 @@ def test_run_once_meta_failure_does_not_fail_findings(monkeypatch):
     _wire_common(monkeypatch, _FakeClient())
     # One finding so the findings push is exercised past the (failing) meta push.
     monkeypatch.setattr(S.findings_store, "list_findings",
-                        lambda eng: [{"fingerprint": "fp1", "source": "s",
-                                      "severity": "high", "title": "t", "asset": "h1"}])
+                        lambda eng, **kw: [{"fingerprint": "fp1", "source": "s",
+                                            "severity": "high", "title": "t", "asset": "h1"}])
     res = S.run_once(CommandPostConfig(operator_id="alice"), "eng-1")
     assert pushed and res.pushed == 1     # findings landed despite the meta failure
     assert res.ok is True

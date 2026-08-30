@@ -21,7 +21,8 @@ def _key_reference(operator_id, engagement_id, findings):
     separators). If wire.idempotency_key drifts from this, replay breaks."""
     items = sorted(
         (f["fingerprint"], f["source"], f["severity"], f["title"], f["asset"],
-         f["last_seen"], json.dumps(f["data"], sort_keys=True, separators=(",", ":")))
+         f["last_seen"], bool(f.get("withdrawn", False)), f.get("status_updated_at", ""),
+         json.dumps(f["data"], sort_keys=True, separators=(",", ":")))
         for f in findings
     )
     canonical = json.dumps({"operator": operator_id, "engagement": engagement_id,
@@ -254,6 +255,29 @@ def test_idempotency_key_is_content_sensitive():
     base = [_f(severity="high")]
     changed = [_f(severity="critical")]  # a real re-scan update → different key → not a replay
     assert idempotency_key("alice", "eng", base) != idempotency_key("alice", "eng", changed)
+
+
+def test_idempotency_key_distinguishes_withdraw_and_reactivate():
+    # active -> withdrawn -> re-active must be THREE distinct keys, so none is swallowed as a
+    # replay. `withdrawn` alone can't tell active from re-active (both False) — the monotonic
+    # status_updated_at forces k3 != k1.
+    active = _f(fingerprint="fp", withdrawn=False, status_updated_at="")
+    withdrawn = _f(fingerprint="fp", withdrawn=True, status_updated_at="2026-08-30T01:00:00Z")
+    reactivated = _f(fingerprint="fp", withdrawn=False, status_updated_at="2026-08-30T02:00:00Z")
+    k1 = idempotency_key("alice", "eng", [active])
+    k2 = idempotency_key("alice", "eng", [withdrawn])
+    k3 = idempotency_key("alice", "eng", [reactivated])
+    assert len({k1, k2, k3}) == 3
+
+
+def test_finding_to_wire_marks_withdrawn():
+    base = {"fingerprint": "fp", "source": "s", "severity": "high", "title": "t", "asset": "a"}
+    clean = sync._finding_to_wire({**base, "active": 1}, "eng", "alice")
+    assert clean["withdrawn"] is False and clean["withdrawn_reason"] == ""
+    assert sync._finding_to_wire({**base, "active": 1, "false_positive": 1}, "eng", "alice")["withdrawn_reason"] == "false_positive"
+    assert sync._finding_to_wire({**base, "active": 1, "out_of_scope": 1}, "eng", "alice")["withdrawn_reason"] == "out_of_scope"
+    inactive = sync._finding_to_wire({**base, "active": 0}, "eng", "alice")
+    assert inactive["withdrawn"] is True and inactive["withdrawn_reason"] == "inactive"
 
 
 # ── local Hannibal row → CP wire form ────────────────────────────────────────

@@ -607,7 +607,8 @@ class PgStore:
 
     # -- aggregates: read reconstructs the core map; write upserts it --------
     _AGG_COLS = ("engagement_id, fingerprint, source, severity, title, asset, "
-                 "reported_by, first_seen, last_seen, data, data_operator, promoted")
+                 "reported_by, first_seen, last_seen, data, data_operator, promoted, "
+                 "withdrawn_by, withdrawn, lead_withdrawn, withdrawn_reason, withdrawn_at")
 
     @staticmethod
     def _row_to_agg(r: dict) -> AggFinding:
@@ -624,6 +625,11 @@ class PgStore:
             data=r["data"] or {},
             data_operator=r.get("data_operator") or "",
             promoted=bool(r.get("promoted")),
+            withdrawn_by=set(r.get("withdrawn_by") or []),
+            withdrawn=bool(r.get("withdrawn")),
+            lead_withdrawn=bool(r.get("lead_withdrawn")),
+            withdrawn_reason=r.get("withdrawn_reason") or "",
+            withdrawn_at=_iso(r["withdrawn_at"]) if r.get("withdrawn_at") else "",
         )
 
     @property
@@ -649,8 +655,9 @@ class PgStore:
         self._run(
             "INSERT INTO findings_agg "
             "(engagement_id, fingerprint, source, severity, title, asset, "
-            " reported_by, first_seen, last_seen, data, data_operator, promoted) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+            " reported_by, first_seen, last_seen, data, data_operator, promoted, "
+            " withdrawn_by, withdrawn, lead_withdrawn, withdrawn_reason, withdrawn_at) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
             "ON CONFLICT (engagement_id, fingerprint) DO UPDATE SET "
             "  source = EXCLUDED.source, severity = EXCLUDED.severity, "
             "  title = EXCLUDED.title, asset = EXCLUDED.asset, data = EXCLUDED.data, "
@@ -660,17 +667,29 @@ class PgStore:
             "  last_seen = GREATEST(findings_agg.last_seen, EXCLUDED.last_seen), "
             "  first_seen = LEAST(findings_agg.first_seen, EXCLUDED.first_seen), "
             "  reported_by = ARRAY(SELECT DISTINCT unnest("
-            "     findings_agg.reported_by || EXCLUDED.reported_by))",
+            "     findings_agg.reported_by || EXCLUDED.reported_by)), "
+            # withdrawn_by is REPLACED (not unioned like reported_by): the Python merge is
+            # authoritative over a whole-table read, and a UNION would resurrect an operator
+            # the merge just discarded on a re-assertion. withdrawn OR-s in the persisted
+            # lead flag so a stale concurrent operator push can't un-hide a lead-withdrawn
+            # finding. lead_withdrawn and withdrawn_at are INSERT-only sticky (like promoted):
+            # omitted from the SET so an operator re-push never clears a lead's decision.
+            "  withdrawn_by = EXCLUDED.withdrawn_by, "
+            "  withdrawn = (EXCLUDED.withdrawn OR findings_agg.lead_withdrawn), "
+            "  withdrawn_reason = EXCLUDED.withdrawn_reason",
             (agg.engagement_id, agg.fingerprint, agg.source, agg.severity,
              agg.title, agg.asset, sorted(agg.reported_by), agg.first_seen,
              agg.last_seen, self._json(agg.data), agg.data_operator,
-             bool(agg.promoted)),
+             bool(agg.promoted), sorted(agg.withdrawn_by), bool(agg.withdrawn),
+             bool(agg.lead_withdrawn), agg.withdrawn_reason,
+             (agg.withdrawn_at or None)),
         )
 
     # -- P1 read/triage queries (mirror MemoryStore) ------------------------
     def list_findings(self, engagement_id: str | None = None,
                       severity: str | None = None,
-                      promoted: bool | None = None) -> list[AggFinding]:
+                      promoted: bool | None = None,
+                      include_withdrawn: bool = False) -> list[AggFinding]:
         where, params = [], []
         if engagement_id is not None:
             where.append("engagement_id = %s"); params.append(engagement_id)
@@ -678,6 +697,11 @@ class PgStore:
             where.append("lower(severity) = lower(%s)"); params.append(severity)
         if promoted is not None:
             where.append("promoted = %s"); params.append(promoted)
+        # THE hiding chokepoint: withdrawn findings drop from every lead surface at once
+        # (findings list + count, asset grid/detail, picker badge, metrics) because they all
+        # funnel through list_findings and the asset/metric computations are pure over its rows.
+        if not include_withdrawn:
+            where.append("NOT withdrawn")
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         # Rank matches MemoryStore's _SEV_RANK exactly (unknown=5, unmapped bands=99)
         # so the two stores order identically.
@@ -708,6 +732,21 @@ class PgStore:
             "WHERE engagement_id = %s AND fingerprint = %s "
             f"RETURNING {self._AGG_COLS}",
             (bool(promoted), engagement_id, fingerprint))
+        return self._row_to_agg(rows[0]) if rows else None
+
+    def set_lead_withdrawn(self, engagement_id: str, fingerprint: str,
+                           on: bool, by: str = "", reason: str = "") -> AggFinding | None:
+        # Lead-owned hide/restore (gap #2), sticky and separate from operator retraction. On
+        # restore (on=False) `withdrawn` re-derives from the operator sets, so a finding that
+        # operators still assert reappears while one they'd all withdrawn stays hidden.
+        rows = self._all(
+            "UPDATE findings_agg SET lead_withdrawn = %s, "
+            "  withdrawn = (%s OR (array_length(reported_by, 1) IS NOT NULL "
+            "                      AND reported_by <@ withdrawn_by)), "
+            "  withdrawn_at = now(), withdrawn_reason = %s "
+            "WHERE engagement_id = %s AND fingerprint = %s "
+            f"RETURNING {self._AGG_COLS}",
+            (bool(on), bool(on), reason, engagement_id, fingerprint))
         return self._row_to_agg(rows[0]) if rows else None
 
     # -- command log (P2): deduped per-command, reported_by unions -----------

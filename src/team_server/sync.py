@@ -95,6 +95,18 @@ def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
         host = host_by_asset.get((row.get("asset") or "").strip().lower())
         if host and (carrier_fps is None or fp in carrier_fps):
             data["host"] = host
+    # Retraction propagation (CP gap #1): a finding retracted on HC is still pushed, but
+    # flagged withdrawn so the CP can hide it instead of showing stale intel. A finding is
+    # withdrawn when it is deactivated, marked false-positive, or marked out-of-scope —
+    # exactly the flags findings_store.list_findings(active_only) filters on. Always emitted
+    # (defaults False/"") so the legacy carrier_fps=None path and existing tests still hold.
+    _fp_flag = bool(row.get("false_positive"))
+    _oos_flag = bool(row.get("out_of_scope"))
+    _inactive = not row.get("active", 1)
+    _withdrawn = _fp_flag or _oos_flag or _inactive
+    _reason = ("false_positive" if _fp_flag else
+               "out_of_scope" if _oos_flag else
+               "inactive" if _inactive else "")
     return {
         "engagement_id": engagement_id,
         "fingerprint": fp,
@@ -103,6 +115,11 @@ def _finding_to_wire(row: dict, engagement_id: str, operator_id: str,
         "title": row.get("title") or "",
         "asset": row.get("asset") or "",
         "operator_id": operator_id,
+        # Withdrawal signal + a monotonic status stamp; both fold into the idempotency key
+        # (wire.idempotency_key) so active -> withdrawn -> re-active are distinct events.
+        "withdrawn": _withdrawn,
+        "withdrawn_reason": _reason,
+        "status_updated_at": row.get("status_updated_at") or "",
         # last_seen is folded into the CP idempotency key (wire.idempotency_key), so it
         # MUST be stable across syncs of an unchanged finding. A real timestamp (last_seen
         # or created_at) is stable; a synthesized fallback must be a FIXED value — never
@@ -561,7 +578,10 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
     try:
         # Inside the try: a locked/corrupt DB or a bad row must land in the result,
         # not raise a 500 (the route/UI contract is "never raises").
-        rows = findings_store.list_findings(engagement_id)
+        # active_only=False so RETRACTED findings (deactivated / false-positive /
+        # out-of-scope) are pushed too, carrying a withdrawal signal — otherwise a
+        # retraction never reaches the CP and the lead keeps seeing stale intel (gap #1).
+        rows = findings_store.list_findings(engagement_id, active_only=False)
         tech_map, host_map = _funnel_maps(engagement_id)   # both maps, ONE funnel scan per sync
         # Fingerprint each row ONCE, here: reused for the carrier pick below AND handed to
         # _finding_to_wire, so a row's CP fingerprint is never hashed twice in one sync.

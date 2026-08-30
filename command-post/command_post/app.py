@@ -45,7 +45,7 @@ from core import idempotency as idem
 from core import leads
 from core import metrics as metrics_mod
 from core import operator_audit as operator_audit_mod
-from core.fingerprint import Finding, compute_fingerprint, merge
+from core.fingerprint import Finding, compute_fingerprint, merge, _derive_withdrawn
 
 from . import config, dashboard, mtls
 from .signer_client import SignerClient, SignerError
@@ -424,7 +424,8 @@ class MemoryStore:
     # -- P1 read/triage queries (mirrored by PgStore) -----------------------
     def list_findings(self, engagement_id: str | None = None,
                       severity: str | None = None,
-                      promoted: bool | None = None) -> list[Any]:
+                      promoted: bool | None = None,
+                      include_withdrawn: bool = False) -> list[Any]:
         out = list(self.aggregates.values())
         if engagement_id is not None:
             out = [a for a in out if a.engagement_id == engagement_id]
@@ -432,6 +433,10 @@ class MemoryStore:
             out = [a for a in out if (a.severity or "").lower() == severity.lower()]
         if promoted is not None:
             out = [a for a in out if bool(a.promoted) is promoted]
+        # THE hiding chokepoint (mirrors PgStore): withdrawn findings drop from every lead
+        # surface at once, since findings list/count, assets, and metrics all funnel through here.
+        if not include_withdrawn:
+            out = [a for a in out if not a.withdrawn]
         out.sort(key=lambda a: (_SEV_RANK.get((a.severity or "").lower(), 99),
                                 a.engagement_id, a.fingerprint))
         return out
@@ -448,6 +453,17 @@ class MemoryStore:
         if a is None:
             return None
         a.promoted = promoted
+        return a
+
+    def set_lead_withdrawn(self, engagement_id: str, fingerprint: str,
+                           on: bool, by: str = "", reason: str = "") -> Any | None:
+        a = self.get_finding(engagement_id, fingerprint)
+        if a is None:
+            return None
+        a.lead_withdrawn = bool(on)
+        a.withdrawn_reason = reason
+        a.withdrawn_at = _now()
+        a.withdrawn = _derive_withdrawn(a)   # re-derive: restore un-hides if operators still assert
         return a
 
     def add_commands(self, rows: list[dict]) -> int:
@@ -704,6 +720,11 @@ def _finding_from_dict(engagement_id: str, operator_id: str, d: dict) -> Finding
         operator_id=operator_id,
         last_seen=_clamp_future(d.get("last_seen") or _now()),
         data=data,
+        # Retraction signal (gap #1). Identity (engagement_id, operator_id) stays cert-stamped
+        # and is NEVER read from the body, so operator A can never withdraw operator B's assertion.
+        withdrawn=bool(d.get("withdrawn")),
+        withdrawn_reason=_bounded_field(d.get("withdrawn_reason"), "withdrawn_reason"),
+        status_updated_at=str(d.get("status_updated_at") or ""),
     )
 
 
@@ -720,6 +741,10 @@ def _agg_to_dict(a: Any) -> dict:
         "first_seen": a.first_seen,
         "last_seen": a.last_seen,
         "promoted": bool(a.promoted),
+        "withdrawn": bool(a.withdrawn),
+        "withdrawn_by": sorted(a.withdrawn_by),
+        "lead_withdrawn": bool(a.lead_withdrawn),
+        "withdrawn_reason": a.withdrawn_reason,
         "data": a.data,
     }
 
@@ -1322,10 +1347,11 @@ def create_app() -> FastAPI:
             f = by_fp.get(fp)
             if f is None:
                 continue
-            store.append_event(ts, f.operator_id, f.engagement_id, "finding", {
+            kind = "finding_withdrawn" if f.withdrawn else "finding"
+            store.append_event(ts, f.operator_id, f.engagement_id, kind, {
                 "fingerprint": f.fingerprint, "source": f.source,
                 "severity": f.severity, "title": f.title, "asset": f.asset,
-                "last_seen": f.last_seen,
+                "last_seen": f.last_seen, "withdrawn": bool(f.withdrawn),
             })
 
         # 6. Tamper-evident audit entry (off-box, hash-chained).
@@ -1621,6 +1647,64 @@ def create_app() -> FastAPI:
         return JSONResponse({"pruned": deleted, "supported": True,
                              "retention_days": retention_days})
 
+    # -- admin: lead-facing finding withdrawal (gap #2) ---------------------
+    @app.post("/admin/findings/{fingerprint}/withdraw")
+    async def lead_withdraw_finding(fingerprint: str, request: Request,
+                                    lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead hides a finding: a sticky, lead-owned withdrawal an operator re-push can never
+        clear (the counterpart to the operator-only mTLS /v1/findings/{fp}/promote). Recorded as
+        an appended FACT — event_log + hash-chained audit, never a delete — with a distinct action
+        string + named-lead actor so a lead hide can never be laundered in the chain as an
+        operator's own retraction. Body {engagement_id, reason?}."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        engagement_id = body.get("engagement_id")
+        if not isinstance(engagement_id, str) or not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+        reason = _bounded_field(body.get("reason"), "reason")
+        if store.get_finding(engagement_id, fingerprint) is None:
+            return JSONResponse({"error": "finding not found"}, 404)
+        updated = store.set_lead_withdrawn(engagement_id, fingerprint, True, by=lead, reason=reason)
+        ts = _now()
+        store.append_event(ts, lead, engagement_id, "finding_withdrawn", {
+            "fingerprint": fingerprint, "lead_withdrawn": True, "reason": reason,
+        })
+        audit.append(store.audit, ts, lead, "lead_withdraw_finding", {
+            "engagement_id": engagement_id, "fingerprint": fingerprint, "reason": reason,
+        })
+        return JSONResponse(_agg_to_dict(updated))
+
+    @app.post("/admin/findings/{fingerprint}/restore")
+    async def lead_restore_finding(fingerprint: str, request: Request,
+                                   lead: str = Depends(require_lead)) -> JSONResponse:
+        """Undo a lead withdrawal. Clears the sticky lead flag; `withdrawn` re-derives from the
+        operator sets, so a finding operators still assert reappears while one they had all
+        retracted stays hidden. Body {engagement_id}."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        engagement_id = body.get("engagement_id")
+        if not isinstance(engagement_id, str) or not engagement_id:
+            return JSONResponse({"error": "engagement_id required"}, 400)
+        if store.get_finding(engagement_id, fingerprint) is None:
+            return JSONResponse({"error": "finding not found"}, 404)
+        updated = store.set_lead_withdrawn(engagement_id, fingerprint, False, by=lead, reason="")
+        ts = _now()
+        store.append_event(ts, lead, engagement_id, "finding", {
+            "fingerprint": fingerprint, "lead_withdrawn": False,
+        })
+        audit.append(store.audit, ts, lead, "lead_restore_finding", {
+            "engagement_id": engagement_id, "fingerprint": fingerprint,
+        })
+        return JSONResponse(_agg_to_dict(updated))
+
     # -- admin: assignments (lead directs an operator to a target) ----------
     @app.post("/admin/assignments")
     async def create_assignment(request: Request,
@@ -1827,6 +1911,8 @@ def create_app() -> FastAPI:
         target = store.get_finding(engagement_id, fingerprint)
         if target is None:
             return JSONResponse({"error": "finding not found"}, 404)
+        if bool(promoted) and getattr(target, "withdrawn", False):
+            return JSONResponse({"error": "cannot promote a withdrawn finding"}, 409)
         updated = store.set_promoted(engagement_id, fingerprint, bool(promoted))
         return JSONResponse(_agg_to_dict(updated))
 

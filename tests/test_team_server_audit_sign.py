@@ -186,7 +186,7 @@ def test_signed_push_rejection_retries_unsigned_so_entries_still_ingest(monkeypa
             return len(entries)  # the unsigned retry ingests
 
     monkeypatch.setattr(S, "_config_problem", lambda cfg: None)
-    monkeypatch.setattr(S.findings_store, "list_findings", lambda eng: [])
+    monkeypatch.setattr(S.findings_store, "list_findings", lambda eng, **kw: [])
     monkeypatch.setattr(S, "_funnel_maps", lambda eng: ({}, {}))
     monkeypatch.setattr(S, "_client_for", lambda cfg: _FakeClient())
     monkeypatch.setattr(S.audit_trail, "get_audit_log", lambda *a, **k: [])
@@ -231,7 +231,7 @@ def test_unsigned_push_transport_failure_stays_nonfatal(monkeypatch):
             raise PushError("connection reset")
 
     monkeypatch.setattr(S, "_config_problem", lambda cfg: None)
-    monkeypatch.setattr(S.findings_store, "list_findings", lambda eng: [])
+    monkeypatch.setattr(S.findings_store, "list_findings", lambda eng, **kw: [])
     monkeypatch.setattr(S, "_funnel_maps", lambda eng: ({}, {}))
     monkeypatch.setattr(S, "_client_for", lambda cfg: _FakeClient())
     monkeypatch.setattr(S.audit_trail, "get_audit_log", lambda *a, **k: [])

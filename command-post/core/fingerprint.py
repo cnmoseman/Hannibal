@@ -70,6 +70,12 @@ class Finding:
     operator_id: str
     last_seen: str
     data: dict = field(default_factory=dict)
+    # Retraction signal (CP gap #1): this operator has retracted this finding (deactivated /
+    # false-positive / out-of-scope on HC). withdrawn_reason names which; status_updated_at is
+    # a monotonic stamp used only for the push idempotency key (never stored on the aggregate).
+    withdrawn: bool = False
+    withdrawn_reason: str = ""
+    status_updated_at: str = ""
 
 
 @dataclass
@@ -94,6 +100,17 @@ class AggFinding:
     # across re-pushes (a re-collect must never clobber a human decision), so merge
     # preserves it and set_promoted is the only thing that flips it.
     promoted: bool = False
+    # Retraction / withdrawal (CP gaps #1 + #2). withdrawn_by mirrors reported_by: an operator
+    # is added when they retract, and reported_by is NEVER shrunk (their past assertion stays
+    # auditable). `withdrawn` is the derived, materialized visibility flag (see _derive_withdrawn):
+    # True hides the finding from active lead views while the row + full history persist.
+    # lead_withdrawn is a SEPARATE, sticky, lead-owned hide (gap #2) OR-ed into `withdrawn`; an
+    # operator re-push can never clear it.
+    withdrawn_by: set[str] = field(default_factory=set)
+    withdrawn: bool = False
+    lead_withdrawn: bool = False
+    withdrawn_reason: str = ""
+    withdrawn_at: str = ""
 
 
 def compute_fingerprint(engagement_id: str, source: str, *identity_parts: str) -> str:
@@ -127,7 +144,20 @@ def _clone(agg: AggFinding) -> AggFinding:
         data=dict(agg.data),
         data_operator=agg.data_operator,  # data-ownership survives the copy-on-write merge
         promoted=agg.promoted,  # sticky triage survives the copy-on-write merge
+        withdrawn_by=set(agg.withdrawn_by),  # DEEP-copy the set — aliasing would corrupt the caller's map
+        withdrawn=agg.withdrawn,
+        lead_withdrawn=agg.lead_withdrawn,
+        withdrawn_reason=agg.withdrawn_reason,
+        withdrawn_at=agg.withdrawn_at,
     )
+
+
+def _derive_withdrawn(agg: AggFinding) -> bool:
+    """Materialized visibility: a finding is hidden when a lead withdrew it, OR when every
+    operator who reported it has also withdrawn it (reported_by non-empty and fully covered by
+    withdrawn_by). One still-asserting reporter keeps it visible. reported_by is never shrunk,
+    so this is a pure read-time derivation over two monotonic-per-operator sets."""
+    return agg.lead_withdrawn or (bool(agg.reported_by) and agg.reported_by <= agg.withdrawn_by)
 
 
 def merge(existing: dict[tuple, AggFinding],
@@ -157,7 +187,7 @@ def merge(existing: dict[tuple, AggFinding],
         key = agg_key(f)
         agg = result.get(key)
         if agg is None:
-            result[key] = AggFinding(
+            new = AggFinding(
                 engagement_id=f.engagement_id,
                 fingerprint=f.fingerprint,
                 source=f.source,
@@ -169,7 +199,14 @@ def merge(existing: dict[tuple, AggFinding],
                 last_seen=f.last_seen,
                 data=dict(f.data),
                 data_operator=f.operator_id,   # first writer owns the data
+                # A never-seen finding can arrive already withdrawn (added then retracted before
+                # its first sync): still record the fact — reported_by={op}, withdrawn_by={op} —
+                # so the row is on the record but derives withdrawn=True (hidden).
+                withdrawn_by=({f.operator_id} if f.withdrawn else set()),
+                withdrawn_reason=(f.withdrawn_reason if f.withdrawn else ""),
             )
+            new.withdrawn = _derive_withdrawn(new)
+            result[key] = new
             delta["new"] += 1
             delta["operators_added"] += 1
             changed[f.fingerprint] = None
@@ -183,6 +220,19 @@ def merge(existing: dict[tuple, AggFinding],
         if f.operator_id not in agg.reported_by:
             agg.reported_by.add(f.operator_id)
             delta["operators_added"] += 1
+            mutated = True
+
+        # Per-operator withdrawal (gap #1). A retraction adds the operator to withdrawn_by; a
+        # re-assertion (a not-withdrawn push from an operator who had withdrawn) removes them.
+        # reported_by is NEVER shrunk, and withdrawn_by is monotonic per operator, so there is no
+        # A<->B flap. When the current data owner withdraws, clear ownership so enrichment does
+        # not freeze under a departed owner (a strictly-fresher push from a live reporter reclaims).
+        if f.withdrawn and f.operator_id not in agg.withdrawn_by:
+            agg.withdrawn_by.add(f.operator_id)
+            agg.withdrawn_reason = f.withdrawn_reason
+            mutated = True
+        elif (not f.withdrawn) and f.operator_id in agg.withdrawn_by:
+            agg.withdrawn_by.discard(f.operator_id)   # re-assertion: this operator asserts it again
             mutated = True
 
         # Freshest wins for the finding's DISPLAY identity fields (strictly newer INSTANT only).
@@ -224,6 +274,22 @@ def merge(existing: dict[tuple, AggFinding],
         # Oldest sighting wins for first_seen (again by instant, not string order).
         if _newer(agg.first_seen, f.last_seen):
             agg.first_seen = f.last_seen
+            mutated = True
+
+        # A withdrawing operator must never remain the data OWNER — even if THIS push also
+        # advanced last_seen (the freshness block above re-seizes ownership on a strictly-newer
+        # scan). Clear it here, after ownership has settled, so enrichment isn't frozen under an
+        # operator who retracted; the next fresher push from a live reporter reclaims it.
+        if f.withdrawn and agg.data_operator == f.operator_id:
+            agg.data_operator = ""
+            mutated = True
+
+        # Recompute the materialized visibility flag from the (possibly changed) reported_by /
+        # withdrawn_by sets. A new live reporter can un-hide a fully-withdrawn finding; the last
+        # reporter withdrawing hides it. Only counts as a change when the derived value flips.
+        nw = _derive_withdrawn(agg)
+        if nw != agg.withdrawn:
+            agg.withdrawn = nw
             mutated = True
 
         if mutated:
