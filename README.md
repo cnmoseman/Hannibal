@@ -25,6 +25,10 @@ credential storage, real-time command streaming, and a full audit trail.
 **Who it's for:** penetration testers and red teams who need to move fast from scope to
 report without ever losing the paper trail that keeps an engagement authorized.
 
+**Solo or team.** Hannibal runs standalone by default, and scales to a team through an
+optional **Command Post** server that aggregates every operator's findings over mutual-TLS.
+See [Team mode](#team-mode-the-command-post).
+
 ### Why Hannibal
 
 - **Authorization is enforced, not promised.** The scope gate runs server-side before
@@ -39,6 +43,7 @@ report without ever losing the paper trail that keeps an engagement authorized.
 - [Authorization-gated by design](#authorization-gated-by-design)
 - [Features](#features)
 - [Architecture](#architecture)
+- [Team mode: the Command Post](#team-mode-the-command-post)
 - [Quick start](#quick-start-fresh-kali-linux)
 - [Configuration](#configuration)
 - [Adding a tool](#adding-a-tool)
@@ -167,6 +172,29 @@ additionally holds autonomous runs behind a human-approved plan. Execution and t
 audit trail are the only way out.
 
 See [Project layout](#project-layout) below for the corresponding source tree.
+
+---
+
+## Team mode: the Command Post
+
+Hannibal runs single-operator by default. When an engagement has a team, each operator's
+client can enroll into an optional companion server, the **Command Post**, and push its
+findings and audit trail up over mutual-TLS, giving the lead one aggregated, deconflicted
+view of the whole fleet. It stays optional: Hannibal needs no server to run.
+
+- **Data-only and one-way.** Operators push append-only facts up; the server runs no tools,
+  so a compromised Command Post leaks aggregated data, never fleet execution.
+- **Certificate-based enrollment.** An operator joins with a one-time token; their client
+  generates its own key and CSR locally and gets a client cert back. Unknown certs are
+  rejected at the door, and a lead can revoke an operator live.
+- **Engagement-scoped access.** An operator can push only to the engagements they are
+  enrolled in, while the lead assigns targets and deconflicts work from a dashboard.
+- **Tamper-evident audit.** Each operator's command log aggregates into a hash-chained,
+  off-box-mirrored record, so an edit after the fact breaks verification.
+
+Connect from the **Team Server** tab with an enrollment token. The Command Post itself lives
+in [`command-post/`](command-post/), with its own
+[user guide and AWS deployment runbook](command-post/docs/guide/README.md).
 
 ---
 
@@ -300,6 +328,7 @@ notes: Operator notes.
 ├── skills/           # 290+ bundled technique skills (Apache-2.0 — see NOTICE)
 ├── data/             # attack_enterprise.json, wordlists (runtime data gitignored)
 ├── frontend/         # React + Vite UI (built into frontend/dist)
+├── command-post/     # optional team server: mTLS findings aggregation (see command-post/README.md)
 └── tests/
 ```
 
@@ -313,7 +342,9 @@ A full user guide, one page per tab and subsystem, lives in
 [Installation](docs/guide/02-installation.md) and
 [Configuration](docs/guide/03-configuration.md). The
 [Authorization & safety model](docs/guide/15-authorization-and-safety.md) explains how
-scope, methodology, and audit enforcement work in code.
+scope, methodology, and audit enforcement work in code. Running a team? The
+**[Command Post](command-post/docs/guide/README.md)** has its own user guide and AWS
+deployment runbook.
 
 ---
 
