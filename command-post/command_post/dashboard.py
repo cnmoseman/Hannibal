@@ -594,6 +594,12 @@ _PAGE = r"""<!doctype html>
   .cp-gear{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;
     display:grid;place-items:center;border-radius:6px;transition:color .15s,transform .3s;}
   .cp-gear:hover{color:var(--accent-text);transform:rotate(60deg);}
+  .cp-refresh{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;
+    display:grid;place-items:center;border-radius:6px;transition:color .15s;}
+  .cp-refresh:hover{color:var(--accent-text);}
+  .cp-refresh:disabled{cursor:default;opacity:.6;}
+  .cp-refresh.spin svg{animation:cp-spin .7s linear infinite;transform-origin:50% 50%;}
+  @keyframes cp-spin{to{transform:rotate(360deg);}}
   .settings-card{max-width:520px;}
   .settings-card>h2{font-family:var(--font-mono);font-size:16px;letter-spacing:0.06em;
     color:var(--accent-text);margin:0 0 16px;font-weight:600;padding-bottom:12px;
@@ -671,6 +677,9 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <div id="picker-list" class="eng-picker-list"></div>
       </div>
     </div>
+    <button class="cp-refresh" id="refresh-btn" onclick="refreshActive()" title="Refresh data" aria-label="Refresh data">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+    </button>
     <button class="cp-gear" onclick="toggleSettings()" title="Settings" aria-label="Settings">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
@@ -1057,6 +1066,24 @@ function showTab(name){
   else if(name==='audit'){ loadAudit(); }
   else return;   // overview refreshes via the 8s poll — nothing to fetch on switch
   _tabLoaded[name]={eng:ENG,ts:Date.now()};
+}
+// Manual refresh: force-reload whatever the lead is currently viewing so they never have to
+// reload the whole browser to pull the latest push. Reloads the ACTIVE tab (bypassing the
+// _tabLoaded TTL) and preserves the selected engagement — only (re)derives ENG when none is
+// set, exactly like the 8s poll, so it never resets the picker to the first engagement.
+async function refreshActive(){
+  const btn=document.getElementById('refresh-btn');
+  if(btn){btn.disabled=true;btn.classList.add('spin');}
+  try{
+    if(!ENG) await loadEngagements();
+    if(TAB==='overview'){ await refresh(); }
+    else if(TAB==='assets'){ await loadAssets(); }
+    else if(TAB==='operators'){ await loadOperators(); await loadAssignments(); }
+    else if(TAB==='coverage'){ await loadCoverage(); }
+    else if(TAB==='audit'){ await loadAudit(); }
+    if(ENG) _tabLoaded[TAB]={eng:ENG,ts:Date.now()};   // mark the just-loaded tab fresh so a quick switch-away-and-back skips a redundant refetch
+  }catch(e){}
+  if(btn){btn.disabled=false;btn.classList.remove('spin');}
 }
 async function opApi(method,path,body){
   const opt={method,headers:{}};
