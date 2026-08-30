@@ -29,11 +29,19 @@ while IFS= read -r _l; do
   case "$_l" in
     SERVER_FQDN=*)   FQDN="${_l#SERVER_FQDN=}"; FQDN="${FQDN%% *}"        # first SAN token
                      FQDN="${FQDN#[\"\']}"; FQDN="${FQDN%[\"\']}" ;;      # strip a quoted value
-    CP_LEAD_PORT=*)  PORT="${_l#CP_LEAD_PORT=}"; PORT="${PORT#[\"\']}"; PORT="${PORT%[\"\']}" ;;
+    CP_LEAD_PORT=*)  PORT="${_l#CP_LEAD_PORT=}"; PORT="${PORT%% *}"        # first token
+                     PORT="${PORT#[\"\']}"; PORT="${PORT%[\"\']}" ;;
   esac
 done < .env
 unset _l
-HOST="${CP_LEAD_HOST:-${FQDN:-<command-post-host>}}"
+HOST="${CP_LEAD_HOST:-${FQDN:-command-post-host}}"
+# Sanitize at the boundary: a valid hostname/IP is only [A-Za-z0-9._:-], so strip anything else,
+# then re-default if that emptied it (mirrors PORT below). Keeps the value free of shell/URL
+# metacharacters before it is baked into the helper scripts.
+HOST="${HOST//[^A-Za-z0-9._:-]/}"; HOST="${HOST:-command-post-host}"
+PORT="${PORT//[^0-9]/}"; PORT="${PORT:-8219}"
+# IPv6 literals contain ':' and must be bracketed in a URL and in an scp target ([addr]).
+case "$HOST" in *:*) HOSTB="[$HOST]" ;; *) HOSTB="$HOST" ;; esac
 
 ROTATE=0
 [ "${1:-}" = "--rotate" ] && ROTATE=1
@@ -66,6 +74,150 @@ _pull lead_ca.crt  lead_ca.crt  || exit 1
 _pull root_ca.crt  root_ca.crt  || exit 1
 chmod 600 "$OUT/lead.p12"
 
+URL="https://${HOSTB}:${PORT}/"
+
+# ── One-click import helpers written INTO the bundle: a lead runs ONE command instead of
+#    two manual cert-wizard imports. The heredocs are QUOTED (literal) so PowerShell/shell
+#    $vars survive verbatim; this deploy's URL is injected afterwards via the @@CP_URL@@
+#    placeholder (kept out of the heredoc for the same reason). ──
+cat > "$OUT/import-lead-cert.ps1" <<'PS1'
+#requires -Version 5
+# import-lead-cert.ps1 — set up lead dashboard access on this Windows machine (Chrome + Edge
+# use the Windows cert store). It needs root_ca.crt + lead.p12 from ONE source:
+#   (default)                                     this script's own folder
+#   -FromDir <path>                               a folder you already have them in
+#   -Scp [-Address user@host] [-KeyFile <pem>]    fetch from the CP box over SCP first
+# Run:  powershell -ExecutionPolicy Bypass -File .\import-lead-cert.ps1 [options]
+param([string]$FromDir, [switch]$Scp, [string]$Address, [string]$KeyFile)
+$ErrorActionPreference = 'Stop'
+$cleanup = $null
+try {
+  # No source given and no certs beside the script -> ask.
+  if (-not $FromDir -and -not $Scp -and -not (Test-Path (Join-Path $PSScriptRoot 'lead.p12'))) {
+    Write-Host 'Where are the certs (root_ca.crt + lead.p12)?'
+    Write-Host '  [1] a folder I will point to'
+    Write-Host '  [2] fetch from the CP box over SCP'
+    if ((Read-Host 'choose 1 or 2') -eq '2') { $Scp = $true } else { $FromDir = Read-Host 'folder path' }
+  }
+  if ($Scp) {
+    if (-not $Address) {
+      $Address = Read-Host 'CP box address (host or user@host) [@@CP_HOST@@]'
+      if (-not $Address) { $Address = '@@CP_HOST@@' }
+    }
+    if ($Address -notmatch '@') { $Address = "ubuntu@$Address" }
+    if (-not $KeyFile) {
+      # 'k' = point to a .pem; anything else = let scp prompt for the SSH password itself.
+      if ((Read-Host 'Auth: [k] key file  [p] password') -eq 'k') { $KeyFile = Read-Host 'path to the private key (.pem)' }
+    }
+    $dir = Join-Path $env:TEMP ('lead-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    New-Item -ItemType Directory -Path $dir | Out-Null
+    $cleanup = $dir
+    Write-Host "Fetching certs from $Address ..."
+    foreach ($f in 'root_ca.crt','lead.p12') {
+      if ($KeyFile) { & scp -i $KeyFile "${Address}:lead/$f" (Join-Path $dir $f) }
+      else          { & scp            "${Address}:lead/$f" (Join-Path $dir $f) }
+      if ($LASTEXITCODE -ne 0) { throw "scp of $f from $Address failed" }
+    }
+  } elseif ($FromDir) { $dir = $FromDir } else { $dir = $PSScriptRoot }
+
+  $root = Join-Path $dir 'root_ca.crt'; $p12 = Join-Path $dir 'lead.p12'
+  if (-not (Test-Path $root) -or -not (Test-Path $p12)) { throw "root_ca.crt + lead.p12 not found in $dir" }
+  Write-Host 'Importing team root  -> Trusted Root (Current User) ...'
+  Import-Certificate -FilePath $root -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+  Write-Host 'Importing lead cert  -> Personal    (Current User) ...'
+  $sec = Read-Host 'lead.p12 passphrase (press Enter if none)' -AsSecureString
+  if ($sec.Length -eq 0) { Import-PfxCertificate -FilePath $p12 -CertStoreLocation Cert:\CurrentUser\My | Out-Null }
+  else { Import-PfxCertificate -FilePath $p12 -CertStoreLocation Cert:\CurrentUser\My -Password $sec | Out-Null }
+  Write-Host ''
+  Write-Host 'Done. Now browse:  @@CP_URL@@'
+  Write-Host "Pick the 'lead' certificate when prompted, then enter the lead password."
+} finally {
+  if ($cleanup -and (Test-Path $cleanup)) { Remove-Item -Recurse -Force $cleanup }  # never leave the key in temp
+}
+PS1
+
+cat > "$OUT/import-lead-cert.sh" <<'SH'
+#!/usr/bin/env bash
+# import-lead-cert.sh — set up lead dashboard access (macOS imports directly; Linux fetches
+# then prints the per-browser import steps). Needs root_ca.crt + lead.p12 from ONE source:
+#   (default)                                  this script's folder
+#   --from-dir <path>                          a folder you already have them in
+#   --scp [--address user@host] [--key <pem>]  fetch from the CP box over SCP first
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+srcdir="$here"; do_scp=0; addr=""; keyf=""; from=""
+while [ $# -gt 0 ]; do case "$1" in
+  --from-dir) from="${2:-}"; shift 2 ;;
+  --scp)      do_scp=1; shift ;;
+  --address)  addr="${2:-}"; shift 2 ;;
+  --key)      keyf="${2:-}"; shift 2 ;;
+  *) echo "unknown option: $1" >&2; exit 2 ;;
+esac; done
+
+# No source given and no certs beside the script -> ask.
+if [ "$do_scp" = 0 ] && [ -z "$from" ] && [ ! -f "$here/lead.p12" ]; then
+  echo 'Where are the certs (root_ca.crt + lead.p12)?'
+  echo '  [1] a folder I will point to'
+  echo '  [2] fetch from the CP box over SCP'
+  read -r _c
+  if [ "$_c" = 2 ]; then do_scp=1; else printf 'folder path: '; read -r from; fi
+fi
+
+cleanup=""
+_scp() { if [ -n "$keyf" ]; then scp -i "$keyf" "$1" "$2"; else scp "$1" "$2"; fi; }
+if [ "$do_scp" = 1 ]; then
+  if [ -z "$addr" ]; then printf 'CP box address (host or user@host) [@@CP_HOST@@]: '; read -r addr; [ -n "$addr" ] || addr="@@CP_HOST@@"; fi
+  case "$addr" in *@*) ;; *) addr="ubuntu@$addr" ;; esac
+  # 'k' = point to a .pem; anything else = let scp prompt for the SSH password itself.
+  if [ -z "$keyf" ]; then printf 'Auth: [k] key file  [p] password: '; read -r _a; [ "$_a" = k ] && { printf 'path to private key (.pem): '; read -r keyf; }; fi
+  srcdir="$(mktemp -d)"; cleanup="$srcdir"
+  echo "Fetching certs from $addr ..."
+  _scp "${addr}:lead/root_ca.crt" "$srcdir/root_ca.crt"
+  _scp "${addr}:lead/lead.p12"    "$srcdir/lead.p12"
+elif [ -n "$from" ]; then srcdir="$from"; fi
+
+[ -f "$srcdir/root_ca.crt" ] && [ -f "$srcdir/lead.p12" ] || { echo "root_ca.crt + lead.p12 not found in $srcdir" >&2; exit 1; }
+
+case "$(uname -s)" in
+  Darwin)
+    kc="$HOME/Library/Keychains/login.keychain-db"; [ -f "$kc" ] || kc="$HOME/Library/Keychains/login.keychain"
+    echo 'Adding team root as trusted (login keychain) ...'
+    security add-trusted-cert -r trustRoot -k "$kc" "$srcdir/root_ca.crt"
+    printf 'lead.p12 passphrase (press Enter if none): '; read -rs P; echo
+    echo 'Importing lead client cert (login keychain) ...'
+    # -T grants the common browsers + curl access so the FIRST mTLS handshake does not trigger
+    # a keychain-authorization prompt (app paths that are not installed are simply ignored).
+    security import "$srcdir/lead.p12" -k "$kc" -P "$P" \
+      -T /usr/bin/curl -T /Applications/Safari.app -T "/Applications/Google Chrome.app"
+    [ -n "$cleanup" ] && rm -rf "$cleanup"   # imported into the keychain; the temp copy is done
+    echo 'Done. Browse:  @@CP_URL@@  (Safari/Chrome will offer the lead cert.)' ;;
+  Linux)
+    echo "Certs are in: $srcdir"
+    echo 'Linux browsers use their own NSS store; import with:'
+    echo "  mkdir -p \$HOME/.pki/nssdb && certutil -d sql:\$HOME/.pki/nssdb -N --empty-password  # first time only"
+    echo "  certutil -d sql:\$HOME/.pki/nssdb -A -n 'CP root' -t 'C,,' -i '$srcdir/root_ca.crt'"
+    echo "  pk12util -d sql:\$HOME/.pki/nssdb -i '$srcdir/lead.p12'"
+    echo "  Firefox: Settings -> Certificates -> import root_ca.crt (Authorities) + lead.p12 (Your Certs)."
+    [ -n "$cleanup" ] && echo "  (fetched to a temp dir — delete it after importing:  rm -rf '$srcdir')"
+    echo 'Then browse:  @@CP_URL@@' ;;
+  *) echo 'Unsupported OS; import root_ca.crt (trusted root) + lead.p12 (client cert) manually.' ;;
+esac
+SH
+# Bake THIS deploy's URL/host into both helpers. Placeholders use '@' (which the sanitizer
+# strips), so a sanitized HOST can never contain one and the two passes are collision-proof
+# regardless of order. Sanitizing — not the sub engine — is the injection guard: bash 5.2+
+# ${//} treats an unquoted '&' in the replacement as the matched text (like sed; earlier bash
+# took it literally), so a raw '&' in the value could otherwise corrupt the baked result.
+for _f in "$OUT/import-lead-cert.ps1" "$OUT/import-lead-cert.sh"; do
+  _tmp="$(mktemp)"
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _line="${_line//@@CP_URL@@/$URL}"
+    printf '%s\n' "${_line//@@CP_HOST@@/$HOSTB}"
+  done < "$_f" > "$_tmp"
+  mv "$_tmp" "$_f"
+done
+chmod +x "$OUT/import-lead-cert.sh"
+
 # On --rotate the lead CA was regenerated, but nginx-lead loads ssl_client_certificate into
 # memory at config-load time and does NOT re-read it per connection — so the OLD (revoked)
 # lead cert keeps validating until the door reloads. Restart it now (only if it is running;
@@ -84,18 +236,31 @@ fi
 cat <<TXT
 
 BUNDLE READY -> ${OUT}
-  lead.p12      lead CLIENT certificate + key  (import into the browser/OS cert store)
-  root_ca.crt   team root                       (import as a TRUSTED ROOT so the door's
-                                                 server cert verifies without a warning)
-  lead_ca.crt   the lead CA (reference only; already inside lead.p12's chain)
+  import-lead-cert.ps1   Windows one-click: imports BOTH certs into the right stores
+  import-lead-cert.sh    macOS one-click (Linux: prints manual steps)
+  lead.p12               lead client cert + key (import target)
+  root_ca.crt            team root (trusted-root target; makes the server cert verify)
+  lead_ca.crt            reference only (already inside lead.p12's chain)
 
-Connect (browser, no SSH tunnel):
-  1. Import root_ca.crt as a Trusted Root Certification Authority.
-  2. Import lead.p12 as a Personal/client certificate
-     (empty passphrase unless LEAD_P12_PASS was set at generation).
-  3. Browse:  https://${HOST}:${PORT}/
-     Chrome prompts you to pick the lead cert, then the app asks for the lead password.
+Set up a lead's browser — run the helper once on their machine:
+  Windows:  powershell -ExecutionPolicy Bypass -File .\\import-lead-cert.ps1
+  macOS:    ./import-lead-cert.sh
+  Linux:    ./import-lead-cert.sh   (prints the per-browser import steps)
 
-AWS: make sure the Security Group allows inbound TCP ${PORT} (optionally source-restricted
-to your IP as bonus defense-in-depth — the mTLS cert is the real gate).
+The helper gets the certs from ONE of three sources:
+  - default : this folder (copy the WHOLE folder to their machine first), or
+  - a folder you point it at:   -FromDir <path>        (.sh: --from-dir <path>)
+  - straight from the CP box over SCP (it asks for the box address and either a key
+    file path or the SSH password):   -Scp                (.sh: --scp)
+    non-interactive:  -Scp -Address ${HOST} -KeyFile C:\\path\\key.pem
+                      --scp --address ${HOST} --key ~/path/key.pem
+    (SCP needs SSH reachability to the box — Security Group TCP 22 open to that machine.)
+Then browse:  ${URL}
+  pick the 'lead' certificate when prompted, then enter the lead password.
+
+Manual equivalent (if you prefer): import root_ca.crt as a Trusted Root and lead.p12 as a
+Personal/client certificate (empty passphrase unless LEAD_P12_PASS was set), then browse ${URL}.
+
+AWS: make sure the Security Group allows inbound TCP ${PORT} (mTLS is the real gate; an IP
+allowlist is optional bonus defense-in-depth).
 TXT
