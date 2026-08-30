@@ -198,7 +198,10 @@ def merge(existing: dict[tuple, AggFinding],
                 first_seen=f.last_seen,
                 last_seen=f.last_seen,
                 data=dict(f.data),
-                data_operator=f.operator_id,   # first writer owns the data
+                # First writer owns the data — UNLESS it arrives already withdrawn, in which case
+                # it is ownerless (matches the existing-aggregate withdraw path, so a co-reporter
+                # who later un-hides it can claim ownership at a tie).
+                data_operator=("" if f.withdrawn else f.operator_id),
                 # A never-seen finding can arrive already withdrawn (added then retracted before
                 # its first sync): still record the fact — reported_by={op}, withdrawn_by={op} —
                 # so the row is on the record but derives withdrawn=True (hidden).

@@ -541,15 +541,42 @@ class MemoryStore:
         same values just replaces the dict."""
         if not engagement_id:
             return
+        # Preserve the lead-owned `archived` flag: HC owns name/type/phase and re-pushes them
+        # every sync, but must never clear a lead's archive decision (sticky, like lead_withdrawn).
+        prev = self._engagements.get(engagement_id, {})
         self._engagements[engagement_id] = {
             "name": name or "", "engagement_type": engagement_type or "",
             "phase": phase or "",
+            "archived": prev.get("archived", False),
+            "archived_by": prev.get("archived_by", ""),
+            "archived_at": prev.get("archived_at", ""),
         }
 
     def list_engagements(self) -> dict[str, dict]:
         """All engagement metadata, keyed by id -> {name, engagement_type, phase}. The
-        metrics picker attaches this to each entry (empty strings when an id has no row)."""
-        return {eid: dict(meta) for eid, meta in self._engagements.items()}
+        metrics picker attaches this to each entry (empty strings when an id has no row).
+        The lead-owned `archived` flag is intentionally NOT exposed here (see
+        archived_engagements) so this stays a pure name/type/phase view, twinning PgStore."""
+        return {eid: {"name": m.get("name", ""),
+                      "engagement_type": m.get("engagement_type", ""),
+                      "phase": m.get("phase", "")}
+                for eid, m in self._engagements.items()}
+
+    def archived_engagements(self) -> set[str]:
+        """Ids a lead has archived — hidden from the active picker/metrics roster (gap #2)."""
+        return {eid for eid, m in self._engagements.items() if m.get("archived")}
+
+    def archive_engagement(self, engagement_id: str, on: bool, by: str = "") -> bool:
+        """Lead archives / unarchives a whole engagement (e.g. one deleted on HC). Creates a
+        metadata row if the engagement had none, so an id with only findings can still be hidden."""
+        if not engagement_id:
+            return False
+        m = self._engagements.setdefault(
+            engagement_id, {"name": "", "engagement_type": "", "phase": ""})
+        m["archived"] = bool(on)
+        m["archived_by"] = by if on else ""
+        m["archived_at"] = _now() if on else ""
+        return True
 
     # -- Phase-2 batch-tip signatures (append/upsert; PgStore twins over the table) --
     def save_tip_signature(self, engagement_id: str, operator_id: str, seq: int,
@@ -1705,6 +1732,32 @@ def create_app() -> FastAPI:
         })
         return JSONResponse(_agg_to_dict(updated))
 
+    # -- admin: engagement archive (gap #2: the deleted-HC-engagement case) --
+    @app.post("/admin/engagements/{engagement_id}/archive")
+    async def lead_archive_engagement(engagement_id: str,
+                                      lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead archives a whole engagement — e.g. one deleted on HC that would otherwise persist
+        on the CP forever. Hides its card + findings + assets from the active picker/metrics;
+        nothing is deleted, and it stays reachable via a 'show archived' view (?include_archived).
+        Recorded as an appended FACT (event_log + hash-chained audit), never a delete."""
+        store.archive_engagement(engagement_id, True, by=lead)
+        ts = _now()
+        store.append_event(ts, lead, engagement_id, "engagement_archived", {"archived": True})
+        audit.append(store.audit, ts, lead, "lead_archive_engagement",
+                     {"engagement_id": engagement_id})
+        return JSONResponse({"engagement_id": engagement_id, "archived": True})
+
+    @app.post("/admin/engagements/{engagement_id}/unarchive")
+    async def lead_unarchive_engagement(engagement_id: str,
+                                        lead: str = Depends(require_lead)) -> JSONResponse:
+        """Undo an archive — the engagement returns to the active roster."""
+        store.archive_engagement(engagement_id, False, by=lead)
+        ts = _now()
+        store.append_event(ts, lead, engagement_id, "engagement_unarchived", {"archived": False})
+        audit.append(store.audit, ts, lead, "lead_unarchive_engagement",
+                     {"engagement_id": engagement_id})
+        return JSONResponse({"engagement_id": engagement_id, "archived": False})
+
     # -- admin: assignments (lead directs an operator to a target) ----------
     @app.post("/admin/assignments")
     async def create_assignment(request: Request,
@@ -2175,6 +2228,7 @@ def create_app() -> FastAPI:
     @app.get("/v1/metrics")
     async def get_metrics(request: Request,
                           engagement_id: str | None = None,
+                          include_archived: bool = False,
                           creds: HTTPBasicCredentials | None = Depends(_basic),
                           _viewer: str = Depends(require_viewer)) -> JSONResponse:
         if not engagement_id:
@@ -2198,6 +2252,13 @@ def create_app() -> FastAPI:
             for op in store.list_operators():
                 for eng in op.get("engagements") or []:
                     counts.setdefault(eng, 0)
+            # Archived engagements (gap #2: e.g. one deleted on HC) drop from the active roster
+            # unless the lead explicitly asks to see them. Direct per-engagement reads below stay
+            # reachable so an archived engagement can still be inspected from a "show archived" view.
+            archived = store.archived_engagements()
+            if not include_archived:
+                for e in archived:
+                    counts.pop(e, None)
             meta = store.list_engagements()
             engs = []
             for e, n in counts.items():
@@ -2207,6 +2268,7 @@ def create_app() -> FastAPI:
                     "name": m.get("name", ""),
                     "engagement_type": m.get("engagement_type", ""),
                     "current_phase": m.get("phase", ""),
+                    "archived": e in archived,
                 })
             engs.sort(key=lambda r: (-r["findings"], r["id"]))
             return JSONResponse({"engagements": engs})

@@ -184,6 +184,7 @@ def asset_detail(findings: Iterable[dict], asset: str,
     for f in mine:
         data = f.get("data") if isinstance(f.get("data"), dict) else {}
         item = {
+            "fingerprint": f.get("fingerprint") or "",   # lets the dashboard offer a per-finding withdraw
             "title": f.get("title") or "",
             "severity": _sev(f.get("severity")),
             "source": f.get("source") or "",

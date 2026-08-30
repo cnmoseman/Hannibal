@@ -142,6 +142,31 @@ def test_lead_withdraw_and_restore(monkeypatch):
     assert c.get("/v1/findings", params={"engagement_id": "eng-1"}, auth=_LEAD).json()["count"] == 1
 
 
+def test_engagement_archive_hides_from_roster(monkeypatch):
+    c = _client(monkeypatch)
+    _push(c, [{"fingerprint": "fpD", "severity": "high", "title": "t", "asset": "h", "source": "s"}])
+    assert any(e["id"] == "eng-1" for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"])
+    assert c.post("/admin/engagements/eng-1/archive").status_code == 401       # lead-only
+    assert c.post("/admin/engagements/eng-1/archive", auth=_LEAD).status_code == 200
+    assert not any(e["id"] == "eng-1" for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"])
+    # include_archived reveals it, flagged; per-engagement metrics stay reachable
+    shown = c.get("/v1/metrics", params={"include_archived": True}, auth=_LEAD).json()["engagements"]
+    assert next(x for x in shown if x["id"] == "eng-1")["archived"] is True
+    assert c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_LEAD).status_code == 200
+    # unarchive -> back on the active roster
+    assert c.post("/admin/engagements/eng-1/unarchive", auth=_LEAD).status_code == 200
+    assert any(e["id"] == "eng-1" for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"])
+
+
+def test_archive_is_sticky_across_meta_repush(monkeypatch):
+    c = _client(monkeypatch)
+    _push(c, [{"fingerprint": "fpE", "severity": "high", "title": "t", "asset": "h", "source": "s"}])
+    c.post("/admin/engagements/eng-1/archive", auth=_LEAD)
+    # an HC meta re-push (name/type/phase) must NOT clear the lead's archive decision
+    c.app.state.store.upsert_engagement("eng-1", name="Eng One", engagement_type="pentest", phase="recon")
+    assert not any(e["id"] == "eng-1" for e in c.get("/v1/metrics", auth=_LEAD).json()["engagements"])
+
+
 def test_withdrawal_push_is_not_swallowed_as_replay(monkeypatch):
     c = _client(monkeypatch)
     base = {"fingerprint": "fpC", "severity": "high", "title": "t", "asset": "h", "source": "s"}

@@ -600,6 +600,22 @@ _PAGE = r"""<!doctype html>
   .cp-refresh:disabled{cursor:default;opacity:.6;}
   .cp-refresh.spin svg{animation:cp-spin .7s linear infinite;transform-origin:50% 50%;}
   @keyframes cp-spin{to{transform:rotate(360deg);}}
+  .am-wd{margin-left:auto;background:none;border:1px solid color-mix(in srgb,var(--red) 40%,var(--border));
+    color:color-mix(in srgb,var(--red) 80%,var(--text-primary));font-size:11px;padding:2px 8px;
+    border-radius:5px;cursor:pointer;transition:background .15s,border-color .15s;}
+  .am-wd:hover{background:color-mix(in srgb,var(--red) 12%,transparent);border-color:var(--red);}
+  .eng-card{position:relative;}
+  .eng-card.archived{opacity:.55;}
+  .eng-arch{position:absolute;top:6px;right:6px;background:none;border:none;color:var(--text-muted);
+    font-size:12px;line-height:1;cursor:pointer;padding:2px 4px;border-radius:4px;opacity:0;
+    transition:opacity .12s,color .15s;}
+  .eng-card:hover .eng-arch,.eng-card.archived .eng-arch{opacity:.7;}
+  .eng-arch:hover{color:var(--accent-text);opacity:1;}
+  .eng-card .eng-card-name{padding-right:16px;}   /* reserve room for the absolute archive button */
+  .arch-toggle{margin-left:auto;background:none;border:1px solid var(--border);color:var(--text-muted);
+    font-size:10px;padding:1px 7px;border-radius:5px;cursor:pointer;}
+  .arch-toggle.on{color:var(--accent-text);border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
+    background:var(--bronze-bg);}
   .settings-card{max-width:520px;}
   .settings-card>h2{font-family:var(--font-mono);font-size:16px;letter-spacing:0.06em;
     color:var(--accent-text);margin:0 0 16px;font-weight:600;padding-bottom:12px;
@@ -673,7 +689,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <svg class="eng-picker-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
       </button>
       <div id="picker-menu" class="eng-picker-menu" role="listbox" aria-label="Active engagement" hidden>
-        <div class="eng-menu-head" aria-hidden="true"><span class="eng-picker-mark">&#9672;</span>Engagements</div>
+        <div class="eng-menu-head"><span class="eng-picker-mark" aria-hidden="true">&#9672;</span>Engagements<button type="button" id="arch-toggle" class="arch-toggle" aria-pressed="false" onclick="toggleShowArchived()" title="Show archived engagements">Show archived</button></div>
         <div id="picker-list" class="eng-picker-list"></div>
       </div>
     </div>
@@ -958,16 +974,19 @@ function renderPicker(){
     // No visible id row: the card shows the friendly name + tags only. The engagement id is
     // still available on hover (card title) and via the header picker; it is not shown as its
     // own row (operator asked to drop it — and with the demo ids now == names, it was redundant).
-    return `<div class="eng-card${on?' active':''}" role="option" tabindex="0" aria-selected="${on}" `+
+    const archBtn=`<button class="eng-arch" data-arch="${esc(e.id)}" data-on="${e.archived?'0':'1'}" `+
+      `title="${e.archived?'Unarchive':'Archive'} this engagement" aria-label="${e.archived?'Unarchive':'Archive'} engagement">`+
+      `${e.archived?'&#8634;':'&#10005;'}</button>`;
+    return `<div class="eng-card${on?' active':''}${e.archived?' archived':''}" role="option" tabindex="0" aria-selected="${on}" `+
       `data-id="${esc(e.id)}" title="${esc(e.id)}">`+
       `<span class="eng-card-name">${esc(e.name||e.id)}</span>`+
-      `<div class="eng-card-badges">`+badges+`</div>`+
+      `<div class="eng-card-badges">`+badges+`</div>`+archBtn+
       `</div>`;
   }).join('');
   const lbl=document.getElementById('picker-label');
   if(lbl) lbl.textContent=ENG||'Select engagement';
 }
-function openPicker(){ if(ENGS.length<2) return; _pickerOpen=true;
+function openPicker(){ if(ENGS.length<1) return; _pickerOpen=true;
   const m=document.getElementById('picker-menu'), b=document.getElementById('picker-btn');
   if(m) m.hidden=false; if(b) b.setAttribute('aria-expanded','true'); }
 function closePicker(){ _pickerOpen=false;
@@ -988,11 +1007,19 @@ function _wirePicker(){
   const menu=document.getElementById('picker-menu');
   if(menu){
     menu.addEventListener('click',ev=>{
+      const ab=ev.target.closest('[data-arch]');
+      if(ab){ ev.stopPropagation(); archiveEngagement(ab.dataset.arch, ab.dataset.on==='1'); return; }
       const c=ev.target.closest('.eng-card');
       if(c) selectEngagement(c.dataset.id);
     });
+    const amb=document.getElementById('asset_modal_body');
+    if(amb) amb.addEventListener('click',ev=>{   // delegated so a re-rendered modal keeps working; data-attr avoids inline-handler injection
+      const wb=ev.target.closest('[data-wd]');
+      if(wb) withdrawFinding(wb.dataset.wd);
+    });
     menu.addEventListener('keydown',ev=>{
       if(ev.key!=='Enter'&&ev.key!==' ') return;
+      if(ev.target.closest('[data-arch]')) return;   // let the archive <button> activate natively (its click delegates)
       const c=ev.target.closest('.eng-card');
       if(c){ ev.preventDefault(); selectEngagement(c.dataset.id); }
     });
@@ -1003,15 +1030,52 @@ function _wirePicker(){
   });
   document.addEventListener('keydown',ev=>{ if(ev.key==='Escape'&&_pickerOpen) closePicker(); });
 }
+let SHOW_ARCHIVED=false;
+// Reload the engagement roster while PRESERVING the active selection. loadEngagements()
+// re-derives ENG (from an always-empty location.hash, so it collapses to ENGS[0]); a bare call
+// would snap the lead back to the first engagement. Keep ENG when it still exists in the new
+// roster; only fall back to loadEngagements' pick when the current one is gone (e.g. just
+// archived and not showing archived). Then re-render + reload the active tab, like selecting.
+async function _reloadRosterKeepingSelection(){
+  const keep=ENG;
+  await loadEngagements();
+  if(keep && ENGS.some(e=>e.id===keep)) ENG=keep;
+  LAST=''; renderPicker();
+  // Reload only what's on screen: overview via refresh(), otherwise the active tab's loader —
+  // not both (refresh() would re-fetch metrics for a hidden overview panel).
+  if(TAB==='overview') refresh();
+  else if(TAB==='assets') loadAssets();
+  else if(TAB==='coverage') loadCoverage();
+  else if(TAB==='audit') loadAudit();
+  if(ENG) _tabLoaded[TAB]={eng:ENG,ts:Date.now()};
+}
+// Lead archives / unarchives a whole engagement (gap #2: e.g. one deleted on HC). Hides its
+// card + findings + assets from the active roster; nothing is deleted, and "Show archived"
+// brings it back for unarchive.
+async function archiveEngagement(id,on){
+  const verb=on?'Archive':'Unarchive';
+  if(!confirm(verb+' engagement "'+id+'"? '+(on?'It will be hidden from the roster; nothing is deleted.':'It will return to the active roster.'))) return;
+  try{
+    await opApi('POST','/admin/engagements/'+encodeURIComponent(id)+'/'+(on?'archive':'unarchive'),{});
+    await _reloadRosterKeepingSelection();
+  }catch(e){ alert(verb+' failed: '+e.message); }
+}
+function toggleShowArchived(){
+  SHOW_ARCHIVED=!SHOW_ARCHIVED;
+  const b=document.getElementById('arch-toggle');
+  if(b){ b.classList.toggle('on',SHOW_ARCHIVED); b.setAttribute('aria-pressed',SHOW_ARCHIVED); }
+  _reloadRosterKeepingSelection();
+}
 async function loadEngagements(){
-  const r=await fetch('/v1/metrics',{headers:{'Accept':'application/json'}});
+  const r=await fetch('/v1/metrics'+(SHOW_ARCHIVED?'?include_archived=1':''),{headers:{'Accept':'application/json'}});
   if(!r.ok) throw new Error('auth');
   const d=await r.json(); ENGS=d.engagements||[];
   const pick=document.getElementById('picker');
-  // Show the switcher only when there's a real choice (>1). Selection is wired once in
-  // _wirePicker() via event delegation, so there's no per-render onchange to rebind here.
-  pick.style.display=ENGS.length>1?'':'none';
-  if(ENGS.length<2) closePicker();
+  // Show the picker whenever there's at least one engagement: it is both the switcher AND the
+  // per-engagement archive surface, so a single (e.g. deleted-on-HC) engagement must still be
+  // reachable to archive it. Selection is wired once in _wirePicker() via event delegation.
+  pick.style.display=ENGS.length>=1?'':'none';
+  if(ENGS.length<1) closePicker();
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
   renderPicker();
 }
@@ -1054,7 +1118,7 @@ function showTab(name){
   }
   // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
-  const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit') && ENGS.length>1;
+  const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit') && ENGS.length>=1;
   pk.style.display=pkShow?'':'none';
   if(!pkShow) closePicker();
   // Instant switch: skip the reload while this tab's data is still fresh for this engagement.
@@ -1259,16 +1323,30 @@ async function assignSelected(){
   loadAssets();   // refresh the "On it" badges from the server
 }
 // ── asset detail (click a row -> everything the CP holds about that asset) ─────
+let _assetModalEng=null;   // the engagement the open asset modal belongs to (may differ from live ENG)
 async function openAssetDetail(asset){
   const ov=document.getElementById('asset_modal'), body=document.getElementById('asset_modal_body');
+  _assetModalEng=ENG;      // pin it: the lead may switch engagements while the modal is open
   ov.hidden=false; body.innerHTML='<div class="opempty">Loading&hellip;</div>';
   try{
-    const d=await opApi('GET','/admin/assets/detail?engagement_id='+encodeURIComponent(ENG)+
+    const d=await opApi('GET','/admin/assets/detail?engagement_id='+encodeURIComponent(_assetModalEng)+
       '&asset='+encodeURIComponent(asset));
     body.innerHTML=renderAssetDetail(d);
   }catch(e){ body.innerHTML='<div class="opempty">'+esc(e.message)+'</div>'; }
 }
 function closeAssetDetail(){ document.getElementById('asset_modal').hidden=true; }
+// Lead withdraws a finding (gap #2): hide it from the CP. Sticky — an operator re-push can't
+// un-hide it; a lead can restore it via the API. Nothing is deleted. Targets the engagement the
+// modal was opened for (_assetModalEng), NOT live ENG, in case the lead switched engagements.
+async function withdrawFinding(fp){
+  const eng=_assetModalEng||ENG;
+  if(!eng||!fp) return;
+  if(!confirm('Withdraw this finding? It will be hidden from the Command Post. Operators can still re-assert it, and nothing is deleted.')) return;
+  try{
+    await opApi('POST','/admin/findings/'+encodeURIComponent(fp)+'/withdraw',{engagement_id:eng});
+    closeAssetDetail(); loadAssets(); refresh();
+  }catch(e){ alert('Withdraw failed: '+e.message); }
+}
 function _kv(label,val){ return val?`<div><b>${label}</b> ${val}</div>`:''; }
 const _AM_DASH='<span class="muted">&mdash;</span>';
 function _kvrow(k,v){ return v?`<div class="kvrow"><span class="k">${esc(k)}</span><span class="v">${v}</span></div>`:''; }
@@ -1340,9 +1418,10 @@ function renderAssetDetail(d){
       _kv('Reported by', (f.reported_by&&f.reported_by.length)?f.reported_by.map(esc).join(', '):''),
       _kv('Last seen', f.last_seen?esc(f.last_seen):''),
     ].join('');
+    const wd=f.fingerprint?`<button class="am-wd" type="button" title="Withdraw this finding from the Command Post" data-wd="${esc(f.fingerprint)}">Withdraw</button>`:'';
     return `<div class="am-find"><div class="am-find-h">
       <span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(f.severity)}</span>
-      <b>${esc(f.title)}</b><span class="muted">${esc(f.source)}</span></div>${parts}</div>`;
+      <b>${esc(f.title)}</b><span class="muted">${esc(f.source)}</span>${wd}</div>${parts}</div>`;
   }).join('')||'<div class="opempty">No findings recorded.</div>';
   const findsInner=`<div class="bento-scroll">${finds}</div>`;
   // 6. Security + TLS + Headers

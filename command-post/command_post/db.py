@@ -874,6 +874,27 @@ class PgStore:
             "phase": r["phase"] or "",
         } for r in rows}
 
+    def archived_engagements(self) -> set[str]:
+        """Ids a lead has archived — hidden from the active picker/metrics roster (gap #2)."""
+        rows = self._all("SELECT engagement_id FROM engagements WHERE archived")
+        return {r["engagement_id"] for r in rows}
+
+    def archive_engagement(self, engagement_id: str, on: bool, by: str = "") -> bool:
+        """Lead archives / unarchives a whole engagement. Creates the row if only findings
+        exist (name/type/phase default to ''); upsert_engagement leaves `archived` untouched,
+        so an HC meta re-push never clears a lead's decision."""
+        if not engagement_id:
+            return False
+        self._run(
+            "INSERT INTO engagements (engagement_id, archived, archived_at, archived_by) "
+            "VALUES (%s, %s, CASE WHEN %s THEN now() ELSE NULL END, %s) "
+            "ON CONFLICT (engagement_id) DO UPDATE SET "
+            "  archived = EXCLUDED.archived, "
+            "  archived_at = CASE WHEN EXCLUDED.archived THEN now() ELSE NULL END, "
+            "  archived_by = EXCLUDED.archived_by",
+            (engagement_id, bool(on), bool(on), by if on else ""))
+        return True
+
     # -- Phase-2 batch-tip signatures (operator_tip_sig; twins MemoryStore) --------
     _TS_COLS = ("engagement_id, operator_id, seq, entry_hash, alg, sig_b64, "
                 "signer_spki_b64")
