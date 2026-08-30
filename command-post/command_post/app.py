@@ -1645,6 +1645,15 @@ def create_app() -> FastAPI:
                 {"error": f"target_type must be one of {sorted(_TARGET_TYPES)}"}, 400)
         if not isinstance(target_value, str) or not target_value.strip():
             return JSONResponse({"error": "target_value required"}, 400)
+        # A revoked operator must never receive new work. Revoke can leave an orphaned
+        # engagement grant behind (so is_enrolled may still be true), so gate on operator
+        # STATUS as well as enrollment — otherwise a lead can assign into a dead identity
+        # whose cert is tombstoned and whose every push/promote would 403.
+        _op = next((o for o in store.list_operators() if o.get("id") == operator_id), None)
+        if _op is not None and _op.get("status") == "revoked":
+            return JSONResponse(
+                {"error": f"{operator_id} is revoked; re-enroll the operator before assigning"},
+                409)
         # The operator must be enrolled in the engagement, or the work is
         # un-completable (their push/promote for it would 403). Make the lead grant
         # it first rather than assign into a dead engagement.

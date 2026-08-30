@@ -529,17 +529,25 @@ class PgStore:
         return True
 
     def revoke_operator(self, operator_id: str) -> bool:
-        """Fully revoke: flip the operator to 'revoked' (is_trusted_fingerprint gates
-        on 'active') and tombstone all their live certs. True if the operator existed."""
-        rows = self._all(
-            "UPDATE operators SET status = 'revoked' WHERE id = %s RETURNING id",
-            (operator_id,))
-        if not rows:
-            return False
-        self._run(
-            "UPDATE operator_certs SET revoked_at = now() "
-            "WHERE operator_id = %s AND revoked_at IS NULL",
-            (operator_id,))
+        """Fully revoke, ATOMICALLY: flip the operator to 'revoked' (is_trusted_fingerprint
+        gates on 'active'), tombstone all their live certs, and drop every engagement grant
+        so no orphaned enrollment survives (matches MemoryStore; an orphaned grant let a
+        lead assign into a revoked, un-pushable identity). True if the operator existed.
+        All three writes run in one transaction, so a mid-sequence failure rolls back
+        rather than leaving a half-revoked operator."""
+        with self._transaction() as cur:
+            cur.execute(
+                "UPDATE operators SET status = 'revoked' WHERE id = %s RETURNING id",
+                (operator_id,))
+            if cur.fetchone() is None:
+                return False
+            cur.execute(
+                "UPDATE operator_certs SET revoked_at = now() "
+                "WHERE operator_id = %s AND revoked_at IS NULL",
+                (operator_id,))
+            cur.execute(
+                "DELETE FROM engagement_enrollment WHERE operator_id = %s",
+                (operator_id,))
         return True
 
     # -- assignments (mirror MemoryStore) -----------------------------------

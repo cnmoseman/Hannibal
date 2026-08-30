@@ -63,6 +63,28 @@ def test_assign_rejects_unenrolled_engagement(monkeypatch):
     assert r.status_code == 409
 
 
+def test_assign_rejects_revoked_operator(monkeypatch):
+    # A revoked operator with an orphaned engagement grant (is_enrolled still true, which
+    # PgStore's revoke can leave behind) must NOT be assignable: gate on operator STATUS,
+    # not just enrollment, or a lead can assign into a dead identity whose cert is
+    # tombstoned. MemoryStore can't model revoked-but-enrolled, so present that state via
+    # the roster directly while keeping the RBAC grant intact.
+    c = _client(monkeypatch)
+    store = c.app.state.store
+    assert store.is_enrolled("alice", "eng-1")  # precondition: the orphaned grant is live
+    monkeypatch.setattr(store, "list_operators",
+                        lambda: [{"id": "alice", "status": "revoked", "engagements": ["eng-1"]}])
+    r = _assign(c, operator_id="alice")
+    assert r.status_code == 409, r.text
+    assert "revoked" in r.json()["error"].lower()
+
+
+def test_assign_allows_active_enrolled_operator(monkeypatch):
+    # Guard the guard: a normal active, enrolled operator is still assignable.
+    c = _client(monkeypatch)
+    assert _assign(c, operator_id="alice").status_code == 201
+
+
 def test_operator_status_cannot_go_back_to_assigned(monkeypatch):
     c = _client(monkeypatch)
     aid = _assign(c, operator_id="alice").json()["id"]
