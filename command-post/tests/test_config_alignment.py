@@ -1,9 +1,9 @@
 """Config/doc-alignment regressions for the CP security audit (Unit B).
 
 Pure file-parsing tests — no server, DB, or TLS infra needed:
-  S6  the mTLS nginx listener is pinned to TLS 1.2 (a test-verified pin: TLS 1.3 with
-      `ssl_verify_client optional` 400'd valid client certs on the deployed image; 1.3
-      stays deferred until a live mTLS re-verify). Deprecated versions must stay off.
+  S6  the production mTLS nginx listener (:8443) offers TLS 1.2 + 1.3 (S6 CLOSED
+      2026-08-30 after the tls13-canary proved 1.3 client-cert auth on the deployed
+      image; the temporary :8444 canary door was then retired). Deprecated stays off.
   S7  the CERT_TTL default in .env.example must agree with docker-compose.yml,
       so a signer request can never exceed the provisioner cap (the 502 bug).
 """
@@ -20,7 +20,7 @@ def _read(rel: str) -> str:
     return (CP_ROOT / rel).read_text(encoding="utf-8")
 
 
-# ── S6: TLS pins per listener (prod door 1.2-only; canary door offers 1.3) ──────
+# ── S6: TLS on the mTLS door (prod door offers 1.2 + 1.3; canary retired) ───────
 
 def _server_blocks(conf: str) -> list[str]:
     """Split the nginx http{} into its individual `server { ... }` blocks (brace-matched)."""
@@ -52,73 +52,38 @@ def _protos(block: str) -> list[str]:
     return m.group(1).split()
 
 
-def test_nginx_prod_door_pins_tls12_and_excludes_deprecated():
+def test_nginx_prod_door_offers_tls12_and_tls13_excludes_deprecated():
     conf = _read("nginx/nginx.conf.template")
     blocks = _server_blocks(conf)
     prod = [b for b in blocks if re.search(r"^\s*listen\s+8443\s+ssl", b, re.MULTILINE)]
     assert len(prod) == 1, "expected exactly one production listener (listen 8443 ssl)"
     protos = _protos(prod[0])
-    assert "TLSv1.2" in protos, "TLS 1.2 must be enabled on the production mTLS door"
-    # 1.3 is intentionally NOT offered on the PRODUCTION door yet: it 400'd valid client
-    # certs under `ssl_verify_client optional` on the deployed image. Promote it here only
-    # after the canary (below) confirms 1.3 client-cert auth on a live re-verify.
-    assert "TLSv1.3" not in protos, "TLS 1.3 stays deferred on the production door (S6)"
-    # And the deprecated versions must never be allowed.
-    assert "TLSv1.1" not in protos and "TLSv1" not in protos and "SSLv3" not in protos
-
-
-def test_nginx_canary_door_offers_tls13_for_reverify():
-    # The S6 canary: a SECOND listener (8444) that additionally offers TLS 1.3 so a live
-    # operator-agent can prove 1.3 client-cert auth on the deployed image. Still no
-    # deprecated protocols. Bound to loopback by docker-compose, not internet-exposed.
-    conf = _read("nginx/nginx.conf.template")
-    blocks = _server_blocks(conf)
-    canary = [b for b in blocks if re.search(r"^\s*listen\s+8444\s+ssl", b, re.MULTILINE)]
-    assert len(canary) == 1, "expected exactly one TLS 1.3 canary listener (listen 8444 ssl)"
-    protos = _protos(canary[0])
+    # S6 CLOSED (2026-08-30): the tls13-canary proved 1.3 client-cert auth on the deployed
+    # image, so the production door now offers BOTH TLS 1.2 and 1.3.
     assert "TLSv1.2" in protos and "TLSv1.3" in protos, \
-        "the canary door must offer BOTH TLS 1.2 and 1.3 (the whole point of S6 re-verify)"
+        "the production mTLS door must offer TLS 1.2 AND 1.3 (S6 promoted)"
+    # Deprecated versions must never be allowed.
     assert "TLSv1.1" not in protos and "TLSv1" not in protos and "SSLv3" not in protos
-    # It must still enforce mTLS (verify the client cert) — same door, just a higher TLS floor.
-    assert "ssl_verify_client optional" in canary[0]
-    assert "$ssl_client_verify != SUCCESS" in canary[0]
+    # The door must still enforce mTLS (verify the client cert + reject the unverified).
+    assert "ssl_verify_client optional" in prod[0]
+    assert "$ssl_client_verify != SUCCESS" in prod[0]
 
 
-def test_nginx_canary_matches_production_security_directives():
-    # The canary block is a deliberate copy of the production door (only listen + TLS
-    # version differ). Its value depends on it staying a FAITHFUL copy of every
-    # security-critical directive — the X-SSL-Client-* header strips (anti-spoof), the
-    # X-CP-Proxy-Auth injection (proof-of-proxy), the mTLS verify gate, and the /admin
-    # block. This guards against silent drift: harden the production door but forget the
-    # canary and the 8444 door quietly becomes a header-injection / identity-spoof path.
+def test_nginx_canary_door_retired():
+    # S6 is closed: the temporary :8444 canary listener that once offered 1.3 for the live
+    # re-verify was removed when 1.3 was promoted to :8443. Guard against any 8444 listener
+    # creeping back into the template.
     conf = _read("nginx/nginx.conf.template")
-    blocks = _server_blocks(conf)
-    prod = next(b for b in blocks if re.search(r"^\s*listen\s+8443\s+ssl", b, re.MULTILINE))
-    canary = next(b for b in blocks if re.search(r"^\s*listen\s+8444\s+ssl", b, re.MULTILINE))
-
-    def _security_lines(block: str) -> list[str]:
-        # Every header the door strips to "" (anti-spoof) + how it sets the proxy secret +
-        # the mTLS verify gate + the /admin lockout — normalized, order-independent.
-        lines = re.findall(r'proxy_set_header\s+\S+\s+"[^"]*";', block)
-        lines += re.findall(r'if\s*\(\$ssl_client_verify[^\)]*\)\s*\{\s*return\s+403;\s*\}', block)
-        lines += re.findall(r'location\s+/admin\s*\{\s*return\s+404;\s*\}', block)
-        return sorted(re.sub(r"\s+", " ", ln).strip() for ln in lines)
-
-    assert _security_lines(prod), "no security directives parsed from the production block"
-    assert _security_lines(canary) == _security_lines(prod), (
-        "canary door drifted from production: its X-SSL-Client-* strips / proxy-auth "
-        "injection / mTLS gate no longer match the :8443 door — keep the two in sync."
-    )
+    assert not re.search(r"^\s*listen\s+8444\s+ssl", conf, re.MULTILINE), \
+        "the :8444 TLS 1.3 canary listener was retired when 1.3 was promoted to :8443"
 
 
-def test_nginx_canary_published_to_loopback_by_default():
-    # The canary must NOT be internet-exposed by default: the compose publish defaults to a
-    # loopback host_ip so only an on-box (SSH) client can reach 8444 unless a lead opts in.
+def test_compose_has_no_canary_publish():
+    # The canary port publish (CP_CANARY_PUBLISH -> :8444) was removed with the canary door.
     compose = _read("docker-compose.yml")
-    m = re.search(r"CP_CANARY_PUBLISH:-([^}]+)\}:8444", compose)
-    assert m, "canary port 8444 must be published via a CP_CANARY_PUBLISH default"
-    assert m.group(1).startswith("127.0.0.1"), \
-        "canary default publish must bind loopback (127.0.0.1), not the internet"
+    assert "8444" not in compose, "no :8444 canary publish should remain in docker-compose.yml"
+    assert "CP_CANARY_PUBLISH" not in compose, \
+        "CP_CANARY_PUBLISH was retired with the canary door"
 
 
 # ── S7: CERT_TTL default agrees between .env.example and docker-compose.yml ─────
