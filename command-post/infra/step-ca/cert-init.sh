@@ -31,6 +31,56 @@ export STEPPATH CA_URL OUT_DIR PROVISIONER
 
 mkdir -p "${OUT_DIR}" "${STEPPATH}"
 
+# ── Dedicated LEAD CA + lead client cert (trust anchor for the separate nginx-lead ──
+# dashboard door). INDEPENDENT of the operator root_ca: the lead door trusts ONLY this
+# CA, so an operator's client cert (signed by root_ca) is rejected at the TLS layer
+# there, and a lead cert is rejected at the operator door — the two identities can never
+# cross doors. Generated OFFLINE with `step certificate create` (self-signed CA + leaf),
+# so it needs no CA authority and runs BEFORE the idempotent short-circuit below (which
+# would otherwise skip it whenever the operator cert set already exists — e.g. every
+# restart of a live box). Created ONCE, then left untouched, so the lead's already-imported
+# cert stays valid across rebuilds. NON-FATAL by construction: a failure here must NOT abort
+# cert-init (that would take the operator door down with it), so it is guarded in an `if`
+# (which suspends `set -e` for the body) and partial output is cleaned for a clean retry.
+_mk_lead_ca() {
+  # Each step is checked with `|| return 1`: this function runs as an `if` condition, which
+  # SUSPENDS `set -e` for its whole body, so a mid-sequence failure would otherwise be masked
+  # by a later command's exit status and leave partial lead material judged "good".
+  step certificate create "Hannibal CP Lead CA" \
+      "${OUT_DIR}/lead_ca.crt" "${OUT_DIR}/lead_ca.key" \
+      --profile root-ca --no-password --insecure \
+      --not-after "${LEAD_CA_TTL:-87600h}" --force || return 1
+  # Leaf default validity is only 24h — set it explicitly to the same long-lived TTL as
+  # the operators (rotation, not expiry, is the lead's kill switch: re-run mint-lead.sh).
+  step certificate create "lead" \
+      "${OUT_DIR}/lead.crt" "${OUT_DIR}/lead.key" \
+      --profile leaf --ca "${OUT_DIR}/lead_ca.crt" --ca-key "${OUT_DIR}/lead_ca.key" \
+      --no-password --insecure --not-after "${CERT_TTL}" --force || return 1
+  # PKCS#12 bundle (leaf + key + lead-CA chain) for one-click browser/OS import. Empty
+  # passphrase by default (Chrome/Windows accept it); set LEAD_P12_PASS to require one.
+  if [ -n "${LEAD_P12_PASS:-}" ]; then
+    _lpf="$(mktemp)"; printf '%s' "${LEAD_P12_PASS}" > "${_lpf}"
+    step certificate p12 "${OUT_DIR}/lead.p12" "${OUT_DIR}/lead.crt" "${OUT_DIR}/lead.key" \
+        --ca "${OUT_DIR}/lead_ca.crt" --password-file "${_lpf}" --force; _rc=$?
+    rm -f "${_lpf}"
+    [ "${_rc}" -eq 0 ] || return 1
+  else
+    step certificate p12 "${OUT_DIR}/lead.p12" "${OUT_DIR}/lead.crt" "${OUT_DIR}/lead.key" \
+        --ca "${OUT_DIR}/lead_ca.crt" --no-password --insecure --force || return 1
+  fi
+}
+if [ ! -f "${OUT_DIR}/lead_ca.crt" ]; then
+  echo "[cert-init] generating dedicated LEAD CA + lead client cert ..."
+  if _mk_lead_ca; then
+    echo "[cert-init]   lead CA + lead.p12 ready (import lead.p12 into the lead's browser)"
+  else
+    echo "[cert-init]   WARN: lead CA generation failed; the lead door will not start" \
+         "(operator door UNAFFECTED). Cleaning partial output for a clean retry next boot." >&2
+    rm -f "${OUT_DIR}/lead_ca.crt" "${OUT_DIR}/lead_ca.key" \
+          "${OUT_DIR}/lead.crt" "${OUT_DIR}/lead.key" "${OUT_DIR}/lead.p12"
+  fi
+fi
+
 # Push CERT_TTL to both provisioners' x509 max+default leaf duration. Idempotent
 # (each update no-ops if already set). $1 = provisioner-password file. Requires trust
 # already bootstrapped. Returns non-zero if ANY update failed, so the caller only

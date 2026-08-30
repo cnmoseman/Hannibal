@@ -45,5 +45,12 @@ fi
 docker compose run --rm --no-deps -T --entrypoint sh cert-init -c \
   'rm -f /certs/command-post.crt /certs/command-post.key /certs/trust.json'
 docker compose run --rm -T cert-init
-docker compose restart nginx                # only nginx terminates TLS
+docker compose restart nginx                # operator door terminates TLS with this cert
+# The optional LEAD door (nginx-lead) terminates TLS with the SAME server cert, so it must
+# also reload after a re-mint — but ONLY when it is actually running (deployments without the
+# lead door have no such container, and `restart` on a missing service errors).
+if [ -n "$(docker compose ps -q nginx-lead 2>/dev/null)" ]; then
+  docker compose restart nginx-lead
+  log "restarted nginx-lead (lead door) for the new cert"
+fi
 log "done; new cert:"; insp --short | sed 's/^/  /'

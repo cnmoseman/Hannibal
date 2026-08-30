@@ -79,6 +79,11 @@ services:
       # Public hostname for the server cert SANs (remote operators verify against
       # the team CA). Empty = in-network names only (lab). See docs/deploy-aws.md.
       SERVER_FQDN: ${SERVER_FQDN:-}
+      # Consumed by the lead-CA block in cert-init.sh. MUST be listed here — Compose uses
+      # .env only for ${..} substitution and never injects it into the container otherwise,
+      # so an unlisted LEAD_P12_PASS would be silently ignored (lead.p12 left passphrase-less).
+      LEAD_P12_PASS: ${LEAD_P12_PASS:-}
+      LEAD_CA_TTL: ${LEAD_CA_TTL:-87600h}
     volumes:
       - certs:/certs                 # rw — cert-init is the sole writer
       - stepca:/stepca:ro            # ro — read the CA root to bootstrap trust
@@ -109,6 +114,30 @@ services:
       - ./nginx/nginx.conf.template:/etc/nginx/nginx.conf.template:ro
     # Substitute ONLY $CP_PROXY_SECRET (every other $nginx_var is left intact), then run.
     command: ["/bin/sh", "-c", "envsubst '$$CP_PROXY_SECRET' < /etc/nginx/nginx.conf.template > /etc/nginx/nginx.conf && exec nginx -g 'daemon off;'"]
+    depends_on:
+      cert-init:
+        condition: service_completed_successfully
+      command-post:
+        condition: service_started
+    networks: [cp-net]
+
+  # ── LEAD dashboard door. A SEPARATE container from the operator `nginx` above, on ─
+  #    its own published port, so a change or misconfig here can NEVER take the live
+  #    operator push door down (deploy it with `up -d nginx-lead`, never touching nginx).
+  #    mTLS-gated by a DEDICATED lead CA (cert-init writes /certs/lead_ca.crt): an
+  #    operator cert is rejected at the handshake, so only a lead reaches the dashboard.
+  #    The config is mounted directly as nginx.conf — no envsubst, no secret to inject.
+  #    If /certs/lead_ca.crt is absent (cert-init's non-fatal lead-CA step failed) this
+  #    container just restart-loops; the operator door is unaffected.
+  nginx-lead:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      # Public lead door. Internal listener is 8444; only the external port changes.
+      - "${CP_LEAD_PORT:-8219}:8444"
+    volumes:
+      - certs:/certs:ro
+      - ./nginx/nginx-lead.conf:/etc/nginx/nginx.conf:ro
     depends_on:
       cert-init:
         condition: service_completed_successfully
