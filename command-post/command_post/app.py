@@ -388,6 +388,25 @@ class MemoryStore:
         self._leads[username] = password_hash
         return True
 
+    def update_lead(self, username: str, *, new_username: str | None = None,
+                    new_password_hash: str | None = None) -> bool:
+        """Rename a lead and/or set its password. False if the lead is missing, there is
+        nothing to change, or the new username is taken by a DIFFERENT account. Twins
+        PgStore.update_lead (which returns False on an empty SET)."""
+        if username not in self._leads:
+            return False
+        renaming = bool(new_username and new_username != username)
+        if not renaming and new_password_hash is None:
+            return False  # nothing to change
+        if renaming and new_username in self._leads:
+            return False
+        h = new_password_hash if new_password_hash is not None else self._leads[username]
+        target = new_username if renaming else username
+        if renaming:
+            del self._leads[username]
+        self._leads[target] = h
+        return True
+
     def list_operators(self) -> list[dict]:
         """Roster for the admin view: each known operator with its engagements.
         Derived from live trust/RBAC state (MemoryStore has no status column, so
@@ -1548,6 +1567,57 @@ def create_app() -> FastAPI:
             {"cert": signed.cert_pem, "ca": signed.ca_pem, "operator_id": operator_id}, 200)
 
     # -- admin: operator management (named lead auth) -----------------------
+    _LEAD_USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+    @app.post("/admin/account")
+    async def update_lead_account(request: Request,
+                                  lead: str = Depends(require_lead)) -> JSONResponse:
+        """Change the authenticated lead's OWN username and/or password. Requires the
+        current password (re-verified here, not just the Basic session). At least one of
+        new_username / new_password must be supplied. A successful change invalidates the
+        current Basic credentials, so the browser re-prompts with the new ones."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        current = body.get("current_password") or ""
+        new_username = (body.get("new_username") or "").strip()
+        new_password = body.get("new_password") or ""
+        if new_username == lead:
+            new_username = ""   # typing your own current username is not a rename
+        # Re-verify the CURRENT password against this lead before any change.
+        rec = store.find_lead(lead)
+        if not rec or not leads.verify_password(current, rec["password_hash"]):
+            return JSONResponse({"error": "current password is incorrect"}, 403)
+        if not new_username and not new_password:
+            return JSONResponse({"error": "nothing to change"}, 400)
+        if new_username:
+            if not _LEAD_USER_RE.match(new_username):
+                return JSONResponse(
+                    {"error": "username must be 1-64 chars of A-Z a-z 0-9 . _ -"}, 400)
+            if new_username != lead and store.find_lead(new_username):
+                return JSONResponse({"error": "username already taken"}, 409)
+        new_hash = None
+        if new_password:
+            if len(new_password) < 8:
+                return JSONResponse(
+                    {"error": "new password must be at least 8 characters"}, 400)
+            new_hash = leads.hash_password(new_password)
+        ok = store.update_lead(lead, new_username=(new_username or None),
+                               new_password_hash=new_hash)
+        if not ok:
+            return JSONResponse({"error": "update failed (username may be taken)"}, 409)
+        # Record the change in the append-only management chain (never the secret itself),
+        # and drop the 60s lead-cache so the OLD credentials stop authenticating at once.
+        audit.append(store.audit, _now(), lead, "lead_account_update", {
+            "renamed_to": new_username or None, "password_changed": bool(new_hash),
+        })
+        _lead_cache.clear()
+        return JSONResponse({"ok": True, "username": new_username or lead,
+                             "renamed": bool(new_username)})
+
     @app.post("/admin/operators")
     async def create_operator(request: Request,
                               lead: str = Depends(require_lead)) -> JSONResponse:

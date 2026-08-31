@@ -650,6 +650,15 @@ _PAGE = r"""<!doctype html>
   .tsw.active{border-color:#fff;box-shadow:0 0 0 1px rgba(0,0,0,0.35);}
   .notif-row{display:flex;align-items:center;gap:10px;margin-bottom:7px;font-size:12px;color:var(--text-secondary);}
   .notif-row input[type="checkbox"]{accent-color:var(--bronze);}
+  /* lead-account form */
+  .srow input[type="text"],.srow input[type="password"]{background:var(--bg-surface);color:var(--text-primary);
+    border:1px solid var(--border);border-radius:6px;padding:5px 8px;font-size:13px;font-family:inherit;min-width:200px;}
+  .acct-save{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);border-radius:6px;
+    padding:6px 14px;font-size:13px;cursor:pointer;font-family:var(--font-mono);letter-spacing:0.04em;}
+  .acct-save:hover{border-color:var(--accent-text);color:var(--accent-text);}
+  .acct-msg{font-size:12px;color:var(--text-muted);}
+  .acct-msg.ok{color:var(--accent-text);}
+  .acct-msg.err{color:var(--danger,#c0392b);}
   .notif-main{font-weight:500;color:var(--text-primary);}
   .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
   @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
@@ -1922,7 +1931,14 @@ function renderSettingsPanel(){
       <div class="srow"><label>Date format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
       <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div>
       <div class="srow"><label>Timezone</label><select onchange="_setTz(this.value);_refreshTimestamps()">${zSel}</select></div></div>`
-    +`<div class="sgroup"><div class="sgroup-h">${GK('Notifications')}</div>${nHtml}</div>`;
+    +`<div class="sgroup"><div class="sgroup-h">${GK('Notifications')}</div>${nHtml}</div>`
+    +`<div class="sgroup"><div class="sgroup-h">${GK('Lead account')}</div>
+      <div class="srow"><label>New username</label><input id="acct_user" type="text" placeholder="(blank = keep)" autocomplete="username"></div>
+      <div class="srow"><label>New password</label><input id="acct_pw" type="password" placeholder="(blank = keep)" autocomplete="new-password"></div>
+      <div class="srow"><label>Confirm</label><input id="acct_pw2" type="password" autocomplete="new-password"></div>
+      <div class="srow"><label>Current password</label><input id="acct_cur" type="password" autocomplete="current-password"></div>
+      <div class="srow"><label></label><button class="acct-save" onclick="_submitAccount()">Save account</button></div>
+      <div class="srow"><label></label><span id="acct_msg" class="acct-msg"></span></div></div>`;
   document.getElementById('settings_title').innerHTML=GK('Settings');
 }
 function _pickMode(m){_saveMode(m);_applyMode(m);renderSettingsPanel();}
@@ -1931,6 +1947,29 @@ async function _toggleNotif(on){
   if(on){const ok=await _enableNotif();if(!ok){_setNotifOn(false);}}
   else _setNotifOn(false);
   renderSettingsPanel();}
+async function _submitAccount(){
+  const u=document.getElementById('acct_user').value.trim();
+  const p=document.getElementById('acct_pw').value;
+  const p2=document.getElementById('acct_pw2').value;
+  const cur=document.getElementById('acct_cur').value;
+  const msg=document.getElementById('acct_msg');
+  const say=(t,cls)=>{msg.className='acct-msg'+(cls?' '+cls:'');msg.textContent=t;};
+  if(!u&&!p){say('Enter a new username or password.','err');return;}
+  if(p&&p!==p2){say('Passwords do not match.','err');return;}
+  if(!cur){say('Enter your current password to confirm.','err');return;}
+  try{
+    const r=await fetch('/admin/account',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({current_password:cur,new_username:u,new_password:p})});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok){say(d.error||('Failed ('+r.status+')'),'err');return;}
+    ['acct_user','acct_pw','acct_pw2','acct_cur'].forEach(id=>{document.getElementById(id).value='';});
+    // The old Basic credentials are now invalid. fetch() polls would just 401 silently, so
+    // force a top-level reload: that navigation 401s and the browser shows its native sign-in
+    // prompt for the new credentials.
+    say('Saved. Reloading to sign in again with your new credentials...','ok');
+    setTimeout(()=>location.reload(),1500);
+  }catch(e){say('Network error.','err');}
+}
 function _refreshTimestamps(){if(TAB==='overview')refresh();if(TAB==='coverage')loadCoverage();}
 // ── init ────────────────────────────────────────────────────────────────────
 _loadMode();_loadAccent();_wirePicker();

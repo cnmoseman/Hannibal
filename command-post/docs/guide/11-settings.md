@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / Settings
 
-**What it is.** The dashboard's personalization panel, opened from the **gear** in the sub-bar. It holds three groups: **Appearance** (light/dark/beige mode and a 36-swatch accent palette), **Time & Locale** (date and clock format), and **Notifications** (desktop alerts on key changes). Everything here is **browser-local**: stored in `localStorage`, applied instantly, and sent to no server. Switching browsers or machines carries none of it, and none of it affects any operator or any data.
+**What it is.** The dashboard's personalization panel, opened from the **gear** in the sub-bar. It holds four groups: **Appearance** (light/dark/beige mode and a 36-swatch accent palette), **Time & Locale** (date and clock format), **Notifications** (desktop alerts on key changes), and **Lead account** (change your own dashboard username and password). The first three are **browser-local**: stored in `localStorage`, applied instantly, and sent to no server, so switching browsers or machines carries none of them. **Lead account** is the one exception; it changes your server-side login, so it posts to the server.
 
 ## Appearance
 
@@ -45,13 +45,21 @@ Each event type defaults on (once the main toggle is enabled). Detection works b
 > [!NOTE]
 > If the browser has **blocked** notifications for the site, the panel shows a "blocked: allow in site settings" message instead of the toggles. The browser's permission is the outer gate; the in-app toggle only works once permission is granted.
 
+## Lead account
+
+The one group that is not browser-local. It changes your **own** lead login for the dashboard, so it posts to the server (`POST /admin/account`) instead of writing `localStorage`.
+
+Enter a **new username**, a **new password** (with a confirmation), or both, then your **current password** to confirm, and Save. Leave a field blank to keep it. The rules: a username is 1 to 64 characters of letters, digits, and `. _ -`; a password is at least 8 characters; a username already taken by another lead is refused.
+
+A successful change invalidates your current browser session, so the dashboard prompts you to sign in again with the new credentials. This is self-service for the signed-in lead only. It does not add or remove other lead accounts. See [Security model](14-security-model.md) for how lead auth works.
+
 ## Where it all lives
 
-Every setting is a `localStorage` key under the `cp.*` namespace: `cp.mode`, `cp.beige`, `cp.accent`, `cp.datefmt`, `cp.timefmt`, `cp.notif`, and `cp.notif.{findings,kev,operators,coverage}`. There is no server round-trip and no account association; the panel is purely a rendering-side preference store.
+Every Appearance, Locale, and Notification setting is a `localStorage` key under the `cp.*` namespace: `cp.mode`, `cp.beige`, `cp.accent`, `cp.datefmt`, `cp.timefmt`, `cp.notif`, and `cp.notif.{findings,kev,operators,coverage}`. Those have no server round-trip. The **Lead account** group is the exception: it stores nothing locally and posts your change to the server.
 
 ## Tips & gotchas
 
-- **Nothing here touches the server or operators.** Appearance, locale, and notifications are yours, in your browser, only.
+- **Only Lead account touches the server.** Appearance, locale, and notifications are yours, in your browser, only. Changing your lead username or password is the one action here that reaches the server, and it affects only your own login.
 - **Beige needs the Konami code.** If you can't find Beige in the mode picker, you haven't unlocked it yet.
 - **Notifications need two yeses.** The browser must grant permission *and* the in-app toggle must be on. A blocked browser permission overrides the toggle.
 - **Clearing site data resets everything.** Wiping `localStorage` returns the dashboard to dark / bronze-normal / ISO / 24-hour / notifications-off.

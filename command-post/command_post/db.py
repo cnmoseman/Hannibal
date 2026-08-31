@@ -503,6 +503,32 @@ class PgStore:
             (username, password_hash))
         return bool(rows)
 
+    def update_lead(self, username: str, *, new_username: str | None = None,
+                    new_password_hash: str | None = None) -> bool:
+        """Rename a lead and/or set its password in one UPDATE. False if the source
+        username does not exist or the new username collides with another account (PK
+        unique violation). Only the column fragments are interpolated (never user data);
+        every value is bound. Twins MemoryStore.update_lead."""
+        sets: list[str] = []
+        params: list = []
+        if new_username and new_username != username:
+            sets.append("username = %s")
+            params.append(new_username)
+        if new_password_hash is not None:
+            sets.append("password_hash = %s")
+            params.append(new_password_hash)
+        if not sets:
+            return False
+        params.append(username)
+        try:
+            rows = self._all(
+                f"UPDATE lead_accounts SET {', '.join(sets)} "
+                "WHERE username = %s RETURNING username",
+                tuple(params))
+        except psycopg.errors.UniqueViolation:
+            return False
+        return bool(rows)
+
     def list_operators(self) -> list[dict]:
         rows = self._all(
             "SELECT o.id, o.status, "
