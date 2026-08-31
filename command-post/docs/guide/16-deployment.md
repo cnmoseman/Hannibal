@@ -14,6 +14,7 @@ The CP is a small set of containers on one private network, in a deliberate depe
 | **step-ca** | The team certificate authority; self-initializes on first boot. |
 | **cert-init** | A one-shot (runs as root) that mints the CA root, the server cert, and the operator leaf certs, writes `trust.json`, and **exits 0**. |
 | **nginx** | Terminates mTLS on `:8443`, strips forged identity headers, injects the proxy-auth secret, and reverse-proxies to the app. |
+| **nginx-lead** | Optional. A separate terminator that fronts the lead dashboard with mTLS on `CP_LEAD_PORT` (default `8219`) so a lead reaches it in a browser without an SSH tunnel. Verifies a dedicated lead CA, runs apart from the operator `nginx`. Start it only when you want the browser door (see the [runbook](../deploy-aws.md) §12). |
 | **command-post** | The FastAPI app: the API + the dashboard, on plain HTTP behind nginx. Applies any pending migrations at boot. |
 | **signer** | The internal-only CSR-signing sidecar, the sole holder of a signing credential. |
 | **operator-alice / -bob** | One-shot **dev** client agents that push a sample batch and exit. Not for production. |
@@ -31,7 +32,7 @@ This is a **stateful, single-instance** design: the team CA and the Postgres dat
 | `make e2e` | The full end-to-end acceptance script. |
 
 > [!IMPORTANT]
-> On a real server bring up only the server services (`docker compose up -d --build postgres step-ca cert-init nginx command-post signer`), never a bare `make up`, which also starts the dev operator agents. And remember `make down` deletes data; losing the `stepca`/`certs` volumes means re-issuing the CA and every operator cert.
+> On a real server bring up only the server services (`docker compose up -d --build postgres step-ca cert-init nginx command-post signer`), never a bare `make up`, which also starts the dev operator agents. Add `nginx-lead` to that list if you want the optional lead browser door. And remember `make down` deletes data; losing the `stepca`/`certs` volumes means re-issuing the CA and every operator cert.
 
 ## The compose overlays
 
@@ -43,7 +44,7 @@ This is a **stateful, single-instance** design: the team CA and the Postgres dat
 step-ca issues long-lived (10y) server certs, and the cert's SAN must match the public IP operators connect to. On a fixed IP the cert needs no attention; but on a cloud box whose public IP can change on stop/start, `scripts/cp-cert-refresh.sh` keeps the SAN current:
 
 - It reads the box's current public IP from cloud instance metadata (IMDSv2).
-- It re-mints the server cert **when** the SAN is stale (the IP changed), or as a safety net if the cert is within 8h of expiry (rare on a 10y cert), then reloads nginx.
+- It re-mints the server cert **when** the SAN is stale (the IP changed), or as a safety net if the cert is within 8h of expiry (rare on a 10y cert), then reloads nginx (and `nginx-lead`, the optional lead door, when it is running, since it terminates TLS with the same cert).
 - A systemd timer runs it at boot and every 6 hours.
 
 So the **server half** of an IP change is automatic. Trust is by fingerprint, not hostname, so operators never re-enroll. At most a lead tells them the new IP, a one-field change on their side. An Elastic/static IP avoids even that.

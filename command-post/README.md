@@ -98,9 +98,10 @@ tamper; `cursor.page` pages correctly at boundaries; `is_trusted` rejects unknow
 
 `docker-compose.yml` runs the full stack on a private network: `postgres`; `step-ca` + `cert-init`
 (CA bootstrap and server/operator cert issuance); `nginx` (the mTLS terminator door); `command-post`
-(the FastAPI aggregator); `signer` (mints operator leaves on enrollment); and two demo operator
-agents (`operator-alice`, `operator-bob`). The `Makefile` exposes `test`, `up`, `down`, and
-`ca-bootstrap`.
+(the FastAPI aggregator); `signer` (mints operator leaves on enrollment); an optional `nginx-lead`
+(a second terminator that fronts the lead dashboard in a browser over mTLS, see the runbook §12);
+and two demo operator agents (`operator-alice`, `operator-bob`). The `Makefile` exposes `test`,
+`up`, `down`, and `ca-bootstrap`.
 
 The stack runs in production via `docker compose up -d`. On the box the deploy is git-based: fetch
 the deployed branch, `git reset --hard`, then `docker compose up -d` rebuilds only what changed.

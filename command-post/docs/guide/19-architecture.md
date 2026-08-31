@@ -23,9 +23,10 @@
 ```
 
 - **nginx** terminates operator mTLS, strips forged identity headers, injects the proxy-auth secret, and reverse-proxies to the app. It also 404s `/admin` on the operator door.
+- **nginx-lead** (optional) is a second, separate nginx that fronts the lead dashboard with mTLS on `CP_LEAD_PORT` (default `8219`), so a lead reaches the board in a browser without an SSH tunnel. It verifies a **dedicated lead CA** (not the operator root), strips every operator identity header, and sends no proxy secret, so it reaches only the human Basic-auth surface. It runs apart from the operator `nginx`, so a change to it cannot take the operator push door down. In the diagram above the lead reaches command-post either directly over an SSH tunnel or through this door.
 - **command-post** is one FastAPI process serving the API and the server-rendered dashboard. It holds no CA credential.
 - **signer** is the only holder of a signing credential, internal-only, with its own CN/SAN policy and bearer secret.
-- **step-ca** is the team CA. **Postgres** is the durable store. Everything but nginx stays on the private network.
+- **step-ca** is the team CA. **Postgres** is the durable store. Everything but nginx (and the optional nginx-lead door) stays on the private network.
 
 ## The pure-core keystone
 

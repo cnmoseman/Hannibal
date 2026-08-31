@@ -61,7 +61,7 @@ The proxy secret is the fix that closes operator impersonation: without it, anyo
 
 ### Compose / other-service variables (`.env.example`)
 
-These are consumed by the other containers, not by `config.py` directly: `POSTGRES_USER`/`_PASSWORD`/`_DB`; `CA_NAME`, `CA_PROVISIONER`, `CA_URL`, `CERT_TTL`, `STEPCA_INIT_PASSWORD` (**secret**: protects the CA signing key); `SIGNER_TOKEN`, `SIGNER_PROVISIONER`; `SERVER_FQDN` (public host folded into the server cert's SANs); `CP_PUBLIC_PORT` (host-published port, default `8443`); `MINIO_ROOT_USER`/`_PASSWORD`; and the `LOCALSTACK_*` dev AWS mock (irrelevant on real AWS).
+These are consumed by the other containers, not by `config.py` directly: `POSTGRES_USER`/`_PASSWORD`/`_DB`; `CA_NAME`, `CA_PROVISIONER`, `CA_URL`, `CERT_TTL`, `STEPCA_INIT_PASSWORD` (**secret**: protects the CA signing key); `SIGNER_TOKEN`, `SIGNER_PROVISIONER`; `SERVER_FQDN` (public host folded into the server cert's SANs); `CP_PUBLIC_PORT` (operator door's host-published port, default `8443`); `CP_LEAD_PORT` (optional lead browser door's host port, default `8219`) with `LEAD_P12_PASS`/`LEAD_CA_TTL` (optional lead-cert generation, consumed by cert-init); `MINIO_ROOT_USER`/`_PASSWORD`; and the `LOCALSTACK_*` dev AWS mock (irrelevant on real AWS).
 
 ## The fail-closed production guard
 

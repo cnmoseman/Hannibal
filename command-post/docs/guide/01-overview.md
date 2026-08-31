@@ -24,6 +24,8 @@ Everything about the CP's security follows from one split: **two roles, two door
 
 An operator can never add a user or assign work; a lead never needs a client cert to manage the team. This split is the backbone the rest of the guide keeps returning to. See [Security model](14-security-model.md) for how the doors are actually wired.
 
+> The lead door can optionally sit behind a browser mTLS front (`nginx-lead`) for tunnel-free dashboard access. That client cert gates the transport, not the role: management is still lead-password auth, and the cert comes from a dedicated lead CA that operator certs cannot pass. See [Security model](14-security-model.md).
+
 ## The engagement-centric model
 
 Everything in the CP hangs off an **engagement**: one authorized testing effort with its own findings, operators, assignments, and audit trail. The dashboard's engagement picker switches the whole board. An operator may push only to engagements it is **enrolled** in; that engagement-scoped RBAC is checked server-side on every push. See [Core concepts](04-core-concepts.md) for the vocabulary.

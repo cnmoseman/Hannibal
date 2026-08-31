@@ -11,7 +11,25 @@ Everything follows from the split introduced in [Overview](01-overview.md):
 - **The lead door**: the app's own port. HTTP Basic against **named lead accounts** (PBKDF2-hashed, per-account salt). All `/admin/*` management lives here.
 - **The operator door**: nginx on `:8443`, terminating **mTLS**. Identity is the client cert. All `/v1/*` operator actions live here, RBAC-scoped to the operator.
 
-nginx also **blocks `/admin` on the operator door** (returns 404 there), so even a valid operator cert can't reach management. And the lead door is never exposed publicly. It's reached locally or via SSH tunnel.
+nginx also **blocks `/admin` on the operator door** (returns 404 there), so even a valid operator cert can't reach management. The app's own lead port stays private: it binds to loopback and is reached on the box or through an SSH tunnel.
+
+## Reaching the lead door
+
+The lead surface is Basic-auth gated wherever it is reached, so there are two fronts, and you choose per deployment:
+
+- **SSH tunnel** to the loopback lead port (`127.0.0.1:8009`). No extra certs; the SSH key is the outer auth. This is the default.
+- **The lead browser door** (optional): a **separate** nginx container, `nginx-lead`, on its own public port (`CP_LEAD_PORT`, default `8219`). It fronts the same lead surface with TLS plus a **client cert**, so a lead reaches the dashboard in a browser with no tunnel. It runs apart from the operator door, so a change to it cannot take the operator push door down.
+
+### The dedicated lead CA
+
+The lead browser door verifies the client cert against a **dedicated lead CA** (`/certs/lead_ca.crt`), which is **independent of the operator root**. cert-init generates it once, offline, alongside a single lead leaf and a PKCS#12 bundle. Two things follow:
+
+- An **operator** cert (signed by the operator root) is rejected at the lead door's TLS handshake, and a **lead** cert is rejected at the operator door. The two identities can never cross doors.
+- The lead browser door confers **no operator identity**. It strips every `X-SSL-Client-*` header and sends no proxy secret, so it can only reach the human Basic-auth surface and can never be used to forge an operator push.
+
+Today the lead CA signs a single lead leaf, so all leads share one cert. Rotating it with `mint-lead.sh --rotate` invalidates every lead cert at once, and there is no per-lead revocation yet (tracked as a hardening follow-up in the [runbook](../deploy-aws.md) §11).
+
+So the lead browser door adds a second factor: a lead needs both the lead **cert** and the lead **password**. It does not weaken the operator impersonation guard described below.
 
 ## Establishing mTLS identity
 
