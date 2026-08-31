@@ -133,8 +133,9 @@ services:
     image: nginx:alpine
     restart: unless-stopped
     ports:
-      # Public lead door. Internal listener is 8444; only the external port changes.
-      - "${CP_LEAD_PORT:-8219}:8444"
+      # Public lead door. Internal listener is 8445 (kept off the retired TLS 1.3 canary
+      # port so the canary-retirement guard stays simple). Only the external port changes.
+      - "${CP_LEAD_PORT:-8219}:8445"
     volumes:
       - certs:/certs:ro
       - ./nginx/nginx-lead.conf:/etc/nginx/nginx.conf:ro
