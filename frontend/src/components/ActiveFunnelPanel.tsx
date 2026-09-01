@@ -710,7 +710,8 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
       )}
       {rows.map(e => {
         const isOpen = open.has(e.id);
-        const ok = e.exit_code === 0 || e.exit_code == null;
+        const ok = e.exit_code === 0;
+        const unknownExit = e.exit_code == null;
         return (
           <div key={e.id} style={{ border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8, overflow: 'hidden', background: 'var(--bg-surface)' }}>
             <div onClick={() => setOpen(s => { const n = new Set(s); n.has(e.id) ? n.delete(e.id) : n.add(e.id); return n; })}
@@ -718,9 +719,9 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
                 borderBottom: isOpen ? '1px solid var(--border)' : 'none', background: 'var(--bg-black)' }}>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)', flex: '0 0 auto' }}>{e.timestamp?.replace('T', ' ').slice(0, 19)}</span>
               <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 6px', borderRadius: 999, flex: '0 0 auto',
-                color: ok ? 'var(--green)' : 'var(--red)',
-                border: `1px solid color-mix(in srgb, ${ok ? 'var(--green)' : 'var(--red)'} 45%, transparent)` }}>
-                exit {e.exit_code ?? 0}
+                color: unknownExit ? 'var(--text-muted)' : ok ? 'var(--green)' : 'var(--red)',
+                border: `1px solid color-mix(in srgb, ${unknownExit ? 'var(--text-muted)' : ok ? 'var(--green)' : 'var(--red)'} 45%, transparent)` }}>
+                exit {e.exit_code ?? '—'}
               </span>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{e.command}</span>
               <button onClick={ev => { ev.stopPropagation(); copy(e.id, e.command ?? ''); }}
@@ -2038,70 +2039,6 @@ function Stat({ label, value, sub, dot, first }: { label: string; value: number;
 
 // Compact Shodan enrichment row under a host: open ports as chips + a known-CVE badge
 // (the vuln list on hover). Passive intel from Shodan's DB, distinct from live findings.
-function ShodanChips({ s }: { s: ShodanData }) {
-  const label = <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', letterSpacing: '0.04em' }}>Shodan</span>;
-  const ports = s.ports ?? [];
-  const vulns = s.vulns ?? [];
-  const tags = s.tags ?? [];
-  // Fallbacks (rate-limit / error / no data) render as a muted tag too, so the row reads
-  // consistently instead of switching between chips and bare text.
-  if (!ports.length && !vulns.length && !tags.length) {
-    const msg = s.error ?? 'no exposed ports';
-    return (
-      <div style={{ display: 'flex', gap: 5, marginTop: 4, alignItems: 'center' }}
-        title="Shodan (passive) lookup by IP. 429 = Shodan rate-limited the query — re-run in a moment.">
-        {label}<Chip label={msg} />
-      </div>
-    );
-  }
-  const shown = ports.slice(0, 12);
-  // Colour the CVE badge by the worst CVSS Shodan gave us (from the keyed depth tier).
-  const cvssVals = s.cvss ? Object.values(s.cvss) : [];
-  const maxCvss = cvssVals.length ? Math.max(...cvssVals) : null;
-  // Colour by the worst CVSS; when nothing is graded yet (no CVSS), stay neutral rather than
-  // red — an un-graded set shouldn't masquerade as critical. Run ▲ CVE severity to grade.
-  const cveColor = maxCvss == null ? 'var(--text-muted)' : maxCvss >= 7 ? 'var(--red)' : maxCvss >= 4 ? 'var(--yellow)' : 'var(--text-secondary)';
-  const cveList = (s.cvss && Object.keys(s.cvss).length
-    ? Object.entries(s.cvss).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} (CVSS ${v})`)
-    : vulns).join(', ');
-  // Depth details (services/tech/TLS) live in the hover so the row stays compact.
-  const detail = [
-    s.sources?.length ? `via ${s.sources.join('+')}` : '',
-    (s.services ?? []).filter(x => x.product).slice(0, 4).map(x => `${x.product}${x.version ? ' ' + x.version : ''}`).join(', '),
-    s.http?.components?.length ? `tech: ${s.http.components.slice(0, 6).join(', ')}` : '',
-    s.tls?.jarm ? `JARM ${s.tls.jarm.slice(0, 12)}…` : '',
-  ].filter(Boolean).join(' · ');
-  return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4, alignItems: 'center' }}
-      title={`Shodan (passive), by IP — ports/services from Shodan's DB; CVEs/tags are known intel, not a live finding.${detail ? '\n' + detail : ''}`}>
-      {label}
-      {shown.map(p => <Chip key={p} label={String(p)} />)}
-      {ports.length > shown.length && (
-        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>+{ports.length - shown.length}</span>
-      )}
-      {tags.map(t => <Chip key={t} label={t} color="var(--purple-bright)" />)}
-      {vulns.length > 0 && maxCvss != null && (
-        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: cveColor, fontVariantNumeric: 'tabular-nums' }} title={cveList}>CVSS {maxCvss.toFixed(1)}</span>
-      )}
-      {vulns.slice(0, 10).map(cve => {
-        const c = s.cvss?.[cve];
-        const col = c == null ? 'var(--text-muted)' : c >= 7 ? 'var(--red)' : c >= 4 ? 'var(--yellow)' : 'var(--text-secondary)';
-        return (
-          <a key={cve} href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(cve)}`} target="_blank" rel="noreferrer"
-            title={`${cve}${c != null ? ` · CVSS ${c}` : ''} — open in the NVD`}
-            style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 7px', borderRadius: 999, textDecoration: 'none',
-              color: col, border: `1px solid color-mix(in srgb, ${col} 45%, transparent)` }}>
-            {cve}
-          </a>
-        );
-      })}
-      {vulns.length > 10 && (
-        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>+{vulns.length - 10}</span>
-      )}
-    </div>
-  );
-}
-
 // Small tag. Neutral (bg-surface + border) by default; pass `color` to tint the border
 // and text (used to keep the HTTP-status colour semantics: green 2xx / yellow 3xx / red 4xx+).
 function Chip({ label, color }: { label: string; color?: string }) {
@@ -2292,18 +2229,6 @@ function TechChip({ t, onDark }: { t: string; onDark?: boolean }) {
 // A recognized product/service (Server banner, favicon, or header/cookie signature). Stronger
 // identity than a detected tech, so it reads as an accent-tinted chip. The tooltip explains the
 // inferred role (which nudges Priority) and where the match came from.
-function FingerprintChip({ f }: { f: { product: string; role: string | null; source: string } }) {
-  const title = `Identified from the ${f.source} signature`
-    + (f.role ? `. Role: ${f.role} — nudges Priority.` : '. Label only.');
-  return (
-    <span title={title} style={{
-      fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '2px 8px', borderRadius: 4, cursor: 'default',
-      color: 'var(--purple-bright)', background: 'var(--purple-bg)',
-      border: '1px solid rgba(var(--purple-rgb), 0.4)',
-    }}>◎ {f.product}</span>
-  );
-}
-
 // Screenshot (picture) icon at a given px size — same glyph everywhere, just scaled (the
 // per-port sub-rows use a smaller one so they read as a lighter-weight version of the host row).
 function picIcon(size = 14) {
@@ -2411,28 +2336,7 @@ function StatusCell({ n, onFields }: { n: FunnelNode; onFields: (v: string, f: N
 // Network owner cell: the AS org announcing the route + an on-prem/cloud tag (Team Cymru).
 // on-prem is highlighted (often a better target); cloud/CDN is muted. Org truncates; full
 // value + ASN on hover.
-function OwnerCell({ n }: { n: FunnelNode }) {
-  if (!n.hosting && !n.net_org) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
-  const onPrem = n.hosting === 'on-prem';
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 2, maxWidth: 150 }}
-      title={`${n.net_org || 'unknown owner'}${n.net_asn ? ` (AS${n.net_asn})` : ''} — ${n.hosting || 'unknown'}`}>
-      {n.hosting && n.hosting !== 'unknown' && <Chip label={onPrem ? 'On-Prem' : 'Cloud'} color={onPrem ? 'var(--green)' : undefined} />}
-      {n.net_org && (
-        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
-          whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.3 }}>{n.net_org}</span>
-      )}
-    </div>
-  );
-}
-
 // CDN provider fronting the host (from the httpx probe). Blank when no CDN was detected.
-function CdnCell({ n }: { n: FunnelNode }) {
-  const name = (n.cdn_name || '').trim();
-  if (!name && !n.cdn) return <span style={{ color: 'var(--text-muted)' }}>—</span>;
-  return <Chip label={name || 'CDN'} />;
-}
-
 // A small accent dot marking a field the operator manually overrode (survives re-probes).
 function EditedDot() {
   return <span title="Manually edited — survives stage re-runs"
@@ -2873,6 +2777,8 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
     if (!onOpenDossier) return;
     const t = e.target as HTMLElement;
     if (t.closest('button, a, input, select, textarea, label, .af-editable, [data-norow]')) return;
+    // don't hijack the click that ends a text-selection drag (mouseup fires a click)
+    if (String(window.getSelection?.() ?? '').length > 0) return;
     onOpenDossier('overview');
   };
   // Keyboard equivalent of the row-click (the row is role=button/tabbable): Enter/Space opens the
