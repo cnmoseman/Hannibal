@@ -633,6 +633,12 @@ export interface ShodanData {
   http?: { title?: string; server?: string; waf?: string; components?: string[] };
   tls?: { jarm?: string; issuer?: string; expires?: string };
   cvss?: Record<string, number>;
+  // Per-CVE grading metadata written by the CVE-severity / version-CVE steps (keyed by
+  // upper-case CVE id) — matches stages.enrich_cve_severity's cve_meta store.
+  cve_meta?: Record<string, {
+    cvss?: number | null; severity?: string | null; category?: string | null; kev?: boolean;
+    epss?: number | null; trending?: boolean | null; exploited?: boolean | null;
+  }>;
   error?: string;
 }
 export interface FunnelState {

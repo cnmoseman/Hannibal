@@ -1447,6 +1447,31 @@ body.osint-screens-open .center-watermark { display: none; }
    the modal's translucent backdrop. */
 body.af-codex-open .center-watermark { display: none; }
 
+/* ── Host dossier brand marks (case-file seal) ─────────────────────────────
+   Same mono-glyph technique as the global brand wash, but scoped INSIDE the
+   dossier modal so it survives the wash-suppression that hides .center-watermark
+   whenever a modal/backdrop is open. The card is position:relative; the seal sits
+   at z-index -1 so it rides behind the content and is clipped by the card edge. */
+.dossier-seal {
+  position: absolute;
+  inset: 0;                 /* full-bleed underlay -> no rectangular box seam */
+  background: var(--purple);
+  opacity: 0.09;
+  pointer-events: none;
+  z-index: -1;
+  /* A giant elephant crest scaled well past the panel, slid so only his eye rests
+     in the bottom-right corner (edge-anchored, so it holds as the card resizes).
+     Longhands only (the `mask` shorthand would reset size/position). */
+  -webkit-mask-image: url('../assets/brand-elephant.png');
+  mask-image: url('../assets/brand-elephant.png');
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-size: 1350px 1350px;
+  mask-size: 1350px 1350px;
+  -webkit-mask-position: right -712px bottom -788px;
+  mask-position: right -712px bottom -788px;
+}
+
 /* ── Tab panels — cross-fade between tabs (all kept mounted, state preserved) ── */
 .tab-deck { position: relative; flex: 1; overflow: hidden; }
 

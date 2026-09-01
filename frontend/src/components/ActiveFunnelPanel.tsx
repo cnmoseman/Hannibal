@@ -1,10 +1,10 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import type { Engagement } from '../types';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import type { Engagement, AuditEntry } from '../types';
 import {
   addTargetsToEngagement, advanceFunnelStage, buildCveDb, bulkSelectFunnel, classifyFunnelTypes, correlateFunnelVersionCves, cveDbStatus, enrichFunnelCveSeverity, enrichFunnelShodan, funnelCsvUrl, funnelXlsxUrl, funnelHtmlUrl, funnelNodeAction, getFunnel,
   getFunnelCommands, getFunnelEgress, getFunnelEstimate, enrichFunnelNode, addManualFinding, screenshotUrl, seedFunnel, setFunnelConfig, setFunnelNodeFields,
   setFunnelNodeType, getHostScanCommands, regenerateHostScanCommands, runCommandStream,
-  recordScanResult, getScanResult, nmapScanHost, screenshotHits,
+  recordScanResult, getScanResult, nmapScanHost, screenshotHits, fetchAuditLog,
   type AddTargetsResult, type CveDbStatus, type FunnelCommands, type FunnelEstimate, type FunnelNode, type FunnelState, type FuzzShot, type HostScanCommand, type NodeFields, type ShodanData,
 } from '../api';
 import { SudoModal } from './SudoModal';
@@ -114,6 +114,633 @@ function scoreColor(score: number): string {
   return 'var(--green)';
 }
 
+// ── CVE severity model (V1 tactical dossier) ────────────────────────────────
+// The funnel's CVEs live on the node's Shodan blob: shodan.vulns is the id list, shodan.cvss
+// the keyed-Shodan CVSS map, and shodan.cve_meta the graded metadata the ▲ CVE severity /
+// ⊛ version-CVE steps write (cvss / severity band / exploit category / CISA-KEV). We read all
+// three — never invent data. Bands + thresholds mirror src/severity.py from_cvss.
+type CveBand = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'none';
+const CVE_BANDS: readonly string[] = ['critical', 'high', 'medium', 'low', 'info'];
+// Worst-first order (the distribution bar + worst-band colour + explorer sort all use it).
+const CVE_WORST_ORDER: CveBand[] = ['critical', 'high', 'medium', 'low', 'info', 'none'];
+// Band → the app's own severity-ish tokens (rebind with the active theme). 'none'/ungraded
+// stays muted so an un-scored set never masquerades as critical.
+function bandColor(b: CveBand): string {
+  return b === 'critical' ? 'var(--red)' : b === 'high' ? 'var(--orange)'
+    : b === 'medium' ? 'var(--yellow)' : b === 'low' ? 'var(--green)' : 'var(--text-muted)';
+}
+function bandFromCvss(c: number | null): CveBand {
+  if (c == null) return 'none';
+  if (c >= 9) return 'critical'; if (c >= 7) return 'high';
+  if (c >= 4) return 'medium'; if (c > 0) return 'low'; return 'info';
+}
+interface HostCve {
+  id: string; cvss: number | null; band: CveBand; kev: boolean;
+  category: string | null; cpe: string | null;
+  epss: number | null; exploited: boolean | null; trending: boolean | null;
+}
+// A host's CVEs, folded from the real shodan store. Prefers the graded cve_meta (severity band,
+// KEV, category), falling back to whatever CVSS the keyed-Shodan tier carried; ungraded → 'none'.
+function hostCves(n: FunnelNode): HostCve[] {
+  const s = n.shodan;
+  if (!s || !(s.vulns?.length)) return [];
+  const cvssMap = s.cvss ?? {};
+  const meta = s.cve_meta ?? {};
+  const cpe = (s.cpes && s.cpes.length) ? s.cpes[0] : null;
+  type Meta = NonNullable<ShodanData['cve_meta']>[string];
+  return s.vulns.map(id => {
+    const u = id.toUpperCase();
+    const m: Partial<Meta> = meta[u] ?? {};
+    const cvss = (m.cvss ?? cvssMap[id] ?? cvssMap[u] ?? null) as number | null;
+    const band: CveBand = (m.severity && CVE_BANDS.includes(m.severity))
+      ? (m.severity as CveBand) : bandFromCvss(cvss);
+    return {
+      id, cvss, band, kev: !!m.kev,
+      category: (m.category as string | null) ?? null,
+      cpe,   // per-host CPE (Shodan doesn't map CPE per-CVE) — best-effort context
+      epss: (m.epss as number | null) ?? null,
+      exploited: (m.exploited as boolean | null) ?? null,
+      trending: (m.trending as boolean | null) ?? null,
+    };
+  });
+}
+function cveCounts(cves: HostCve[]): Record<CveBand, number> {
+  const c: Record<CveBand, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0, none: 0 };
+  for (const v of cves) c[v.band]++;
+  return c;
+}
+function cveWorst(cves: HostCve[]): CveBand {
+  for (const b of CVE_WORST_ORDER) if (cves.some(v => v.band === b)) return b;
+  return 'none';
+}
+// Worst-first, ungraded to the end (matches the mockup's explorer + the CVE tab).
+function cvesSorted(cves: HostCve[]): HostCve[] {
+  return [...cves].sort((a, b) => {
+    const ca = a.cvss == null ? -1 : a.cvss, cb = b.cvss == null ? -1 : b.cvss;
+    if (cb !== ca) return cb - ca;
+    return (b.kev ? 1 : 0) - (a.kev ? 1 : 0);
+  });
+}
+// KEV lightning bolt (monochrome inline SVG — no coloured emoji).
+function kevBolt(size = 10) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
+      style={{ flex: '0 0 auto', verticalAlign: '-1px' }}>
+      <path d="M13 2 4 14h6l-1 8 9-12h-6z" />
+    </svg>
+  );
+}
+
+// The V1 CVE severity badge: one box — worst-band colour + count + KEV bolt + a mini
+// distribution bar. Clicking it opens the dossier straight on the CVEs tab. Fed from real
+// per-node CVE data (hostCves). `data-norow` keeps the row-click from also firing.
+function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
+  const n = cves.length;
+  const worst = cveWorst(cves);
+  const col = bandColor(worst);
+  const kev = cves.some(v => v.kev);
+  if (n === 0) {
+    return (
+      <button data-norow onClick={onOpen} title="No CVEs correlated yet — open the dossier"
+        style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56, cursor: 'pointer',
+          padding: '4px 8px 5px', borderRadius: 7, background: 'var(--bg-surface)',
+          border: '1px solid var(--border)', color: 'var(--text-muted)' }}>
+        <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
+          <span style={{ fontFamily: MONO, fontSize: 16, fontWeight: 600, lineHeight: 1, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>0</span>
+          <span style={{ fontSize: 9, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>CVE</span>
+        </span>
+        <span style={{ display: 'flex', height: 4, borderRadius: 3, background: 'var(--border)' }} />
+      </button>
+    );
+  }
+  const c = cveCounts(cves);
+  const segs = CVE_WORST_ORDER.filter(b => c[b] > 0).map(b => (
+    <span key={b} style={{ flex: c[b], background: bandColor(b), opacity: b === 'none' || b === 'info' ? 0.55 : 1 }} />
+  ));
+  const title = `${n} CVE${n === 1 ? '' : 's'}`
+    + ([['critical', c.critical], ['high', c.high], ['medium', c.medium], ['low', c.low], ['info', c.info], ['ungraded', c.none]]
+      .filter(([, v]) => (v as number) > 0).map(([k, v]) => `\n  ${v} ${k}`).join(''))
+    + (kev ? '\n  KEV — CISA known-exploited' : '') + '\nClick to open the CVE explorer';
+  return (
+    <button data-norow onClick={onOpen} title={title}
+      style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56, cursor: 'pointer',
+        padding: '4px 8px 5px', borderRadius: 7, border: `1px solid ${col}`,
+        background: `color-mix(in srgb, ${col} 13%, var(--bg-surface))` }}>
+      <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
+        <span style={{ fontFamily: MONO, fontSize: 16, fontWeight: 600, lineHeight: 1, color: col, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
+        {kev ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, fontFamily: MONO, fontSize: 9,
+            fontWeight: 600, letterSpacing: '0.04em', color: 'var(--red)' }}>KEV</span>
+        ) : (
+          <span style={{ fontSize: 9, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>CVE</span>
+        )}
+      </span>
+      <span style={{ display: 'flex', height: 4, borderRadius: 3, overflow: 'hidden', gap: 1 }}>{segs}</span>
+    </button>
+  );
+}
+
+// Compact metric tile that matches the CVE badge chrome — a bordered box with a big mono
+// number, a small uppercase label, and a full-width colour bar. Greys out when inactive so the
+// Priority / Findings / CVE cells all read as one family. Renders a <button> when clickable.
+function MetricBox({ value, label, color, active, title, onClick }: {
+  value: ReactNode; label: string; color: string; active: boolean; title?: string; onClick?: () => void;
+}) {
+  const boxStyle: CSSProperties = {
+    display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56,
+    cursor: onClick ? 'pointer' : 'default', padding: '4px 8px 5px', borderRadius: 7,
+    border: `1px solid ${active ? color : 'var(--border)'}`,
+    background: active ? `color-mix(in srgb, ${color} 13%, var(--bg-surface))` : 'var(--bg-surface)',
+    textAlign: 'left',
+  };
+  const inner = (
+    <>
+      <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
+        <span style={{ fontFamily: MONO, fontSize: 16, fontWeight: 600, lineHeight: 1, color: active ? color : 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{value}</span>
+        <span style={{ fontSize: 9, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{label}</span>
+      </span>
+      <span style={{ display: 'flex', height: 4, borderRadius: 3, background: active ? color : 'var(--border)' }} />
+    </>
+  );
+  return onClick
+    ? <button data-norow onClick={onClick} title={title} style={boxStyle}>{inner}</button>
+    : <span title={title} style={boxStyle}>{inner}</span>;
+}
+
+// Full host dossier — the click-through codex. A centered <Modal> (its own focus-trap + Esc)
+// with Overview / Ports / CVEs / Commands / Notes tabs, every one fed from real FunnelNode data.
+// The Commands tab uses the app's REAL per-host generator (getHostScanCommands) — never the
+// mockup's hardcoded strings.
+type DossierTab = 'overview' | 'cves' | 'scans' | 'commands' | 'notes' | 'shots';
+function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChanged, onInfo }: {
+  engId: string; node: FunnelNode; initialTab: DossierTab; onClose: () => void; onDrop?: () => void;
+  onShot?: (s: { file: string; host: string; tech: string[]; status?: number | null }) => void;
+  onChanged?: () => void;
+  onInfo?: (node: FunnelNode, kind: string) => void;
+}) {
+  const [tab, setTab] = useState<DossierTab>(initialTab);
+  const cves = useMemo(() => hostCves(node), [node]);
+  const worst = cveWorst(cves);
+  const kev = cves.some(v => v.kev);
+  // Web ports: the primary responder + any extra responding ports (each a sub-row on the table).
+  const webPorts = useMemo(() => {
+    const list = [...(node.ports ?? [])];
+    if (node.port != null && !list.some(p => p.port === node.port)) {
+      list.unshift({ port: node.port, scheme: node.scheme ?? 'https', http_status: node.http_status ?? undefined, title: node.title, server: node.server });
+    }
+    return list;
+  }, [node]);
+  const otherPorts = (node.shodan?.ports ?? []).filter(p => !webPorts.some(w => w.port === p));
+
+  // Every screenshot this host carries: the primary page, any per-port captures, and the
+  // ffuf/feroxbuster discovered-page shots. A dedicated Shots tab appears only when there are 2+.
+  const allShots = useMemo(() => {
+    const out: { file: string; label: string; status?: number | null }[] = [];
+    if (node.screenshot) out.push({ file: node.screenshot, label: node.value, status: node.http_status });
+    for (const p of (node.ports ?? [])) if (p.screenshot) out.push({ file: p.screenshot, label: `${node.value}:${p.port}`, status: p.http_status });
+    for (const fs of (node.fuzz_shots ?? [])) out.push({ file: fs.file, label: fs.url, status: fs.status });
+    return out;
+  }, [node]);
+
+  const TABS: [DossierTab, string, number | null][] = [['overview', 'Overview', null]];
+  if (allShots.length > 1) TABS.push(['shots', 'Shots', allShots.length]);
+  TABS.push(['cves', 'CVEs', cves.length || null], ['scans', 'Scans', null],
+    ['commands', 'Commands', null], ['notes', 'Notes', null]);
+  const siteType = (node.operator_type || '').trim() || node.ai_type?.type || '';
+
+  const lbl: CSSProperties = { fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.11em', textTransform: 'uppercase', color: 'var(--text-muted)' };
+  const kvRow = (k: string, v: ReactNode) => (
+    <div style={{ display: 'contents' }}>
+      <dt style={{ ...lbl, paddingTop: 2 }}>{k}</dt>
+      <dd style={{ margin: 0, color: 'var(--text-primary)', fontSize: 13 }}>{v}</dd>
+    </div>
+  );
+  const muted = <span style={{ color: 'var(--text-muted)' }}>—</span>;
+
+  return (
+    <Modal onClose={onClose} align="center" maxWidth="min(920px, 94vw)" width="min(920px, 94vw)"
+      padding="0" ariaLabel={`Dossier for ${node.value}`}
+      card={{ height: 'min(680px, 90vh)', display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}>
+      {/* Dossier brand marks — a faint corner seal, scoped INSIDE the modal so it
+          survives the wash-suppression that hides .center-watermark under modals. */}
+      <div className="dossier-seal" aria-hidden="true" />
+      {/* header */}
+      <div style={{ padding: '16px 20px 12px', borderBottom: '1px solid var(--border)',
+        background: 'linear-gradient(180deg, color-mix(in srgb, var(--purple-bright) 10%, transparent), transparent)',
+        flex: '0 0 auto' }}>
+        <div style={{ display: 'flex', alignItems: 'stretch', gap: 16, flexWrap: 'wrap' }}>
+          {/* LEFT: identity + chips + priority strip. flex 0 0 auto = natural width, NEVER shrink,
+              so it keeps the original compact one-line height and the screenshot takes the rest.
+              flexWrap on the row lets the screenshot / buttons drop to a new line on narrow widths
+              instead of the buttons clipping off-screen. */}
+          <div style={{ flex: '0 0 auto' }}>
+            <h2 style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.01em', margin: 0, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <a className="af-hostlink" href={hostUrl(node)} target="_blank" rel="noopener noreferrer"
+                title={`Open ${hostUrl(node)}`} data-nogreek>{node.value}</a>
+              {node.ip && node.ip !== node.value && (
+                <span data-nogreek style={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 500, color: 'var(--text-muted)' }}>{node.ip}</span>
+              )}
+            </h2>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
+              <span style={{ padding: '1px 7px', borderRadius: 999, border: `1px solid color-mix(in srgb, ${statusColor(node.http_status)} 45%, transparent)`, color: statusColor(node.http_status) }}>
+                {(node.scheme ?? 'https').toUpperCase()} {node.http_status ?? '—'}
+              </span>
+              <span style={{ padding: '1px 7px', borderRadius: 5, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+                stage: {STAGE_LABEL[node.stage] ?? node.stage}
+              </span>
+              {siteType && (
+                <span style={{ padding: '1px 7px', borderRadius: 5, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>{siteType}</span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', marginTop: 12 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={lbl}>Priority</span>
+                {node.score != null ? (
+                  <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: scoreColor(node.score) }}>
+                    {node.score}<span style={{ color: 'var(--text-muted)', fontSize: 11 }}>/100</span>
+                  </span>
+                ) : <span style={{ fontFamily: MONO, color: 'var(--text-muted)' }}>—</span>}
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={lbl}>CVEs</span>
+                <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: bandColor(worst) }}>
+                  {cves.length}{kev ? ' · KEV' : ''}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <span style={lbl}>Findings</span>
+                <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: node.findings ? 'var(--red)' : 'var(--text-muted)' }}>{node.findings ?? 0}</span>
+              </div>
+              {(node.net_org || node.hosting) && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                  <span style={lbl}>Owner</span>
+                  <span data-nogreek style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                    {node.net_org || node.hosting}{node.net_asn ? ` (AS${node.net_asn})` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+          {/* MIDDLE: page screenshot fills the gap and matches the header height (never taller). */}
+          {node.screenshot && (
+            <button onClick={() => onShot?.({ file: node.screenshot!, host: node.value, tech: node.technologies ?? [], status: node.http_status })}
+              title="Open the page screenshot" data-nogreek aria-label="Open page screenshot"
+              style={{ flex: '1 1 auto', minWidth: 60, alignSelf: 'stretch', padding: '2px 0', margin: 0,
+                border: 'none', background: 'none', cursor: 'pointer', lineHeight: 0, overflow: 'hidden' }}>
+              <img src={screenshotUrl(engId, node.screenshot)} alt={`${node.value} screenshot`}
+                style={{ display: 'block', width: '100%', height: '100%', maxHeight: 150, objectFit: 'cover', objectPosition: 'top',
+                  borderRadius: 8, border: '1px solid var(--border)' }} />
+            </button>
+          )}
+          {/* RIGHT: Edit / Drop / close */}
+          <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+            {onInfo && (
+              <button onClick={() => onInfo(node, 'title')} aria-label="Edit host"
+                title="Edit host — title, server, scheme/status, site type, technology, CVE, finding, note"
+                style={{ height: 30, padding: '0 12px', borderRadius: 7, cursor: 'pointer', display: 'flex',
+                  alignItems: 'center', gap: 5, fontFamily: MONO, fontSize: 'var(--text-xs)',
+                  background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>Edit</button>
+            )}
+            <button onClick={() => { onDrop?.(); }} aria-label="Drop host"
+              title="Drop this host — moves it to the eliminated bucket (re-includable later)"
+              style={{ height: 30, padding: '0 10px', borderRadius: 7, cursor: 'pointer', display: 'flex',
+                alignItems: 'center', gap: 5, fontFamily: MONO, fontSize: 'var(--text-xs)',
+                background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>Drop</button>
+          </div>
+        </div>
+      </div>
+      {/* tabs */}
+      <div role="tablist" style={{ display: 'flex', gap: 2, padding: '0 16px', borderBottom: '1px solid var(--border)', overflowX: 'auto', flex: '0 0 auto' }}>
+        {TABS.map(([k, label, ct]) => {
+          const on = k === tab;
+          return (
+            <button key={k} role="tab" aria-selected={on} onClick={() => setTab(k)}
+              style={{ border: 'none', background: 'none', padding: '10px 12px', fontSize: 12.5, fontWeight: 500,
+                whiteSpace: 'nowrap', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6,
+                color: on ? 'var(--text-primary)' : 'var(--text-muted)',
+                borderBottom: `2px solid ${on ? 'var(--purple-bright)' : 'transparent'}` }}>
+              {label}
+              {ct != null && (
+                <span style={{ fontFamily: MONO, fontSize: 10, borderRadius: 999, padding: '0 6px',
+                  background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}>{ct}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {/* body */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '18px 20px 24px' }}>
+        {tab === 'overview' && (
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '22px 30px', alignItems: 'start' }}>
+              {/* LEFT: host / tech info */}
+              <dl style={{ display: 'grid', gridTemplateColumns: '112px 1fr', gap: '8px 14px', margin: 0, alignContent: 'start' }}>
+                {kvRow('Hostname', <span data-nogreek style={{ fontFamily: MONO }}>{node.value}</span>)}
+                {kvRow('IP address', <span data-nogreek style={{ fontFamily: MONO }}>{node.ip || muted}</span>)}
+                {kvRow('PTR', node.ptr ? <span data-nogreek style={{ fontFamily: MONO }}>{node.ptr}</span> : muted)}
+                {kvRow('Page title', node.title || muted)}
+                {kvRow('Server', node.server ? <span data-nogreek style={{ fontFamily: MONO }}>{node.server}</span> : muted)}
+                {kvRow('Site type', siteType
+                  ? <>{siteType}{!(node.operator_type || '').trim() && node.ai_type ? <span style={{ color: 'var(--text-muted)', fontSize: 11 }}> · AI {Math.round(node.ai_type.confidence * 100)}%</span> : null}</>
+                  : muted)}
+                {kvRow('Owner', (node.net_org || node.hosting)
+                  ? <span data-nogreek>{node.net_org || ''}{node.net_asn ? ` (AS${node.net_asn})` : ''}{node.hosting ? ` · ${node.hosting}` : ''}</span>
+                  : muted)}
+                {kvRow('CDN', (node.cdn_name || node.cdn) ? <span data-nogreek>{node.cdn_name || 'CDN'}</span> : muted)}
+              </dl>
+              {/* RIGHT: ports, then the priority score + signals under them */}
+              <div>
+                {(webPorts.length > 0 || otherPorts.length > 0) && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px' }}>
+                      <h3 style={{ ...lbl, fontSize: 11.5 }}>Ports</h3>
+                      <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                    </div>
+                    {webPorts.map(p => (
+                      <div key={p.port} style={{ display: 'flex', gap: 10, alignItems: 'baseline', padding: '3px 0', fontSize: 13 }}>
+                        <span data-nogreek style={{ fontFamily: MONO, fontWeight: 600, minWidth: 52 }}>{p.port}</span>
+                        <span data-nogreek style={{ fontFamily: MONO, color: statusColor(p.http_status), minWidth: 78 }}>{p.scheme}/{p.http_status ?? '—'}</span>
+                        <span style={{ color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title || (p.server ? <span data-nogreek style={{ fontFamily: MONO }}>{p.server}</span> : '')}</span>
+                      </div>
+                    ))}
+                    {otherPorts.length > 0 && (
+                      <div style={{ marginTop: webPorts.length ? 10 : 0 }}>
+                        <div style={{ ...lbl, marginBottom: 6 }}>Other observed (Shodan)</div>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {otherPorts.map(p => (
+                            <span key={p} data-nogreek style={{ fontFamily: MONO, fontSize: 12, padding: '2px 7px', borderRadius: 5,
+                              background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>{p}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+                {(node.score != null || (node.score_breakdown?.length ?? 0) > 0) && (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: (webPorts.length || otherPorts.length) ? '20px 0 10px' : '0 0 10px' }}>
+                      <h3 style={{ ...lbl, fontSize: 11.5 }}>Priority</h3>
+                      <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                    </div>
+                    {node.score != null && (
+                      <div style={{ fontFamily: MONO, fontSize: 22, fontWeight: 700, lineHeight: 1, color: scoreColor(node.score), marginBottom: (node.score_breakdown?.length ?? 0) > 0 ? 10 : 0 }}>
+                        {node.score}<span style={{ color: 'var(--text-muted)', fontSize: 12, fontWeight: 400 }}>/100</span>
+                      </div>
+                    )}
+                    {(node.score_breakdown?.length ?? 0) > 0 && (
+                      <dl style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '6px 16px', margin: 0 }}>
+                        {node.score_breakdown!.map((b, i) => (
+                          <div key={i} style={{ display: 'contents' }}>
+                            <dt style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{b.desc}</dt>
+                            <dd style={{ margin: 0, fontFamily: MONO, fontSize: 12, textAlign: 'right',
+                              color: b.points < 0 ? 'var(--green)' : 'var(--purple-bright)' }}>{b.points > 0 ? '+' : ''}{b.points}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'shots' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 12 }}>
+            {allShots.map((sh, i) => (
+              <button key={i} onClick={() => onShot?.({ file: sh.file, host: sh.label, tech: node.technologies ?? [], status: sh.status })}
+                title={`Open ${sh.label}`} data-nogreek aria-label={`Open screenshot ${sh.label}`}
+                style={{ padding: 0, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-surface)',
+                  cursor: 'pointer', overflow: 'hidden', textAlign: 'left' }}>
+                <img src={screenshotUrl(engId, sh.file)} alt={`${sh.label} screenshot`} loading="lazy"
+                  style={{ display: 'block', width: '100%', height: 124, objectFit: 'cover', objectPosition: 'top' }} />
+                <div data-nogreek style={{ padding: '5px 8px', fontFamily: MONO, fontSize: 11, color: 'var(--text-secondary)',
+                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sh.label}</div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === 'cves' && <CveExplorer cves={cves} />}
+
+        {tab === 'scans' && (
+          <ScanPanel n={node} engId={engId} onChanged={onChanged} onShot={onShot} />
+        )}
+
+        {tab === 'commands' && <DossierHistory engId={engId} node={node} />}
+
+        {tab === 'notes' && (
+          node.notes ? (
+            <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '12px 14px',
+              background: 'var(--bg-surface)', color: 'var(--text-secondary)', fontSize: 13, whiteSpace: 'pre-wrap' }}>{node.notes}</div>
+          ) : (
+            <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No operator notes on this host yet. Use <b>✎ Edit → Note</b> to add one.</div>
+          )
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+// Worst-first CVE explorer (the CVEs tab): CVSS, KEV, category, CPE, NVD link; ungraded to the end.
+function CveExplorer({ cves }: { cves: HostCve[] }) {
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  if (cves.length === 0) {
+    return (
+      <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '14px', textAlign: 'center',
+        color: 'var(--text-muted)', fontSize: 13 }}>
+        No CVEs correlated for this host. Version→CVE runs at Fingerprint; ⌖ Shodan / ⊛ Version CVEs add more, and ▲ CVE severity grades them.
+      </div>
+    );
+  }
+  const sorted = cvesSorted(cves);
+  const legend: [CveBand, string][] = [['critical', 'Critical 9+'], ['high', 'High 7–8.9'], ['medium', 'Medium 4–6.9'], ['low', 'Low <4'], ['none', 'Ungraded']];
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+        {legend.map(([b, l]) => (
+          <span key={b} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'var(--text-muted)' }}>
+            <span style={{ width: 9, height: 9, borderRadius: 2, background: bandColor(b), display: 'inline-block' }} />{l}
+          </span>
+        ))}
+      </div>
+      {sorted.map(v => {
+        const col = bandColor(v.band);
+        const isOpen = open.has(v.id);
+        return (
+          <div key={v.id} style={{ border: '1px solid var(--border)', borderLeft: `3px solid ${col}`, borderRadius: 8, marginBottom: 8, overflow: 'hidden', background: 'var(--bg-surface)' }}>
+            <button onClick={() => setOpen(s => { const x = new Set(s); x.has(v.id) ? x.delete(v.id) : x.add(v.id); return x; })}
+              aria-expanded={isOpen}
+              style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 60px 1fr auto', gap: 12, alignItems: 'center',
+                padding: '10px 14px', cursor: 'pointer', background: 'none', border: 'none', textAlign: 'left' }}>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                {v.id}{v.kev && <span style={{ color: 'var(--red)', display: 'inline-flex' }} title="CISA known-exploited">{kevBolt(11)}</span>}
+              </span>
+              <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: 14, color: col }}>{v.cvss == null ? '—' : v.cvss.toFixed(1)}</span>
+              <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.category || ''}</span>
+              <span style={{ fontFamily: MONO, fontSize: 10, letterSpacing: '0.08em', textTransform: 'uppercase', color: col,
+                border: `1px solid ${col}`, borderRadius: 999, padding: '1px 8px', justifySelf: 'end' }}>{v.band === 'none' ? 'ungraded' : v.band}</span>
+            </button>
+            {isOpen && (
+              <div style={{ padding: '0 14px 14px', borderTop: '1px solid var(--border)' }}>
+                <dl style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '7px 14px', margin: '12px 0 0', fontSize: 13 }}>
+                  <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>CVSS base</dt>
+                  <dd style={{ margin: 0, fontFamily: MONO }}>{v.cvss == null ? 'not graded' : `${v.cvss.toFixed(1)} · ${v.band}`}</dd>
+                  <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Exploited</dt>
+                  <dd style={{ margin: 0 }}>{v.kev ? <span style={{ color: 'var(--red)' }}>Yes — CISA KEV</span> : (v.exploited ? 'Yes — exploited' : 'No known campaign')}</dd>
+                  {v.category && (<>
+                    <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Category</dt>
+                    <dd style={{ margin: 0 }}>{v.category}</dd>
+                  </>)}
+                  {v.cpe && (<>
+                    <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Affected</dt>
+                    <dd data-nogreek style={{ margin: 0, fontFamily: MONO, fontSize: 12, wordBreak: 'break-all' }}>{v.cpe}</dd>
+                  </>)}
+                  {v.epss != null && (<>
+                    <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>EPSS</dt>
+                    <dd style={{ margin: 0, fontFamily: MONO }}>{(v.epss * 100).toFixed(1)}%</dd>
+                  </>)}
+                  <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Reference</dt>
+                  <dd style={{ margin: 0 }}>
+                    <a href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(v.id)}`} target="_blank" rel="noopener noreferrer"
+                      data-nogreek style={{ color: 'var(--purple-bright)', fontFamily: MONO, fontSize: 12 }}>nvd.nist.gov/vuln/detail/{v.id} ↗</a>
+                  </dd>
+                </dl>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+// What the ACTIVE FUNNEL did to this host, derived from the node's own recorded evidence (the
+// funnel probes hosts in batches, so per-host argv isn't in the audit log — but the node carries
+// the result of each stage it went through). Rendered above the audit command history.
+function funnelActivity(n: FunnelNode): { stage: string; tool: string; detail: string }[] {
+  const out: { stage: string; tool: string; detail: string }[] = [];
+  if (n.ip) out.push({ stage: 'Resolve', tool: 'dns', detail: `→ ${n.ip}${n.ptr ? ` · PTR ${n.ptr}` : ''}` });
+  if (n.http_status != null || n.scheme) out.push({ stage: 'Liveness', tool: 'httpx', detail: `→ ${(n.scheme ?? 'https').toUpperCase()} ${n.http_status ?? '—'}` });
+  if (n.screenshot) out.push({ stage: 'Visual', tool: 'gowitness', detail: '→ screenshot captured' });
+  if (n.server || (n.fingerprints?.length ?? 0) > 0 || (n.technologies?.length ?? 0) > 0) {
+    const fps = [...(n.fingerprints?.map(f => f.product) ?? []), ...(n.technologies ?? [])];
+    out.push({ stage: 'Fingerprint', tool: 'whatweb / httpx', detail: `→ ${n.server || fps.slice(0, 4).join(', ') || 'fingerprinted'}` });
+  }
+  if ((n.scanned_tools ?? []).includes('nmap') || (n.ports?.length ?? 0) > 0) {
+    const ports = (n.ports ?? []).map(p => p.port).join(', ');
+    out.push({ stage: 'Ports', tool: 'nmap', detail: ports ? `→ ${ports}` : '→ port scan' });
+  }
+  if (n.shodan) {
+    const np = n.shodan.ports?.length ?? 0, nv = n.shodan.vulns?.length ?? 0;
+    out.push({ stage: 'Shodan', tool: 'shodan', detail: `→ ${np} port(s)${nv ? `, ${nv} CVE(s)` : ''}` });
+  }
+  for (const t of (n.scanned_tools ?? [])) {
+    if (t === 'nmap') continue;                              // already covered under Ports
+    out.push({ stage: 'Deep', tool: t, detail: '→ scanned' });
+  }
+  return out;
+}
+
+// Commands tab — the full HISTORY against this host: what the ACTIVE FUNNEL did (derived from the
+// node) plus every command run from the durable audit log (executed events, filtered to this host
+// / IP). Newest first; each audit row expands to show captured output. (Running new commands lives
+// in the Scans tab.)
+function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
+  const [rows, setRows] = useState<AuditEntry[] | null>(null);
+  const [err, setErr] = useState('');
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [copied, setCopied] = useState<number | null>(null);
+  const host = node.value, ip = node.ip;
+  useEffect(() => {
+    let live = true;
+    setErr(''); setRows(null);
+    // The audit `q` search is server-side across the whole log; query by hostname AND (if
+    // different) IP so a command written against either is caught, then merge + dedupe.
+    const queries = [host, ...(ip && ip !== host ? [ip] : [])];
+    Promise.all(queries.map(q => fetchAuditLog(engId, { q, eventTypes: ['executed'], limit: 500 })))
+      .then(lists => {
+        if (!live) return;
+        const byId = new Map<number, AuditEntry>();
+        for (const e of lists.flat()) byId.set(e.id, e);
+        // Keep only entries that actually reference this host (not an incidental match in output).
+        const refs = (e: AuditEntry) =>
+          (e.target && (e.target === host || e.target === ip)) ||
+          (e.command && (host && e.command.includes(host) || (ip && e.command.includes(ip))));
+        const list = [...byId.values()].filter(refs).sort((a, b) => b.id - a.id);
+        setRows(list);
+      })
+      .catch(e => { if (live) setErr(e instanceof Error ? e.message : String(e)); });
+    return () => { live = false; };
+  }, [engId, host, ip]);
+  const copy = (id: number, text: string) => {
+    navigator.clipboard?.writeText(text).then(() => {
+      setCopied(id); setTimeout(() => setCopied(c => (c === id ? null : c)), 1200);
+    }, () => {});
+  };
+  const funnel = funnelActivity(node);
+  const subhead: CSSProperties = { fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.11em', textTransform: 'uppercase',
+    color: 'var(--text-muted)', margin: '4px 0 8px' };
+  if (err) return <div style={{ color: 'var(--red)', fontSize: 13 }}>Could not load command history: {err}</div>;
+  if (!rows) return <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading command history…</div>;
+  if (rows.length === 0 && funnel.length === 0) return (
+    <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+      Nothing has run against this host yet. Advance the funnel, or generate and run commands from the <b>Scans</b> tab.
+    </div>
+  );
+  return (
+    <>
+      {funnel.length > 0 && (
+        <>
+          <div style={subhead}>Active funnel</div>
+          {funnel.map((f, i) => (
+            <div key={`f${i}`} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 12px', marginBottom: 6,
+              border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-surface)' }}>
+              <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 7px', borderRadius: 999, flex: '0 0 auto',
+                color: 'var(--purple-bright)', border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)' }}>{f.stage}</span>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-secondary)', flex: '0 0 auto' }}>{f.tool}</span>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.detail}</span>
+            </div>
+          ))}
+        </>
+      )}
+      <div style={{ ...subhead, marginTop: funnel.length ? 16 : 4 }}>Commands{rows.length ? ` (${rows.length})` : ''}</div>
+      {rows.length === 0 && (
+        <div style={{ color: 'var(--text-muted)', fontSize: 13, marginBottom: 4 }}>No individual commands logged against this host yet.</div>
+      )}
+      {rows.map(e => {
+        const isOpen = open.has(e.id);
+        const ok = e.exit_code === 0 || e.exit_code == null;
+        return (
+          <div key={e.id} style={{ border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8, overflow: 'hidden', background: 'var(--bg-surface)' }}>
+            <div onClick={() => setOpen(s => { const n = new Set(s); n.has(e.id) ? n.delete(e.id) : n.add(e.id); return n; })}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px', cursor: e.output ? 'pointer' : 'default',
+                borderBottom: isOpen ? '1px solid var(--border)' : 'none', background: 'var(--bg-black)' }}>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)', flex: '0 0 auto' }}>{e.timestamp?.replace('T', ' ').slice(0, 19)}</span>
+              <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 6px', borderRadius: 999, flex: '0 0 auto',
+                color: ok ? 'var(--green)' : 'var(--red)',
+                border: `1px solid color-mix(in srgb, ${ok ? 'var(--green)' : 'var(--red)'} 45%, transparent)` }}>
+                exit {e.exit_code ?? 0}
+              </span>
+              <span data-nogreek style={{ fontFamily: MONO, fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>{e.command}</span>
+              <button onClick={ev => { ev.stopPropagation(); copy(e.id, e.command ?? ''); }}
+                style={{ flex: '0 0 auto', fontFamily: MONO, fontSize: 11, padding: '3px 9px', borderRadius: 6, cursor: 'pointer',
+                  background: 'var(--bg-surface)', border: '1px solid var(--border)',
+                  color: copied === e.id ? 'var(--green)' : 'var(--text-secondary)' }}>
+                {copied === e.id ? 'Copied' : 'Copy'}
+              </button>
+              {e.output ? <span style={{ flex: '0 0 auto', color: 'var(--text-muted)', fontSize: 12 }}>{isOpen ? '▾' : '▸'}</span> : null}
+            </div>
+            {isOpen && e.output && (
+              <pre data-nogreek style={{ margin: 0, padding: 12, maxHeight: 320, overflow: 'auto', fontFamily: MONO, fontSize: 12, lineHeight: 1.6, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{e.output}</pre>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 // Scan-tool tags (row tags, Select-box counters, scan-panel rail) all use the theme accent
 // (--purple-bright) so they read as one system and rebind with the active theme.
 // The five named Scan tools; everything else buckets into "other".
@@ -151,6 +778,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   const [egress, setEgress] = useState('');
   const [shot, setShot] = useState<{ file: string; host: string; tech: string[]; status?: number | null } | null>(null);
   const [infoModal, setInfoModal] = useState<{ node: FunnelNode; kind: string } | null>(null);
+  const [dossier, setDossier] = useState<{ node: FunnelNode; tab: DossierTab } | null>(null);   // V1 click-through host codex
   const [xlsxScope, setXlsxScope] = useState<'selected' | 'live' | 'eliminated' | 'all'>('all');
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'priority', dir: 'desc' });
   const [expandedClusters, setExpandedClusters] = useState<Set<string>>(new Set());
@@ -259,9 +887,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   // Hide the persistent brand watermark while the Codex popup is open (it would otherwise
   // show through the modal's translucent backdrop).
   useEffect(() => {
-    document.body.classList.toggle('af-codex-open', codexOpen);
+    document.body.classList.toggle('af-codex-open', codexOpen || !!dossier);
     return () => document.body.classList.remove('af-codex-open');
-  }, [codexOpen]);
+  }, [codexOpen, dossier]);
   useEffect(() => () => document.body.classList.remove('af-lightbox-open'), []);
 
   const alive = state?.nodes.filter(n => n.alive) ?? [];
@@ -473,11 +1101,13 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     const picked = pickedValues();
     const only = picked.length ? picked : undefined;
     setRunning('vcve');
-    let hosts = 0, found = 0;
+    let hosts = 0, found = 0, trending = 0, exploited = 0;
     abortRef.current = correlateFunnelVersionCves(engId, ev => {
       if (ev.type === 'node') {
         hosts++;
         if (typeof ev.found === 'number') found += ev.found as number;
+        if (typeof ev.trending === 'number') trending += ev.trending as number;
+        if (typeof ev.exploited === 'number') exploited += ev.exploited as number;
       } else if (ev.type === 'done') {
         setState(ev as unknown as FunnelState);
         if (!hosts) {
@@ -490,6 +1120,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         } else {
           const bits = [`${found} version→CVE match(es) across ${hosts} host(s)`];
           if (only) bits[0] += ' (selected)';
+          if (exploited) bits.push(`${exploited} exploited`);
+          if (trending) bits.push(`${trending} trending`);
           bits.push('grade them with ▲ CVE severity');
           toast.success(bits.join(' · ') + '.');
         }
@@ -557,6 +1189,18 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     const LIMIT = 6;
     for (let i = 0; i < values.length; i += LIMIT) {
       await Promise.all(values.slice(i, i + LIMIT).map(v => nodeAct(v, 'reinstate')));
+    }
+  }
+
+  // Bulk drop: eliminate a batch of selected hosts (moves them to the eliminated bucket,
+  // re-includable later), reusing the optimistic single-node nodeAct per host and bounded
+  // concurrency like reincludeMany. Selected rows leave the alive set, so the selection bar
+  // clears itself once they're gone.
+  async function dropMany(values: string[]) {
+    if (!engId || values.length === 0) return;
+    const LIMIT = 6;
+    for (let i = 0; i < values.length; i += LIMIT) {
+      await Promise.all(values.slice(i, i + LIMIT).map(v => nodeAct(v, 'eliminate')));
     }
   }
 
@@ -704,7 +1348,12 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       tabIndex={key ? 0 : undefined}
       role={key ? 'button' : undefined}
       aria-sort={key ? (sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
-      style={{ padding: '4px 8px', whiteSpace: 'nowrap', userSelect: 'none', cursor: key ? 'pointer' : 'default' }}>
+      style={{ padding: '4px 8px', whiteSpace: 'nowrap', userSelect: 'none', cursor: key ? 'pointer' : 'default',
+        // Pin the column headers so the labels stay visible while scrolling the host list. The bg
+        // matches the content behind the table (MAIN = --bg-black) so the pinned row reads as a
+        // normal header, not a highlighted bar; a bottom hairline keeps rows from bleeding through.
+        position: 'sticky', top: 0, zIndex: 3,
+        background: 'var(--bg-black)', boxShadow: 'inset 0 -1px 0 var(--border)' }}>
       {label}{key && sort.key === key ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
     </th>
   );
@@ -1016,8 +1665,14 @@ export function ActiveFunnelPanel({ engagement }: Props) {
             ))}
           </div>
           <Button variant="secondary" size="sm" disabled={!!running}
+            onClick={() => dropMany(visibleAlive.filter(n => n.selected).map(n => n.value))}
+            style={{ marginLeft: 'auto' }}
+            title={`Drop the ${pickedCount} selected host(s) — moves them to the eliminated bucket (re-includable later)`}>
+            Drop{pickedCount > 1 ? ` (${pickedCount})` : ''}
+          </Button>
+          <Button variant="secondary" size="sm" disabled={!!running}
             onClick={() => applySelect(visibleAlive.filter(n => n.selected).map(n => n.value), false)}
-            style={{ marginLeft: 'auto' }} title="Clear the selection">Clear</Button>
+            title="Clear the selection">Clear</Button>
         </div>
       )}
 
@@ -1052,7 +1707,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           <table style={{ width: '100%', minWidth: 1150, borderCollapse: 'collapse', fontSize: 'var(--text-base)' }}>
             <thead>
               <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
-                <th style={{ padding: '4px 4px 4px 8px', width: 24 }}
+                <th style={{ padding: '4px 4px 4px 8px', width: 24,
+                  position: 'sticky', top: 0, zIndex: 3,
+                  background: 'var(--bg-black)', boxShadow: 'inset 0 -1px 0 var(--border)' }}
                   title="Select hosts — promotes them and targets them for the run-step bar. Toggle all.">
                   <input type="checkbox" aria-label="Select all hosts"
                     ref={el => { if (el) el.indeterminate = !allStepSel && someStepSel; }}
@@ -1062,19 +1719,16 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                 {th('Host / IP', 'host')}
                 {th('Stage', 'stage')}
                 {th('Status', 'status')}
-                {th('Owner', 'owner',
-                  'Network owner — the AS org announcing the route (Team Cymru, free). '
-                  + 'on-prem = the org routes its own space (often a better target); cloud = hosted/CDN. '
-                  + 'Sort to cluster on-prem hosts.')}
-                {th('CDN', undefined, 'CDN provider fronting the host, detected by the httpx probe (blank = no CDN detected).')}
-                {th('Title / Server / Tech', 'title')}
+                {th('Title / Server', 'title')}
                 {th('Type')}
                 {th('Priority', 'priority',
                   'Priority — EASM score 0–100 (role, login panels, banners, TLS, headers…). '
                   + 'Informational ranking; check a host (left) to promote it. Computed at the Fingerprint stage.')}
                 {th('Findings', 'findings',
                   'Findings — what the loud Deep stage discovered (nuclei matches + exposed paths).')}
-                {th('')}
+                {th('CVEs', undefined,
+                  'Correlated CVEs — worst-severity colour, count, KEV bolt and the severity spread. '
+                  + 'Click to open the host dossier on its CVE explorer.')}
               </tr>
             </thead>
             <tbody>
@@ -1102,17 +1756,18 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                       onStepSelect={(value, checked, shift) => toggleStepSel(rowIdx, value, checked, shift)}
                       stepRunning={runningHosts?.has(n.value) ? (running ?? undefined) : undefined}
                       onAct={nodeAct} onType={setNodeType} onFields={setNodeFields} onShot={setShot}
-                      onInfo={(node, kind) => setInfoModal({ node, kind })} />
+                      onInfo={(node, kind) => setInfoModal({ node, kind })}
+                      onOpenDossier={tab => setDossier({ node: n, tab })} />
                     {scanOpen && (
                       <tr>
-                        <td colSpan={11} style={{ padding: 0 }}>
+                        <td colSpan={9} style={{ padding: 0 }}>
                           <ScanPanel n={n} engId={engId!} onChanged={load} initialTool={openTool.get(n.value)} onShot={setShot} />
                         </td>
                       </tr>
                     )}
                     {open && members.map(m => (
                       <tr key={m.value} style={{ borderTop: '1px solid var(--border)', background: 'color-mix(in srgb, var(--text-primary) 3%, transparent)' }}>
-                        <td colSpan={11} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                        <td colSpan={9} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                           ↳ {m.value} — duplicate (same app as {n.value})
                         </td>
                       </tr>
@@ -1120,7 +1775,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                     {/* Extra responding web ports (host-node + port-children) — each its own sub-row. */}
                     {(n.ports ?? []).filter(p => p.port !== n.port).map(p => (
                       <tr key={`${n.value}:${p.port}`} style={{ borderTop: '1px dotted var(--border)', background: 'color-mix(in srgb, var(--purple-bright) 4%, transparent)' }}>
-                        <td colSpan={11} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+                        <td colSpan={9} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
                           <span style={{ color: 'var(--purple-bright)' }}>↳ :{p.port}</span>
                           {' '}<span style={{ color: statusColor(p.http_status) }}>{p.scheme}/{p.http_status ?? '—'}</span>
                           {p.title ? ` · ${p.title}` : ''}{p.server ? ` · ${p.server}` : ''}
@@ -1145,7 +1800,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           )}
           <div style={{ marginTop: 6, fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
             display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <span>hover a priority bar for the score breakdown · ×N = duplicate hosts (same app, scanned once) · ↻ = re-run a stage · ◈ = loud stage</span>
+            <span>hover a priority score for the score breakdown · ×N = duplicate hosts (same app, scanned once) · ↻ = re-run a stage · ◈ = loud stage</span>
           </div>
         </div>
       )}
@@ -1257,6 +1912,18 @@ export function ActiveFunnelPanel({ engagement }: Props) {
 
       {codexOpen && <CodexModal onClose={() => setCodexOpen(false)}
         initialProfile={state?.stealth_profile ?? 'polite'} />}
+
+      {dossier && (
+        // Look up the LIVE node from state each render so inline edits (title/server/type/status/
+        // note/CVE) reflect immediately without reopening the dossier.
+        <HostDossier engId={engId!}
+          node={state?.nodes.find(n => n.value === dossier.node.value) ?? dossier.node}
+          initialTab={dossier.tab}
+          onClose={() => setDossier(null)}
+          onDrop={() => { nodeAct(dossier.node.value, 'eliminate'); setDossier(null); }}
+          onShot={setShot} onChanged={load}
+          onInfo={(nd, kind) => setInfoModal({ node: nd, kind })} />
+      )}
 
       {infoModal && (
         <NodeInfoModal engId={engId!} node={infoModal.node} initialKind={infoModal.kind}
@@ -1484,9 +2151,7 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
 
   return (
     <Modal onClose={onClose} ariaLabel="Codex — reading the Active table" maxWidth={820}
-      scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
-      <Button onClick={onClose} aria-label="Close Codex" variant="secondary" size="sm"
-        style={{ position: 'absolute', top: 12, right: 14 }}>✕</Button>
+      scroll padding="22px 26px 26px">
       <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Codex</h3>
         <p style={{ margin: '0 0 16px', ...lead }}>
           How to read the Active table — every column, colour and badge, and how a host earns its Priority.
@@ -1856,12 +2521,6 @@ function TitleServerTech({ n, onFields }: { n: FunnelNode; onFields: (v: string,
         {n.edited_fields?.some(f => f === 'title' || f === 'server' || f === 'technologies') && <EditedDot />}
         <span className="af-edit-glyph" aria-hidden="true" style={{ color: 'var(--text-muted)', display: 'inline-flex' }}>{noteIcon(11)}</span>
       </div>
-      {((n.fingerprints?.length ?? 0) > 0 || (n.technologies?.length ?? 0) > 0) && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 4 }}>
-          {n.fingerprints?.map(f => <FingerprintChip key={f.product} f={f} />)}
-          {n.technologies?.map(t => <TechChip key={t} t={t} />)}
-        </div>
-      )}
     </div>
   );
 }
@@ -1870,8 +2529,9 @@ function TitleServerTech({ n, onFields }: { n: FunnelNode; onFields: (v: string,
 // cve_meta (and becomes a promotable finding); Technology / Server / Title reuse the inline-field
 // override endpoint. Notes have their OWN ✎ button (note-only mode), so Note isn't a category here.
 const INFO_KINDS = [
-  { id: 'finding', label: 'Finding' }, { id: 'cve', label: 'CVE' }, { id: 'tech', label: 'Technology' },
-  { id: 'server', label: 'Server' }, { id: 'title', label: 'Title' },
+  { id: 'title', label: 'Title' }, { id: 'server', label: 'Server' }, { id: 'status', label: 'Scheme/Status' },
+  { id: 'type', label: 'Site type' }, { id: 'tech', label: 'Technology' }, { id: 'cve', label: 'CVE' },
+  { id: 'finding', label: 'Finding' }, { id: 'note', label: 'Note' },
 ] as const;
 const SEVERITIES = ['', 'critical', 'high', 'medium', 'low', 'info'];
 
@@ -1890,6 +2550,9 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
   const [text, setText] = useState(node.notes ?? '');
   const [val, setVal] = useState('');
   const [find, setFind] = useState({ title: '', severity: 'medium', description: '' });
+  const [typeVal, setTypeVal] = useState(node.operator_type ?? '');
+  const [scheme, setScheme] = useState<'http' | 'https'>(node.scheme === 'http' ? 'http' : 'https');
+  const [statusVal, setStatusVal] = useState(node.http_status != null ? String(node.http_status) : '');
 
   async function save() {
     setBusy(true); setErr('');
@@ -1908,6 +2571,10 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
         await setFunnelNodeFields(engId, node.value, { server: val.trim() });
       } else if (kind === 'title') {
         await setFunnelNodeFields(engId, node.value, { title: val.trim() });
+      } else if (kind === 'type') {
+        await setFunnelNodeType(engId, node.value, typeVal.trim());
+      } else if (kind === 'status') {
+        await setFunnelNodeFields(engId, node.value, { scheme, http_status: statusVal === '' ? null : Number(statusVal) });
       }
       onSaved();
     } catch (e) { setErr(String(e)); setBusy(false); }
@@ -1915,7 +2582,8 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
 
   const canSave = kind === 'cve' ? /^CVE-\d{4}-\d{4,7}$/i.test(cveId.trim())
     : kind === 'finding' ? find.title.trim().length > 0
-    : kind === 'note' ? true : val.trim().length > 0;
+    : (kind === 'note' || kind === 'type' || kind === 'status') ? true
+    : val.trim().length > 0;
   const inp: CSSProperties = { width: '100%', padding: '7px 9px', fontSize: 'var(--text-base)', fontFamily: MONO, boxSizing: 'border-box' };
   const lab: CSSProperties = { fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '8px 0 3px' };
 
@@ -1989,7 +2657,31 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
             <div style={lab}>{kind === 'tech' ? 'Technology to add' : kind === 'server' ? 'Server banner' : 'Page title'}</div>
             <input style={inp} autoFocus value={val} onChange={e => setVal(e.target.value)}
               placeholder={kind === 'tech' ? 'e.g. WordPress' : kind === 'server' ? 'e.g. nginx/1.18' : 'e.g. Admin Login'} />
+            {kind === 'title' && node.title && <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 6 }}>Current: {node.title}</div>}
+            {kind === 'server' && node.server && <div data-nogreek style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 6 }}>Current: {node.server}</div>}
           </>
+        )}
+        {kind === 'type' && (
+          <>
+            <div style={lab}>Site type (blank to clear)</div>
+            <input style={inp} autoFocus list="dossier-site-types" value={typeVal} onChange={e => setTypeVal(e.target.value)}
+              placeholder="e.g. Login Portal" />
+            <datalist id="dossier-site-types">{SITE_TYPES.map(t => <option key={t} value={t} />)}</datalist>
+          </>
+        )}
+        {kind === 'status' && (
+          <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ flex: 1 }}>
+              <div style={lab}>Scheme</div>
+              <select style={inp} value={scheme} onChange={e => setScheme(e.target.value === 'http' ? 'http' : 'https')}>
+                <option value="https">https</option><option value="http">http</option>
+              </select>
+            </div>
+            <div style={{ flex: 1 }}>
+              <div style={lab}>HTTP status (blank to clear)</div>
+              <input style={inp} type="number" placeholder="200" value={statusVal} onChange={e => setStatusVal(e.target.value)} />
+            </div>
+          </div>
         )}
 
         {err && <div style={{ color: 'var(--red)', fontSize: 'var(--text-sm)', marginTop: 8 }}>{err}</div>}
@@ -2081,9 +2773,7 @@ function FindingsModal({ node, onClose }: { node: FunnelNode; onClose: () => voi
   ] as [string, string[]][]).filter(([, items]) => items.length);
   return (
     <Modal onClose={onClose} ariaLabel={`Findings for ${node.value}`} maxWidth={720}
-      scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
-      <Button onClick={onClose} aria-label="Close findings" variant="secondary" size="sm"
-        style={{ position: 'absolute', top: 12, right: 14 }}>✕</Button>
+      scroll padding="22px 26px 26px">
       <h3 data-nogreek style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--red)', letterSpacing: '0.04em' }}>
         ◆ Findings — {node.value}
       </h3>
@@ -2163,6 +2853,7 @@ interface NodeRowProps {
   onFields: (v: string, fields: NodeFields) => void;
   onShot: (s: { file: string; host: string; tech: string[] }) => void;
   onInfo: (n: FunnelNode, kind: string) => void;
+  onOpenDossier?: (tab: DossierTab) => void;   // open the click-through host codex (V1)
   enterIndex?: number;   // position in the list, for the first-paint stagger delay
 }
 
@@ -2170,9 +2861,29 @@ interface NodeRowProps {
 // re-render every other row. The parent hands fresh closures each render, so the comparator
 // ignores function props and compares only the data props — every one is reflected in the
 // immutable `n` node object (ref-swapped on change) or a primitive, so this stays correct.
-const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onToggleScan, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, enterIndex = 0 }: NodeRowProps) {
+const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onToggleScan, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, onOpenDossier, enterIndex = 0 }: NodeRowProps) {
   const scored = n.score != null;
   const [showFind, setShowFind] = useState(false);
+  const cves = hostCves(n);
+
+  // Clicking a blank part of the row opens the dossier (V1). Interactive controls and the
+  // inline-edit cells opt out (a button/link/input/select, .af-editable, or [data-norow]), so a
+  // row click never hijacks an edit, a checkbox, or the CVE badge's own tab-targeting click.
+  const rowClick = (e: ReactMouseEvent) => {
+    if (!onOpenDossier) return;
+    const t = e.target as HTMLElement;
+    if (t.closest('button, a, input, select, textarea, label, .af-editable, [data-norow]')) return;
+    onOpenDossier('overview');
+  };
+  // Keyboard equivalent of the row-click (the row is role=button/tabbable): Enter/Space opens the
+  // dossier, but ONLY when the row itself is focused — a nested control (checkbox, link, chip)
+  // keeps its own keys. Gives keyboard/AT users the open action the mouse-only row-click had.
+  const rowKey = (e: ReactKeyboardEvent) => {
+    if (!onOpenDossier || (e.key !== 'Enter' && e.key !== ' ')) return;
+    if (e.target !== e.currentTarget) return;
+    e.preventDefault();
+    onOpenDossier('overview');
+  };
 
   // Priority breakdown → native multi-line tooltip (like the funnel-rail tooltips).
   const priorityTitle = !scored
@@ -2184,7 +2895,10 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
       ].join('\n');
 
   return (
-    <tr id={`hostrow-${n.value}`} className="af-row-in" style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top',
+    <tr id={`hostrow-${n.value}`} className="af-row-in" onClick={rowClick} onKeyDown={rowKey}
+      role={onOpenDossier ? 'button' : undefined} tabIndex={onOpenDossier ? 0 : undefined}
+      aria-label={onOpenDossier ? `Open dossier for ${n.value}` : undefined}
+      style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top',
       animationDelay: `${Math.min(enterIndex, 12) * 35}ms`,
       // When the Scan panel is open, wash the whole host row with the panel's own faint tint so the
       // two read as one expanded block: the tall detail cell forces a tall row, and the dead space
@@ -2219,15 +2933,6 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
             {PIC_ICON}
           </button>
         )}
-        <button title={n.notes ? `Note: ${n.notes}` : 'Add a note about this host'} aria-label="Host note"
-          onClick={() => onInfo(n, 'note')}
-          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-            width: 22, height: 20, marginLeft: 6, verticalAlign: '-5px', padding: 0, cursor: 'pointer',
-            background: n.notes ? 'color-mix(in srgb, var(--purple-bright) 22%, transparent)' : 'var(--bg-surface)',
-            border: `1px solid ${n.notes ? 'var(--purple-bright)' : 'var(--border)'}`, borderRadius: 4,
-            color: n.notes ? 'var(--purple-bright)' : 'var(--text-muted)' }}>
-          {noteIcon(14)}
-        </button>
         {clusterCount > 0 && onToggleCluster && (
           <button onClick={onToggleCluster}
             title={`${clusterCount} duplicate host(s) serving the same app — scanned once. Click to ${clusterOpen ? 'hide' : 'show'}.`}
@@ -2277,20 +2982,10 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
       <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
         <StatusCell n={n} onFields={onFields} />
       </td>
-      <td data-nogreek style={{ padding: '4px 8px' }}>
-        <OwnerCell n={n} />
-      </td>
-      <td data-nogreek style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
-        <CdnCell n={n} />
-      </td>
       <td data-nogreek style={{ padding: '4px 8px', color: 'var(--text-secondary)' }}>
+        {/* Just the title / server line — the Shodan chips and per-row "+ add info" moved off the
+            row to keep it clean; the Shodan data still shows in the host dossier (Ports / CVEs). */}
         <TitleServerTech n={n} onFields={onFields} />
-        {n.shodan && <ShodanChips s={n.shodan} />}
-        <button onClick={() => onInfo(n, 'finding')} title="Add info (finding, CVE, technology, server, title)"
-          style={{ marginTop: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer',
-            background: 'var(--bg-surface)', border: '1px dashed var(--border)', borderRadius: 4, color: 'var(--text-muted)' }}>
-          + add info
-        </button>
       </td>
       <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
         <SiteTypeSelect value={n.operator_type ?? ''} onChange={v => onType(n.value, v)} />
@@ -2307,43 +3002,18 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
           </div>
         )}
       </td>
-      <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }} title={priorityTitle}>
-        {scored ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 120, cursor: 'default' }}>
-            <div style={{ position: 'relative', flex: 1, height: 6, background: 'var(--border)', borderRadius: 3 }}>
-              <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 3,
-                width: `${Math.min(100, n.score!)}%`, background: scoreColor(n.score!) }} />
-            </div>
-            <span style={{ fontFamily: MONO, fontSize: 'var(--text-base)', width: 22, textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: scoreColor(n.score!) }}>{n.score}</span>
-          </div>
-        ) : (
-          <span style={{ fontFamily: MONO, color: 'var(--text-muted)', cursor: 'default' }}>—</span>
-        )}
+      <td style={{ padding: '4px 8px', whiteSpace: 'nowrap', verticalAlign: 'top' }} title={priorityTitle}>
+        <MetricBox value={scored ? n.score : '—'} label="PRI"
+          color={scored ? scoreColor(n.score!) : 'var(--text-muted)'} active={scored} />
       </td>
-      <td style={{ padding: '4px 8px' }}>
-        {n.findings ? (
-          <>
-            <button onClick={() => setShowFind(true)}
-              title="Open the full findings for this host"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', cursor: 'pointer',
-                color: 'color-mix(in srgb, var(--red) 80%, var(--text-primary))', background: 'transparent', fontVariantNumeric: 'tabular-nums',
-                border: '1px solid color-mix(in srgb, var(--red) 45%, transparent)', borderRadius: 999, padding: '2px 7px' }}>
-              ◆ {n.findings}{(n.findings_list?.length ?? 0) > 0 && <span style={{ opacity: 0.6 }}>⇱</span>}
-            </button>
-            {showFind && <FindingsModal node={n} onClose={() => setShowFind(false)} />}
-          </>
-        ) : ''}
+      <td style={{ padding: '4px 8px', verticalAlign: 'top' }}>
+        <MetricBox value={n.findings ?? 0} label="FIND" color="var(--red)" active={!!n.findings}
+          title={n.findings ? 'Open the full findings for this host' : 'No findings yet'}
+          onClick={n.findings ? () => setShowFind(true) : undefined} />
+        {showFind && <FindingsModal node={n} onClose={() => setShowFind(false)} />}
       </td>
-      <td style={{ padding: '4px 8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-          {onToggleScan && (
-            <Button variant="secondary" size="sm" onClick={onToggleScan}
-              title="Per-host scan commands — nuclei / ffuf / feroxbuster / nikto / nmap, editable and runnable inline">
-              {scanOpen ? '▾' : '▸'} Scan
-            </Button>
-          )}
-          <Button variant="secondary" size="sm" onClick={() => onAct(n.value, 'eliminate')}>Drop</Button>
-        </span>
+      <td style={{ padding: '4px 8px', whiteSpace: 'nowrap', verticalAlign: 'top' }}>
+        <CveBadge cves={cves} onOpen={() => onOpenDossier?.('cves')} />
       </td>
     </tr>
   );
