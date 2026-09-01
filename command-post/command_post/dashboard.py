@@ -123,9 +123,23 @@ def _meander_svg() -> str:
             f'{variant()}</svg>')
 
 
+# ── CP branding layer master toggle (ideas 1/3/4/5/7). Set False to revert. ──
+CP_BRAND = True
+try:
+    from command_post.brand_assets import ELEPHANT_DATAURI as _ELEPHANT_URI, CREST_DATAURI as _CREST_URI
+except Exception:  # pragma: no cover - branding is optional
+    _ELEPHANT_URI = ""
+    _CREST_URI = ""
+
+
 def render() -> str:  # data comes from /v1/metrics; the shell is data-free
     # One variant per load, used for BOTH friezes (like the app's ACTIVE).
-    return _PAGE.replace("__MEANDER__", _meander_svg())
+    page = _PAGE.replace("__MEANDER__", _meander_svg())
+    if CP_BRAND and _ELEPHANT_URI:
+        body_attr = " class=\"cp-brand\" style=\"--cp-elephant:url('" + _ELEPHANT_URI + "');--cp-crest:url('" + _CREST_URI + "')\""
+    else:
+        body_attr = ""
+    return page.replace("__BODYATTR__", body_attr)
 
 
 _PAGE = r"""<!doctype html>
@@ -378,7 +392,7 @@ _PAGE = r"""<!doctype html>
     font-family:var(--font-sans);font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;
     padding:5px 12px;border-radius:8px;}
   .tab:hover{color:var(--text-secondary);}
-  .tab.active{color:var(--accent-text);background:var(--bronze-bg);border-color:rgba(192,138,62,0.3);}
+  .tab.active{color:var(--accent-text);background:var(--bronze-bg);border-color:transparent;font-weight:600;}
   /* operators tab */
   .opcard{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:20px;}
   .opcard h2{font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);margin:0 0 14px;font-weight:600;}
@@ -662,6 +676,53 @@ _PAGE = r"""<!doctype html>
   .notif-main{font-weight:500;color:var(--text-primary);}
   .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
   @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
+  /* ===== CP BRANDING LAYER — ideas 1/3/4/5/7. Gated by body.cp-brand (dashboard.CP_BRAND).
+     Inert without that class; remove this block + the splash/watermark DOM + brand_assets.py to fully revert. ===== */
+  .cp-watermark{display:none;}
+  /* (1) faint war-elephant watermark, bottom-right, behind content */
+  body.cp-brand .cp-watermark{display:block;position:fixed;right:-3%;bottom:-7%;
+    width:min(58vh,600px);height:min(58vh,600px);background:var(--bronze);opacity:0.045;
+    pointer-events:none;z-index:0;
+    -webkit-mask:var(--cp-elephant) center/contain no-repeat;mask:var(--cp-elephant) center/contain no-repeat;}
+  body.cp-brand header,body.cp-brand main.wrap{position:relative;z-index:1;}
+  /* keep the page from shifting between tabs (a scrollbar appearing/disappearing) */
+  html{scrollbar-gutter:stable;}
+  /* (4) signal-fire status beacon — ember when live, cold when paused/offline */
+  body.cp-brand .live .dot{background:radial-gradient(circle at 50% 34%,var(--bronze-bright),var(--bronze) 58%,var(--bronze-dim));
+    box-shadow:0 0 6px 1px color-mix(in srgb,var(--bronze-bright) 65%,transparent);animation:cpEmber 1.8s ease-in-out infinite;}
+  body.cp-brand .live.paused .dot,body.cp-brand .live.off .dot{background:var(--text-muted);box-shadow:none;animation:none;}
+  @keyframes cpEmber{0%,100%{box-shadow:0 0 5px 1px color-mix(in srgb,var(--bronze-bright) 55%,transparent);}50%{box-shadow:0 0 10px 2px color-mix(in srgb,var(--bronze-bright) 85%,transparent);}}
+  @media(prefers-reduced-motion:reduce){body.cp-brand .live .dot{animation:none;}}
+  /* (7) war-room empty/loading states (scoped to big empties, not the audit badges) */
+  body.cp-brand .empty .big{font-family:var(--font-sans);font-weight:600;letter-spacing:0.04em;color:var(--accent-text);font-size:18px;}
+  /* (5) intro splash — ported verbatim from the Hannibal app's cinematic intro (crest hero, march bar, friezes) */
+  .splash{position:fixed;inset:0;z-index:80;display:none;flex-direction:column;align-items:center;justify-content:center;
+    overflow:hidden;cursor:pointer;background:var(--bg-black);
+    background-image:radial-gradient(ellipse at center,color-mix(in srgb,var(--bronze) 16%,transparent) 0%,transparent 62%);}
+  body.cp-brand .splash{display:flex;}
+  .splash.leaving{opacity:0;transform:scale(1.015);transition:opacity 0.42s var(--ease-out),transform 0.42s var(--ease-out);pointer-events:none;}
+  .splash-frieze{position:absolute;top:0;width:38%;max-width:520px;opacity:0;color:var(--bronze);}
+  .splash-frieze.left{left:0;animation:splashFriezeL 0.9s var(--ease-out) 0.15s both;}
+  .splash-frieze.right{right:0;animation:splashFriezeR 0.9s var(--ease-out) 0.15s both;}
+  .splash-frieze svg{height:46px;width:100%;display:block;}
+  .splash-core{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 24px;}
+  .splash-hero{height:clamp(440px,78vh,780px);aspect-ratio:1331/1400;width:auto;position:relative;
+    background-color:var(--bronze);background-image:var(--cp-crest);background-size:contain;background-position:center;background-repeat:no-repeat;background-blend-mode:multiply;
+    -webkit-mask-image:var(--cp-crest);mask-image:var(--cp-crest);-webkit-mask-size:contain;mask-size:contain;-webkit-mask-position:center;mask-position:center;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;
+    filter:drop-shadow(0 10px 34px color-mix(in srgb,var(--bronze) 30%,transparent));animation:splashEmerge 1.25s var(--ease-out) both;}
+  .splash-hero::after{content:'';position:absolute;left:-5%;right:-5%;top:0;height:32%;
+    background:linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--bronze-bright) 75%,#fff4e2) 50%,transparent 100%);
+    mix-blend-mode:screen;opacity:0;pointer-events:none;animation:splashSweep 1.15s var(--ease-out) 0.3s both;}
+  .splash-bar{width:clamp(140px,22vw,240px);height:2px;margin-top:8px;background:color-mix(in srgb,var(--text-muted) 24%,transparent);border-radius:2px;overflow:hidden;animation:splashFade 0.6s var(--ease-out) 0.6s both;}
+  .splash-bar span{display:block;height:100%;width:100%;transform-origin:left center;background:linear-gradient(90deg,var(--bronze),var(--bronze-bright));animation:splashMarch 2.05s cubic-bezier(0.65,0,0.35,1) 0.35s both;}
+  .splash-skip{position:absolute;bottom:clamp(18px,5vh,40px);font-family:var(--font-mono);font-size:11px;letter-spacing:0.14em;color:var(--text-muted);opacity:0;animation:splashFade 0.8s var(--ease-out) 1.4s both;}
+  @keyframes splashEmerge{from{opacity:0;transform:scale(1.06);filter:brightness(0.4) drop-shadow(0 8px 24px transparent);}to{opacity:1;transform:scale(1);filter:brightness(1) drop-shadow(0 8px 24px color-mix(in srgb,var(--bronze) 34%,transparent));}}
+  @keyframes splashSweep{0%{opacity:0;transform:translateY(-90%);}30%{opacity:0.65;}100%{opacity:0;transform:translateY(330%);}}
+  @keyframes splashFade{from{opacity:0;}to{opacity:1;}}
+  @keyframes splashMarch{from{transform:scaleX(0);}to{transform:scaleX(1);}}
+  @keyframes splashFriezeL{from{opacity:0;transform:translateX(-24px);}to{opacity:0.22;transform:translateX(0);}}
+  @keyframes splashFriezeR{from{opacity:0;transform:scaleX(-1) translateX(-24px);}to{opacity:0.22;transform:scaleX(-1) translateX(0);}}
+  /* ===== END CP BRANDING LAYER ===== */
 </style><script>/* Apply the saved mode + accent BEFORE first paint so a non-default theme never
 flashes the default (bronze/dark) first. The accent vars are persisted by _applyAccent. */
 (function(){try{var d=document.documentElement;
@@ -672,7 +733,18 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     s.setProperty('--bronze',v[0]);s.setProperty('--bronze-bright',v[1]);
     s.setProperty('--bronze-dim',v[2]);s.setProperty('--bronze-bg','rgba('+v[3]+',0.14)');}
 }catch(e){}})();</script></head>
-<body>
+<body__BODYATTR__>
+<!-- CP branding layer (ideas 1/5) — intro splash + war-elephant watermark. Inert unless body.cp-brand. -->
+<div class="splash cinematic" role="presentation" aria-hidden="true">
+  <div class="splash-frieze left" aria-hidden="true">__MEANDER__</div>
+  <div class="splash-frieze right" aria-hidden="true">__MEANDER__</div>
+  <div class="splash-core">
+    <div class="splash-hero" aria-hidden="true"></div>
+    <div class="splash-bar" aria-hidden="true"><span></span></div>
+  </div>
+  <div class="splash-skip">click or press any key to skip</div>
+</div>
+<div class="cp-watermark" aria-hidden="true"></div>
 <header>
   <h1 class="sr-only">Hannibal Command Post</h1>
   <div class="cp-header">
@@ -714,6 +786,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
 <main class="wrap">
   <div id="app"><div class="empty"><div class="big">Loading engagement&hellip;</div></div></div>
   <div id="assets" hidden>
+    <div id="assets_empty" class="empty" hidden></div>
     <section class="opcard">
       <h2>Assets<span id="asset_count" class="asset-count"></span></h2>
       <div class="asset-sub">Every host &amp; page in this engagement, worst-first &middot; filter by name, tech or CVE, select rows, and assign them to an operator.</div>
@@ -741,6 +814,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     </div>
   </div>
   <div id="operators" hidden>
+    <div id="operators_empty" class="empty" hidden></div>
     <section class="opcard">
       <h2>Invite an operator</h2>
       <div class="oprow">
@@ -797,7 +871,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <div id="settings_body"></div>
   </div>
 </div>
-<footer class="foot">refreshes every 8s</footer>
+<footer class="foot">Refreshes Every 8 Seconds</footer>
 <script>
 const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 // esc escapes & < > " AND ' — so a value is safe in HTML text and in either
@@ -814,6 +888,7 @@ const n=x=>Number(x||0).toLocaleString();
 const GKMAP={A:'Δ',N:'Π',B:'Β',I:'Ι',H:'Ħ',L:'Ł'};
 const gk=s=>String(s==null?'':s).replace(/[ANBIHL]/g,c=>GKMAP[c]);
 const GK=s=>esc(gk(String(s==null?'':s).toUpperCase()));
+const NOENG_INNER='<div class="big">'+GK('No engagements yet')+'</div>Operators haven\'t synced findings to this Command Post.';
 const H2=(t,hint)=>`<h2>${GK(t)}${hint?`<span class="hint">${hint}</span>`:''}</h2>`;
 
 function donut(parts,total){
@@ -1088,8 +1163,16 @@ async function loadEngagements(){
   ENG=(location.hash||'').slice(1)||(ENGS[0]&&ENGS[0].id)||null;
   renderPicker();
 }
+function syncEmpties(){
+  var noEng=!ENG;
+  var ae=document.getElementById('assets_empty');
+  if(ae){if(!ae.innerHTML)ae.innerHTML=NOENG_INNER;ae.hidden=!noEng;var ac=document.querySelector('#assets > .opcard');if(ac)ac.hidden=noEng;}
+  var oe=document.getElementById('operators_empty');
+  if(oe){if(!oe.innerHTML)oe.innerHTML=NOENG_INNER;oe.hidden=!noEng;document.querySelectorAll('#operators > .opcard').forEach(function(c){c.hidden=noEng;});}
+}
 async function refresh(){
-  if(!ENG){document.getElementById('app').innerHTML='<div class="empty"><div class="big">No engagements yet</div>Operators haven\'t synced findings to this Command Post.</div>';LAST='';return;}
+  syncEmpties();
+  if(!ENG){document.getElementById('app').innerHTML='<div class="empty">'+NOENG_INNER+'</div>';LAST='';return;}
   const seq=++SEQ;  // supersede any in-flight refresh (engagement switch or overlapping heartbeat)
   try{
     const r=await fetch('/v1/metrics?engagement_id='+encodeURIComponent(ENG),{headers:{'Accept':'application/json'}});
@@ -1105,10 +1188,10 @@ async function refresh(){
       const data=JSON.parse(t);
       if(t!==LAST){render(data);LAST=t;}
       _checkNotif(data);_PREV_METRICS=data;
-      document.getElementById('livetext').textContent='Live';
+      document.getElementById('livetext').textContent='Live';var _lv=document.querySelector('.live');if(_lv)_lv.classList.remove('off','paused');
     }
-    else{document.getElementById('livetext').textContent='Paused';}
-  }catch(e){if(seq===SEQ)document.getElementById('livetext').textContent='Offline';}
+    else{document.getElementById('livetext').textContent='Paused';var _lv=document.querySelector('.live');if(_lv){_lv.classList.add('paused');_lv.classList.remove('off');}}
+  }catch(e){if(seq===SEQ){document.getElementById('livetext').textContent='Offline';var _lv=document.querySelector('.live');if(_lv){_lv.classList.add('off');_lv.classList.remove('paused');}}}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
 const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit'};
@@ -1120,6 +1203,7 @@ let TAB='overview';
 let _tabLoaded={}, _TAB_TTL=15000;
 function showTab(name){
   TAB=name;
+  syncEmpties();
   for(const n in _PANELS){
     document.getElementById(_PANELS[n]).hidden=(n!==name);
     const b=document.getElementById('tab-'+n);
@@ -1538,7 +1622,7 @@ function _covRing(pct){
 }
 async function loadCoverage(){
   const bEl=document.getElementById('cov_board'),pEl=document.getElementById('cov_panels');
-  if(!ENG){bEl.innerHTML='';pEl.innerHTML='<div class="empty" style="grid-column:1/-1"><div class="big">Select an engagement</div></div>';return;}
+  if(!ENG){bEl.innerHTML='';pEl.innerHTML='<div class="empty" style="grid-column:1/-1">'+NOENG_INNER+'</div>';return;}
   try{
     const [met,ast,asg]=await Promise.all([
       opApi('GET','/v1/metrics?engagement_id='+encodeURIComponent(ENG)),
@@ -1658,13 +1742,14 @@ function auditSummary(ops){
 }
 async function loadAudit(){
   const el=document.getElementById('audit_body'), msg=document.getElementById('audit_msg'); msg.textContent='';
-  if(!ENG){el.innerHTML='<div class="empty"><div class="big">Select an engagement</div></div>';return;}
+  const ah=document.querySelector('.audit-head');
+  if(!ENG){el.innerHTML='<div class="empty">'+NOENG_INNER+'</div>';if(ah)ah.style.display='none';return;}
   try{
     const d=await opApi('GET','/v1/audit?engagement_id='+encodeURIComponent(ENG));
     const ops=d.operators||[];
-    if(!ops.length){el.innerHTML='<div class="empty"><div class="big">No audit logs yet</div>No operator has synced their command history to this engagement.</div>';return;}
-    el.innerHTML=auditSummary(ops)+ops.map(auditOp).join('');
-  }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load the audit log</div>'+esc(e.message)+'</div>';}
+    if(!ops.length){el.innerHTML='<div class="empty"><div class="big">No audit logs yet</div>No operator has synced their command history to this engagement.</div>';if(ah)ah.style.display='none';return;}
+    if(ah)ah.style.display='';el.innerHTML=auditSummary(ops)+ops.map(auditOp).join('');
+  }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load the audit log</div>'+esc(e.message)+'</div>';if(ah)ah.style.display='none';}
 }
 function renderCovBoard(m){
   const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];
@@ -1973,7 +2058,26 @@ async function _submitAccount(){
 function _refreshTimestamps(){if(TAB==='overview')refresh();if(TAB==='coverage')loadCoverage();}
 // ── init ────────────────────────────────────────────────────────────────────
 _loadMode();_loadAccent();_wirePicker();
-(async()=>{try{await loadEngagements();}catch(e){document.getElementById('livetext').textContent='Offline';}await refresh();})();
+(async()=>{try{await loadEngagements();}catch(e){document.getElementById('livetext').textContent='Offline';var _lv=document.querySelector('.live');if(_lv)_lv.classList.add('off');}await refresh();})();
 setInterval(async()=>{try{if(!ENG)await loadEngagements();}catch(e){}await refresh();},8000);
+// Intro splash — matches the Hannibal app: ~2.3s hold, click/key to skip, then fade out.
+(function(){
+  var sp=document.querySelector('.splash');
+  if(!sp||!document.body.classList.contains('cp-brand')){if(sp)sp.style.display='none';return;}
+  var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches, done=false;
+  function dismiss(){if(done)return;done=true;sp.classList.add('leaving');
+    window.removeEventListener('keydown',dismiss);window.removeEventListener('pointerdown',dismiss);
+    setTimeout(function(){sp.style.display='none';},440);}
+  setTimeout(dismiss,reduce?400:2300);
+  window.addEventListener('keydown',dismiss);window.addEventListener('pointerdown',dismiss);
+})();
+// Greek-cipher the chrome tab labels so they match the wordmark (aria-label keeps them readable to AT).
+if(document.body.classList.contains('cp-brand')){
+  document.querySelectorAll('.tabs .tab').forEach(function(t){
+    var lbl=t.textContent.trim();
+    if(!t.getAttribute('aria-label'))t.setAttribute('aria-label',lbl);
+    t.innerHTML=GK(lbl);
+  });
+}
 </script>
 </body></html>"""
