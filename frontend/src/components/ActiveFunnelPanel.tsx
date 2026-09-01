@@ -1755,7 +1755,12 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                       onOpenDossier={tab => setDossier({ node: n, tab })} />
                     {scanOpen && (
                       <tr>
-                        <td colSpan={9} style={{ padding: 0 }}>
+                        <td colSpan={9} style={{ padding: 0, position: 'relative' }}>
+                          <button onClick={() => setScanExpanded(sx => { const next = new Set(sx); next.delete(n.value); return next; })}
+                            title="Close scan panel" aria-label={`Close scan panel for ${n.value}`}
+                            style={{ position: 'absolute', top: 8, right: 10, zIndex: 2, width: 24, height: 24,
+                              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                              background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-muted)', fontSize: 15, lineHeight: 1 }}>×</button>
                           <ScanPanel n={n} engId={engId!} onChanged={load} initialTool={openTool.get(n.value)} onShot={setShot} />
                         </td>
                       </tr>
@@ -2827,6 +2832,15 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
               width: 22, height: 20, marginLeft: 8, verticalAlign: '-5px', padding: 0, cursor: 'pointer',
               background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-muted)' }}>
             {PIC_ICON}
+          </button>
+        )}
+        {onOpenDossier && (
+          <button data-norow title="Open host dossier" aria-label={`Open dossier for ${n.value}`}
+            onClick={() => onOpenDossier('overview')}
+            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              width: 22, height: 20, marginLeft: 8, verticalAlign: '-5px', padding: 0, cursor: 'pointer',
+              background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-muted)' }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="16.5" x2="13" y2="16.5"/></svg>
           </button>
         )}
         {clusterCount > 0 && onToggleCluster && (
