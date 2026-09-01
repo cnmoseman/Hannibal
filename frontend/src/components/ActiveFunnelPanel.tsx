@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Engagement, AuditEntry } from '../types';
 import {
   addTargetsToEngagement, advanceFunnelStage, buildCveDb, bulkSelectFunnel, classifyFunnelTypes, correlateFunnelVersionCves, cveDbStatus, enrichFunnelCveSeverity, enrichFunnelShodan, funnelCsvUrl, funnelXlsxUrl, funnelHtmlUrl, funnelNodeAction, getFunnel,
@@ -1746,12 +1746,6 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                         const next = new Set(s); next.has(n.value) ? next.delete(n.value) : next.add(n.value); return next;
                       }) : undefined}
                       scanOpen={scanOpen}
-                      onToggleScan={() => {
-                        setScanExpanded(s => {
-                          const next = new Set(s); next.has(n.value) ? next.delete(n.value) : next.add(n.value); return next;
-                        });
-                        setOpenTool(m => { const x = new Map(m); x.delete(n.value); return x; });   // manual open = fresh, no forced tool
-                      }}
                       onOpenScan={(tool) => openScanTool(n.value, tool)}
                       stepSelected={!!n.selected}
                       onStepSelect={(value, checked, shift) => toggleStepSel(rowIdx, value, checked, shift)}
@@ -2748,7 +2742,7 @@ function scanToggleFlag(cmd: string, flag: string): string {
 interface NodeRowProps {
   n: FunnelNode; engId: string;
   clusterCount?: number; clusterOpen?: boolean; onToggleCluster?: () => void;
-  scanOpen?: boolean; onToggleScan?: () => void;
+  scanOpen?: boolean;
   onOpenScan?: (tool: string) => void;
   stepSelected?: boolean; onStepSelect?: (v: string, checked: boolean, shift: boolean) => void;
   stepRunning?: string;   // stage currently running on this host (per-host step run) — shows a spinner
@@ -2765,7 +2759,7 @@ interface NodeRowProps {
 // re-render every other row. The parent hands fresh closures each render, so the comparator
 // ignores function props and compares only the data props — every one is reflected in the
 // immutable `n` node object (ref-swapped on change) or a primitive, so this stays correct.
-const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onToggleScan, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, onOpenDossier, enterIndex = 0 }: NodeRowProps) {
+const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen = false, onToggleCluster, scanOpen = false, onOpenScan, stepSelected = false, onStepSelect, stepRunning, onAct, onType, onFields, onShot, onInfo, onOpenDossier, enterIndex = 0 }: NodeRowProps) {
   const scored = n.score != null;
   const [showFind, setShowFind] = useState(false);
   const cves = hostCves(n);
@@ -2781,15 +2775,10 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
     if (String(window.getSelection?.() ?? '').length > 0) return;
     onOpenDossier('overview');
   };
-  // Keyboard equivalent of the row-click (the row is role=button/tabbable): Enter/Space opens the
-  // dossier, but ONLY when the row itself is focused — a nested control (checkbox, link, chip)
-  // keeps its own keys. Gives keyboard/AT users the open action the mouse-only row-click had.
-  const rowKey = (e: ReactKeyboardEvent) => {
-    if (!onOpenDossier || (e.key !== 'Enter' && e.key !== ' ')) return;
-    if (e.target !== e.currentTarget) return;
-    e.preventDefault();
-    onOpenDossier('overview');
-  };
+  // The row-click that opens the dossier is a MOUSE-only convenience: the <tr> is deliberately
+  // NOT role=button/tabbable, because it holds real controls (checkbox, links, selects) that must
+  // keep their own semantics and tab order. Keyboard/AT users open the dossier via those controls
+  // (e.g. the always-present CVE badge), and every cell control is independently reachable.
 
   // Priority breakdown → native multi-line tooltip (like the funnel-rail tooltips).
   const priorityTitle = !scored
@@ -2801,9 +2790,8 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
       ].join('\n');
 
   return (
-    <tr id={`hostrow-${n.value}`} className="af-row-in" onClick={rowClick} onKeyDown={rowKey}
-      role={onOpenDossier ? 'button' : undefined} tabIndex={onOpenDossier ? 0 : undefined}
-      aria-label={onOpenDossier ? `Open dossier for ${n.value}` : undefined}
+    <tr id={`hostrow-${n.value}`} className="af-row-in" onClick={rowClick}
+      title={onOpenDossier ? 'Open host dossier' : undefined}
       style={{ borderTop: '1px solid var(--border)', verticalAlign: 'top',
       animationDelay: `${Math.min(enterIndex, 12) * 35}ms`,
       // When the Scan panel is open, wash the whole host row with the panel's own faint tint so the
