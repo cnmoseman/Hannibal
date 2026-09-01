@@ -2771,8 +2771,10 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
     if (!onOpenDossier) return;
     const t = e.target as HTMLElement;
     if (t.closest('button, a, input, select, textarea, label, .af-editable, [data-norow]')) return;
-    // don't hijack the click that ends a text-selection drag (mouseup fires a click)
-    if (String(window.getSelection?.() ?? '').length > 0) return;
+    // don't hijack the click that ends a text-selection drag ON this row (mouseup fires a click);
+    // a lingering selection elsewhere on the page must NOT block opening.
+    const sel = window.getSelection?.();
+    if (sel && !sel.isCollapsed && sel.toString().length > 0 && e.currentTarget.contains(sel.anchorNode)) return;
     onOpenDossier('overview');
   };
   // The row-click that opens the dossier is a MOUSE-only convenience: the <tr> is deliberately
