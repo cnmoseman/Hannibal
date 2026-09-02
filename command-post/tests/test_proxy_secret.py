@@ -85,8 +85,24 @@ def test_production_boots_when_all_secrets_are_set(monkeypatch):
     monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "a-real-lead-password")
     monkeypatch.setenv("COMMAND_POST_SIGNER_TOKEN", "a-real-signer-token")
     monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "a-real-viewer-password")
-    monkeypatch.setenv("POSTGRES_PASSWORD", "a-real-postgres-password")
-    monkeypatch.setenv("STEPCA_INIT_PASSWORD", "a-real-stepca-password")
+    # DATABASE_URL unset → in-memory store (no live Postgres to dial in-test); the DSN check
+    # skips an unset value, so this exercises the boot path with every set secret non-default.
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     # Should not raise.
     app = importlib.import_module("command_post.app").create_app()
     assert app is not None
+
+
+def test_production_refuses_dev_default_database_password(monkeypatch):
+    """The Postgres password reaches command-post only inside DATABASE_URL, so the dev-default
+    'changeme' must be caught THERE — the phantom standalone POSTGRES_PASSWORD env var the compose
+    never sets on this process would always read blank and can't be the signal."""
+    from command_post import config
+    monkeypatch.setenv("COMMAND_POST_ENV", "production")
+    monkeypatch.setenv("COMMAND_POST_PROXY_SECRET", "x" * 40)
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "y" * 40)
+    monkeypatch.setenv("COMMAND_POST_SIGNER_TOKEN", "z" * 40)
+    monkeypatch.setenv("DATABASE_URL",
+                       "postgresql://hannibal:changeme@postgres:5432/command_post")
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        config.assert_secure_config()

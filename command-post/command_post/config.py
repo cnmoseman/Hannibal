@@ -257,10 +257,30 @@ _INSECURE_DEFAULTS = {
     "COMMAND_POST_PROXY_SECRET": {"", "changeit-proxy-dev-only"},
     "COMMAND_POST_LEAD_PASS": {"", "changeit-lead-dev-only"},
     "COMMAND_POST_SIGNER_TOKEN": {"", "changeit-signer-dev-only"},
-    "POSTGRES_PASSWORD": {"", "changeme"},
-    "STEPCA_INIT_PASSWORD": {"", "changeit-dev-only"},
     # Viewer cred removed — the lead account is the only account (dashboard + read + admin).
 }
+
+# The Postgres password reaches THIS process only inside DATABASE_URL — the compose sets no
+# standalone POSTGRES_PASSWORD on command-post — so check the secret where it actually is (the
+# DSN), not a phantom env var that always reads blank here. The step-ca/CA credential is
+# deliberately never given to this internet-facing process (it lives only in the signer sidecar),
+# so command-post cannot and must not gate on it; enforcing a strong CA provisioner password
+# belongs to the signer/step-ca, not here.
+_INSECURE_DB_PASSWORDS = {"", "changeme"}
+
+
+def _database_url_insecure() -> bool:
+    """True when DATABASE_URL is set but embeds a blank or known dev-default password. An unset
+    DATABASE_URL (the in-memory store used by tests/dev) is not a DB secret and is ignored."""
+    from urllib.parse import urlsplit
+    dsn = os.environ.get("DATABASE_URL", "")
+    if not dsn:
+        return False
+    try:
+        pw = urlsplit(dsn).password or ""
+    except ValueError:
+        return False
+    return pw in _INSECURE_DB_PASSWORDS
 
 
 def production_mode() -> bool:
@@ -270,8 +290,11 @@ def production_mode() -> bool:
 def insecure_config_problems() -> list[str]:
     """Env names of app secrets still at a blank or known dev-default value.
     Empty list means every app secret has been set to a non-default."""
-    return sorted(var for var, weak in _INSECURE_DEFAULTS.items()
-                  if os.environ.get(var, "") in weak)
+    bad = [var for var, weak in _INSECURE_DEFAULTS.items()
+           if os.environ.get(var, "") in weak]
+    if _database_url_insecure():
+        bad.append("DATABASE_URL (dev-default Postgres password)")
+    return sorted(bad)
 
 
 def assert_secure_config() -> None:
