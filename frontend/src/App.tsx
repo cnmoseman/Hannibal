@@ -21,13 +21,14 @@ import { ToastHost } from './components/ToastHost';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { TourOverlay } from './components/TourOverlay';
 import { VaultGate } from './components/VaultGate';
+import { Unlock } from './components/Unlock';
 import { ResizeHandle } from './components/ResizeHandle';
 import { useAppEvent } from './appEvents';
 import { subscribeBadges, getBadges, clearBadge } from './tabBadges';
 import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen, toggleSidePanel } from './sidepanel';
 import { onPivot } from './pivot';
 import { onChatPrefill } from './chatPrefill';
-import { updateEngagement, fetchEngagements } from './api';
+import { updateEngagement, fetchEngagements, getAuthStatus } from './api';
 import { scrubErrorTurns, pruneOrphanThreads, migrateMsgIds } from './chatThreads';
 import { toast } from './toast';
 import { applyTheme, loadSavedTheme, applyMode, loadSavedMode, saveMode, isBeigeUnlocked, unlockBeige, type Mode } from './themes';
@@ -103,6 +104,18 @@ export default function App() {
   // Kept current so the once-registered pivot listener reads the live engagement.
   const activeEngagementRef = useRef<Engagement | null>(null);
   activeEngagementRef.current = activeEngagement;
+
+  // Local-API auth gate. The API authenticates this browser with a same-origin
+  // HttpOnly cookie (hb_auth); on mount we ask the server whether we carry a valid
+  // one. undefined = probing (render nothing), false = show the Unlock boot gate,
+  // true = render the app as usual. When auth is disabled server-side, /auth/status
+  // returns true, so this is a no-op in that mode.
+  const [authOk, setAuthOk] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    getAuthStatus().then(ok => { if (!cancelled) setAuthOk(ok); });
+    return () => { cancelled = true; };
+  }, []);
   const [auditRefresh, setAuditRefresh] = useState(0);
   const [centerTab, setCenterTab] = useState<TabId>(() => {
     try { const s = localStorage.getItem(TAB_KEY) as TabId | null; if (s && TAB_IDS.includes(s)) return s; } catch { /* ignore */ }
@@ -354,6 +367,11 @@ export default function App() {
   }, [auditOpen, leftCollapsed, mode, selectMode, beigeUnlocked]);
 
   const gridCols = `${leftCollapsed ? 22 : leftWidth}px 1fr ${auditOpen ? rightWidth : 0}px`;
+
+  // Auth boot gate (single top-level gate): while probing render nothing; without a
+  // valid auth cookie show <Unlock/>; only render the app once authenticated.
+  if (authOk === undefined) return null;
+  if (!authOk) return <Unlock />;
 
   return (
     <>

@@ -35,6 +35,7 @@ data/credentials.json.enc
 data/llm_key.enc
 data/.vault_check
 data/.hannibal_key
+data/api_token
 data/engagements/
 data/screenshots/
 data/wordlists/

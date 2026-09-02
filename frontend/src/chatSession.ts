@@ -132,7 +132,25 @@ function connect(): void {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const sock = new WebSocket(`${protocol}//${window.location.host}/ws/chat`);
   sock.onopen = () => setState({ connected: true });
-  sock.onclose = () => { setState({ connected: false }); interruptInFlight(); setTimeout(connect, 3000); };
+  sock.onclose = (e) => {
+    setState({ connected: false });
+    // 1008 (policy violation) = the auth gate rejected us (missing/expired hb_auth
+    // cookie). Retrying can't fix it, so instead of a silently-dead chat, settle any
+    // in-flight turn and tell the operator to reload to re-authenticate, then STOP the
+    // reconnect loop. All other codes settle + reconnect as before.
+    if (e.code === 1008) {
+      const last = state.messages[state.messages.length - 1];
+      const base = (last?.role === 'assistant' && last?.streaming)
+        ? state.messages.slice(0, -1) : state.messages;
+      commitMessages(
+        [...base, { id: newMsgId(), ts: Date.now(), role: 'assistant',
+          content: '[Auth] Session not authorized — reload the page to re-authenticate.' }],
+        { sending: false });
+      return;
+    }
+    interruptInFlight();
+    setTimeout(connect, 3000);
+  };
   sock.onerror = () => sock.close();
   sock.onmessage = (evt) => applyFrame(JSON.parse(evt.data));
   ws = sock;

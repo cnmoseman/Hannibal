@@ -66,6 +66,11 @@ async def lifespan(app: FastAPI):
     cfg = load_config()
     log.info("Hannibal starting — authorized engagements only")
 
+    # Read-or-generate the local-API token (data/api_token, 0600) before serving so
+    # the very first request can be authenticated. Env HANNIBAL_API_TOKEN wins.
+    from src.api.auth import ensure_api_token
+    ensure_api_token()
+
     # Initialize database
     init_db(cfg.database.path)
     log.info("Database ready: %s", cfg.database.path)
@@ -221,6 +226,13 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    # Local-API auth (audit Critical #1). Registered right after CORS so it is the
+    # OUTERMOST middleware and runs first: a Host/token failure is rejected before
+    # any route runs. cfg is read per-request (get_config) so the env/config
+    # kill-switch is honored live.
+    from src.api.auth import register_auth_middleware, router as auth_router
+    register_auth_middleware(app, get_config)
+
     # API routers
     app.include_router(engagement.router)
     app.include_router(audit.router)
@@ -244,15 +256,28 @@ def create_app() -> FastAPI:
     app.include_router(doctor_route.router)
     app.include_router(team_server_route.router)
     app.include_router(schedule_route.router)
+    app.include_router(auth_router)
 
-    # WebSocket chat endpoint
+    from src.api.auth import require_ws
+
+    # WebSocket chat endpoint.
+    # NOTE: the HTTP auth middleware does NOT cover WebSocket scope — any new WS
+    # endpoint MUST call require_ws() and close(1008) before accepting, like this.
     @app.websocket("/ws/chat")
     async def ws_chat(websocket: WebSocket):
+        if not require_ws(websocket):
+            await websocket.close(code=1008)  # policy violation; do NOT accept()
+            return
         await chat_websocket(websocket)
 
-    # WebSocket: L3 autopilot run driving/streaming
+    # WebSocket: L3 autopilot run driving/streaming.
+    # NOTE: the HTTP auth middleware does NOT cover WebSocket scope — any new WS
+    # endpoint MUST call require_ws() and close(1008) before accepting, like this.
     @app.websocket("/ws/autopilot")
     async def ws_autopilot(websocket: WebSocket):
+        if not require_ws(websocket):
+            await websocket.close(code=1008)  # policy violation; do NOT accept()
+            return
         await autopilot_websocket(websocket)
 
     # Serve built React frontend if available
@@ -298,8 +323,31 @@ app = create_app()
 def run() -> None:
     """Console entry point (`hannibal` / `uv run hannibal`): start the server
     using host/port from config.yaml."""
+    import logging
+    import re
     import uvicorn
     cfg = get_config()
+
+    # Keep the one-time bootstrap token (GET /api/auth/bootstrap?k=<token>) out of
+    # uvicorn's access log. It is a long-lived credential and the access log reaches a
+    # far wider audience (stdout/journald, shipped log files, CI output, a screen-share)
+    # than the 0600 data/api_token file it was hardened to. Defensive: if the log record
+    # is not the expected (…, path, …) string tuple, this no-ops rather than raising.
+    class _RedactBootstrapToken(logging.Filter):
+        _pat = re.compile(r"([?&]k=)[^&\s\"']+")
+
+        def filter(self, record: logging.LogRecord) -> bool:
+            try:
+                if record.args:
+                    record.args = tuple(
+                        self._pat.sub(r"\1[REDACTED]", a) if isinstance(a, str) else a
+                        for a in record.args
+                    )
+            except Exception:
+                pass
+            return True
+
+    logging.getLogger("uvicorn.access").addFilter(_RedactBootstrapToken())
     uvicorn.run("src.main:app", host=cfg.server.host, port=cfg.server.port, reload=False)
 
 

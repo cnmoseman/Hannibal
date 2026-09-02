@@ -1974,6 +1974,21 @@ export async function updateOperatorSettings(name: string): Promise<OperatorSett
   return r.json();
 }
 
+// ── Local API auth: is this browser carrying a valid hb_auth cookie? ──────────
+// The credential is a same-origin HttpOnly cookie, so nothing here reads/sends a
+// token — we only ask the server whether the cookie we already carry is valid.
+// Returns false on any error (unreachable / older build) so the boot gate shows.
+export async function getAuthStatus(): Promise<boolean> {
+  try {
+    const r = await fetch(`${BASE}/auth/status`, { credentials: 'same-origin' });
+    if (!r.ok) return false;
+    const j = await r.json();
+    return !!j.authenticated;
+  } catch {
+    return false;
+  }
+}
+
 // ── Vault: per-session passphrase unlock for encrypted credentials ────────────
 export interface VaultStatus { initialized: boolean; unlocked: boolean; }
 

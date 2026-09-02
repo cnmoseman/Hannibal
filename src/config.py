@@ -74,6 +74,10 @@ class ServerConfig(BaseModel):
     # only. NEVER set "*": with credentials that reflects every origin and lets any
     # web page drive this API cross-origin. See audit finding H1.
     cors_origins: list[str] = []
+    # Local-API auth (audit Critical #1). When True (default), a Host allowlist +
+    # an hb_auth token cookie gate the API. Lab/CI kill-switch: set False (or env
+    # HANNIBAL_API_AUTH=off) and the API is unauthenticated.
+    auth_enabled: bool = True
 
 
 class EgressConfig(BaseModel):
