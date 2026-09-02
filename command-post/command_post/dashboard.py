@@ -606,8 +606,8 @@ _PAGE = r"""<!doctype html>
     font-family:var(--font-mono);font-size:17px;font-weight:600;color:var(--text-primary);}
   /* settings panel */
   .cp-gear{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;
-    display:grid;place-items:center;border-radius:6px;transition:color .15s,transform .3s;}
-  .cp-gear:hover{color:var(--accent-text);transform:rotate(60deg);}
+    display:grid;place-items:center;border-radius:6px;transition:color .15s;}
+  .cp-gear:hover{color:var(--accent-text);}
   .cp-refresh{background:none;border:none;color:var(--text-muted);cursor:pointer;padding:4px;
     display:grid;place-items:center;border-radius:6px;transition:color .15s;}
   .cp-refresh:hover{color:var(--accent-text);}
@@ -680,11 +680,15 @@ _PAGE = r"""<!doctype html>
      Inert without that class; remove this block + the splash/watermark DOM + brand_assets.py to fully revert. ===== */
   .cp-watermark{display:none;}
   /* (1) faint war-elephant watermark, bottom-right, behind content */
-  body.cp-brand .cp-watermark{display:block;position:fixed;right:-3%;bottom:-7%;
-    width:min(58vh,600px);height:min(58vh,600px);background:var(--bronze);opacity:0.045;
+  body.cp-brand .cp-watermark{display:block;position:fixed;right:-4%;bottom:-8%;
+    width:min(74vh,780px);height:min(74vh,780px);background:var(--bronze);opacity:0.08;
     pointer-events:none;z-index:0;
     -webkit-mask:var(--cp-elephant) center/contain no-repeat;mask:var(--cp-elephant) center/contain no-repeat;}
-  body.cp-brand header,body.cp-brand main.wrap{position:relative;z-index:1;}
+  body.cp-brand main.wrap{position:relative;z-index:1;}
+  /* Header sits ABOVE main so the engagement-picker dropdown (which lives in the header)
+     is never painted behind the tab content — both were z-index:1, so main (later in the
+     DOM) covered the menu. Modals (z-index:50) and the splash (z-index:80) still win. */
+  body.cp-brand header{position:relative;z-index:3;}
   /* keep the page from shifting between tabs (a scrollbar appearing/disappearing) */
   html{scrollbar-gutter:stable;}
   /* (4) signal-fire status beacon — ember when live, cold when paused/offline */
@@ -701,7 +705,7 @@ _PAGE = r"""<!doctype html>
     background-image:radial-gradient(ellipse at center,color-mix(in srgb,var(--bronze) 16%,transparent) 0%,transparent 62%);}
   body.cp-brand .splash{display:flex;}
   .splash.leaving{opacity:0;transform:scale(1.015);transition:opacity 0.42s var(--ease-out),transform 0.42s var(--ease-out);pointer-events:none;}
-  .splash-frieze{position:absolute;top:0;width:38%;max-width:520px;opacity:0;color:var(--bronze);}
+  .splash-frieze{position:absolute;top:0;bottom:0;width:38%;max-width:520px;display:flex;align-items:center;opacity:0;color:var(--bronze);}
   .splash-frieze.left{left:0;animation:splashFriezeL 0.9s var(--ease-out) 0.15s both;}
   .splash-frieze.right{right:0;animation:splashFriezeR 0.9s var(--ease-out) 0.15s both;}
   .splash-frieze svg{height:46px;width:100%;display:block;}
@@ -759,9 +763,9 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <nav class="tabs" role="tablist" aria-label="Views">
       <button class="tab active" id="tab-overview" role="tab" aria-selected="true" onclick="showTab('overview')">Overview</button>
       <button class="tab" id="tab-assets" role="tab" aria-selected="false" onclick="showTab('assets')">Assets</button>
-      <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
       <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')">Coverage</button>
       <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')">Audit</button>
+      <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
     </nav>
     <div id="picker" class="eng-picker" style="display:none">
       <button type="button" id="picker-btn" class="eng-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Switch active engagement" onclick="togglePicker()">
