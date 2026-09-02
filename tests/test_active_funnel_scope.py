@@ -33,10 +33,12 @@ def test_cidr_scope_for_ips():
     assert not g.allows("10.0.1.5")                 # outside the /24
 
 
-def test_empty_scope_is_allow_all():
+def test_empty_scope_fails_closed():
+    # FAIL-CLOSED: an unconfigured scope now DENIES everything (was allow-all). This is the
+    # load-bearing bug-bounty safety fix — autonomous recon never runs wide open.
     g = ScopeGate.from_engagement("")
     assert not g.enforced
-    assert g.allows("anything.com") and g.allows("1.2.3.4")
+    assert not g.allows("anything.com") and not g.allows("1.2.3.4")
 
 
 def test_fallback_to_target_domain():
@@ -44,10 +46,23 @@ def test_fallback_to_target_domain():
     assert g.enforced and g.allows("api.shop.acme.com") and not g.allows("other.com")
 
 
-def test_ip_lenient_without_cidrs_but_deny_still_applies():
-    g = ScopeGate.from_engagement({"domains": ["acme.com"], "deny": ["9.9.9.0/24"]})
-    assert g.allows("5.5.5.5")                       # no cidrs → IPs lenient
+def test_fallback_to_target_ip_self_authorizes_only_itself():
+    # An explicit single IP target self-authorizes itself under an empty scope, but NOT its
+    # neighbors (this replaces the old blanket IP-leniency).
+    g = ScopeGate.from_engagement("{}", fallback_target="203.0.113.7")
+    assert g.enforced
+    assert g.allows("203.0.113.7")
+    assert not g.allows("203.0.113.8")               # neighbor is NOT authorized
+
+
+def test_arbitrary_ip_denied_under_domain_only_scope():
+    # A domain-only scope no longer admits an arbitrary out-of-scope IP (the old IP-lenient
+    # branch is gone); the deny-list still wins over anything it lists.
+    g = ScopeGate.from_engagement({"domains": ["acme.com"], "deny": ["9.9.9.0/24"],
+                                   "resolve_dns_expansion": False})
+    assert not g.allows("5.5.5.5")                   # arbitrary IP no longer rides in
     assert not g.allows("9.9.9.9")                   # denied network wins
+    assert g.allows("app.acme.com")                  # in-scope host still allowed
 
 
 # ── scope-enforced seeding via the API ────────────────────────────────────────

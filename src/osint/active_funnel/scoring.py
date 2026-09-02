@@ -101,6 +101,16 @@ def signals_from_fingerprint(value: str, data: dict[str, Any]) -> dict[str, bool
     sec = data.get("security") or {}
     if sec.get("missing"):                      # analyze_security_headers → {"missing": [...]}
         sig["missing_sec_headers"] = True
+
+    # Dangling-CNAME subdomain takeover (the takeover sweep writes node.data['takeover']).
+    # A confirmed takeover is the single biggest Exposure signal; a 'potential' one (dangling
+    # CNAME with no body fingerprint) weighs less and is never promoted to critical.
+    tko = data.get("takeover") or {}
+    conf = tko.get("confidence")
+    if conf == "confirmed":
+        sig["confirmed_takeover"] = True
+    elif conf == "potential":
+        sig["potential_takeover"] = True
     return sig
 
 

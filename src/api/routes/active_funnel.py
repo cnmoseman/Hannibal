@@ -25,7 +25,7 @@ from src.osint.active_funnel.scope import ScopeGate
 from src.osint.active_funnel.seed import surface_from_events, surface_from_lines
 from src.osint.active_funnel.stages import (
     enrich_cve_severity, enrich_version_cves, run_fingerprint, run_liveness, run_resolve,
-    run_select, run_shodan, run_visual,
+    run_select, run_shodan, run_takeover, run_visual,
 )
 from src.osint.active_funnel.scoring import score_node
 from src.osint.active_funnel.typer import classify_types
@@ -76,6 +76,10 @@ class EnrichScopeRequest(BaseModel):
     """Optional scope for an enrichment pass (Shodan / CVE severity / AI site-types): run on just
     these hosts. Empty/None = the action's default cohort (the current phase / all alive)."""
     only: list[str] | None = None
+    # version-CVE only: which discovery providers to run. None → the full enabled registry
+    # ("auto": NVD + OSV + EUVD + Shodan CVEDB + any keyed VulnCheck/GHSA, with EPSS + CVE Crowd
+    # signal overlays). "nvd"/"cvedb" force a single provider (back-compat / non-commercial ToS).
+    source: str | None = None
 
 
 class SiteTypeRequest(BaseModel):
@@ -450,10 +454,46 @@ async def egress(engagement_id: str):
         return {"ip": ""}
 
 
+async def _advance_takeover(engagement_id: str, body: AdvanceRequest):
+    """Run the dangling-CNAME subdomain-takeover sweep over the alive cohort (or a hand-picked
+    `only` subset), streaming a per-node verdict then a final state event. Mirrors the quiet
+    advance SSE pattern; writes node.data['takeover'] and persists on completion/halt."""
+    with get_conn() as conn:
+        _require_engagement(conn, engagement_id)
+        funnel = load_funnel(engagement_id, conn=conn)
+    governor = StealthGovernor(get_profile(funnel.stealth_profile))
+    only = [h for h in (body.only or []) if h] or None
+
+    async def event_stream():
+        yield f"data: {json.dumps({'type': 'start', 'stage': 'takeover'})}\n\n"
+        try:
+          with audit_context(engagement_id, "active-funnel"):
+            async for ev in run_takeover(funnel, governor=governor, rerun=body.rerun, only=only):
+                yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
+        except Exception as exc:
+            log.warning("active-funnel takeover failed", exc_info=True)
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
+        finally:
+            funnel.total_requests += governor.sent
+            funnel.total_blocks += governor.blocks
+            with get_conn() as conn:
+                save_funnel(funnel, conn=conn)
+        done = {"type": "done", "stage": "takeover",
+                "sent": governor.sent, "blocks": governor.blocks, **_state_dict(funnel)}
+        yield f"data: {json.dumps(done)}\n\n"
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.post("/{engagement_id}/advance")
 async def advance_stage(engagement_id: str, body: AdvanceRequest):
     """Run one quiet stage over its ready nodes, streaming a per-node event as each
     resolves, then a final state event. Persists the funnel when the stage completes."""
+    # The dangling-CNAME takeover sweep is a quiet post-resolve enrichment, not a pipeline
+    # Stage enum member — run it through its own branch so the operator can trigger it too.
+    if body.stage == "takeover":
+        return await _advance_takeover(engagement_id, body)
     try:
         stage = Stage(body.stage)
     except ValueError:
@@ -627,6 +667,8 @@ async def enrich_version_cves_route(engagement_id: str, body: EnrichScopeRequest
     to those hosts; omitted = the whole alive cohort. Streams a per-host event then a state event.
     Audited (the tool queries land in the engagement's audit trail via audit_context)."""
     only = [h for h in ((body.only if body else None) or []) if h] or None
+    # Default to the full enabled multi-source registry; an operator can pin a single provider.
+    source = (body.source if body else None) or "auto"
     with get_conn() as conn:
         _require_engagement(conn, engagement_id)
         funnel = load_funnel(engagement_id, conn=conn)
@@ -636,7 +678,7 @@ async def enrich_version_cves_route(engagement_id: str, body: EnrichScopeRequest
         errored = False
         try:
           with audit_context(engagement_id, "active-funnel"):
-            async for ev in enrich_version_cves(funnel, only=only):
+            async for ev in enrich_version_cves(funnel, only=only, source=source):
                 yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
         except Exception as exc:                       # never leave the stream hanging
             errored = True

@@ -49,6 +49,41 @@ def _esc(v) -> str:
     return html.escape("" if v is None else str(v))
 
 
+# Schemes allowed to survive into a rendered report link. Everything else (javascript:,
+# data:, vbscript:, file:, …) is dropped so a hostile URL harvested during recon cannot
+# fire when an analyst opens the report. AUDIT Medium #6.
+_SAFE_HREF_SCHEMES = frozenset({"http", "https", "mailto"})
+
+
+def _safe_href(url) -> str:
+    """HTML-escaped href value for a report link, or '' (an inert link) when the URL could
+    smuggle a scripting scheme.
+
+    Route every externally-sourced href through this (visible link TEXT still uses _esc). The
+    only real threat from a scraped/harvested link is an explicit scripting scheme
+    (javascript:/data:/vbscript:/…) reaching an href that opens same-origin, so:
+      - an explicit http/https/mailto scheme is allowed;
+      - a scheme-LESS value (a relative path, or a protocol-relative //host/path) is allowed —
+        it cannot name a scripting scheme, and dropping it would break legitimately harvested
+        links that arrive without a scheme;
+      - any OTHER explicit scheme (javascript, data, vbscript, ftp, file, …) is dropped.
+    Internal whitespace / control chars are rejected outright — a real URL encodes them, and
+    they are the classic `java\\nscript:` scheme-smuggling bypass."""
+    from urllib.parse import urlparse
+    raw = "" if url is None else str(url).strip()
+    if not raw:
+        return ""
+    if any(c.isspace() or ord(c) < 0x20 for c in raw):
+        return ""
+    try:
+        scheme = urlparse(raw).scheme.lower()
+    except (ValueError, TypeError):
+        return ""
+    if scheme and scheme not in _SAFE_HREF_SCHEMES:
+        return ""
+    return html.escape(raw)
+
+
 def _mitre_url(tid: str) -> str:
     """MITRE ATT&CK technique page URL: T1558.003 → …/techniques/T1558/003/."""
     t = str(tid or "").strip().upper().split(" ")[0].split("—")[0].strip()

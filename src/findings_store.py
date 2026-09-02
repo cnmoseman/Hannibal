@@ -24,7 +24,7 @@ from src.severity import normalize as _sev, counts as _sev_counts, worst as _sev
 # `promoted`, `first_seen` and the id are DELIBERATELY excluded — human decisions must survive.
 _MUTABLE = ("title", "description", "remediation", "refs", "severity", "cvss", "epss",
             "cve_ids", "cwe", "category", "asset", "target", "endpoint", "evidence", "command",
-            "unique_id_from_tool", "data_json")
+            "unique_id_from_tool", "data_json", "port", "tech")
 
 
 def _now() -> str:
@@ -40,7 +40,7 @@ def _fp(engagement_id: str, source: str, *parts) -> str:
 
 def _finding(source, fingerprint, title, *, severity="info", category="", asset="", endpoint="",
              description="", remediation="", cvss=None, cve_ids=None, cwe="", refs=None,
-             unique_id_from_tool="", evidence="", command="", data=None) -> dict:
+             unique_id_from_tool="", evidence="", command="", data=None, port=None, tech="") -> dict:
     return {
         "source": source, "fingerprint": fingerprint, "title": title[:300],
         "severity": severity, "category": category, "asset": asset, "target": asset,
@@ -50,6 +50,8 @@ def _finding(source, fingerprint, title, *, severity="info", category="", asset=
         "refs": json.dumps(refs) if refs else None,
         "unique_id_from_tool": unique_id_from_tool, "evidence": evidence, "command": command,
         "data_json": json.dumps(data) if data else None,
+        # host→PORT→TECH projection: every finding sits precisely under its asset's port + tech.
+        "port": port, "tech": tech or "",
     }
 
 
@@ -75,6 +77,13 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
         host = n.value
         scheme = n.data.get("scheme") or "https"
         base_url = f"{scheme}://{host}"
+        # host→PORT→TECH projection inputs, stamped on every finding this asset produces.
+        node_port = n.data.get("port")
+        if node_port is None:
+            _ports = n.data.get("ports") or []
+            if _ports and isinstance(_ports[0], dict):
+                node_port = _ports[0].get("port")
+        node_tech = ", ".join(t for t in (n.data.get("technologies") or []) if t)
 
         for f in (n.data.get("nuclei") or {}).get("findings") or []:
             name = f.get("name") or f.get("template") or "nuclei finding"
@@ -84,7 +93,7 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
                 str(name), severity=_sev(f.get("severity")), category="vulnerability",
                 asset=host, endpoint=f.get("matched-at") or f.get("matched_at") or base_url,
                 unique_id_from_tool=str(tmpl), evidence=f.get("matched-at") or "",
-                data={"template": tmpl}))
+                data={"template": tmpl}, port=node_port, tech=node_tech))
 
         for p in n.data.get("paths") or []:
             path = p.get("path") if isinstance(p, dict) else p
@@ -94,7 +103,8 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
                 "funnel-path", _fp(engagement_id, "funnel-path", host, path),
                 f"Exposed path {path}", severity="low", category="exposure",
                 asset=host, endpoint=f"{base_url}{path}",
-                description="A sensitive/common path responded — review for information exposure."))
+                description="A sensitive/common path responded — review for information exposure.",
+                port=node_port, tech=node_tech))
 
         for p in n.data.get("fuzz") or []:
             path = p.get("path") if isinstance(p, dict) else p
@@ -103,7 +113,7 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
             out.append(_finding(
                 "funnel-fuzz", _fp(engagement_id, "funnel-fuzz", host, path),
                 f"Content discovered {path}", severity="low", category="exposure",
-                asset=host, endpoint=f"{base_url}{path}"))
+                asset=host, endpoint=f"{base_url}{path}", port=node_port, tech=node_tech))
 
         meta = (n.data.get("shodan") or {}).get("cve_meta") or {}
         for cve, m in meta.items():
@@ -116,7 +126,29 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
                 description=f"{cve} affects a service on {host}"
                             + (f" (CVSS {m.get('cvss')})" if m.get("cvss") is not None else "")
                             + (" — known exploited (CISA KEV)." if m.get("kev") else "."),
-                data={"kev": bool(m.get("kev")), "category": m.get("category")}))
+                data={"kev": bool(m.get("kev")), "category": m.get("category")},
+                port=node_port, tech=node_tech))
+
+        # Dangling-CNAME subdomain takeover → a first-class finding (the takeover sweep writes
+        # node.data['takeover']). Confirmed = critical; a 'potential' verdict (dangling CNAME
+        # with no body fingerprint) stays HIGH and is never promoted to critical. Fingerprinted
+        # on (host, cname) so a rescan reconciles it, and it flows through the findings-bridge —
+        # inheriting CP push + withdraw-never-delete for free.
+        tko = n.data.get("takeover") or {}
+        conf = tko.get("confidence")
+        if conf in ("confirmed", "potential"):
+            cname = tko.get("cname") or n.data.get("cname") or ""
+            svc = tko.get("service") or "third-party service"
+            out.append(_finding(
+                "funnel-takeover", _fp(engagement_id, "funnel-takeover", host, cname),
+                f"Subdomain takeover ({svc}): {host}",
+                severity="critical" if conf == "confirmed" else "high",
+                category="takeover", asset=host, endpoint=cname,
+                description=(f"{host} has a dangling CNAME to {cname} ({svc}). "
+                             f"{tko.get('detail') or ''}").strip(),
+                remediation="Reclaim or remove the dangling CNAME / claim the third-party resource",
+                data={"service": tko.get("service"), "confidence": conf, "cname": cname},
+                port=node_port, tech=node_tech))
 
         if n.data.get("score") is not None:
             band = _score_band(n.data["score"])
@@ -128,7 +160,8 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
                     description=f"EASM priority {n.data['score']}/100"
                                 + (f" · {n.data.get('server')}" if n.data.get("server") else ""),
                     data={"score": n.data["score"], "server": n.data.get("server"),
-                          "hosting": n.data.get("hosting")}))
+                          "hosting": n.data.get("hosting")},
+                    port=node_port, tech=node_tech))
     return out
 
 
@@ -222,35 +255,126 @@ def upsert(engagement_id: str, findings: list[dict], conn=None) -> dict:
     def _run(c) -> dict:
         now = _now()
         delta = {"new": 0, "updated": 0, "reactivated": 0}
+        # N+1 removal: load every existing fingerprint for the engagement in ONE query, then decide
+        # insert-vs-update in memory and flush the writes in executemany batches. The insert/update
+        # split, the reactivation rule, and the delta counts are byte-for-byte what the old
+        # per-finding SELECT→write loop produced — including its within-batch semantics: the first
+        # occurrence of a fingerprint drives the insert/reactivation decision (against the ORIGINAL
+        # row state) and every later occurrence of the same fingerprint is an 'updated' whose values
+        # win (last-write-wins), exactly as the sequential loop did by re-reading its own writes.
+        # Keep the LOWEST-rowid row per fingerprint (ORDER BY id + setdefault), matching the old
+        # per-finding `WHERE fingerprint=?`.fetchone(), which returned the first-inserted row when
+        # duplicate (engagement_id, fingerprint) rows exist — the schema has no UNIQUE constraint,
+        # so concurrent inserts can create them. Skip NULL-fingerprint rows (autopilot/import rows):
+        # the old fp-keyed lookup never matched them.
+        existing: dict = {}
+        for r in c.execute(
+                "SELECT fingerprint, id, mitigated, do_not_reactivate FROM findings "
+                "WHERE engagement_id=? AND fingerprint IS NOT NULL ORDER BY id",
+                (engagement_id,)).fetchall():
+            existing.setdefault(r["fingerprint"], r)
+        insert_rows: list = []          # one entry per NEW fingerprint (final, last-wins values)
+        seen_new: dict = {}             # fingerprint → index into insert_rows
+        plain_updates: list = []        # (id, finding) — mutable + last_seen only
+        react_updates: list = []        # (id, finding) — also active=1, mitigated=0, reopened_at
+        seen_existing: dict = {}        # fingerprint → ("plain"|"react", index)
         for f in findings:
-            row = c.execute(
-                "SELECT id, mitigated, do_not_reactivate FROM findings "
-                "WHERE engagement_id=? AND fingerprint=?",
-                (engagement_id, f["fingerprint"])).fetchone()
-            if row is None:
-                # source + fingerprint are the immutable IDENTITY (kept out of _MUTABLE so a
-                # re-collect never rewrites them) — but they MUST be written on insert or the
-                # dedup/reconcile SELECT could never match this row again.
-                cols = ["engagement_id", "source", "fingerprint", "created_at",
-                        "first_seen", "last_seen", "active", *_MUTABLE]
-                vals = [engagement_id, f.get("source"), f["fingerprint"], now, now, now, 1,
-                        *[f.get(k) for k in _MUTABLE]]
-                c.execute(f"INSERT INTO findings ({', '.join(cols)}) "
-                          f"VALUES ({', '.join('?' for _ in cols)})", vals)
+            fp = f["fingerprint"]
+            if fp in existing:
+                if fp not in seen_existing:
+                    row = existing[fp]
+                    reactivate = row["mitigated"] and not row["do_not_reactivate"]
+                    if reactivate:
+                        delta["reactivated"] += 1
+                        seen_existing[fp] = ("react", len(react_updates))
+                        react_updates.append([row["id"], f])
+                    else:
+                        delta["updated"] += 1
+                        seen_existing[fp] = ("plain", len(plain_updates))
+                        plain_updates.append([row["id"], f])
+                else:
+                    # A repeat of an already-decided existing fingerprint: the old loop's second
+                    # SELECT saw the row state its own first write left behind (post-reactivation
+                    # mitigated=0), so it was always a plain 'updated' whose values overwrote the
+                    # first — our single UPDATE-per-row already carries the reactivation from the
+                    # first occurrence, so we only need last-wins values + the count.
+                    delta["updated"] += 1
+                    kind, idx = seen_existing[fp]
+                    (react_updates if kind == "react" else plain_updates)[idx][1] = f
+            elif fp not in seen_new:
                 delta["new"] += 1
-                continue
-            sets = [f"{k}=?" for k in _MUTABLE] + ["last_seen=?"]
-            vals = [f.get(k) for k in _MUTABLE] + [now]
-            reactivate = row["mitigated"] and not row["do_not_reactivate"]
-            if reactivate:
-                sets += ["active=1", "mitigated=0", "reopened_at=?"]
-                vals += [now]
-                delta["reactivated"] += 1
+                seen_new[fp] = len(insert_rows)
+                insert_rows.append(f)
             else:
+                # Repeat of a not-yet-persisted new fingerprint: the old loop inserted the first
+                # then UPDATEd it to the later values (last-wins), counting an 'updated'. We fold
+                # that into the single insert by keeping the latest values.
                 delta["updated"] += 1
-            vals.append(row["id"])
-            c.execute(f"UPDATE findings SET {', '.join(sets)} WHERE id=?", vals)
+                insert_rows[seen_new[fp]] = f
+
+        if insert_rows:
+            # source + fingerprint are the immutable IDENTITY (kept out of _MUTABLE so a re-collect
+            # never rewrites them) — but they MUST be written on insert or the dedup/reconcile
+            # lookups could never match this row again.
+            cols = ["engagement_id", "source", "fingerprint", "created_at",
+                    "first_seen", "last_seen", "active", *_MUTABLE]
+            sql = (f"INSERT INTO findings ({', '.join(cols)}) "
+                   f"VALUES ({', '.join('?' for _ in cols)})")
+            c.executemany(sql, [
+                [engagement_id, f.get("source"), f["fingerprint"], now, now, now, 1,
+                 *[f.get(k) for k in _MUTABLE]]
+                for f in insert_rows])
+        if plain_updates:
+            sets = ", ".join(f"{k}=?" for k in _MUTABLE) + ", last_seen=?"
+            c.executemany(
+                f"UPDATE findings SET {sets} WHERE id=?",
+                [[*(f.get(k) for k in _MUTABLE), now, fid] for fid, f in plain_updates])
+        if react_updates:
+            sets = (", ".join(f"{k}=?" for k in _MUTABLE)
+                    + ", last_seen=?, active=1, mitigated=0, reopened_at=?")
+            c.executemany(
+                f"UPDATE findings SET {sets} WHERE id=?",
+                [[*(f.get(k) for k in _MUTABLE), now, now, fid] for fid, f in react_updates])
         return delta
+    if conn is not None:
+        return _run(conn)
+    with get_conn() as c:
+        return _run(c)
+
+
+def reconcile_resolved(engagement_id: str, source, present_fingerprints, conn=None) -> int:
+    """Deactivate (close as mitigated) the active findings of a SPECIFIC source that no longer
+    appear in the latest (re)derivation — i.e. the underlying issue was fixed between scans.
+
+    Scoped to EXPLICIT source name(s): only the rescan-owned sources passed here are ever
+    deactivated, so collect()'s historical never-deactivate contract still holds for every other
+    source (autopilot / import / manual / the other funnel adapters). A closed finding is set
+    active=0 + mitigated=1 + mitigated_at/closed_at, and its status_updated_at is bumped so the
+    Command Post sees a distinct withdrawal event (sync.py `_withdrawn = ... or not active`). If
+    the same finding reappears on a later scan, upsert() REACTIVATES it — unless the operator
+    flagged do_not_reactivate, which is respected there. Returns the number of findings closed."""
+    sources = [source] if isinstance(source, str) else list(source)
+    if not sources:
+        return 0
+    present = set(present_fingerprints or [])
+
+    def _run(c) -> int:
+        now = _now()
+        closed = 0
+        for src in sources:
+            rows = c.execute(
+                "SELECT id, fingerprint FROM findings "
+                "WHERE engagement_id=? AND source=? AND active=1",
+                (engagement_id, src)).fetchall()
+            for r in rows:
+                if r["fingerprint"] in present:
+                    continue
+                c.execute(
+                    "UPDATE findings SET active=0, mitigated=1, mitigated_at=?, closed_at=?, "
+                    "status_updated_at=? WHERE id=?",
+                    (now, now, now, r["id"]))
+                closed += 1
+        return closed
     if conn is not None:
         return _run(conn)
     with get_conn() as c:
@@ -261,11 +385,19 @@ def collect(engagement_id: str, conn=None) -> dict:
     """Derive candidate findings from ALL sources and reconcile them into the store. The single
     'refresh findings' entry point the API/UI calls. Returns delta counts + the store total."""
     from src.osint.active_funnel.store import load_funnel
+    from src import inventory
 
     def _run(c) -> dict:
         funnel = load_funnel(engagement_id, conn=c)
         cands = derive_from_funnel(engagement_id, funnel) + derive_from_osint(engagement_id, conn=c)
         delta = upsert(engagement_id, cands, conn=c)
+        # Takeover findings are fully re-derived from the current funnel each pass, so a takeover
+        # that was FIXED between scans no longer appears here — close it (→ CP withdrawal). Scoped
+        # to 'funnel-takeover' ONLY, so every other source keeps the never-deactivate contract.
+        tko_present = [f["fingerprint"] for f in cands if f.get("source") == "funnel-takeover"]
+        delta["resolved"] = reconcile_resolved(engagement_id, "funnel-takeover", tko_present, conn=c)
+        # Refresh the host→port→tech→finding inventory projection (the incremental-diff key).
+        inventory.rebuild(engagement_id, conn=c)
         delta["candidates"] = len(cands)
         delta["total"] = c.execute(
             "SELECT COUNT(*) FROM findings WHERE engagement_id=? AND active=1",

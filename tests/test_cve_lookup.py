@@ -139,3 +139,37 @@ async def test_result_is_cached():
 async def test_blank_product_is_a_noop():
     res = await cve.lookup_cves("   ", client=_Client(_Resp(200, {})))
     assert res["cves"] == [] and res["error"] == "no product"
+
+
+# ── multi-source (source="auto") delegation to the cve_sources registry ─────────
+async def test_lookup_cves_auto_joins_provenance(monkeypatch):
+    from src.osint.cve_sources import registry
+    captured = {}
+
+    async def fake_discover(product, version, *, source, limit, api_key, client):
+        captured['source'] = source
+        recs = [{'cve_id': 'CVE-2021-23017', 'cvss': 9.8, 'severity': 'critical',
+                 'epss': 0.4, 'trending': True, 'exploited': True,
+                 'sources': ['nvd', 'osv'], 'source': 'nvd'}]
+        return recs, ['nvd', 'osv']
+    monkeypatch.setattr(registry, 'discover_all', fake_discover)
+
+    res = await cve.lookup_cves('nginx', '1.18.0', source='auto')
+    assert captured['source'] == 'auto'
+    assert res['source'] == 'nvd+osv' and res['count'] == 1
+    top = res['cves'][0]
+    assert top['epss'] == 0.4 and top['trending'] is True and top['exploited'] is True
+    assert set(top['sources']) == {'nvd', 'osv'}
+
+
+async def test_lookup_cves_honors_single_provider_source(monkeypatch):
+    from src.osint.cve_sources import registry
+    seen = {}
+
+    async def fake_discover(product, version, *, source, limit, api_key, client):
+        seen['source'] = source
+        return [], [source]
+    monkeypatch.setattr(registry, 'discover_all', fake_discover)
+
+    res = await cve.lookup_cves('nginx', '1.0', source='cvedb')
+    assert seen['source'] == 'cvedb' and res['source'] == 'cvedb'

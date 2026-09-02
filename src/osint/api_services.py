@@ -19,6 +19,7 @@ CATEGORY_ORDER = [
     "Email & People",
     "Breach & Leaks",
     "Web & Tech",
+    "Vulnerability Intel",
     "Certificates",
     "Phone",
 ]
@@ -203,6 +204,21 @@ SERVICES: list[dict] = [
     {"id": "numverify", "label": "Numverify", "category": "Phone",
      "note": "Phone validity, carrier, line type (runs when target is a phone number).",
      "signup": "https://numverify.com/", "fields": [_k("numverify_api_key")], "th_source": None},
+
+    # ── Vulnerability Intel (multi-source CVE enrichment; app-native, not theHarvester) ──
+    # These feed the version→CVE correlation layer. GHSA reuses the GitHub token above. NVD is
+    # keyless but a key lifts its rate limit; VulnCheck + CVE Crowd have their own per-key ToS.
+    {"id": "nvd", "label": "NVD", "category": "Vulnerability Intel",
+     "note": "US-gov CVE feed (keyless; a key raises the rate limit). No ToS restriction.",
+     "signup": "https://nvd.nist.gov/developers/request-an-api-key",
+     "fields": [{"key": "nvd_api_key", "label": "API key (optional)", "secret": True}],
+     "th_source": None},
+    {"id": "vulncheck", "label": "VulnCheck", "category": "Vulnerability Intel",
+     "note": "NVD++ mirror + known-exploited intel (exploited flag). Honor your key's ToS.",
+     "signup": "https://vulncheck.com/", "fields": [_k("vulncheck_api_key")], "th_source": None},
+    {"id": "cvecrowd", "label": "CVE Crowd", "category": "Vulnerability Intel",
+     "note": "Point-in-time trending / in-the-wild CVE signal (live-only). Honor your key's ToS.",
+     "signup": "https://cvecrowd.com/", "fields": [_k("cvecrowd_api_key")], "th_source": None},
 ]
 
 

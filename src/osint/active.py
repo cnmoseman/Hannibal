@@ -212,17 +212,11 @@ async def ffuf_discover(target: str, *, rate: int = 60, maxtime: int = 120,
            "-mc", "200,204,301,302,307,401,403", "-t", "40",
            "-rate", str(max(1, rate)), "-maxtime", str(maxtime),
            "-of", "json", "-o", "/dev/stdout", "-s", "-noninteractive"]
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=maxtime + 30)
+        out = await audit_exec.run_with_timeout(
+            *cmd, timeout=maxtime + 30,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "found": [], "error": "ffuf timed out"}
     except Exception as exc:
         return {"installed": True, "found": [], "error": str(exc)[:120]}
@@ -243,45 +237,6 @@ async def ffuf_discover(target: str, *, rate: int = 60, maxtime: int = 120,
         found.append({"path": path, "status": r.get("status"),
                       "url": r.get("url", ""), "length": r.get("length")})
     return {"installed": True, "found": found[:200]}
-
-
-async def web_fingerprint(target: str) -> dict:
-    """One GET + TLS handshake + header/WAF analysis + httpx tech-detect → a compact
-    fingerprint (server, technologies, login_panel, waf, tls, security headers). Read-only,
-    best-effort — the same signals the funnel's Fingerprint stage gathers, standalone."""
-    from src.osint.active_probe import analyze_security_headers, tls_inspect
-    from src.osint.active_funnel.tech_detect import httpx_technologies
-    from src.webscan.waf import match_signatures
-    url = target if target.startswith("http") else f"https://{target.rstrip('/')}"
-    host = _host_of(url)
-    out: dict = {}
-    try:
-        async with http_client.async_client(verify=False, follow_redirects=True) as client:
-            r = await client.get(url, timeout=_TIMEOUT)
-            headers = {k.lower(): v for k, v in r.headers.items()}
-            body = r.text[:8000]
-            out["http_status"] = r.status_code
-            out["server"] = headers.get("server") or headers.get("x-powered-by") or ""
-            out["login_panel"] = 'type="password"' in body.lower() or "/login" in str(r.url).lower()
-            out["waf"] = match_signatures(headers, body)
-            try:
-                cookies = r.headers.get_list("set-cookie")
-            except Exception:
-                cookies = []
-            out["security"] = analyze_security_headers(headers, cookies)
-    except Exception as exc:
-        out["error"] = str(exc)[:120]
-    try:
-        out["tls"] = await tls_inspect(host)
-    except Exception:
-        pass
-    try:
-        techs = await httpx_technologies(url)
-        if techs:
-            out["technologies"] = techs
-    except Exception:
-        pass
-    return out
 
 
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,24}")

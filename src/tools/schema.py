@@ -54,6 +54,29 @@ class ToolDefinition(BaseModel):
                     "2 = active/exploitation, pauses for operator confirm. Defaults to 2 "
                     "(confirm) so an unclassified tool is never run unattended.",
     )
+    # ── deterministic I/O-typed chaining (autopilot W4) ────────────────────────
+    # Optional type annotation that lets the autopilot chain one tool's typed output into the
+    # next obvious tool WITHOUT an LLM call. All default empty, so a tool with no chain_template
+    # is never a deterministic chain target and always falls through to the LLM selector.
+    produces: list[str] = Field(
+        default_factory=list,
+        description="Typed output kinds this tool emits, drained from its stdout by "
+                    "src/autopilot/typed_output.py (e.g. ['open_ports','http_urls']). Feeds the "
+                    "chainer's fact store after a successful run.",
+    )
+    consumes: list[str] = Field(
+        default_factory=list,
+        description="Typed input kinds that make this tool an obvious next step when present in "
+                    "the run's facts (e.g. whatweb consumes ['http_urls']). Used only to select a "
+                    "deterministic chain target; never bypasses the tier/scope gates.",
+    )
+    chain_template: Optional[str] = Field(
+        default=None,
+        description="The single canonical invocation the chainer builds when this tool is the "
+                    "unambiguous next step. Placeholders are limited to the fillable set "
+                    "{target},{url},{ports},{domain},{wordlist} and are filled ONLY from strictly "
+                    "validated tokens / scope, never from raw tool output. None => never chained.",
+    )
 
     @field_validator("tier")
     @classmethod

@@ -10,11 +10,13 @@ from __future__ import annotations
 import threading
 from typing import Optional
 
+from src.autopilot.chaining import make_chain_step
 from src.autopilot.findings import create_run_record
 from src.autopilot.loop import AutopilotRun
 from src.autopilot.runner import (
     _AUTOPILOT_AGENT,
     build_run_config,
+    make_llm_batch_selector,
     make_llm_selector,
     make_provider_execute,
 )
@@ -41,9 +43,14 @@ class RunManager:
         # `agent_name` tags this run's audited commands (default `autopilot`; `surus` for Surus).
         cfg = build_run_config(engagement_id, scope_json, step_cap=step_cap,
                                time_cap_secs=time_cap_secs, target=target)
+        # Deterministic I/O-typed chainer (W4) — a cheaper first-try selector, gated on the config
+        # kill-switch. When off, chain=None and every step goes to the LLM selector as before.
+        chain = make_chain_step(scope_json) if cfg.deterministic_chaining else None
         run = AutopilotRun(
             cfg,
             select_step=make_llm_selector(engagement_id, scope_json, methodology=methodology),
+            select_batch=make_llm_batch_selector(engagement_id, scope_json, methodology=methodology),
+            chain=chain,
             execute=make_provider_execute(engagement_id, scope_json, agent_name=agent_name),
         )
         # Persist the run record up front so findings recorded during driving link to it,

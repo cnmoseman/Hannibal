@@ -103,3 +103,34 @@ async def create_subprocess_exec(program, *args, target: Optional[str] = None, *
         except Exception:
             log.debug("OSINT audit logging failed", exc_info=True)
     return await asyncio.create_subprocess_exec(program, *args, **kwargs)
+
+
+async def run_with_timeout(program, *args, timeout, target: Optional[str] = None, **kwargs):
+    """Spawn ``program`` via this module's audit-logging ``create_subprocess_exec``,
+    wait up to ``timeout`` seconds for it to finish, and return its stdout bytes.
+
+    Consolidates the spawn -> ``asyncio.wait_for(proc.communicate(), timeout=…)`` ->
+    kill-on-timeout pattern hand-copied across the OSINT tools. On timeout the child
+    is killed and reaped (so no zombie / leaked process) before
+    ``asyncio.TimeoutError`` propagates, letting each caller keep its own bespoke
+    timeout handling (return a status dict, read a partial logfile, skip to the next
+    repo, …).
+
+    ``target`` is forwarded to ``create_subprocess_exec`` for audit logging; all other
+    kwargs (``stdout``/``stderr``/``cwd``/``env``/…) pass through to the subprocess
+    unchanged. Callers that need stderr or the return code, feed stdin via
+    ``communicate(input=…)``, or manage their own process group should keep calling
+    ``create_subprocess_exec`` directly.
+    """
+    proc = await create_subprocess_exec(program, *args, target=target, **kwargs)
+    try:
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        with contextlib.suppress(Exception):
+            await proc.wait()
+        raise
+    return stdout

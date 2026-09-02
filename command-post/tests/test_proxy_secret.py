@@ -85,6 +85,8 @@ def test_production_boots_when_all_secrets_are_set(monkeypatch):
     monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "a-real-lead-password")
     monkeypatch.setenv("COMMAND_POST_SIGNER_TOKEN", "a-real-signer-token")
     monkeypatch.setenv("COMMAND_POST_VIEWER_PASS", "a-real-viewer-password")
+    monkeypatch.setenv("POSTGRES_PASSWORD", "a-real-postgres-password")
+    monkeypatch.setenv("STEPCA_INIT_PASSWORD", "a-real-stepca-password")
     # Should not raise.
     app = importlib.import_module("command_post.app").create_app()
     assert app is not None

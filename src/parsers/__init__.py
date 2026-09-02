@@ -19,8 +19,8 @@ from src.parsers.common import Target, load_json, rank
 # `<!DOCTYPE nmaprun>` has no <!ENTITY, so it is unaffected.
 _ZIP_MEMBER_MAX = 256 * 1024 * 1024  # 256 MB decompressed per zip member
 _XML_ENTITY_DECL_RE = re.compile(rb"<!\s*ENTITY", re.IGNORECASE)
-from src.parsers import (azurehound, bloodhound, burp, certipy, cloud, discover, graph,
-                          httpx as httpx_p, masscan, nessus, nmap, nuclei, pingcastle,
+from src.parsers import (azurehound, bloodhound, burp, certipy, cloud, discover, gitleaks,
+                          graph, httpx as httpx_p, masscan, nessus, nmap, nuclei, pingcastle,
                           roadrecon, roadrecon_posture, zap)
 from src.parsers.graph import Graph
 
@@ -138,6 +138,11 @@ def classify_upload(name: str, raw: bytes) -> str:
     # would turn the payload into a list of dicts that no JSON detector claims.
     if nuclei.is_nuclei(raw) or httpx_p.is_httpx(raw):
         return "parser"
+    # gitleaks -f json is a top-level JSON array (not JSONL); its own detector
+    # re-parses raw, so route it here before the dict-only JSON dispatch below —
+    # a list never matches BloodHound/Certipy/Masscan/… and would fall to "unknown".
+    if gitleaks.is_gitleaks(raw):
+        return "parser"                                   # gitleaks exposed-secrets report
     # ScoutSuite's JS-wrapped `.js` needs the wrapper peeled before load_json.
     peeled = cloud.strip_js_wrapper(raw) if lower.endswith(".js") else raw
     parsed = load_json(peeled)
@@ -240,6 +245,14 @@ def _ingest(name: str, raw: bytes, targets: list[Target], stats: dict,
     if httpx_p.is_httpx(raw):
         httpx_p.parse_httpx(raw, targets, stats)
         sources.add("httpx")
+        return
+
+    # gitleaks -f json: a top-level JSON array of leaks. Detected before the
+    # dict-only load_json dispatch below (a list matches no dict detector). The
+    # parser redacts every Secret/Match before it lands in a Target reason.
+    if gitleaks.is_gitleaks(raw):
+        gitleaks.parse_gitleaks(raw, targets, stats)
+        sources.add("gitleaks")
         return
 
     # ScoutSuite ships a `.js` file wrapping a JSON assignment — peel first.

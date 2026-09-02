@@ -66,40 +66,6 @@ def record_proposed(
     return pending_id
 
 
-def record_approved(engagement_id: str, pending_id: int, agent_name: str, command: str) -> None:
-    ts = _now()
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE pending_commands SET status='approved', decided_at=? WHERE id=?",
-            (ts, pending_id),
-        )
-        conn.execute(
-            """INSERT INTO audit_log
-               (engagement_id, event_type, agent_name, command, timestamp)
-               VALUES (?, 'approved', ?, ?, ?)""",
-            (engagement_id, agent_name, command, ts),
-        )
-    _append_log({"event": "approved", "engagement_id": engagement_id,
-                 "pending_id": pending_id, "timestamp": ts})
-
-
-def record_rejected(engagement_id: str, pending_id: int, agent_name: str, command: str) -> None:
-    ts = _now()
-    with get_conn() as conn:
-        conn.execute(
-            "UPDATE pending_commands SET status='rejected', decided_at=? WHERE id=?",
-            (ts, pending_id),
-        )
-        conn.execute(
-            """INSERT INTO audit_log
-               (engagement_id, event_type, agent_name, command, timestamp)
-               VALUES (?, 'rejected', ?, ?, ?)""",
-            (engagement_id, agent_name, command, ts),
-        )
-    _append_log({"event": "rejected", "engagement_id": engagement_id,
-                 "pending_id": pending_id, "timestamp": ts})
-
-
 def record_executed(
     engagement_id: str,
     agent_name: str,
@@ -200,15 +166,4 @@ def get_audit_log(
     params.extend([max(1, limit), max(0, offset)])
     with get_conn() as conn:
         rows = conn.execute(sql, params).fetchall()
-    return [dict(r) for r in rows]
-
-
-def get_pending_commands(engagement_id: str) -> list[dict]:
-    with get_conn() as conn:
-        rows = conn.execute(
-            """SELECT * FROM pending_commands
-               WHERE engagement_id=? AND status='pending'
-               ORDER BY created_at ASC""",
-            (engagement_id,),
-        ).fetchall()
     return [dict(r) for r in rows]

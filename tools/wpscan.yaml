@@ -14,3 +14,6 @@ attack_technique_ids:
   - T1078
 stage: cms_enum
 tier: 1
+# autopilot deterministic chaining (W4): enumerate a discovered WordPress site.
+consumes: [cms]
+chain_template: "wpscan --url {url}"

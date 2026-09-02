@@ -129,3 +129,76 @@ def test_surus_findings_derive_into_bridge(db):
     crit = [c for c in cands if c["severity"] == "critical"]
     assert crit and crit[0]["asset"] == "target.acme.com"   # scoped to the surus target host
     assert any("/.git/" in (c.get("endpoint") or "") or "/.git/" in c["title"] for c in cands)
+
+
+# ── W6: takeover findings via collect + inventory.rebuild + reconcile_resolved ──
+
+def _funnel_with_takeover(eid="e1", confidence="confirmed"):
+    f = Funnel(eid)
+    f.seed(["blog.acme.com"], [])
+    n = f.nodes["blog.acme.com"]
+    for s in (Stage.RESOLVE, Stage.LIVENESS, Stage.VISUAL, Stage.FINGERPRINT):
+        n.advance_to(s)
+    n.data.update({"scheme": "https", "cname": "acme.github.io",
+                   "ports": [{"port": 443, "scheme": "https"}], "technologies": ["nginx"],
+                   "takeover": {"service": "github-pages", "confidence": confidence,
+                                "detail": "unclaimed", "cname": "acme.github.io"}})
+    return f
+
+
+def test_collect_emits_takeover_and_rebuilds_inventory(db):
+    from src import inventory
+    with database.get_conn() as c:
+        save_funnel(_funnel_with_takeover(db), c)
+    findings_store.collect(db)
+    rows = findings_store.list_findings(db, active_only=False)
+    tko = next(r for r in rows if r["source"] == "funnel-takeover")
+    assert tko["severity"] == "critical" and tko["category"] == "takeover"
+    # collect() also refreshed the host->port->tech inventory projection.
+    tree = inventory.list_inventory(db)
+    assert tree and tree[0]["host"] == "blog.acme.com"
+    assert tree[0]["ports"] == [443] and tree[0]["tech"] == ["nginx"]
+
+
+def test_collect_stamps_port_and_tech_on_findings(db):
+    with database.get_conn() as c:
+        save_funnel(_funnel_with_findings(), c)
+    findings_store.collect(db)
+    rows = findings_store.list_findings(db, active_only=False)
+    nuclei = next(r for r in rows if r["source"] == "funnel-nuclei")
+    assert nuclei["port"] is None or isinstance(nuclei["port"], int)   # column populated/nullable
+    # tech column is a comma-joined string projection (empty when the node had no tech).
+    assert "tech" in nuclei
+
+
+def test_reconcile_resolved_scoped_to_source(db):
+    # A takeover finding + a manual finding, both active.
+    findings_store.add_manual(db, title="hand-authored", asset="blog.acme.com")
+    with database.get_conn() as c:
+        save_funnel(_funnel_with_takeover(db), c)
+    findings_store.collect(db)
+
+    # Reconcile ONLY the takeover source against an empty present set.
+    closed = findings_store.reconcile_resolved(db, "funnel-takeover", [])
+    assert closed == 1
+    rows = {r["source"]: r for r in findings_store.list_findings(db, active_only=False)}
+    assert rows["funnel-takeover"]["active"] is False    # scoped source deactivated
+    assert rows["funnel-takeover"]["mitigated"] is True
+    assert rows["manual"]["active"] is True              # other sources untouched
+
+
+def test_collect_withdraws_fixed_takeover(db):
+    with database.get_conn() as c:
+        save_funnel(_funnel_with_takeover(db), c)
+    findings_store.collect(db)
+    assert next(r for r in findings_store.list_findings(db, active_only=False)
+                if r["source"] == "funnel-takeover")["active"] is True
+    # Host fixed → takeover gone from the funnel → collect closes the finding (CP withdrawal).
+    f = _funnel_with_takeover(db)
+    f.nodes["blog.acme.com"].data.pop("takeover")
+    with database.get_conn() as c:
+        save_funnel(f, c)
+    delta = findings_store.collect(db)
+    assert delta["resolved"] == 1
+    assert next(r for r in findings_store.list_findings(db, active_only=False)
+                if r["source"] == "funnel-takeover")["active"] is False

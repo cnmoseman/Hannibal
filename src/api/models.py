@@ -50,12 +50,6 @@ class ChatRequest(BaseModel):
     engagement_id: str
 
 
-class CommandDecision(BaseModel):
-    pending_id: int
-    approved: bool
-    engagement_id: str
-
-
 class AuditEntry(BaseModel):
     id: int
     engagement_id: str
@@ -67,13 +61,3 @@ class AuditEntry(BaseModel):
     exit_code: Optional[int]
     source_ip: Optional[str] = None
     timestamp: str
-
-
-class PendingCommand(BaseModel):
-    id: int
-    engagement_id: str
-    agent_name: str
-    command: str
-    rationale: Optional[str]
-    status: str
-    created_at: str

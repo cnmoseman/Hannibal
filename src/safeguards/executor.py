@@ -130,6 +130,7 @@ def _is_powershell_command(command: str) -> bool:
 # the recon tool ships as `httpx-toolkit`. Resolved live so we only rewrite when the real
 # binary is installed and actually differs from bare `httpx`.
 _ALIAS_LEADERS = r"(?:sudo|doas|proxychains4?|time)"
+_ALIAS_HTTPX = re.compile(rf"^(\s*(?:{_ALIAS_LEADERS}\s+)*)httpx(?![-\w])")
 
 
 def _alias_binaries(command: str) -> tuple[str, str]:
@@ -150,7 +151,7 @@ def _alias_binaries(command: str) -> tuple[str, str]:
     toolkit = os.path.basename(pd)
     if toolkit == "httpx":                     # bare httpx already IS the PD binary here
         return command, ""
-    pat = re.compile(rf"^(\s*(?:{_ALIAS_LEADERS}\s+)*)httpx(?![-\w])")
+    pat = _ALIAS_HTTPX
     parts = re.split(r"(\|)", command)
     changed = False
     for idx, seg in enumerate(parts):
@@ -379,8 +380,6 @@ class ExecutionResult:
     stderr: str
     blocked: bool = False
     block_reason: str = ""
-    pending_approval: bool = False
-    pending_id: Optional[int] = None
 
 
 async def stream_command(
@@ -477,50 +476,11 @@ async def stream_command(
             yield f"{SUDO_REQUIRED_MARKER} This command needs your sudo password.\n"
             return
 
-    if cfg.execution.require_approval:
-        pending_id = audit_trail.record_proposed(
-            engagement_id, agent_name, command, rationale=rationale
-        )
-        yield f"[PENDING APPROVAL] Command queued for operator review (id={pending_id}).\n"
-        yield f"__PENDING_ID__:{pending_id}\n"
-        return
-
-    pending_id = audit_trail.record_proposed(engagement_id, agent_name, command, rationale=rationale)
-    audit_trail.record_approved(engagement_id, pending_id, agent_name, command)
-    async for chunk in _exec_stream(command, engagement_id, agent_name, scope_json, timeout, src_ip, sudo_password):
-        yield chunk
-
-
-async def execute_approved(
-    pending_id: int,
-    engagement_id: str,
-    agent_name: str,
-    command: str,
-    scope_json: dict,
-    timeout: Optional[int] = None,
-    sudo_password: Optional[str] = None,
-    unattended: bool = False,
-) -> AsyncIterator[str]:
-    """Execute a command that has already been operator-approved."""
-    # None → the configured default; 0 → NO limit for an ATTENDED run. An UNATTENDED step is
-    # always given a positive cap so a hung tool can't run forever (audit S4).
-    timeout = _resolve_timeout(timeout, unattended)
-    if unattended:
-        src_ip_pre = await asyncio.to_thread(source_ip)
-        chain_reason = scope_gate.check_command_chaining(command)
-        if chain_reason:
-            audit_trail.record_blocked(engagement_id, agent_name, command, chain_reason, source_ip=src_ip_pre)
-            yield f"[BLOCKED] {chain_reason}\n"
-            return
-    if _needs_sudo(command):
-        if sudo_password:
-            sudo_session.set_password(sudo_password)
-        sudo_password = sudo_session.get_password()
-        if not sudo_password:
-            yield f"{SUDO_REQUIRED_MARKER} This command needs your sudo password.\n"
-            return
-    audit_trail.record_approved(engagement_id, pending_id, agent_name, command)
-    src_ip = await asyncio.to_thread(source_ip)
+    # No approval gate: the operator (or the autopilot) runs commands directly, gated only by
+    # the scope check above. Record the command as a durable pre-execution breadcrumb — the
+    # matching 'executed' row (with output + exit code) is written by _exec_stream when it
+    # returns, so a hung or killed process still leaves an audit trail.
+    audit_trail.record_proposed(engagement_id, agent_name, command, rationale=rationale)
     async for chunk in _exec_stream(command, engagement_id, agent_name, scope_json, timeout, src_ip, sudo_password):
         yield chunk
 
@@ -833,25 +793,16 @@ async def run_command(
     scope_json: dict,
     rationale: Optional[str] = None,
 ) -> ExecutionResult:
-    """Non-streaming wrapper — returns full result after completion or approval gate."""
+    """Non-streaming wrapper — returns the full result after the command completes."""
     chunks: list[str] = []
-    pending_id: Optional[int] = None
     blocked = False
     async for chunk in stream_command(command, engagement_id, agent_name, scope_json, rationale):
         if chunk.startswith("[BLOCKED]"):
             blocked = True
-        if chunk.startswith("__PENDING_ID__:"):
-            try:
-                pending_id = int(chunk.split(":")[1].strip())
-            except ValueError:
-                pass
         chunks.append(chunk)
 
     output = "".join(chunks)
     if blocked:
         return ExecutionResult(command=command, exit_code=-1, stdout="", stderr="",
                                blocked=True, block_reason=output)
-    if pending_id is not None:
-        return ExecutionResult(command=command, exit_code=0, stdout=output, stderr="",
-                               pending_approval=True, pending_id=pending_id)
     return ExecutionResult(command=command, exit_code=0, stdout=output, stderr="")

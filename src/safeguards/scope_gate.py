@@ -5,8 +5,9 @@ No bypass flag exists. All commands pass through check_scope() before execution.
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -23,6 +24,78 @@ _IPV6_RE = re.compile(r"\[?([0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})\]?")
 _HOST_RE = re.compile(
     r"\b(?![-])(?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}\b"
 )
+
+
+# Alias key-sets. The SAME scope_json is read identically by this canonical gate and the
+# funnel adapter (src/osint/active_funnel/scope.py) so both paths agree on one authorization.
+# Clean-room rule for reading a scope item: one that parses as an ipaddress network is a CIDR
+# even under a domain key; everything else is a domain.
+_IN_KEYS = ("in_scope", "domains", "targets", "scope", "hosts", "include")
+_DENY_KEYS = ("out_of_scope", "deny", "exclude", "excluded", "blacklist")
+_CIDR_KEYS = ("cidrs", "networks", "ranges", "ip_ranges")
+
+
+def _clean_host(v) -> str:
+    """Reduce a URL/host to its bare hostname (scheme, path, port stripped). IPv6-aware: a bare
+    IPv6 literal is full of colons, so only strip a trailing :port when the value is not one."""
+    v = (str(v) if v is not None else "").strip().lower().rstrip(".")
+    if v.startswith("http"):
+        v = v.split("//", 1)[-1]
+    v = v.split("/")[0]
+    if v.startswith("["):                 # [2001:db8::1]:443 → 2001:db8::1
+        return v[1:].split("]")[0]
+    if v.count(":") > 1:                  # bare IPv6 literal (no brackets, no port) — leave intact
+        return v
+    return v.split(":")[0]                # host:port or bare host/IPv4
+
+
+def _looks_like_cidr(x) -> bool:
+    if "/" not in str(x):
+        return False
+    try:
+        ipaddress.ip_network(str(x).strip(), strict=False)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_bare_ip(x) -> bool:
+    """True for a bare IP literal with no mask (e.g. '10.0.0.5', '2001:db8::1'). Such a value must
+    be treated as a network/host on the IP side, never routed to the domain bucket — otherwise a
+    bare-IP deny entry lands in deny_domains (never consulted for IP values) and is silently
+    ignored, and a bare-IP in-scope entry only matches by accidental DNS self-resolution."""
+    try:
+        ipaddress.ip_address(str(x).strip())
+        return True
+    except ValueError:
+        return False
+
+
+def _to_networks(items):
+    out = []
+    for it in items:
+        try:
+            out.append(ipaddress.ip_network(str(it).strip(), strict=False))
+        except ValueError:
+            continue
+    return out
+
+
+def _normalize_scope_json(scope_json) -> dict:
+    """Accept a dict, a JSON string, or None and always return a dict — so every caller
+    (executor, funnel, autopilot) reads the same scope identically."""
+    if isinstance(scope_json, dict):
+        return scope_json
+    if isinstance(scope_json, str):
+        s = scope_json.strip()
+        if not s:
+            return {}
+        try:
+            data = json.loads(s)
+            return data if isinstance(data, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+    return {}
 
 
 @dataclass
@@ -42,34 +115,92 @@ class Scope:
     resolve_dns: bool = True      # resolve scope domains to IPs so scanning an authorized
                                   # domain's own A-record is in scope; set
                                   # resolve_dns_expansion:false to harden against rebinding/CDN
+    deny_domains: list[str] = field(default_factory=list)   # carve-outs that always win
+    deny_cidrs: list = field(default_factory=list)          # denied networks that always win
 
+    @property
+    def enforced(self) -> bool:
+        """True once any in-scope rule exists. When False the scope is UNCONFIGURED and
+        value-level decisions FAIL CLOSED (deny) — the unconfigured case is exactly the
+        dangerous one. (The command gate's separate no-target local-op allow lives in
+        check_scope and is untouched by this.)"""
+        return bool(self.domains or self.cidrs or self.extra_ips)
 
-def parse_scope(scope_json: dict) -> Scope:
-    cidrs = []
-    for c in scope_json.get("cidrs", []):
+    def allows(self, value: str) -> bool:
+        """Value-level decision for a single host/IP: deny-wins, then FAIL-CLOSED when the
+        scope is unconfigured, then in-scope membership (IP → CIDR/extra-IP or, opt-in, an
+        authorized domain's resolved IP; host → domain suffix/wildcard)."""
+        if _is_denied(value, self):
+            return False
+        if not self.enforced:
+            return False
         try:
-            cidrs.append(ipaddress.ip_network(c, strict=False))
+            ipaddress.ip_address(value)
         except ValueError:
-            pass
+            return _domain_in_scope(value, self)
+        return _ip_in_scope(value, self) or _ip_matches_scope_domains(value, self)
 
+
+def parse_scope(scope_json) -> Scope:
+    """Parse an engagement scope (dict OR JSON string) into a canonical Scope.
+
+    Reads the canonical keys (domains/cidrs/ips/time_window) AND the alias key-sets so a
+    config written with in_scope/hosts/out_of_scope/deny is understood identically by the
+    command gate and the funnel gate. An in-scope item that parses as a network is folded
+    into cidrs; a deny item likewise splits into deny_domains vs deny_cidrs."""
+    data = _normalize_scope_json(scope_json)
+
+    def _collect(keys) -> list[str]:
+        vals: list[str] = []
+        for k in keys:
+            v = data.get(k)
+            if isinstance(v, str):
+                vals.append(v)
+            elif isinstance(v, list):
+                vals.extend(str(x) for x in v)
+        return vals
+
+    raw_in = _collect(_IN_KEYS)
+    raw_cidr = _collect(_CIDR_KEYS)
+    raw_deny = _collect(_DENY_KEYS)
+
+    # In-scope: a network item is a CIDR even under a domain key; a bare IP is a host (never a
+    # domain); everything else is a domain.
+    domains = [_clean_host(x) for x in raw_in
+               if not _looks_like_cidr(x) and not _is_bare_ip(x) and _clean_host(x)]
+    cidrs = _to_networks([x for x in raw_in if _looks_like_cidr(x)] + raw_cidr)
+
+    # Individual in-scope IPs: the canonical "ips" key PLUS any bare IP supplied under an in-scope
+    # alias key (in_scope/hosts/targets/...). Both go to extra_ips so membership is exact and does
+    # NOT depend on DNS resolving an IP literal to itself (which fails when resolve_dns=False).
     extra_ips = []
-    for ip in scope_json.get("ips", []):
+    for ip in (data.get("ips") or []):
         try:
-            ipaddress.ip_address(ip)
-            extra_ips.append(ip)
+            ipaddress.ip_address(str(ip))
+            extra_ips.append(str(ip))
         except ValueError:
             pass
+    for x in raw_in:
+        if not _looks_like_cidr(x) and _is_bare_ip(x):
+            extra_ips.append(str(ipaddress.ip_address(str(x).strip())))
 
-    domains = scope_json.get("domains", [])
-    time_window = scope_json.get("time_window")
+    # Deny-list carve-outs (always win) — split the same way; a bare deny IP becomes a /32 (or
+    # /128) in deny_cidrs so _is_denied's IP path actually consults it.
+    deny_domains = [_clean_host(x) for x in raw_deny
+                    if not _looks_like_cidr(x) and not _is_bare_ip(x) and _clean_host(x)]
+    deny_cidrs = _to_networks([x for x in raw_deny if _looks_like_cidr(x)]
+                              + [x for x in raw_deny if _is_bare_ip(x)])
+
+    time_window = data.get("time_window")
     # DNS-based scope expansion is ON by default: scanning the IP an authorized domain resolves
     # to is the same authorized host, and domain-only engagements rely on it. It can be turned
     # OFF per engagement (resolve_dns_expansion:false) to harden against DNS rebinding / shared-
     # CDN records admitting an out-of-scope IP (audit S7 — made configurable, safe default kept).
-    resolve_dns = bool(scope_json.get("resolve_dns_expansion", True))
+    resolve_dns = bool(data.get("resolve_dns_expansion", True))
 
     return Scope(cidrs=cidrs, domains=domains, extra_ips=extra_ips,
-                 time_window=time_window, resolve_dns=resolve_dns)
+                 time_window=time_window, resolve_dns=resolve_dns,
+                 deny_domains=deny_domains, deny_cidrs=deny_cidrs)
 
 
 def _ip_in_scope(ip_str: str, scope: Scope) -> bool:
@@ -139,9 +270,10 @@ def _ip_matches_scope_domains(ip_str: str, scope: Scope) -> bool:
     return False
 
 
-def _domain_in_scope(domain: str, scope: Scope) -> bool:
+def _match_domain(domain: str, patterns: list[str]) -> bool:
+    """True if `domain` matches any suffix/wildcard pattern in `patterns`."""
     domain = domain.lower()
-    for pattern in scope.domains:
+    for pattern in patterns:
         p = pattern.lower()
         if p.startswith("*."):
             # wildcard: *.example.com matches sub.example.com but not example.com
@@ -152,6 +284,41 @@ def _domain_in_scope(domain: str, scope: Scope) -> bool:
             if domain == p or domain.endswith("." + p):
                 return True
     return False
+
+
+def _domain_in_scope(domain: str, scope: Scope) -> bool:
+    return _match_domain(domain, scope.domains)
+
+
+def _ip_in_networks(ip_str: str, nets) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(addr in net for net in nets)
+
+
+def _is_denied(value: str, scope: Scope) -> bool:
+    """Deny-wins: a denied host/IP is blocked even when it sits under an in-scope
+    suffix/CIDR. No deny-list → never denies (identical to the pre-deny behavior)."""
+    if not (scope.deny_domains or scope.deny_cidrs):
+        return False
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return _match_domain(value, scope.deny_domains)
+    return _ip_in_networks(value, scope.deny_cidrs)
+
+
+def allows(value: str, scope_json, *, allow_when_unscoped: bool = False) -> bool:
+    """Shared value-level scope decision for a single host/IP. FAIL-CLOSED by default: an
+    empty/unconfigured scope DENIES. `allow_when_unscoped=True` is the ONLY way to restore
+    the old permissive (allow-all) behavior for a genuinely scope-less internal flow — none
+    exists today — and the deny-list still wins even then."""
+    scope = parse_scope(scope_json)
+    if allow_when_unscoped and not scope.enforced and not _is_denied(value, scope):
+        return True
+    return scope.allows(value)
 
 
 def _in_time_window(time_window: Optional[dict]) -> bool:
@@ -454,6 +621,11 @@ def check_scope(command: str, scope_json: dict, *, unattended: bool = False) -> 
 
     blocked = []
     for target in targets:
+        # Deny-wins: a denied target is blocked even if it sits under an in-scope suffix/CIDR.
+        # Closes the command-gate deny-list blind spot (the funnel honored deny; this didn't).
+        if _is_denied(target, scope):
+            blocked.append(target)
+            continue
         # Try as IP first
         try:
             ipaddress.ip_address(target)

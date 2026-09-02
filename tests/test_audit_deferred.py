@@ -37,7 +37,7 @@ def test_wrapped_sudo_blocked_in_stream_command(tmp_path, monkeypatch):
         c.execute("INSERT INTO engagements (id,name,scope_json,status,created_at,updated_at) "
                   "VALUES ('e1','T','{}','active','now','now')")
     monkeypatch.setattr(executor, "get_config",
-                        lambda: AppConfig(execution=ExecutionConfig(require_approval=False)))
+                        lambda: AppConfig(execution=ExecutionConfig()))
     monkeypatch.setattr(executor, "source_ip", lambda: "203.0.113.9")
 
     async def _collect():

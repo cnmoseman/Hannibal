@@ -39,13 +39,6 @@ class RunCommandRequest(BaseModel):
     sudo_password: Optional[str] = None
 
 
-class ExecuteApprovedRequest(BaseModel):
-    engagement_id: str
-    pending_id: int
-    command: str
-    agent_name: str = "operator"
-
-
 def _get_scope(engagement_id: str) -> dict:
     with get_conn() as conn:
         row = conn.execute(
@@ -104,24 +97,6 @@ def sudo_clear():
     """Forget any cached sudo password immediately (operator 'lock')."""
     sudo_session.clear()
     return {"active": False, "remaining": 0}
-
-
-@router.post("/execute-approved")
-async def execute_approved(req: ExecuteApprovedRequest):
-    """Stream execution of an already-approved command."""
-    scope = _get_scope(req.engagement_id)
-
-    async def event_stream():
-        async for chunk in get_execution_provider().execute_approved(
-            pending_id=req.pending_id,
-            engagement_id=req.engagement_id,
-            agent_name=_resolve_operator(req.agent_name),
-            command=req.command,
-            scope_json=scope,
-        ):
-            yield chunk
-
-    return StreamingResponse(event_stream(), media_type="text/plain")
 
 
 @router.get("/tools")

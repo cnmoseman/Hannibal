@@ -289,6 +289,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               </p>
               <Toggle checked={cfg.verify_tls} onChange={setVerify} disabled={busy} label="Verify TLS"
                 description="Check the Command Post's server cert against the pinned team CA (keep on outside a lab)." />
+              {!cfg.verify_tls && (
+                <div style={{ fontSize: 'var(--text-xs)', color: 'var(--orange)', marginTop: 4, fontFamily: MONO, lineHeight: 1.5 }}>
+                  ⚠ Your operator token is sent to the Command Post over this channel — disabling verification risks MITM credential theft.
+                </div>
+              )}
               <div style={{ marginTop: 'var(--space-3)' }}>
                 <LabeledTextarea label="Replace team CA (PEM)" value={newCa} onChange={setNewCa}
                   placeholder="paste a new team CA if your lead rotated it — replaces the pinned one and turns verification on" />

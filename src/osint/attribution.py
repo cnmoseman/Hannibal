@@ -257,21 +257,17 @@ async def _default_whois(domain: str) -> dict:
     # real domain starts alphanumeric; anything else skips the binary and uses the safe
     # HTTP fallback below. See audit finding M7.
     if binary and safe_domain and safe_domain[0].isalnum():
-        proc = None
         try:
             from src.osint import audit_exec
-            proc = await audit_exec.create_subprocess_exec(
-                binary, safe_domain, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            out, _ = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+            # run_with_timeout kills+reaps on timeout so a bulk attribution run doesn't
+            # leak a whois child per slow domain.
+            out = await audit_exec.run_with_timeout(
+                binary, safe_domain, timeout=20.0,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
             raw = out.decode("utf-8", "replace")
             if raw.strip():
                 return {"raw": raw, "parsed": _parse_whois_kv(raw)}
         except (asyncio.TimeoutError, OSError, Exception) as exc:
-            # Kill on timeout so a bulk attribution run doesn't leak a whois child per
-            # slow domain.
-            if proc is not None and proc.returncode is None:
-                try: proc.kill()
-                except ProcessLookupError: pass
             log.warning("attribution local whois failed for %s: %s", domain, exc)
     from src.osint.passive import whois_lookup
     return await whois_lookup(domain)

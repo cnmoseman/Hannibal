@@ -32,7 +32,6 @@ class LLMConfig(BaseModel):
 
 
 class ExecutionConfig(BaseModel):
-    require_approval: bool = True
     timeout_seconds: int = 300
     workspace_dir: str = "./workspaces"
     # Scope gating for OPERATOR-typed commands (the command tab). Defaults on. When set
@@ -66,7 +65,7 @@ class AttackConfig(BaseModel):
 
 
 class ServerConfig(BaseModel):
-    host: str = "0.0.0.0"
+    host: str = "127.0.0.1"
     port: int = 8000
     static_dir: str = "./frontend/dist"
     # Cross-origin allowlist for the API. The bundled frontend calls /api on its OWN
@@ -95,6 +94,16 @@ class OSINTConfig(BaseModel):
     censys_api_secret_env: str = "CENSYS_API_SECRET"
     numverify_api_key_env: str = "NUMVERIFY_API_KEY"
     abuseipdb_api_key_env: str = "ABUSEIPDB_API_KEY"
+    # CVE enrichment providers (multi-source discovery + signal overlays). NVD is keyless but a
+    # key lifts its rate limit; VulnCheck (NVD++ + exploit intel) and CVE Crowd (trending) are
+    # keyed; GHSA reuses github_api_key. All optional — a missing key silently skips its provider.
+    nvd_api_key_env: str = "NVD_API_KEY"
+    vulncheck_api_key_env: str = "VULNCHECK_API_KEY"
+    cvecrowd_api_key_env: str = "CVECROWD_API_KEY"
+    # Enabled discovery providers + order for source="auto" (best-provenance first). Empty = the
+    # built-in default order. Names: vulncheck, nvd, osv, euvd, ghsa, cvedb. Keyed providers still
+    # only run when their credential is present. searchsploit is always the offline fallback.
+    cve_sources: list[str] = []
     # Opt-in high-stealth mode: route browser-like fetches through curl_cffi so the TLS
     # ClientHello (JA3/JA4) matches a real Chrome — defeats JA3-fingerprinting WAFs that
     # block Python's httpx regardless of headers. No effect unless curl_cffi is installed.

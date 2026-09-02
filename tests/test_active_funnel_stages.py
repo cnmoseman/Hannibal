@@ -7,7 +7,7 @@ from src.osint.active_funnel import Funnel, NodeType, Stage
 from src.osint.active_funnel.seed import surface_from_events
 from src.osint.active_funnel.stages import (
     _capture_headers, _default_fingerprint, _fingerprint_from_probe,
-    run_fingerprint, run_liveness, run_resolve, run_visual,
+    run_fingerprint, run_liveness, run_resolve, run_takeover, run_visual,
 )
 
 
@@ -169,6 +169,108 @@ def test_run_resolve_only_scopes_to_named_hosts_and_advances_ready():
     assert not f.nodes["dead.com"].alive                               # named + failed → dropped
     assert f.nodes["untouched.com"].stage == Stage.SEED                 # untouched, still alive
     assert f.nodes["untouched.com"].alive
+
+
+# ── run_resolve CNAME capture + run_takeover sweep (dangling-CNAME, W6) ────────
+
+def test_run_resolve_captures_cname_via_injected_resolver():
+    # An injected resolve_cname is honored (no network) and the CNAME target is stored on the
+    # node + surfaced on the event — the input the takeover sweep reads.
+    f = Funnel("e")
+    f.seed(["blog.acme.com", "plain.acme.com"], [])
+
+    async def resolve(host):
+        return "1.1.1.1"
+
+    async def resolve_cname(host):
+        return "acme.github.io" if host == "blog.acme.com" else None
+
+    events = _run(run_resolve(f, resolve=resolve, resolve_cname=resolve_cname))
+    by = {e["node"]: e for e in events}
+    assert f.nodes["blog.acme.com"].data.get("cname") == "acme.github.io"
+    assert by["blog.acme.com"]["cname"] == "acme.github.io"
+    assert "cname" not in f.nodes["plain.acme.com"].data
+
+
+def test_run_resolve_stays_offline_without_injected_cname_resolver():
+    # A test that stubs only `resolve` must not trigger the real CNAME path (hermetic).
+    f = Funnel("e")
+    f.seed(["blog.acme.com"], [])
+    events = _run(run_resolve(f, resolve=lambda h: _coro("1.1.1.1")))
+    assert "cname" not in f.nodes["blog.acme.com"].data
+    assert events[0]["cname"] is None
+
+
+def test_run_resolve_clears_stale_cname_on_rerun_when_cname_removed():
+    # Continuous-monitoring regression: a host whose dangling CNAME was removed between rescans
+    # must lose node.data['cname'] on re-resolve, or run_takeover keeps flagging the fixed host.
+    f = Funnel("e")
+    f.seed(["blog.acme.com"], [])
+    f.nodes["blog.acme.com"].data["cname"] = "acme.github.io"   # captured on a prior scan
+    f.nodes["blog.acme.com"].advance_to(Stage.RESOLVE)
+
+    async def resolve(host):
+        return "1.1.1.1"
+
+    async def no_cname(host):
+        return None                                            # CNAME has since been removed
+
+    _run(run_resolve(f, resolve=resolve, resolve_cname=no_cname, rerun=True))
+    assert "cname" not in f.nodes["blog.acme.com"].data        # stale value cleared
+
+
+def test_run_takeover_writes_verdict_from_injected_check_fn():
+    f = Funnel("e")
+    f.seed(["blog.acme.com", "safe.acme.com"], [])
+    f.nodes["blog.acme.com"].data["cname"] = "acme.github.io"
+    f.nodes["safe.acme.com"].data["cname"] = "cdn.cloudflare.net"
+
+    async def check_fn(host, cname):
+        if host == "blog.acme.com":
+            return {"service": "github-pages", "confidence": "confirmed",
+                    "detail": "unclaimed", "cname": cname}
+        return {"service": None, "confidence": None, "detail": "claimed", "cname": cname}
+
+    events = _run(run_takeover(f, check_fn=check_fn))
+    by = {e["node"]: e for e in events}
+    assert by["blog.acme.com"]["confidence"] == "confirmed"
+    tko = f.nodes["blog.acme.com"].data["takeover"]
+    assert tko["service"] == "github-pages" and tko["cname"] == "acme.github.io"
+    # A safe verdict writes NO takeover blob (nothing to reconcile as a finding).
+    assert "takeover" not in f.nodes["safe.acme.com"].data
+    # Takeover is enrich-only — it never eliminates a host.
+    assert f.nodes["blog.acme.com"].alive and f.nodes["safe.acme.com"].alive
+
+
+def test_run_takeover_clears_stale_verdict_when_fixed():
+    # A host previously flagged now looks safe → the stale takeover blob is cleared so the
+    # finding reconciles to a withdrawal on the next collect.
+    f = Funnel("e")
+    f.seed(["blog.acme.com"], [])
+    f.nodes["blog.acme.com"].data["cname"] = "acme.github.io"
+    f.nodes["blog.acme.com"].data["takeover"] = {"service": "github-pages",
+                                                 "confidence": "confirmed", "cname": "acme.github.io"}
+
+    async def check_fn(host, cname):
+        return {"service": None, "confidence": None, "detail": "claimed", "cname": cname}
+
+    _run(run_takeover(f, check_fn=check_fn))
+    assert "takeover" not in f.nodes["blog.acme.com"].data
+
+
+def test_run_takeover_only_visits_nodes_with_a_cname():
+    f = Funnel("e")
+    f.seed(["blog.acme.com", "nocname.acme.com"], [])
+    f.nodes["blog.acme.com"].data["cname"] = "acme.github.io"
+    visited = []
+
+    async def check_fn(host, cname):
+        visited.append(host)
+        return {"service": "github-pages", "confidence": "potential", "cname": cname}
+
+    _run(run_takeover(f, check_fn=check_fn))
+    # Default cohort = alive nodes carrying a CNAME; the no-CNAME host is skipped.
+    assert visited == ["blog.acme.com"]
 
 
 def test_run_liveness_only_refreshes_past_host_without_dropping_it():
@@ -888,8 +990,10 @@ def test_enrich_cve_severity_grades_from_local_db_and_seeds_from_shodan():
     assert all(e["outcome"] == "graded" for e in events)
 
     meta = a.data["shodan"]["cve_meta"]
-    assert meta["CVE-2021-1"] == {"cvss": 9.8, "severity": "critical",
-                                  "category": "rce", "kev": True}
+    # cve_meta now also carries the additive signal fields (epss from the mirror row, plus the
+    # live-only trending/exploited which default absent when no version-CVE run set them).
+    assert meta["CVE-2021-1"] == {"cvss": 9.8, "severity": "critical", "category": "rce",
+                                  "kev": True, "epss": None, "trending": None, "exploited": None}
     # mirror had nothing → severity bucketed from the keyed-Shodan CVSS the run already had.
     assert meta["CVE-2000-9"]["cvss"] == 5.5
     assert meta["CVE-2000-9"]["severity"] == "medium" and meta["CVE-2000-9"]["category"] is None

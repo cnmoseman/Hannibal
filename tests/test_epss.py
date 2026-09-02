@@ -104,3 +104,15 @@ def test_fetch_epss_ignores_malformed_rows():
                         {"cve": "CVE-2019-0708", "epss": "0.42"}]}
     out = asyncio.run(cve_db.fetch_epss(["CVE-2021-26855", "CVE-2019-0708"], client=_Client(payload)))
     assert out == {"CVE-2019-0708": pytest.approx(0.42)}
+
+
+# ── epss signal adapter wraps cve_db.fetch_epss (single source of truth) ──────
+def test_epss_signal_wrapper_delegates_to_cve_db(monkeypatch):
+    from src.osint.cve_sources import epss as epss_sig
+
+    async def fake_fetch(ids, *, client=None):
+        assert ids == ["CVE-2021-26855"]
+        return {"CVE-2021-26855": 0.5}
+    monkeypatch.setattr(cve_db, "fetch_epss", fake_fetch)
+    out = asyncio.run(epss_sig.enrich(["CVE-2021-26855"], client=None))
+    assert out == {"CVE-2021-26855": {"epss": 0.5}}

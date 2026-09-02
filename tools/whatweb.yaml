@@ -20,3 +20,7 @@ attack_technique_ids:
 notes: Aggression levels 1-4; level 3 sends many requests. Combine with nikto for vulnerability confirmation.
 stage: fingerprint
 tier: 1
+# autopilot deterministic chaining (W4): fingerprint a discovered URL, emit the detected CMS.
+consumes: [http_urls]
+produces: [cms]
+chain_template: "whatweb {url}"

@@ -693,6 +693,8 @@ def test_assert_secure_config_rejects_local_mirror_in_production(monkeypatch, tm
     monkeypatch.setenv("COMMAND_POST_PROXY_SECRET", "x" * 40)
     monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "y" * 40)
     monkeypatch.setenv("COMMAND_POST_SIGNER_TOKEN", "z" * 40)
+    monkeypatch.setenv("POSTGRES_PASSWORD", "p" * 40)
+    monkeypatch.setenv("STEPCA_INIT_PASSWORD", "s" * 40)
     monkeypatch.setenv("COMMAND_POST_MIRROR_DIR", str(tmp_path / "worm"))  # enables backend=local
     monkeypatch.delenv("COMMAND_POST_MIRROR_BACKEND", raising=False)
     monkeypatch.delenv("COMMAND_POST_MIRROR_BUCKET", raising=False)

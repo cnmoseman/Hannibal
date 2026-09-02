@@ -48,6 +48,7 @@ def _wire(ev) -> dict:
         "reason": ev.reason,
         "pause_kind": ev.pause_kind,        # 'tier2' | 'scope'
         "blocked_hosts": ev.blocked_hosts,  # for a scope pause: host(s) to authorize
+        "selected_by": ev.selected_by,      # 'chain' | 'llm' — how the command was chosen (W4)
     }
 
 
@@ -61,28 +62,50 @@ async def _process_executed(run_id: str, run: AutopilotRun, ev, distill: Distill
         await emit({"type": "auto_finding", "stage": ev.stage, "finding": finding})
 
 
+def _tally(run: AutopilotRun, ev) -> None:
+    """Count an executed step by how it was selected (chain vs llm) — the W4 savings metric.
+
+    Stored on the run so it survives across drive()/confirm_and_continue() turns; each `chain`
+    step is one selection LLM call avoided."""
+    counts = getattr(run, "selected_by_counts", None)
+    if counts is None:
+        counts = {"chain": 0, "llm": 0}
+        run.selected_by_counts = counts
+    if ev.selected_by in counts:
+        counts[ev.selected_by] += 1
+
+
 async def _consume(run_id: str, run: AutopilotRun, ev, distill: Distill, emit: Emit) -> None:
     """Emit + (if executed) distill a single event."""
     await emit(_wire(ev))
     if ev.kind == "executed":
+        _tally(run, ev)
         await _process_executed(run_id, run, ev, distill, emit)
 
 
 async def drive(run_id: str, run: AutopilotRun, *, emit: Emit,
                 distill: Distill = _default_distill) -> str:
-    """Step the run until it pauses or terminates. Returns the final status string."""
+    """Step the run until it pauses or terminates. Returns the final status string.
+
+    Each turn advances the run by a BATCH (one or more concurrently-run independent commands);
+    the batch's events are consumed in SUBMISSION order so findings are recorded and emitted in a
+    deterministic order and each finding still traces to its exact producing command. The inner
+    loop stops the moment the run pauses (Tier-2 / scope confirm) or goes terminal, so a Tier-2
+    command batched behind a Tier-1 prefix never slips past its confirm gate."""
     while True:
-        ev = await run.step()
-        if ev.kind == "noop":
-            return run.status.value
-        await _consume(run_id, run, ev, distill, emit)
-        if run.status == RunStatus.PAUSED_CONFIRM:
-            return "paused"
-        if run.status in _TERMINAL:
-            finish_run_record(run_id, status=run.status.value)
-            await emit({"type": "auto_done", "status": run.status.value,
-                        "reason": run.stop_reason})
-            return run.status.value
+        events = await run.step_batch()
+        for ev in events:
+            if ev.kind == "noop":
+                return run.status.value
+            await _consume(run_id, run, ev, distill, emit)
+            if run.status == RunStatus.PAUSED_CONFIRM:
+                return "paused"
+            if run.status in _TERMINAL:
+                finish_run_record(run_id, status=run.status.value)
+                counts = getattr(run, "selected_by_counts", {"chain": 0, "llm": 0})
+                await emit({"type": "auto_done", "status": run.status.value,
+                            "reason": run.stop_reason, "selected_by_counts": counts})
+                return run.status.value
 
 
 async def confirm_and_continue(run_id: str, run: AutopilotRun, *, emit: Emit,

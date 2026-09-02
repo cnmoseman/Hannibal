@@ -25,7 +25,3 @@ def get_platform() -> str:
     except OSError:
         pass
     return "linux_native"
-
-
-def is_kali() -> bool:
-    return get_platform() == "kali_native"

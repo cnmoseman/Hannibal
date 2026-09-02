@@ -28,3 +28,7 @@ notes: |
   template omits it. Pass -useragent "<UA>" explicitly only to override it.
 stage: vuln_scan
 tier: 1
+# autopilot deterministic chaining (W4): consumes a discovered URL, no chain_template of its own.
+# When both nikto and nuclei are enabled the vuln_scan stage has TWO url-consumers, so the chainer
+# treats it as ambiguous and defers to the LLM; nuclei chains only when nikto is disabled.
+consumes: [http_urls]

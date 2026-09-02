@@ -19,8 +19,12 @@ def client(tmp_path, monkeypatch):
     db = tmp_path / "t.db"
     database.init_db(str(db))
     with database.get_conn() as c:
+        # A real scope (domain + the passive-discovered IP). Previously this was '{}', which
+        # only worked because the funnel gate failed OPEN on an unconfigured scope; the gate
+        # now fails CLOSED, so an authorized engagement states its domain and IP explicitly.
+        scope = json.dumps({"domains": ["acme.com"], "ips": ["1.2.3.4"]})
         c.execute("INSERT INTO engagements (id, name, scope_json, status, created_at, updated_at) "
-                  "VALUES ('e1','t','{}','active','now','now')")
+                  "VALUES ('e1','t',?,'active','now','now')", (scope,))
         # A completed passive run whose findings carry hosts + an IP.
         events = [
             {"check": "cert_transparency", "data": {"subdomains": ["www.acme.com", "dead.acme.com"]}},

@@ -27,3 +27,5 @@ attack_technique_ids:
 notes: Requires root/sudo for SYN scans. Use -oN/-oX/-oG for output formats.
 stage: recon
 tier: 1
+# autopilot deterministic chaining (W4): open ports / probed URLs feed the next stage.
+produces: [open_ports, http_urls]

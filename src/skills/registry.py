@@ -184,22 +184,6 @@ def get_skills_by_tool(tool_id: str) -> list[dict]:
                 if sid in _skills]
 
 
-def get_skills_by_tactic(tactic: str) -> list[dict]:
-    """Tactic is an ATT&CK tactic name, e.g. 'Credential Access'."""
-    tn = tactic.lower()
-    with _lock:
-        return [s for s in _skills.values()
-                if any(t.lower() == tn for t in s.get("attack_tactics", []))]
-
-
-def get_skills_by_technique(technique_id: str) -> list[dict]:
-    """Technique is an ATT&CK ID, e.g. 'T1003' or 'T1078.004'."""
-    tu = technique_id.upper()
-    with _lock:
-        return [s for s in _skills.values()
-                if tu in (t.upper() for t in s.get("attack_techniques", []))]
-
-
 def list_all() -> list[dict]:
     with _lock:
         return list(_skills.values())

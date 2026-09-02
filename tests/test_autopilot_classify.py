@@ -8,7 +8,7 @@ rather than touching the live registry.
 from __future__ import annotations
 
 from src.tools.schema import ToolDefinition
-from src.autopilot.classify import classify
+from src.autopilot.classify import classify, resolve_tool
 
 
 def _tool(name: str, binary: str, stage: str | None, tier: int) -> ToolDefinition:
@@ -71,3 +71,33 @@ def test_tooldefinition_rejects_out_of_range_tier():
     import pytest
     with pytest.raises(ValueError):
         ToolDefinition(name="bad", purpose="p", binary="bad", tier=3)
+
+
+# ---- resolve_tool (W4: shared binary-resolution primitive) --------------------
+def test_resolve_tool_returns_matching_definition():
+    nmap = _tool("nmap", "nmap", "recon", 1)
+    tools = [nmap, _tool("whatweb", "whatweb", "fingerprint", 1)]
+    assert resolve_tool("nmap -sV target.local", tools=tools) is nmap
+
+
+def test_resolve_tool_none_for_unknown_binary():
+    tools = [_tool("nmap", "nmap", "recon", 1)]
+    assert resolve_tool("masscan -p80 target.local", tools=tools) is None
+
+
+def test_resolve_tool_none_for_empty_command():
+    assert resolve_tool("", tools=[_tool("nmap", "nmap", "recon", 1)]) is None
+
+
+def test_resolve_tool_resolves_through_sudo_wrapper():
+    nikto = _tool("nikto", "nikto", "vuln_scan", 1)
+    assert resolve_tool("sudo -S nikto -h https://target.local", tools=[nikto]) is nikto
+
+
+def test_resolve_tool_exposes_chaining_fields():
+    whatweb = ToolDefinition(name="whatweb", purpose="t", binary="whatweb", stage="fingerprint",
+                             tier=1, consumes=["http_urls"], produces=["cms"],
+                             chain_template="whatweb {url}")
+    got = resolve_tool("whatweb http://target.local/", tools=[whatweb])
+    assert got.consumes == ["http_urls"] and got.produces == ["cms"]
+    assert got.chain_template == "whatweb {url}"

@@ -20,9 +20,7 @@ def _seed(tmp_path):
 
 
 def _cfg(enforce_scope):
-    # require_approval off so an allowed/bypassed command runs to completion in-test.
-    return AppConfig(execution=ExecutionConfig(enforce_scope=enforce_scope,
-                                               require_approval=False))
+    return AppConfig(execution=ExecutionConfig(enforce_scope=enforce_scope))
 
 
 def _patch(monkeypatch, enforce_scope):

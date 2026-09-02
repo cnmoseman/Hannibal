@@ -221,3 +221,18 @@ def test_route_error_yields_no_done(client, monkeypatch):
     r = client.post("/api/active-funnel/e1/version-cves", json={})
     types = [e["type"] for e in _sse(r)]
     assert "error" in types and "done" not in types
+
+
+# ── signal fields (epss / trending / exploited) thread through the fold + SSE event ──
+_SIG = {"cve_id": "CVE-2021-44228", "cvss": 10.0, "severity": "critical", "kev": True,
+        "category": "rce", "epss": 0.97, "trending": True, "exploited": True}
+
+
+def test_enrich_folds_signal_fields_into_cve_meta_and_event():
+    node = Node("h.example", NodeType.HOST, data={"server": "nginx/1.18.0"})
+    f = Funnel("e1"); f.nodes["h.example"] = node
+    evs = _run(enrich_version_cves(f, lookup=_fake_lookup({"nginx": [_SIG]})))
+    meta = node.data["shodan"]["cve_meta"]["CVE-2021-44228"]
+    assert meta["epss"] == 0.97 and meta["trending"] is True and meta["exploited"] is True
+    ev = next(e for e in evs if e.get("host") == "h.example" and e.get("found"))
+    assert ev["trending"] == 1 and ev["exploited"] == 1

@@ -23,3 +23,6 @@ attack_technique_ids:
 notes: Use --batch for non-interactive mode. Add --random-agent to vary User-Agent. Never use on unauthorized targets.
 stage: exploit
 tier: 2
+# autopilot deterministic chaining (W4): consumes a discovered URL. NO chain_template — Tier 2, so
+# any chained invocation would still hit the operator confirm-pause; exploitation stays LLM-led.
+consumes: [http_urls]

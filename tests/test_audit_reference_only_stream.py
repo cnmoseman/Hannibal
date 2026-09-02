@@ -26,7 +26,7 @@ async def _collect(cmd):
 def test_reference_only_binary_blocked_in_stream_command(tmp_path, monkeypatch):
     _seed(tmp_path)
     monkeypatch.setattr(executor, "get_config",
-                        lambda: AppConfig(execution=ExecutionConfig(require_approval=False)))
+                        lambda: AppConfig(execution=ExecutionConfig()))
     monkeypatch.setattr(executor, "source_ip", lambda: "203.0.113.9")
     monkeypatch.setattr(executor.tool_registry, "non_runnable_binaries", lambda: {"mimikatz"})
 

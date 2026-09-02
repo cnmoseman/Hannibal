@@ -130,29 +130,6 @@ def get_attack_data(cfg: Optional[AppConfig] = None) -> dict:
     return _attack_cache
 
 
-def lookup_technique(technique_id: str, cfg: Optional[AppConfig] = None) -> Optional[dict]:
-    """Return technique dict by ID (e.g. 'T1046' or 'T1595.001'), or None."""
-    data = get_attack_data(cfg)
-    tid = technique_id.upper()
-    for tech in data.get("techniques", []):
-        if tech["id"].upper() == tid:
-            return tech
-        for sub in tech.get("sub_techniques", []):
-            if sub["id"].upper() == tid:
-                return {**sub, "parent_id": tech["id"], "tactic_ids": tech["tactic_ids"]}
-    return None
-
-
-def techniques_for_tool(tool_name: str, cfg: Optional[AppConfig] = None) -> list[dict]:
-    """Return all ATT&CK techniques that reference a given tool."""
-    data = get_attack_data(cfg)
-    results = []
-    for tech in data.get("techniques", []):
-        if tool_name in tech.get("tool_refs", []):
-            results.append(tech)
-    return results
-
-
 def format_attack_context(cfg: Optional[AppConfig] = None) -> str:
     """Return a compact text summary of the ATT&CK taxonomy for injection into agent prompts."""
     data = get_attack_data(cfg)

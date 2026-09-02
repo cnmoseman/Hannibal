@@ -1,0 +1,37 @@
+name: gitleaks
+purpose: Scan a local filesystem directory OR a full git history for hardcoded secrets — API keys, cloud credentials, private keys, tokens — using a curated rule set. Read-only local scan; fills the git-history gap the native hannibal-secretscan (URL/dir only) cannot walk.
+binary: gitleaks
+install: "sudo apt install gitleaks   (or: go install github.com/gitleaks/gitleaks/v8@latest — installs to GOBIN)   (or re-run scripts/setup.sh)"
+platform: cross-platform
+stage: vuln_scan
+tier: 1
+invocations:
+  - description: Scan a filesystem directory (no git required) — modern v8.19+ subcommand
+    template: "gitleaks dir {path} -f json -r {outfile}"
+    example: "gitleaks dir ./repo -f json -r gitleaks.json"
+  - description: Scan a git repository's full commit history — modern v8.19+ subcommand
+    template: "gitleaks git {path} -f json -r {outfile}"
+    example: "gitleaks git ./repo -f json -r gitleaks.json"
+  - description: Legacy form for gitleaks <8.19 (detect subcommand); add --no-git for a non-repo dir
+    template: "gitleaks detect --source {path} -f json -r {outfile}"
+    example: "gitleaks detect --source ./repo --no-git -f json -r gitleaks.json"
+attack_technique_ids:
+  - T1552.001  # Unsecured Credentials: Credentials In Files
+  - T1213      # Data from Information Repositories
+output_parsing: |
+  Emits a JSON array (-f json), one object per leak with keys RuleID, Description, File,
+  StartLine, EndLine, Commit, Author, Fingerprint, plus the raw Secret and Match. Hannibal's
+  upload parser (src/parsers/gitleaks.py) turns each entry into a `secret` Target tagged
+  `cleartext-cred` (→ ATT&CK T1552.001), located at File:StartLine.
+  REDACTION: the raw Secret/Match are NEVER stored or shipped verbatim — the parser redacts
+  every credential (webscan.secret_scan.redact model) before it enters a Target reason,
+  finding evidence, the DB, a report, or the Command-Post sync. Only a masked sample
+  (prefix…suffix + length) and the RuleID/File:Line location are retained.
+notes: |
+  READ-ONLY LOCAL SCAN — gitleaks never contacts the target over the network; it reads a
+  directory or git history already on disk. Kept tier-1 so the L3 autopilot may run it
+  unattended in the vuln_scan stage.
+  VERSION DRIFT: gitleaks v8.19 replaced the single `detect` command with `git`/`dir`
+  subcommands. Kali's apt build may lag the go-install version — use the invocation form the
+  installed binary supports (`gitleaks version`). The `dir`/`git` forms are shipped first;
+  the `detect --source` legacy form is the fallback for older binaries.

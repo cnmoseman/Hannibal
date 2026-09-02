@@ -4,6 +4,10 @@ binary: httpx-toolkit
 platform: kali
 stage: fingerprint
 tier: 2
+# autopilot deterministic chaining (W4): consumes open ports, emits live URLs. NO chain_template
+# — Tier 2 means any chained invocation would still park at the confirm-pause, so it stays LLM-led.
+consumes: [open_ports]
+produces: [http_urls]
 invocations:
   - description: Probe a subdomain list (JSONL out) with the common fields
     template: "httpx-toolkit -l {infile} -json -silent -title -tech-detect -status-code -web-server -rl {rate}"

@@ -48,13 +48,15 @@ def test_healthz_contract_shape(monkeypatch):
     assert r.status_code == 200
     j = r.json()
     assert j["status"] == "ok"
-    assert j["findings"] == 2
-    assert set(j) == {"status", "findings", "events", "audit_len"}
+    # Minimal liveness only — must NOT disclose aggregate activity counts.
+    assert set(j) == {"status"}
+    for leaked in ("findings", "events", "audit_len"):
+        assert leaked not in j
 
 
 def test_healthz_does_not_scan_the_aggregates_table(monkeypatch):
     # A dict whose full-row read (.values/.items/iteration) explodes — proving the
-    # health poll counts cheaply and never materializes the finding rows.
+    # health poll never materializes (or even counts) the finding rows.
     c = _client(monkeypatch)
     _seed(c)
     store = c.app.state.store
@@ -69,7 +71,7 @@ def test_healthz_does_not_scan_the_aggregates_table(monkeypatch):
     store.aggregates = _CountOnly(store.aggregates)
     r = c.get("/healthz")
     assert r.status_code == 200
-    assert r.json()["findings"] == 2  # len() still works, no row scan
+    assert "findings" not in r.json()  # no counts exposed, no row scan
 
 
 def test_pgstore_health_stats_uses_count_not_full_scan():

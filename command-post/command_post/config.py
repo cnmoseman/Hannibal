@@ -257,6 +257,8 @@ _INSECURE_DEFAULTS = {
     "COMMAND_POST_PROXY_SECRET": {"", "changeit-proxy-dev-only"},
     "COMMAND_POST_LEAD_PASS": {"", "changeit-lead-dev-only"},
     "COMMAND_POST_SIGNER_TOKEN": {"", "changeit-signer-dev-only"},
+    "POSTGRES_PASSWORD": {"", "changeme"},
+    "STEPCA_INIT_PASSWORD": {"", "changeit-dev-only"},
     # Viewer cred removed — the lead account is the only account (dashboard + read + admin).
 }
 

@@ -648,7 +648,11 @@ async def link_to_engagement(req: LinkRequest) -> None:
     if not row:
         raise HTTPException(status_code=404, detail="Engagement not found")
 
-    eng_dir = Path(f"./data/engagements/{req.engagement_id}")
+    from src.common import engagement_data_dir
+    try:
+        eng_dir = engagement_data_dir(req.engagement_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid engagement id")
     eng_dir.mkdir(parents=True, exist_ok=True)
     context = _format_parser_context(req.result)
     (eng_dir / "parser_context.md").write_text(context, encoding="utf-8")

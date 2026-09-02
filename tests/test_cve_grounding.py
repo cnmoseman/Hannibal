@@ -81,3 +81,12 @@ def test_ground_fail_open_on_error(monkeypatch):
     text = "CVE-2021-44228 mentioned."
     # gather(return_exceptions=True) swallows the per-CVE error → no lines → unchanged.
     assert asyncio.run(cve_grounding.ground(text)) == text
+
+
+def test_line_renders_trending_and_exploited_chips():
+    g = {"cvss": 10.0, "severity": "critical", "kev": True, "category": "rce",
+         "trending": True, "exploited": True}
+    line = cve_grounding._line("CVE-2021-44228", g)
+    assert "· exploited" in line and "· trending" in line
+    # absent signals add no chip (back-compat with the existing formatting tests)
+    assert "trending" not in cve_grounding._line("CVE-2000-0001", {"cvss": 5.0})

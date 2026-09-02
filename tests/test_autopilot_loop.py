@@ -71,7 +71,7 @@ def _scripted_selector(script):
 
 
 def _run(scope=SCOPE, *, select_step, execute, now=lambda: 0.0, lint=_NO_LINT,
-         tools, **cfg):
+         tools, chain=None, select_batch=None, **cfg):
     # Copy scope (incl. its lists) so a run that authorizes a host in-place can't leak
     # into the shared module-level SCOPE and pollute another test.
     scope = {**scope, "domains": list(scope.get("domains", [])),
@@ -79,6 +79,7 @@ def _run(scope=SCOPE, *, select_step, execute, now=lambda: 0.0, lint=_NO_LINT,
     return AutopilotRun(
         RunConfig(engagement_id="e", target="target.local", scope_json=scope, **cfg),
         select_step=select_step, execute=execute, now=now, lint=lint, tools=tools,
+        chain=chain, select_batch=select_batch,
     )
 
 
@@ -291,3 +292,164 @@ async def test_async_execute_is_awaited():
     await _drive(run)
     assert calls == ["whatweb http://target.local"]
     assert run.step_count == 1
+
+
+# ==== W4: deterministic I/O-typed chaining integration =========================
+from src.autopilot.chaining import make_chain_step
+
+
+def _tool4(name, stage, tier, *, consumes=None, produces=None, chain_template=None):
+    return ToolDefinition(name=name, purpose="t", binary=name, stage=stage, tier=tier,
+                          consumes=consumes or [], produces=produces or [],
+                          chain_template=chain_template)
+
+
+async def _drive_batch(run, max_iters=50):
+    """Turn the crank via step_batch() (the driver's real entry) until terminal/paused."""
+    events = []
+    for _ in range(max_iters):
+        if run.status == RunStatus.PAUSED_CONFIRM:
+            break
+        evs = await run.step_batch()
+        events.extend(evs)
+        if any(e.kind == "noop" for e in evs):
+            break
+        if run.status in (RunStatus.DONE, RunStatus.HALTED, RunStatus.ERROR,
+                          RunStatus.BLOCKED, RunStatus.PAUSED_CONFIRM):
+            break
+    return events
+
+
+async def test_chain_command_executes_and_bypasses_llm_selector():
+    # A chain that supplies fingerprint's command means the LLM step-selector is never consulted
+    # for that stage; the executed step is tagged selected_by='chain'.
+    ex = _Exec()
+    sel = _scripted_selector({"fingerprint": ["whatweb LLM_SHOULD_NEVER_RUN"]})
+    chain = lambda stage, tools, facts: ("whatweb http://target.local/"
+                                         if stage == "fingerprint" else None)
+    run = _run(select_step=sel, execute=ex, chain=chain, stage_step_cap=1,
+               tools=[_tool("whatweb", "fingerprint", 1)])
+    events = await _drive(run)
+    assert ex.calls == ["whatweb http://target.local/"]
+    assert sel.asked == []  # LLM step-selector never consulted — chaining supplied the command
+    assert any(e.kind == "executed" and e.selected_by == "chain" for e in events)
+
+
+async def test_chained_tier2_command_still_pauses_for_confirm():
+    # INVARIANT: a chained Tier-2 command flows through the same tier gate and parks at
+    # PAUSED_CONFIRM — chaining cannot skip the confirm. Proven for sqlmap AND httpx-toolkit.
+    for cmd, tool in (
+        ("sqlmap -u http://target.local/p?id=1 --batch", _tool("sqlmap", "exploit", 2)),
+        ("httpx-toolkit -u http://target.local/", _tool("httpx-toolkit", "fingerprint", 2)),
+    ):
+        ex = _Exec()
+        chain = lambda stage, tools, facts, _c=cmd: _c
+        run = _run(select_step=_scripted_selector({}), execute=ex, chain=chain,
+                   engagement_type="pentest", tools=[tool])
+        events = await _drive(run)
+        assert run.status == RunStatus.PAUSED_CONFIRM
+        assert ex.calls == []  # nothing ran while paused
+        assert any(e.kind == "paused" and e.pause_kind == "tier2" and e.selected_by == "chain"
+                   for e in events)
+
+
+async def test_chained_out_of_scope_command_still_scope_pauses():
+    # INVARIANT: a chained command targeting an out-of-scope host still hits the scope gate and
+    # pauses for authorization — the load-bearing defence against a poisoned typed fact.
+    ex = _Exec()
+    chain = lambda stage, tools, facts: ("whatweb http://evil.com/"
+                                         if stage == "fingerprint" else None)
+    run = _run(select_step=_scripted_selector({}), execute=ex, chain=chain,
+               tools=[_tool("whatweb", "fingerprint", 1)])
+    events = await _drive(run)
+    assert run.status == RunStatus.PAUSED_CONFIRM
+    assert run._pause_kind == "scope"
+    assert "evil.com" in run._blocked_hosts
+    assert ex.calls == []
+    assert any(e.kind == "paused" and e.pause_kind == "scope" and e.selected_by == "chain"
+               for e in events)
+
+
+async def test_chain_returns_none_falls_through_to_llm_selector():
+    ex = _Exec()
+    sel = _scripted_selector({"fingerprint": ["whatweb http://target.local/"]})
+    chain = lambda stage, tools, facts: None  # chainer declines every step
+    run = _run(select_step=sel, execute=ex, chain=chain,
+               tools=[_tool("whatweb", "fingerprint", 1)])
+    events = await _drive(run)
+    assert ex.calls == ["whatweb http://target.local/"]
+    assert "fingerprint" in sel.asked  # LLM selector picked it
+    assert any(e.kind == "executed" and e.selected_by == "llm" for e in events)
+
+
+async def test_deterministic_chaining_false_never_consults_chain():
+    # INVARIANT: the kill-switch keeps the chainer out of the loop entirely.
+    ex = _Exec()
+    consulted = []
+    def chain(stage, allowed_tools, facts):
+        consulted.append(stage)
+        return "whatweb http://target.local/"
+    sel = _scripted_selector({"fingerprint": ["whatweb http://target.local/"]})
+    run = _run(select_step=sel, execute=ex, chain=chain, deterministic_chaining=False,
+               tools=[_tool("whatweb", "fingerprint", 1)])
+    await _drive(run)
+    assert consulted == []                       # chainer never consulted
+    assert "fingerprint" in sel.asked            # LLM selector used instead
+    assert ex.calls == ["whatweb http://target.local/"]
+
+
+async def test_chain_none_run_is_byte_identical_to_no_chain():
+    # Backward-compat: chain=None behaves exactly like a run constructed without a chainer.
+    def build(**kw):
+        ex = _Exec()
+        sel = _scripted_selector({"fingerprint": ["whatweb http://target.local/"]})
+        run = _run(select_step=sel, execute=ex,
+                   tools=[_tool("whatweb", "fingerprint", 1)], **kw)
+        return ex, run
+    ex_a, run_a = build()                 # no chain kwarg at all
+    ex_b, run_b = build(chain=None)       # explicit chain=None
+    await _drive(run_a)
+    await _drive(run_b)
+    assert ex_a.calls == ex_b.calls
+    assert run_a.status == run_b.status == RunStatus.DONE
+    assert run_a.step_count == run_b.step_count == 1
+
+
+class _PortExec:
+    """Executor whose every command reports the same two open http ports."""
+    def __init__(self):
+        self.calls = []
+    def __call__(self, command):
+        self.calls.append(command)
+        return type("R", (), {"exit_code": 0,
+                              "output": "80/tcp open http\n443/tcp open https\n"})()
+
+
+async def test_batched_command_fact_feeds_a_later_chained_step():
+    # COMPOSITION WITH W3: facts produced by a BATCHED (parallel) command must reach the chainer.
+    # A two-command recon batch runs concurrently (via _run_parallel, which never calls
+    # _run_command); its typed open_ports must still land in the fact store and drive a later
+    # chained fingerprint command — proving fact population is a shared chokepoint, not
+    # _run_command-only.
+    tools = [
+        _tool4("nmap", "recon", 1, produces=["open_ports"]),
+        _tool4("whatweb", "fingerprint", 1, consumes=["open_ports"],
+               chain_template="whatweb -p {ports} {target}"),
+    ]
+    ex = _PortExec()
+    batch_script = {"recon": [["nmap -p1 target.local", "nmap -p2 target.local"]]}
+    def select_batch(stage, allowed_tools, ctx):
+        q = batch_script.get(stage, [])
+        return q.pop(0) if q else []
+    chain = make_chain_step({"domains": ["target.local"], "ips": [], "cidrs": []}, tools=tools)
+    run = _run(select_step=_scripted_selector({}), execute=ex, chain=chain,
+               select_batch=select_batch, tools=tools)
+    events = await _drive_batch(run)
+    # recon fanned out two independent commands concurrently...
+    assert "nmap -p1 target.local" in ex.calls and "nmap -p2 target.local" in ex.calls
+    # ...their typed output populated the run facts via the batch fold (not _run_command)...
+    assert run._facts.get("open_ports") == ["80", "443"]
+    # ...and the chainer consumed those facts to build the fingerprint command with NO LLM call.
+    assert "whatweb -p 80,443 target.local" in ex.calls
+    assert any(e.kind == "executed" and e.command == "whatweb -p 80,443 target.local"
+               and e.selected_by == "chain" for e in events)

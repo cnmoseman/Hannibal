@@ -12,3 +12,5 @@ attack_technique_ids:
   - T1595.002
 stage: content_discovery
 tier: 1
+# autopilot deterministic chaining (W4): consumes a discovered URL (no chain_template).
+consumes: [http_urls]

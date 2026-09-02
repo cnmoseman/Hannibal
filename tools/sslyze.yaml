@@ -1,0 +1,25 @@
+name: sslyze
+purpose: Thorough TLS/SSL analyzer — tests protocol/cipher support, certificate chain and trust, and common misconfigurations (Heartbleed, ROBOT, insecure renegotiation, weak DH, session resumption). Emits structured JSON for parsing. Complements the native src/osint/tls_posture.py.
+binary: sslyze
+install: "pipx install sslyze   (or: pip install --user sslyze)   (or re-run scripts/setup.sh)"
+platform: cross-platform
+stage: fingerprint
+tier: 1
+invocations:
+  - description: Full TLS analysis of a host, JSON output for parsing
+    template: "sslyze {target} --json_out {outfile}"
+    example: "sslyze example.com:443 --json_out sslyze.json"
+  - description: Quick console analysis of a host
+    template: "sslyze {target}"
+    example: "sslyze example.com:443"
+attack_technique_ids:
+  - T1040  # Network Sniffing (weak/broken TLS enables interception)
+  - T1557  # Adversary-in-the-Middle
+output_parsing: |
+  With --json_out, writes a JSON document keyed by scan command (certificate_info,
+  ssl_2_0_cipher_suites … tls_1_3_cipher_suites, heartbleed, robot, etc.) with per-check
+  results. A future parser can promote weak-protocol / expired-or-untrusted-cert / known-vuln
+  results into the tls/exposure finding category.
+notes: |
+  ACTIVE — opens TLS connections to the target and runs handshake probes; visible in logs.
+  No credentials required. Read-only at the application layer.

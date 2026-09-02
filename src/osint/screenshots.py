@@ -118,20 +118,14 @@ async def capture_screenshots(engagement_id: str, urls: list[str], *, threads: i
         "--delay", str(_SHOT_DELAY_SEC),   # let JS SPAs (Kibana/Grafana/…) render first
     ]
 
-    proc = None
     err_tail = ""
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        out_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=360)
+        out_bytes = await audit_exec.run_with_timeout(
+            *cmd, timeout=360,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         if out_bytes:
             err_tail = out_bytes.decode("utf-8", "replace")[-400:]
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "shots": [], "count": 0, "error": "gowitness timed out"}
     except Exception as exc:
         return {"installed": True, "shots": [], "count": 0, "error": str(exc)[:160]}
@@ -408,24 +402,17 @@ async def capture_web_intel(engagement_id: str, urls: list[str], *, cap: int = 5
         "--write-jsonl", "--threads", str(max(1, threads)),
         "--delay", str(_SHOT_DELAY_SEC),   # let JS SPAs (Kibana/Grafana/…) render first
     ]
-    proc = None
     err_tail = ""
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            *cmd, cwd=str(eng_dir),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         # Scale the timeout with the batch: --threads bounds concurrency, so a large
         # cohort just takes longer. Floor at the old 600s, cap at 1h.
-        out_bytes, _ = await asyncio.wait_for(
-            proc.communicate(), timeout=min(3600, max(600, len(urls) * 4)))
+        out_bytes = await audit_exec.run_with_timeout(
+            *cmd, cwd=str(eng_dir),
+            timeout=min(3600, max(600, len(urls) * 4)),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         if out_bytes:
             err_tail = out_bytes.decode("utf-8", "replace")[-400:]
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "results": [], "count": 0, "error": "gowitness timed out"}
     except Exception as exc:
         return {"installed": True, "results": [], "count": 0, "error": str(exc)[:160]}

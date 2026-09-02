@@ -1,0 +1,25 @@
+name: sslscan
+purpose: Fast TLS/SSL configuration scanner — enumerates supported protocols (SSLv2/v3, TLS 1.0–1.3), cipher suites, key exchange, and certificate details for a host, flagging weak/deprecated crypto. Complements the native src/osint/tls_posture.py.
+binary: sslscan
+install: "sudo apt install sslscan   (or re-run scripts/setup.sh)"
+platform: cross-platform
+stage: fingerprint
+tier: 1
+invocations:
+  - description: Scan a host:port for supported protocols and ciphers
+    template: "sslscan {target}"
+    example: "sslscan example.com:443"
+  - description: Show only weak/insecure protocols and ciphers
+    template: "sslscan --no-colour {target}"
+    example: "sslscan --no-colour example.com:443"
+attack_technique_ids:
+  - T1040  # Network Sniffing (weak TLS enables downgrade/interception)
+  - T1557  # Adversary-in-the-Middle
+output_parsing: |
+  Prints a per-protocol / per-cipher table to stdout (accepted/rejected, bits, cipher name)
+  plus certificate subject/issuer/validity. Weak protocols (SSLv2/v3, TLS 1.0/1.1) and
+  low-bit or deprecated ciphers are the actionable findings. A JSON/XML parser (--xml) can
+  be added later to fold weak-protocol/expired-cert results into the tls/exposure category.
+notes: |
+  ACTIVE — connects to the target's TLS port and negotiates handshakes; visible in logs.
+  No credentials required. Read-only: it does not send application data.

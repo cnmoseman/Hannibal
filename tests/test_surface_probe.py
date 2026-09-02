@@ -5,7 +5,10 @@ from datetime import datetime, timedelta, timezone
 from src.scoring.extract import extract_signals, score_surface
 from src.scoring.surface_probe import probe_surface
 
-NOW = datetime(2026, 7, 4, tzinfo=timezone.utc)
+# Cert expiry is measured by the probe against the real wall clock (assess_tls uses
+# datetime.now), so anchor the fixture to real now — a fixed date turns "90 days out"
+# into "already inside the 30-day window" once the calendar passes it (time-bomb test).
+NOW = datetime.now(timezone.utc)
 _PW = '<form><input type="password"></form>'
 
 

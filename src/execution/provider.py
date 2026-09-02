@@ -37,20 +37,6 @@ class ExecutionProvider(Protocol):
         command-chaining containment (for the autopilot; off for operator commands)."""
         ...
 
-    def execute_approved(
-        self,
-        pending_id: int,
-        engagement_id: str,
-        agent_name: str,
-        command: str,
-        scope_json: dict,
-        timeout: Optional[int] = None,
-        sudo_password: Optional[str] = None,
-        unattended: bool = False,
-    ) -> AsyncIterator[str]:
-        """Stream execution of an already operator-approved command."""
-        ...
-
     # ── host / network identity ──────────────────────────────────────────────
     # The container backend will override these with the container's own egress.
     def source_ip(self) -> Optional[str]:

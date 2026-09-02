@@ -118,7 +118,8 @@ def test_start_run_forwards_agent_name(monkeypatch):
                         lambda eid, scope, agent_name="autopilot": captured.update(agent_name=agent_name))
     monkeypatch.setattr("src.autopilot.manager.make_llm_selector", lambda *a, **k: None)
     monkeypatch.setattr("src.autopilot.manager.build_run_config",
-                        lambda *a, **k: type("C", (), {"target": "t", "engagement_type": "pentest"})())
+                        lambda *a, **k: type("C", (), {"target": "t", "engagement_type": "pentest",
+                                                       "deterministic_chaining": True})())
     monkeypatch.setattr("src.autopilot.manager.create_run_record", lambda *a, **k: "rid")
     monkeypatch.setattr("src.autopilot.manager.AutopilotRun", lambda *a, **k: object())
 

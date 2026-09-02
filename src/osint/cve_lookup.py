@@ -10,8 +10,16 @@ layer consumes these to reason about which CVEs *apply* vs *could apply*; ground
 in real data is what keeps weak/local models from hallucinating CVE identifiers.
 
 Data model — each CVE is a dict:
-    {cve_id, cvss, severity, epss, kev, summary, source[, edb_id]}
-Fields not provided by a given source are None.
+    {cve_id, cvss, severity, epss, kev, summary, source, sources, trending, exploited[, edb_id]}
+Fields not provided by a given source are None (`""` for summary). `sources` is the union of
+every provider that reported the id (multi-source mode); `source` stays the primary provider
+string for back-compat consumers. `trending`/`exploited` come from the CVE Crowd signal overlay.
+
+Discovery now runs through the pluggable `cve_sources` registry: `source="auto"` fans out over
+every enabled provider (NVD, Shodan CVEDB, OSV, GHSA, VulnCheck, ENISA EUVD) and overlays EPSS +
+CVE Crowd signals; `source="nvd"`/`"cvedb"` force a single provider for back-compat. The offline
+searchsploit + local SQLite mirror fallback is unchanged: if every online provider is
+unavailable, the offline lead is returned exactly as before.
 
 NOTE ON TERMS: Shodan CVEDB (source="cvedb") is free for NON-commercial use only.
 NVD (default) is US-gov public data with no such restriction — prefer it for paid
@@ -19,18 +27,12 @@ engagements. Set an optional NVD_API_KEY env var to raise NVD's rate limit.
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import os
 import re
-import shutil
 from typing import Optional
 
 import httpx
-
-from src.osint import http_client
-from src.osint import audit_exec
 
 log = logging.getLogger(__name__)
 
@@ -166,85 +168,6 @@ def _nvd_cwes(cve: dict) -> list[str]:
     return out
 
 
-async def _lookup_nvd(term: str, *, api_key: Optional[str], limit: int,
-                      client: httpx.AsyncClient) -> Optional[list[dict]]:
-    """Query NVD 2.0 by keyword. Returns a (possibly empty) list on success, or None
-    when NVD is unavailable (non-200 / error) so the caller can fall back offline."""
-    headers = {"apiKey": api_key} if api_key else {}
-    await audit_exec.record_api_call("nvd", _NVD_URL, target=term)
-    r = await client.get(_NVD_URL, params={"keywordSearch": term, "resultsPerPage": limit},
-                         headers=headers, timeout=_TIMEOUT)
-    if r.status_code != 200:
-        return None
-    data = r.json()
-    out: list[dict] = []
-    for v in (data.get("vulnerabilities") or [])[:limit]:
-        cve = v.get("cve") or {}
-        cid = cve.get("id")
-        if not cid:
-            continue
-        desc = ""
-        for d in cve.get("descriptions") or []:
-            if d.get("lang") == "en":
-                desc = d.get("value", "")
-                break
-        score, sev = _nvd_cvss(cve.get("metrics") or {})
-        out.append({"cve_id": cid, "cvss": score, "severity": sev, "epss": None,
-                    "kev": None, "summary": desc[:300], "source": "nvd"})
-    return out
-
-
-async def _lookup_cvedb(product: str, version: str, *, limit: int,
-                        client: httpx.AsyncClient) -> Optional[list[dict]]:
-    """Query Shodan CVEDB by product (keyless). Returns list on success, None if
-    unavailable. Carries EPSS + KEV, which NVD's keyword endpoint doesn't."""
-    term = _clean(f"{product} {version}")
-    await audit_exec.record_api_call("cvedb", _CVEDB_URL, target=term or product)
-    r = await client.get(_CVEDB_URL, params={"product": term or product}, timeout=_TIMEOUT)
-    if r.status_code != 200:
-        return None
-    data = r.json()
-    out: list[dict] = []
-    for c in (data.get("cves") or [])[:limit]:
-        out.append({"cve_id": c.get("cve_id") or c.get("id"),
-                    "cvss": c.get("cvss"), "severity": None,
-                    "epss": c.get("epss"), "kev": c.get("kev"),
-                    "summary": str(c.get("summary") or "")[:300], "source": "cvedb"})
-    return out
-
-
-async def _lookup_searchsploit(term: str) -> list[dict]:
-    """Offline fallback: Exploit-DB via `searchsploit --json`. Returns exploit leads
-    (with a CVE id when the entry carries one). Empty list if not installed."""
-    if not shutil.which("searchsploit") or not term:
-        return []
-    proc = None
-    try:
-        proc = await audit_exec.create_subprocess_exec(
-            "searchsploit", "--json", *term.split(),
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
-    except Exception:
-        # Kill the child on timeout/error so a slow searchsploit isn't left orphaned
-        # (repeated CVE lookups would otherwise accumulate detached processes).
-        if proc is not None and proc.returncode is None:
-            try: proc.kill()
-            except ProcessLookupError: pass
-        return []
-    try:
-        data = json.loads(out.decode("utf-8", "replace") or "{}")
-    except ValueError:
-        return []
-    results: list[dict] = []
-    for e in (data.get("RESULTS_EXPLOIT") or [])[:_MAX_CVES]:
-        codes = str(e.get("Codes") or "")
-        cve = next((c for c in codes.split(";") if c.strip().startswith("CVE-")), "")
-        results.append({"cve_id": cve.strip() or None, "cvss": None, "severity": None,
-                        "epss": None, "kev": None,
-                        "summary": str(e.get("Title") or "").strip(),
-                        "edb_id": e.get("EDB-ID"), "source": "exploitdb"})
-    return results
-
 
 async def lookup_cves(product: str, version: Optional[str] = None, *,
                       source: str = "nvd", limit: int = _MAX_CVES,
@@ -252,9 +175,14 @@ async def lookup_cves(product: str, version: Optional[str] = None, *,
                       client: Optional[httpx.AsyncClient] = None) -> dict:
     """Return applicable CVEs for a product (+ optional version).
 
-    Tries the online `source` first; on unavailability (network/HTTP error, not an
-    empty result) falls back to offline searchsploit. Returns:
+    Delegates discovery to the pluggable ``cve_sources`` registry (lazy-imported to avoid an
+    import cycle). ``source="auto"`` fans out over every enabled provider and overlays EPSS +
+    CVE Crowd signals; ``source="nvd"``/``"cvedb"``/``"exploitdb"`` force a single provider for
+    back-compat. On total online unavailability the registry falls back to offline searchsploit
+    exactly as before. Cached per (source, product, version). Returns:
         {product, version, cves:[...], count, source[, error]}
+    where ``source`` is a ``+``-joined provenance string of the providers that were available and
+    each CVE dict also carries ``epss``/``trending``/``exploited``/``sources``.
     """
     product = _clean(product)
     version = _clean(version)
@@ -266,33 +194,30 @@ async def lookup_cves(product: str, version: Optional[str] = None, *,
     if key in _cache:
         return _cache[key]
 
-    term = _clean(f"{product} {version}")
-    api_key = api_key or os.environ.get("NVD_API_KEY")
+    # Lazy import: the registry's adapters import this module's shared parsers, so importing it
+    # at module scope would be a cycle. Matches the codebase's function-local import pattern.
+    from src.osint.cve_sources import registry
 
-    own_client = client is None
-    if own_client:
-        client = http_client.async_client(headers={"Accept": "application/json"})
-    try:
-        online: Optional[list[dict]] = None
-        try:
-            if source == "cvedb":
-                online = await _lookup_cvedb(product, version, limit=limit, client=client)
-            else:
-                online = await _lookup_nvd(term, api_key=api_key, limit=limit, client=client)
-        except Exception as exc:  # timeout / connect / parse — treat as unavailable
-            log.info("online CVE lookup failed for %r (%s) — trying searchsploit", term, exc)
-            online = None
-
-        if online is None:                       # online UNAVAILABLE → offline fallback
-            offline = await _lookup_searchsploit(term)
-            result = {"product": product, "version": version, "cves": offline,
-                      "count": len(offline), "source": "exploitdb" if offline else source}
-        else:                                    # online available (may be empty) — trust it
-            result = {"product": product, "version": version, "cves": online,
-                      "count": len(online), "source": source}
-    finally:
-        if own_client:
-            await client.aclose()
-
+    records, sources_used = await registry.discover_all(
+        product, version, source=source, limit=limit, api_key=api_key, client=client)
+    src = "+".join(sources_used) if sources_used else source
+    result = {"product": product, "version": version, "cves": records,
+              "count": len(records), "source": src}
     _cache[key] = result
     return result
+
+
+# ── Discovery adapters (relocated to the cve_sources package) ─────────────────────────────────
+# The per-provider bodies now live in src/osint/cve_sources/*.py so every provider is a peer
+# module behind the registry. These module-level aliases are kept so existing callers/tests that
+# reference cve_lookup._lookup_nvd / _lookup_cvedb / _lookup_searchsploit (including
+# monkeypatch.setattr on this module) still bind — the registry invokes them THROUGH this module,
+# so a test's monkeypatch is honored. Imported at the bottom, after the shared parsers above are
+# defined, so the adapters can import those parsers back from here without a partial-init failure.
+from src.osint.cve_sources import cvedb as _cvedb_mod  # noqa: E402
+from src.osint.cve_sources import nvd as _nvd_mod  # noqa: E402
+from src.osint.cve_sources import searchsploit as _searchsploit_mod  # noqa: E402
+
+_lookup_nvd = _nvd_mod.lookup
+_lookup_cvedb = _cvedb_mod.lookup
+_lookup_searchsploit = _searchsploit_mod.lookup

@@ -19,7 +19,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Iterable, Optional
+from typing import Any, Optional
 
 from src.rag.sanitize import sanitize_ingested
 
@@ -359,8 +359,3 @@ def ingest_engagement(engagement_id: str, conn: Optional[sqlite3.Connection] = N
     out = [replace(c, text=sanitize_ingested(c.text)) for c in out]
     log.info("intel ingest: %d chunks for engagement %s", len(out), engagement_id)
     return out
-
-
-def chunk_texts(chunks: Iterable[Chunk]) -> list[str]:
-    """Convenience: the raw text of each chunk (what slice 2 will embed)."""
-    return [c.text for c in chunks]

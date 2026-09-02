@@ -60,6 +60,21 @@ def redact(secret: str) -> str:
     return f"{s[:4]}…{s[-3:]} ({len(s)} chars)"
 
 
+def redact_text(text: str) -> str:
+    """Mask every secret-looking token in free text, leaving the rest intact.
+
+    A boundary redactor: run this over any tool's raw stdout before it can be copied
+    into a persisted/synced finding, so a live secret scanner's output (or any tool that
+    happens to print a key) never propagates a raw credential downstream. Each match is
+    replaced by its ``redact()`` form; already-redacted text won't re-match."""
+    if not text:
+        return text
+    out = text
+    for _category, pattern in SECRET_PATTERNS:
+        out = pattern.sub(lambda m: redact(m.group(0)), out)
+    return out
+
+
 @dataclass(frozen=True)
 class Finding:
     category: str

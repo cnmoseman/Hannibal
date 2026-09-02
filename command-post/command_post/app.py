@@ -2369,9 +2369,9 @@ def create_app() -> FastAPI:
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:
-        # Cheap counts (COUNT(*) on PgStore, len() on MemoryStore) — never
-        # materialize the full findings/events/audit tables just to poll.
-        return JSONResponse({"status": "ok", **store.health_stats()})
+        # Minimal liveness only — do NOT expose aggregate row counts here, as
+        # they disclose engagement activity volume to any caller.
+        return JSONResponse({"status": "ok"})
 
     return app
 

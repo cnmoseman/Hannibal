@@ -11,7 +11,7 @@ import json
 import re
 from urllib.parse import urlencode
 
-from src.api.routes.report_common import (_esc, _now, _BRAND, _norm_url, _xtbl_cap,
+from src.api.routes.report_common import (_esc, _safe_href, _now, _BRAND, _norm_url, _xtbl_cap,
                                           flatten_breach_creds, report_head_open, REPORT_HTML_CLOSE)
 from src.osint.dorks import (normalize_category, normalize_severity)
 
@@ -455,7 +455,7 @@ def _sev_grouped_tables(items: list[dict]) -> str:
             continue
         rows = "".join(
             f"<tr><td>{_esc(i['title'])}</td>"
-            f"<td><a href='{_esc(i['link'])}'>{_esc(i['link'])}</a></td>"
+            f"<td><a href='{_safe_href(i['link'])}'>{_esc(i['link'])}</a></td>"
             f"<td>{_esc(i['evidence'] or i['note'] or '—')}</td>"
             f"<td>{_esc(i['recommend'] or '—')}</td></tr>"
             for i in grp)
@@ -476,7 +476,7 @@ def _exec_categorized_sections(dork_findings: list[dict],
     other = [i for i in items if i["category"] == "other"]
     if logins:
         rows = "".join(
-            f"<tr><td>{_esc(i['title'])}</td><td><a href='{_esc(i['link'])}'>{_esc(i['link'])}</a></td></tr>"
+            f"<tr><td>{_esc(i['title'])}</td><td><a href='{_safe_href(i['link'])}'>{_esc(i['link'])}</a></td></tr>"
             for i in sorted(logins, key=lambda i: (i["title"] or "").lower()))
         out.append(("Login Portals",
                     _xtbl_cap(f"Login / Admin Portals ({len(logins)})", ["Portal", "URL"], rows)))
@@ -497,7 +497,7 @@ def _exec_manual_dork_section(manual_findings: list[dict]) -> str:
         f"<tr><td style='text-transform:uppercase'>{_esc(e['severity'] or '—')}</td>"
         f"<td>{_esc(e['file'] or '—')}</td>"
         f"<td><code>{_esc(e['dork'] or '—')}</code></td>"
-        f"<td><a href='{_esc(e['link'])}'>{_esc(e['link'] or '—')}</a></td></tr>"
+        f"<td><a href='{_safe_href(e['link'])}'>{_esc(e['link'] or '—')}</a></td></tr>"
         for e in entries)
     note = ("<div class='box'><b>Operator-logged.</b> Files/resources found during manual dorking "
             "and recorded by the analyst, with the dork used and an assigned severity.</div>")
@@ -535,7 +535,7 @@ def _render_added_findings(items: list[dict]) -> str:
         cat = _esc(str(it.get("category") or "—"))
         what = _esc(str(it.get("what_it_is") or ""))
         link = str(it.get("link") or "")
-        link_html = f"<a href='{_esc(link)}'>{_esc(link)}</a>" if link else "—"
+        link_html = f"<a href='{_safe_href(link)}'>{_esc(link)}</a>" if link else "—"
         ev = _esc(str(it.get("evidence") or "—"))
         rec = _esc(str(it.get("recommend") or "—"))
         rows.append(

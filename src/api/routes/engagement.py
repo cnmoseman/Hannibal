@@ -185,10 +185,16 @@ def delete_engagement(engagement_id: str):
         conn.execute("DELETE FROM engagements WHERE id=?", (engagement_id,))
 
     # Remove the engagement's data dir (data/engagements/<id>/memory.md, etc.).
+    # Resolve+contain the path first so a malformed id can never point rmtree
+    # outside data/engagements (audit Low #6); best-effort like the rest of cleanup.
     import shutil
-    from pathlib import Path
-    eng_dir = Path(f"./data/engagements/{engagement_id}")
-    if eng_dir.exists():
+    from src.common import engagement_data_dir
+    try:
+        eng_dir = engagement_data_dir(engagement_id)
+    except ValueError:
+        log.warning("skipping data-dir removal for unsafe engagement id %r", engagement_id)
+        eng_dir = None
+    if eng_dir is not None and eng_dir.exists():
         shutil.rmtree(eng_dir, ignore_errors=True)
 
     # On-disk + in-memory artifacts that live outside the DB and the data dir.
@@ -211,7 +217,7 @@ def purge_engagement_data(engagement_id: str):
 
     Returns a verification report confirming each item was cleared.
     """
-    from pathlib import Path
+    from src.common import engagement_data_dir
 
     with get_conn() as conn:
         row = conn.execute(
@@ -221,7 +227,12 @@ def purge_engagement_data(engagement_id: str):
             raise HTTPException(status_code=404, detail="Engagement not found")
 
     report: list[dict] = []
-    eng_dir = Path(f"./data/engagements/{engagement_id}")
+    # Resolve+contain the path so a malformed id can never let unlink escape
+    # data/engagements (audit Low #6). Valid slugified ids resolve as before.
+    try:
+        eng_dir = engagement_data_dir(engagement_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid engagement id")
 
     for name in ("parser_context.md", "memory.md"):
         f = eng_dir / name

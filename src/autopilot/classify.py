@@ -38,6 +38,27 @@ class Classification(NamedTuple):
 UNKNOWN = Classification(stage=None, tier=2)
 
 
+def resolve_tool(
+    command: str, tools: Optional[Sequence[ToolDefinition]] = None
+) -> Optional[ToolDefinition]:
+    """Resolve the ToolDefinition a command invokes by matching its leading binary.
+
+    Pure binary resolution — the shared primitive behind classify() (which layers the
+    pipe-into-sink safety default on top) and the autopilot chainer (which reads the resolved
+    tool's `produces`/`consumes`/`chain_template`). Returns None for an empty command or a
+    binary that matches no known tool. `tools` defaults to the live registry.
+    """
+    if tools is None:
+        tools = registry.list_tools()
+    binary = _leading_binary(command).lower()
+    if not binary:
+        return None
+    for tool in tools:
+        if tool.binary and tool.binary.lower() == binary:
+            return tool
+    return None
+
+
 def classify(command: str, tools: Optional[Sequence[ToolDefinition]] = None) -> Classification:
     """Classify a command into its (stage, tier).
 
@@ -54,12 +75,8 @@ def classify(command: str, tools: Optional[Sequence[ToolDefinition]] = None) -> 
         if _is_sink_binary(_segment_binary(seg)):
             return UNKNOWN
 
-    binary = _leading_binary(command).lower()
-    if not binary:
+    tool = resolve_tool(command, tools)
+    if tool is None:
         return UNKNOWN
 
-    for tool in tools:
-        if tool.binary and tool.binary.lower() == binary:
-            return Classification(stage=tool.stage, tier=tool.tier)
-
-    return UNKNOWN
+    return Classification(stage=tool.stage, tier=tool.tier)

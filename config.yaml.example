@@ -79,11 +79,6 @@ llm:
   # model: sonnet                         # sonnet | opus | haiku
 
 execution:
-  # Require operator approval before running any command. Default false:
-  # commands run immediately when Run is clicked. Set true to make commands
-  # queue as [PENDING APPROVAL] until an operator approves them.
-  require_approval: false
-
   # Max seconds a command may run before it is killed
   timeout_seconds: 300
 

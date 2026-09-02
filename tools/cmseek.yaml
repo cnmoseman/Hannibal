@@ -1,0 +1,27 @@
+name: cmseek
+purpose: CMSeeK — CMS detection and exploitation-surface enumeration for 180+ CMSs (WordPress, Joomla, Drupal, and generic). Fingerprints the CMS and version, enumerates users/plugins/themes where possible, and flags known issues. Fills the Drupal/generic-CMS gap next to wpscan (WordPress) and joomscan (Joomla).
+binary: cmseek
+install: "git clone https://github.com/Tuhinshubhra/CMSeeK /opt/CMSeeK && python3 -m venv /opt/CMSeeK/.venv && /opt/CMSeeK/.venv/bin/pip install -r /opt/CMSeeK/requirements.txt   (or re-run scripts/setup.sh)"
+platform: cross-platform
+stage: cms_enum
+tier: 2
+invocations:
+  - description: Detect and enumerate the CMS behind a URL
+    template: "/opt/CMSeeK/.venv/bin/python /opt/CMSeeK/cmseek.py -u {target}"
+    example: "/opt/CMSeeK/.venv/bin/python /opt/CMSeeK/cmseek.py -u https://example.com"
+  - description: Follow redirects and skip the interactive prompt
+    template: "/opt/CMSeeK/.venv/bin/python /opt/CMSeeK/cmseek.py -u {target} --follow-redirect --batch"
+    example: "/opt/CMSeeK/.venv/bin/python /opt/CMSeeK/cmseek.py -u https://example.com --follow-redirect --batch"
+attack_technique_ids:
+  - T1595.002  # Active Scanning: Vulnerability Scanning
+  - T1592.002  # Gather Victim Host Information: Software
+output_parsing: |
+  Prints a detection summary to stdout and writes a machine-readable cms.json under its
+  Result/<host>/ directory (detected CMS, version, enumerated users/plugins/themes, and any
+  flagged issues). The cms.json is the parseable artifact.
+notes: |
+  ACTIVE CMS ENUMERATION — sends HTTP requests to the target; visible in logs. NOT apt/pip
+  packaged: cloned to /opt/CMSeeK with a self-contained venv, so the invocations use the
+  ABSOLUTE venv python path (the executor runs from the app CWD, so a bare
+  `python3 cmseek.py` would not resolve) — same pattern as tools/adwshound.yaml. Keep behind
+  engagement authorization. Tier 2 (operator confirm).

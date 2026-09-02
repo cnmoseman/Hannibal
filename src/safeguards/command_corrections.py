@@ -277,13 +277,6 @@ def _fix_nosqlmap(cmd: str) -> tuple[str, list[str]]:
     return cmd, []
 
 
-def _fix_microburst(cmd: str) -> tuple[str, list[str]]:
-    new, n = _MICROBURST_BLOBS.subn("Get-AzStorageKeysREST", cmd)
-    if n:
-        return new, [_MICROBURST_NOTE]
-    return cmd, []
-
-
 def _fix_user_agent_quoting(cmd: str) -> tuple[str, list[str]]:
     """Wrap an unquoted browser User-Agent in double quotes so its spaces don't split
     into extra shell args / scan targets. Skips a UA that is already inside a quote

@@ -14,10 +14,6 @@ _FILES = {"webapp": "webapp.md", "pentest": "pentest.md", "vulnscan": "vulnscan.
 _LABELS = {"webapp": "Web App Test", "pentest": "Pen Test", "vulnscan": "Vuln Scan"}
 
 
-def available_types() -> list[str]:
-    return list(_FILES.keys())
-
-
 def _bullets(items, empty: str = "(none)") -> str:
     rows = [str(i).strip() for i in (items or []) if str(i).strip()]
     return "\n".join(f"- {r}" for r in rows) if rows else empty

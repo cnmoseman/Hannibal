@@ -53,11 +53,21 @@ def evidence_supported(evidence: str, output: str) -> bool:
     return bool(ev) and _norm(ev) in _norm(output)
 
 
+def _redact_secrets(text: str) -> str:
+    """Mask secret-looking tokens in raw tool output before distillation. Lazy import so
+    the secret-pattern set (and its http stack) load only when the autopilot actually
+    distils. This is the single boundary that keeps a live secret scanner's stdout — or any
+    tool that prints a credential — from being copied verbatim into a stored/synced finding."""
+    from src.webscan.secret_scan import redact_text
+    return redact_text(text or "")
+
+
 def distill_finding(command: str, output: str, *, model=None) -> Optional[dict]:
     """Distill one finding from a step's output, or None. Cite-or-omit: the model's evidence
     quote must actually appear in `output`. The producing command is carried on the finding
     as provenance, so every finding traces to the exact command (and its audit entry)."""
     model = model or get_chat_model()
+    output = _redact_secrets(output)  # boundary: raw secrets never reach the LLM, the evidence, the DB, or the CP sync
     user = f"COMMAND: {command}\n\nOUTPUT:\n{output}"
     try:
         resp = model.invoke([SystemMessage(content=_FINDING_SYSTEM),

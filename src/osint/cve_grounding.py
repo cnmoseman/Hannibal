@@ -53,6 +53,11 @@ def _line(cid: str, g: dict) -> str:
         parts.append(f"EPSS {round(float(epss) * 100)}%")
     if g.get("kev"):
         parts.append("KEV")
+    # Live exploit-activity signals (CVE Crowd overlay): shown only when the signal is present.
+    if g.get("exploited"):
+        parts.append("exploited")
+    if g.get("trending"):
+        parts.append("trending")
     if g.get("category"):
         parts.append(CATEGORY_LABEL.get(g["category"], g["category"]))
     return f"{cid}  " + (" · ".join(parts) if parts else "real CVE, no CVSS on record")

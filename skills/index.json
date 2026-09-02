@@ -1,8 +1,8 @@
 {
   "version": "1.1",
-  "generated": "2026-08-03T01:58:33Z",
-  "total_skills": 300,
-  "total_tools": 116,
+  "generated": "2026-08-31T23:12:40Z",
+  "total_skills": 305,
+  "total_tools": 121,
   "skills": [
     {
       "id": "aadinternals",
@@ -2536,6 +2536,63 @@
       ],
       "tools": [
         "cloudsploit"
+      ],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "cmseek",
+      "name": "cmseek",
+      "path": "skills/cmseek.md",
+      "summary": "Use this skill whenever a task involves detecting which CMS powers a website and enumerating its exposure — identifying the CMS and version across 180+ platforms (WordPress, Joomla, Drupal, Magento, and many generic CMSs), and where possible enumerating users, plugins, themes, and known issues. Trig",
+      "attack_techniques": [
+        "T1592.002",
+        "T1595.002"
+      ],
+      "attack_tactics": [],
+      "keywords": [
+        "cmseek",
+        "tool",
+        "detecting",
+        "cms",
+        "powers",
+        "website",
+        "enumerating",
+        "exposure",
+        "identifying",
+        "version",
+        "across",
+        "180+",
+        "platforms",
+        "wordpress",
+        "joomla",
+        "drupal",
+        "magento",
+        "many",
+        "generic",
+        "cmss",
+        "possible",
+        "plugins",
+        "themes",
+        "known",
+        "issues",
+        "site",
+        "detect",
+        "enumerate",
+        "identify",
+        "scan",
+        "detection",
+        "unnamed",
+        "unknown",
+        "other",
+        "not",
+        "wpscan",
+        "joomscan",
+        "detection-first",
+        "first",
+        "long"
+      ],
+      "tools": [
+        "cmseek"
       ],
       "difficulty": "intermediate"
     },
@@ -6766,6 +6823,63 @@
       "difficulty": "intermediate"
     },
     {
+      "id": "gitleaks",
+      "name": "gitleaks",
+      "path": "skills/gitleaks.md",
+      "summary": "Use this skill whenever a task involves scanning source code, a local directory, or a git repository's commit history for hardcoded secrets — API keys, cloud access keys (AWS/GCP/Azure), private keys, tokens, passwords, database connection strings, and other credentials committed to a repo. Trigger ",
+      "attack_techniques": [
+        "T1213",
+        "T1552.001"
+      ],
+      "attack_tactics": [],
+      "keywords": [
+        "gitleaks",
+        "tool",
+        "scanning",
+        "source",
+        "code",
+        "local",
+        "directory",
+        "git",
+        "repository",
+        "commit",
+        "history",
+        "hardcoded",
+        "secrets",
+        "api",
+        "keys",
+        "cloud",
+        "access",
+        "aws",
+        "gcp",
+        "azure",
+        "private",
+        "tokens",
+        "passwords",
+        "database",
+        "connection",
+        "strings",
+        "other",
+        "credentials",
+        "committed",
+        "repo",
+        "scan",
+        "find",
+        "leaked",
+        "check",
+        "did",
+        "anyone",
+        "password",
+        "secret",
+        "detect",
+        "audit"
+      ],
+      "tools": [
+        "gitleaks"
+      ],
+      "difficulty": "intermediate"
+    },
+    {
       "id": "gobuster",
       "name": "gobuster",
       "path": "skills/gobuster.md",
@@ -10690,6 +10804,61 @@
       "difficulty": "intermediate"
     },
     {
+      "id": "joomscan",
+      "name": "joomscan",
+      "path": "skills/joomscan.md",
+      "summary": "Use this skill whenever a task involves assessing a Joomla website — fingerprinting the Joomla version, enumerating installed components/extensions, or checking for known Joomla component vulnerabilities, misconfigurations, exposed admin pages, and leaked config/backup files. Trigger on phrases like",
+      "attack_techniques": [
+        "T1190",
+        "T1595.002"
+      ],
+      "attack_tactics": [],
+      "keywords": [
+        "joomscan",
+        "tool",
+        "assessing",
+        "joomla",
+        "website",
+        "fingerprinting",
+        "version",
+        "enumerating",
+        "installed",
+        "components",
+        "extensions",
+        "checking",
+        "known",
+        "component",
+        "vulnerabilities",
+        "misconfigurations",
+        "exposed",
+        "admin",
+        "pages",
+        "leaked",
+        "config",
+        "backup",
+        "files",
+        "scan",
+        "site",
+        "enumerate",
+        "check",
+        "vulnerable",
+        "owasp",
+        "unnamed",
+        "target",
+        "cms",
+        "wordpress",
+        "wpscan",
+        "drupal",
+        "other",
+        "unknown",
+        "cmseek"
+      ],
+      "tools": [
+        "joomscan"
+      ],
+      "difficulty": "intermediate"
+    },
+    {
       "id": "js-secrets-extraction",
       "name": "js-secrets-extraction",
       "path": "skills/js-secrets-extraction",
@@ -14580,6 +14749,120 @@
       "difficulty": "intermediate"
     },
     {
+      "id": "sslscan",
+      "name": "sslscan",
+      "path": "skills/sslscan.md",
+      "summary": "Use this skill whenever a task involves auditing a host's TLS/SSL configuration — enumerating supported protocol versions (SSLv2, SSLv3, TLS 1.0/1.1/1.2/1.3), listing cipher suites and their strength, checking key exchange and certificate details, or flagging weak/deprecated crypto on a HTTPS or oth",
+      "attack_techniques": [
+        "T1040",
+        "T1557"
+      ],
+      "attack_tactics": [],
+      "keywords": [
+        "sslscan",
+        "tool",
+        "auditing",
+        "host",
+        "tls",
+        "ssl",
+        "configuration",
+        "enumerating",
+        "supported",
+        "protocol",
+        "versions",
+        "sslv2",
+        "sslv3",
+        "1.0",
+        "1.1",
+        "1.2",
+        "1.3",
+        "listing",
+        "cipher",
+        "suites",
+        "strength",
+        "checking",
+        "key",
+        "exchange",
+        "certificate",
+        "details",
+        "flagging",
+        "weak",
+        "deprecated",
+        "crypto",
+        "https",
+        "other",
+        "service",
+        "check",
+        "config",
+        "support",
+        "scan",
+        "enabled",
+        "test",
+        "fingerprinting"
+      ],
+      "tools": [
+        "sslscan"
+      ],
+      "difficulty": "intermediate"
+    },
+    {
+      "id": "sslyze",
+      "name": "sslyze",
+      "path": "skills/sslyze.md",
+      "summary": "Use this skill whenever a task involves a thorough TLS/SSL security analysis of a host — testing protocol and cipher support, validating the certificate chain and trust, and checking for known TLS vulnerabilities and misconfigurations (Heartbleed, ROBOT, insecure renegotiation, weak Diffie-Hellman, ",
+      "attack_techniques": [
+        "T1040",
+        "T1557"
+      ],
+      "attack_tactics": [],
+      "keywords": [
+        "sslyze",
+        "tool",
+        "thorough",
+        "tls",
+        "ssl",
+        "security",
+        "analysis",
+        "host",
+        "testing",
+        "protocol",
+        "cipher",
+        "support",
+        "validating",
+        "certificate",
+        "chain",
+        "trust",
+        "checking",
+        "known",
+        "vulnerabilities",
+        "misconfigurations",
+        "heartbleed",
+        "robot",
+        "insecure",
+        "renegotiation",
+        "weak",
+        "diffie-hellman",
+        "diffie",
+        "hellman",
+        "session",
+        "resumption",
+        "especially",
+        "structured",
+        "json",
+        "output",
+        "needed",
+        "parsing",
+        "deep",
+        "check",
+        "validate",
+        "test"
+      ],
+      "tools": [
+        "sslyze"
+      ],
+      "difficulty": "intermediate"
+    },
+    {
       "id": "staging-subdomain-hunt",
       "name": "staging-subdomain-hunt",
       "path": "skills/staging-subdomain-hunt",
@@ -16199,6 +16482,14 @@
       ]
     },
     {
+      "id": "cmseek",
+      "name": "cmseek",
+      "type": "binary",
+      "associated_skills": [
+        "cmseek"
+      ]
+    },
+    {
       "id": "cobalt-strike",
       "name": "cobalt-strike",
       "type": "binary",
@@ -16442,6 +16733,14 @@
       ]
     },
     {
+      "id": "gitleaks",
+      "name": "gitleaks",
+      "type": "binary",
+      "associated_skills": [
+        "gitleaks"
+      ]
+    },
+    {
       "id": "gobuster",
       "name": "gobuster",
       "type": "binary",
@@ -16523,6 +16822,14 @@
       "type": "binary",
       "associated_skills": [
         "john"
+      ]
+    },
+    {
+      "id": "joomscan",
+      "name": "joomscan",
+      "type": "binary",
+      "associated_skills": [
+        "joomscan"
       ]
     },
     {
@@ -16832,6 +17139,22 @@
       "type": "binary",
       "associated_skills": [
         "sqlninja"
+      ]
+    },
+    {
+      "id": "sslscan",
+      "name": "sslscan",
+      "type": "binary",
+      "associated_skills": [
+        "sslscan"
+      ]
+    },
+    {
+      "id": "sslyze",
+      "name": "sslyze",
+      "type": "binary",
+      "associated_skills": [
+        "sslyze"
       ]
     },
     {

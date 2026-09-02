@@ -66,6 +66,49 @@ def test_distill_ignores_whitespace_differences_in_citation():
     assert F.distill_finding("sqlmap", OUTPUT, model=model) is not None
 
 
+# ---- secret redaction at the distiller boundary ------------------------------
+# A live secret scanner (gitleaks/trufflehog/hannibal-secretscan) — or any tool that
+# happens to print a credential — must never have its raw secret copied into a stored,
+# CP-synced finding. distill_finding redacts tool output BEFORE the model sees it, so the
+# only text a finding can cite is already masked.
+_AWS_KEY = "AKIAIOSFODNN7EXAMPLE"
+_SECRET_OUTPUT = f"aws_access_key_id = {_AWS_KEY}\nleak in config/prod.env:12"
+
+
+def test_redact_text_masks_secrets_but_keeps_ordinary_text():
+    from src.webscan.secret_scan import redact_text
+    out = redact_text(
+        f"key {_AWS_KEY}\n-----BEGIN RSA PRIVATE KEY-----\nplain narrative text")
+    assert _AWS_KEY not in out
+    assert "BEGIN RSA PRIVATE KEY" not in out
+    assert "plain narrative text" in out
+
+
+def test_distill_drops_finding_that_cites_the_raw_secret():
+    # The model quotes the RAW secret; after boundary redaction that string is no longer
+    # in the output, so cite-or-omit drops the finding rather than persisting the secret.
+    model = _StubModel(json.dumps({
+        "found": True, "title": "AWS key exposed", "severity": "high",
+        "target": "config/prod.env", "evidence": f"aws_access_key_id = {_AWS_KEY}",
+        "description": "leaked key",
+    }))
+    assert F.distill_finding("gitleaks dir . -f json", _SECRET_OUTPUT, model=model) is None
+
+
+def test_distill_keeps_redacted_finding_without_the_raw_secret():
+    from src.webscan.secret_scan import redact
+    masked = redact(_AWS_KEY)  # what the model actually sees post-redaction
+    model = _StubModel(json.dumps({
+        "found": True, "title": "AWS key exposed", "severity": "high",
+        "target": "config/prod.env", "evidence": f"aws_access_key_id = {masked}",
+        "description": "leaked key",
+    }))
+    f = F.distill_finding("gitleaks dir . -f json", _SECRET_OUTPUT, model=model)
+    assert f is not None
+    assert _AWS_KEY not in json.dumps(f)  # raw secret absent from the entire stored finding
+    assert masked in f["evidence"]         # the masked form survives as usable evidence
+
+
 # ---- store round-trip --------------------------------------------------------
 @pytest.fixture
 def isolated_db(tmp_path):

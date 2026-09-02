@@ -12,7 +12,8 @@ import logging
 import re
 import zipfile
 
-from src.api.routes.report_common import (_esc, _now, fmt_ts, _BRAND, flatten_breach_creds,
+from src.api.routes.report_common import (_esc, _safe_href, _now, fmt_ts, _BRAND,
+                                           flatten_breach_creds,
                                            promoted_findings_enriched, report_head_open,
                                            REPORT_HTML_CLOSE)
 from src.api.routes.dns_map import _dns_map_svg
@@ -967,12 +968,15 @@ def _cve_grouped_body(cves: list[dict], sev_color: dict) -> tuple[str, int]:
                 continue
             occurrences += 1
             g = groups.setdefault(cid, {"cvss": None, "kev": False, "severity": None,
-                                        "epss": None, "summary": "", "products": [], "seen": set()})
+                                        "epss": None, "trending": False, "exploited": False,
+                                        "summary": "", "products": [], "seen": set()})
             if g["cvss"] is None and c.get("cvss") is not None:
                 g["cvss"] = c.get("cvss")
             if g["epss"] is None and c.get("epss") is not None:
                 g["epss"] = c.get("epss")
             g["kev"] = g["kev"] or bool(c.get("kev"))
+            g["trending"] = g["trending"] or bool(c.get("trending"))
+            g["exploited"] = g["exploited"] or bool(c.get("exploited"))
             if not g["severity"] and c.get("severity"):
                 g["severity"] = c.get("severity")
             if not g["summary"] and c.get("summary"):
@@ -1556,11 +1560,11 @@ def _dork_findings_body(dork_findings: list[dict]) -> tuple[str, int]:
                 snip = f"<div class='dim' style='margin-top:2px'>{_esc(r.get('snippet', ''))}</div>" if r.get("snippet") else ""
                 parts.append(
                     "<div style='margin:6px 0'>"
-                    f"<a href='{_esc(r.get('link', ''))}' target='_blank' rel='noopener'>{_esc(r.get('title', '') or r.get('link', ''))}</a>{badge}"
+                    f"<a href='{_safe_href(r.get('link', ''))}' target='_blank' rel='noopener'>{_esc(r.get('title', '') or r.get('link', ''))}</a>{badge}"
                     f"{reason}{snip}</div>")
             if unsure:
                 links = "".join(
-                    f"<li class='dim'><a href='{_esc(r.get('link', ''))}' target='_blank' rel='noopener'>{_esc(r.get('link', ''))}</a></li>"
+                    f"<li class='dim'><a href='{_safe_href(r.get('link', ''))}' target='_blank' rel='noopener'>{_esc(r.get('link', ''))}</a></li>"
                     for r in unsure)
                 parts.append(
                     f"<div class='dim' style='margin-top:4px'>Not ≥90% — shown just in case ({len(unsure)})</div>"
@@ -1600,7 +1604,7 @@ def _manual_dork_body(manual_findings: list[dict]) -> tuple[str, int]:
         f"<tr class='srow'><td style='text-transform:uppercase;color:{_SEV_COLOR.get(e['severity'], 'var(--muted)')};font-weight:700'>{_esc(e['severity'] or '—')}</td>"
         f"<td>{_esc(e['file'] or '—')}</td>"
         f"<td style='font-family:monospace;font-size:12px'>{_esc(e['dork'] or '—')}</td>"
-        f"<td><a href='{_esc(e['link'])}' target='_blank' rel='noopener'>{_esc(e['link'] or '—')}</a></td></tr>"
+        f"<td><a href='{_safe_href(e['link'])}' target='_blank' rel='noopener'>{_esc(e['link'] or '—')}</a></td></tr>"
         for e in entries)
     return _table(["severity", "file / finding", "dork used", "link"], rows), len(entries)
 
@@ -1640,7 +1644,7 @@ def _dork_verified_body(verified_findings: list[dict]) -> tuple[str, int]:
                 "<div class='block srow' style='margin-bottom:10px'>"
                 f"<div style='margin-bottom:2px'>{badge} <span class='dim'>{_esc(it.get('intent', ''))}{fetched}</span></div>"
                 f"<div style='font-weight:600'>{_esc(it.get('what_it_is', ''))}</div>"
-                f"<div style='margin:2px 0'><a href='{_esc(it.get('link', ''))}' target='_blank' rel='noopener'>{_esc(it.get('title', '') or it.get('link', ''))}</a></div>"
+                f"<div style='margin:2px 0'><a href='{_safe_href(it.get('link', ''))}' target='_blank' rel='noopener'>{_esc(it.get('title', '') or it.get('link', ''))}</a></div>"
                 + (f"<div class='dim'>Evidence: {_esc(it.get('evidence', ''))}</div>" if it.get('evidence') else "")
                 + (f"<div class='dim'>Recommend: {_esc(it.get('recommend', ''))}</div>" if it.get('recommend') else "")
                 + "</div>")
@@ -2547,7 +2551,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     if a.get("github_secrets"):
         rows = "".join(
             "<div class='dim'><span style='color:var(--red);font-weight:700'>[" + _esc(s.get("detector", "?"))
-            + "]</span> " + (f"<a href='{_esc(s.get('link'))}' target='_blank' rel='noopener'>"
+            + "]</span> " + (f"<a href='{_safe_href(s.get('link'))}' target='_blank' rel='noopener'>"
                              f"{_esc(str(s.get('repo','')) + ' ' + str(s.get('file','')))}</a>"
                              if s.get("link") else _esc(str(s.get('repo', '')) + ' ' + str(s.get('file', ''))))
             + "</div>"

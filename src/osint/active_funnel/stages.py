@@ -10,12 +10,12 @@ API can stream progress to the dashboard as the surface narrows. All I/O
 from __future__ import annotations
 
 import asyncio
-import itertools
 import logging
 import os
 import re
 from typing import AsyncIterator, Awaitable, Callable, Iterable, Optional
 
+from src.common.fanout import FANOUT_LIMIT as _FANOUT_LIMIT, as_completed_bounded as _as_completed
 from src.osint.cve_lookup import _CVE_ID_RE, _fingerprint_products
 from src.osint.active_funnel.cluster import apply_clusters
 from src.osint.active_funnel.governor import STEALTHY_PROFILES, StealthGovernor, to_tool_flags
@@ -43,26 +43,9 @@ async def _guarded(governor: Optional[StealthGovernor], host: str, coro_factory)
         return await coro_factory()
 
 
-# Max coroutines scheduled at once in a fan-out. The stealth governor already bounds actual
-# NETWORK concurrency (its semaphore); this bounds the number of live task OBJECTS so a cohort
-# of tens of thousands of hosts can't materialize that many tasks at once (memory) — the pool
-# refills as tasks finish. Comfortably above any profile's concurrency, so throughput is unchanged.
-_FANOUT_LIMIT = 200
-
-
-async def _as_completed(coros, *, limit: int = _FANOUT_LIMIT) -> AsyncIterator:
-    """Yield results in completion order while keeping at most `limit` coroutines in flight, so
-    the task set never balloons on a large cohort. Coroutines are pulled from `coros` lazily and
-    the window refills as each finishes — equivalent to asyncio.as_completed for small inputs,
-    bounded for huge ones."""
-    it = iter(coros)
-    pending = {asyncio.ensure_future(c) for c in itertools.islice(it, limit)}
-    while pending:
-        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-        for d in done:
-            yield d.result()
-        for c in itertools.islice(it, len(done)):          # refill the window
-            pending.add(asyncio.ensure_future(c))
+# The bounded fan-out primitive (`_as_completed` / `_FANOUT_LIMIT`) lives in src.common.fanout
+# now — one shared source reused by both these stage runners and the L3 autopilot batch executor,
+# so neither imports the other's internals. Imported at module top as its historical names.
 
 
 def _targeted_cohort(funnel: Funnel, stage: Stage, only: Iterable[str]) -> list[Node]:
@@ -146,18 +129,26 @@ def _retry_after_seconds(headers) -> Optional[float]:
 
 async def run_resolve(funnel: Funnel, *, resolve: Optional[Resolve] = None,
                       reverse: Optional[Resolve] = None,
+                      resolve_cname: Optional[Resolve] = None,
                       governor: Optional[StealthGovernor] = None,
                       rerun: bool = False,
                       only: Optional[Iterable[str]] = None) -> AsyncIterator[dict]:
     """Resolve every host ready for the RESOLVE stage in both directions: a hostname is
     forward-resolved to an IP, and an IP is reverse-resolved (PTR) to a hostname. An IP
     always passes (it resolves to itself); the PTR name, when one exists, is attached as
-    `data['ptr']` enrichment. Hosts that don't resolve forward are eliminated. On re-run,
-    refresh in place for hosts already past RESOLVE without advancing or eliminating any of
-    them. `only` scopes the run to a hand-picked subset (the per-host toolbar action)."""
+    `data['ptr']` enrichment. A hostname's CNAME target is also captured as `data['cname']`
+    (the input the dangling-CNAME takeover sweep reads). Hosts that don't resolve forward are
+    eliminated. On re-run, refresh in place for hosts already past RESOLVE without advancing or
+    eliminating any of them. `only` scopes the run to a hand-picked subset (the per-host action)."""
     from src.osint.subdomain_cat import _default_resolve, _default_reverse
+    from src.osint import takeover
     resolve = resolve or _default_resolve
     reverse = reverse or _default_reverse
+    # CNAME capture fires on the REAL path (no injected resolver) or whenever a resolve_cname
+    # is explicitly injected (tests) — so a test that stubs only `resolve` stays fully offline
+    # (mirrors the `fingerprint is _default_fingerprint` real-path idiom used elsewhere here).
+    run_cname = resolve_cname is not None or resolve is _default_resolve
+    resolve_cname = resolve_cname or takeover._default_resolve_cname
     if only is not None:
         nodes = _targeted_cohort(funnel, Stage.RESOLVE, only)
     else:
@@ -171,6 +162,15 @@ async def run_resolve(funnel: Funnel, *, resolve: Optional[Resolve] = None,
                 node.data["ptr"] = ptr                   # PTR hostname, when one exists
             return node, [node.value]
         ip = await _guarded(governor, node.value, lambda: resolve(node.value))
+        if run_cname:
+            cname = await _guarded(governor, node.value, lambda: resolve_cname(node.value))
+            if cname:
+                node.data["cname"] = cname               # dangling-CNAME takeover input
+            else:
+                # Clear a stale CNAME on re-resolve: a host whose dangling CNAME was removed
+                # between rescans must lose it here, or run_takeover keeps flagging the fixed
+                # host as a takeover (a false positive in the continuous-monitoring loop).
+                node.data.pop("cname", None)
         return node, [ip] if ip else []
 
     async for node, ips in _as_completed(one(n) for n in nodes):
@@ -182,7 +182,68 @@ async def run_resolve(funnel: Funnel, *, resolve: Optional[Resolve] = None,
             node.eliminate(Stage.RESOLVE, reason)
         yield {"node": node.value, "stage": Stage.RESOLVE.value,
                "passed": passed, "reason": reason, "ip": node.data.get("ip"),
-               "ptr": node.data.get("ptr")}
+               "ptr": node.data.get("ptr"), "cname": node.data.get("cname")}
+
+
+# ── takeover (dangling-CNAME subdomain takeover sweep) ──────────────────────────
+
+TakeoverCheck = Callable[[str, Optional[str]], Awaitable[object]]
+
+
+async def run_takeover(funnel: Funnel, *, check_fn: Optional[TakeoverCheck] = None,
+                       governor: Optional[StealthGovernor] = None,
+                       rerun: bool = False,
+                       only: Optional[Iterable[str]] = None) -> AsyncIterator[dict]:
+    """Dangling-CNAME subdomain-takeover sweep. For each alive node that carries a CNAME
+    (captured at RESOLVE), reuse Hannibal's existing takeover classifier to decide whether the
+    CNAME points at an unclaimed third-party service. Writes `node.data['takeover'] =
+    {service, confidence, detail, cname}` for a confirmed/potential verdict and CLEARS a stale
+    takeover blob when the host now looks safe (so a fixed takeover reconciles to a withdrawal).
+
+    Enrich-only: never advances or eliminates — a takeover is a FINDING, not a stage gate.
+    `check_fn(host, cname)` is injected in tests (no network); the default runs
+    ``takeover.check`` with a governor-paced HTTPS fetch, feeding back the CNAME already
+    resolved at RESOLVE so no second DNS query is issued. `only` scopes to a hand-picked subset."""
+    from src.osint import takeover
+    if only is not None:
+        only_set = {v for v in only}
+        nodes = [n for n in funnel.alive_nodes() if n.value in only_set]
+    else:
+        nodes = [n for n in funnel.alive_nodes() if n.data.get("cname")]
+
+    async def _default_check(host: str, cname: Optional[str]):
+        async def _fetch(url):
+            return await _guarded(governor, host, lambda: takeover._default_fetch(url))
+
+        async def _resolve(_h):
+            return cname                                  # reuse the RESOLVE-captured CNAME
+        return await takeover.check(host, resolve_cname=_resolve, fetch=_fetch)
+
+    async def one(node):
+        cname = node.data.get("cname")
+        if check_fn is not None:
+            return node, await check_fn(node.value, cname)
+        if not cname:
+            return node, None
+        return node, await _default_check(node.value, cname)
+
+    async for node, v in _as_completed(one(n) for n in nodes):
+        if v is None:
+            continue
+        if isinstance(v, dict):
+            service, confidence = v.get("service"), v.get("confidence")
+            detail, vcname = v.get("detail", ""), v.get("cname")
+        else:                                             # a takeover.Verdict
+            service, confidence = getattr(v, "service", None), getattr(v, "confidence", None)
+            detail, vcname = getattr(v, "detail", ""), getattr(v, "cname", None)
+        vcname = vcname or node.data.get("cname")
+        if confidence in ("confirmed", "potential"):
+            node.data["takeover"] = {"service": service, "confidence": confidence,
+                                     "detail": detail, "cname": vcname}
+        else:
+            node.data.pop("takeover", None)               # claimed/fixed → drop stale takeover
+        yield {"node": node.value, "stage": "takeover", "passed": True, "reason": "",
+               "service": service, "confidence": confidence, "cname": vcname}
 
 
 # ── liveness ──────────────────────────────────────────────────────────────────
@@ -409,13 +470,6 @@ async def run_liveness(funnel: Funnel, *, fetch: Optional[Fetch] = None,
 
 
 # ── visual (screenshot) ───────────────────────────────────────────────────────
-
-def _host_of_url(url: str) -> str:
-    u = (url or "").strip().lower()
-    if u.startswith("http"):
-        u = u.split("//", 1)[-1]
-    return u.split("/")[0].split(":")[0]
-
 
 def _default_port(scheme: str) -> int:
     return 443 if (scheme or "https") == "https" else 80
@@ -845,17 +899,24 @@ async def run_select(funnel: Funnel, *, rerun: bool = False,
 
 async def run_deep(funnel: Funnel, *, nuclei=None, paths=None, fuzz=None,
                    governor: Optional[StealthGovernor] = None,
-                   rerun: bool = False) -> AsyncIterator[dict]:
+                   rerun: bool = False,
+                   only: Optional[Iterable[str]] = None) -> AsyncIterator[dict]:
     """Nuclei (tag-selected) + curated common-paths + ffuf content-discovery on the promoted
     nodes. Loud; produces findings, never eliminates. Each tool self-rate-limits; the governor
-    caps host fan-out. On re-run, re-scan every alive host already past DEEP, refreshing in place."""
+    caps host fan-out. On re-run, re-scan every alive host already past DEEP, refreshing in place.
+    `only` scopes the scan to an explicit host set — the incremental continuous-monitoring path
+    re-attacks ONLY the hosts whose inventory content-hash changed since the last scan."""
     if nuclei is None:
         from src.osint.active import nuclei_scan as nuclei
     if paths is None:
         from src.osint.active import common_paths as paths
     if fuzz is None:
         from src.osint.active import ffuf_discover as fuzz
-    nodes = funnel.reached(Stage.DEEP) if rerun else funnel.ready_for(Stage.DEEP)
+    if only is not None:
+        only_set = {v for v in only}
+        nodes = [n for n in funnel.alive_nodes() if n.value in only_set]
+    else:
+        nodes = funnel.reached(Stage.DEEP) if rerun else funnel.ready_for(Stage.DEEP)
     nodes = [n for n in nodes if not n.data.get("duplicate_of")]   # scan each app once
 
     async def one(node):
@@ -1122,10 +1183,15 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
         row = grader(cid)                                  # local SQLite read — instant
         if not row and use_lazy:                           # miss → lazy GitHub fetch (opt-in)
             row = await cve_db.fetch_grade(cid)
-        m = {"cvss": None, "severity": None, "category": None, "kev": False}
+        # epss lives on the mirror row (enriched via grounding / the version-CVE signal overlay);
+        # trending/exploited are live-only signals the grader never sees — default them absent
+        # here and PRESERVE any that a prior version-correlation run folded (merged in below).
+        m = {"cvss": None, "severity": None, "category": None, "kev": False,
+             "epss": None, "trending": None, "exploited": None}
         if row:
             m.update({"cvss": row.get("cvss"), "severity": row.get("severity"),
-                      "category": row.get("category"), "kev": bool(row.get("kev"))})
+                      "category": row.get("category"), "kev": bool(row.get("kev")),
+                      "epss": row.get("epss")})
         if m["cvss"] is None and cid in seed:              # fall back to keyed-Shodan's score
             m["cvss"] = seed[cid]
         if not m["severity"]:
@@ -1137,14 +1203,31 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
             missing_n += 1
         meta[cid] = m
         yield {"stage": "cve", "cve": cid, "cvss": m["cvss"], "severity": m["severity"],
-               "category": m["category"], "kev": m["kev"], "outcome": outcome,
+               "category": m["category"], "kev": m["kev"], "epss": m["epss"],
+               "trending": m["trending"], "exploited": m["exploited"], "outcome": outcome,
                "unique": unique, "db_built": db["built"], "db_count": db["count"]}
 
-    # Write each node the slice of meta for the CVEs it actually carries.
+    # Write each node the slice of meta for the CVEs it actually carries. Merge over any existing
+    # cve_meta so the additive signal fields a prior version-CVE run folded (epss/trending/
+    # exploited) survive a re-grade: the fresh grade wins on cvss/severity/category/kev, the prior
+    # entry wins on a signal field the grader can't provide (prev-wins, never dropped).
     for n in alive:
         blob = n.data.setdefault("shodan", {})
-        node_meta = {str(cid).upper(): meta[str(cid).upper()]
-                     for cid in (blob.get("vulns") or []) if str(cid).upper() in meta}
+        prev_meta = blob.get("cve_meta") or {}
+        node_meta: dict[str, dict] = {}
+        for cid in (blob.get("vulns") or []):
+            cu = str(cid).upper()
+            prev = prev_meta.get(cu) or {}
+            if cu in meta:
+                mm = dict(meta[cu])
+                if mm.get("epss") is None and prev.get("epss") is not None:
+                    mm["epss"] = prev.get("epss")
+                for k in ("trending", "exploited"):
+                    if mm.get(k) is None and prev.get(k) is not None:
+                        mm[k] = prev.get(k)
+                node_meta[cu] = mm
+            elif prev:                                     # not freshly graded — keep the prior entry
+                node_meta[cu] = prev
         if node_meta:
             blob["cve_meta"] = node_meta
     log.info("CVE grading done (local): %d graded, %d not in mirror (of %d unique)",
@@ -1299,7 +1382,7 @@ async def enrich_version_cves(funnel: Funnel, *, lookup=None, only: Optional[Ite
 
         if not host_cves:
             yield {"stage": "version_cve", "host": node.value, "pairs": len(pairs), "found": 0,
-                   "total": total_cves}
+                   "trending": 0, "exploited": 0, "total": total_cves}
             continue
 
         # Fold into the same shodan store enrich_node / the passive tier use, so the row chips,
@@ -1311,16 +1394,29 @@ async def enrich_version_cves(funnel: Funnel, *, lookup=None, only: Optional[Ite
         vulns = {str(v).upper() for v in (blob.get("vulns") or [])}
         meta = blob.setdefault("cve_meta", {})
         cvss_seed = blob.setdefault("cvss", {})
+        trending_n = exploited_n = 0
         for cid, c in host_cves.items():
             vulns.add(cid)
             score = c.get("cvss")
             prev = meta.get(cid) or {}
+            # Additive signal fields (epss/trending/exploited) fold in prev-wins, exactly like the
+            # core fields, so neither a prior grade nor a prior correlation loses its overlay.
+            epss = prev.get("epss") if prev.get("epss") is not None else c.get("epss")
+            trending = prev.get("trending") if prev.get("trending") is not None else c.get("trending")
+            exploited = prev.get("exploited") if prev.get("exploited") is not None else c.get("exploited")
             meta[cid] = {
                 "cvss": prev.get("cvss") if prev.get("cvss") is not None else score,
                 "severity": prev.get("severity") or _sev_norm(c.get("severity"), score),
                 "category": prev.get("category") or c.get("category"),
                 "kev": bool(prev.get("kev") or c.get("kev")),
+                "epss": epss,
+                "trending": trending,
+                "exploited": exploited,
             }
+            if trending:
+                trending_n += 1
+            if exploited:
+                exploited_n += 1
             if score is not None and cid not in cvss_seed:
                 cvss_seed[cid] = score
         blob["vulns"] = sorted(vulns)
@@ -1328,6 +1424,7 @@ async def enrich_version_cves(funnel: Funnel, *, lookup=None, only: Optional[Ite
         node.data["version_cves"] = products_out        # provenance (report cve_correlate shape)
         total_cves += len(host_cves)
         yield {"stage": "version_cve", "host": node.value, "pairs": len(pairs),
-               "found": len(host_cves), "total": total_cves}
+               "found": len(host_cves), "trending": trending_n, "exploited": exploited_n,
+               "total": total_cves}
 
     log.info("version-CVE: correlated %d CVE(s) across %d host(s)", total_cves, len(cohort))

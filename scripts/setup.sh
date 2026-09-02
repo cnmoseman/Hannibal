@@ -47,7 +47,7 @@ header "Core CLI tools (apt)"
 apt_install \
   nmap masscan amass theharvester recon-ng dnsenum dnsrecon sublist3r \
   whois netdiscover whatweb enum4linux dmitry \
-  nikto lynis nuclei \
+  nikto lynis nuclei sslscan joomscan \
   gobuster ffuf feroxbuster wfuzz dirb sqlmap wpscan seclists \
   john hashcat hydra medusa crackmapexec cewl crunch \
   metasploit-framework \
@@ -111,6 +111,9 @@ header "Python tools (pipx -> /opt, on PATH via /usr/local/bin)"
 try sudo env PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin USE_EMOJI=false pipx install roadrecon
 # volatility3 — no apt package on modern Kali; ships the `vol` binary (v3 syntax).
 try sudo env PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin USE_EMOJI=false pipx install volatility3
+# sslyze — thorough TLS analyzer (JSON output); Python CLI via pipx. sslscan (apt above)
+# is the quick cipher-table complement; sslyze adds cert-chain + Heartbleed/ROBOT checks.
+try sudo env PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin USE_EMOJI=false pipx install sslyze
 # cloud_enum cross-distro fallback: if the apt `cloud-enum` package above didn't land
 # (non-Kali box), install via PyPI, then the upstream git. Don't wrap the first in
 # try() — try() always succeeds, which would make the fallback unreachable.
@@ -245,6 +248,9 @@ clone_py_tool https://github.com/JosuPalacios99/ADWSHound /opt/ADWSHound
 clone_py_tool https://github.com/0xZDH/Omnispray         /opt/Omnispray
 clone_py_tool https://github.com/carlospolop/CloudPEASS  /opt/CloudPEASS
 clone_py_tool https://github.com/codingo/NoSQLMap        /opt/NoSQLMap
+# CMSeeK — CMS detection/enum (WordPress/Joomla/Drupal/generic); not apt/pip packaged,
+# invoked by absolute /opt/CMSeeK/.venv python path from tools/cmseek.yaml.
+clone_py_tool https://github.com/Tuhinshubhra/CMSeeK      /opt/CMSeeK
 
 # GoPhish — release binary (zip -> /opt/gophish).
 if [ ! -x /opt/gophish/gophish ]; then

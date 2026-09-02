@@ -403,6 +403,8 @@ def _host_blob(data: dict, engagement_id: str | None = None) -> dict:
     vcves = data.get("version_cves")
     if isinstance(vcves, list):
         ids: set[str] = set()
+        exploited: set[str] = set()
+        trending: set[str] = set()
         for p in vcves:
             if not isinstance(p, dict):
                 continue
@@ -411,8 +413,20 @@ def _host_blob(data: dict, engagement_id: str | None = None) -> dict:
                 cid = str(cid).strip().upper()
                 if cid:
                     ids.add(cid)
+                    if isinstance(c, dict):
+                        if c.get("exploited"):
+                            exploited.add(cid)
+                        if c.get("trending"):
+                            trending.add(cid)
         if ids:
             blob["version_cves"] = sorted(ids)[:50]
+            # Compact id-subsets of the exploit-activity signals so the CP can flag them without
+            # the full per-CVE dicts (which would bust the blob size cap). Capped small + omitted
+            # when empty; trending is point-in-time (the CP renders it as such).
+            if exploited:
+                blob["version_cves_exploited"] = sorted(exploited)[:25]
+            if trending:
+                blob["version_cves_trending"] = sorted(trending)[:25]
     # security: compact security-header posture (grade + the missing/weak notes) — NOT the full
     # `present` map, which just mirrors headers. login_panel: bool. waf: the WAF/CDN label.
     sec = data.get("security")

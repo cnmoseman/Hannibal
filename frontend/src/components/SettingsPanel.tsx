@@ -729,7 +729,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                   />
                   {!llmDraft.verify_ssl && (
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--yellow)', marginTop: 4, fontFamily: 'var(--font-mono)', lineHeight: 1.5 }}>
-                      ⚠ Disables MITM protection — only for a trusted local/self-signed server.
+                      ⚠ Your provider API key is sent over this channel — disabling verification exposes it to MITM credential theft. Only for a trusted local/self-signed server.
                     </div>
                   )}
                 </div>

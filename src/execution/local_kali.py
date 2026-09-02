@@ -38,28 +38,6 @@ class LocalKaliProvider(ExecutionProvider):
             unattended=unattended,
         )
 
-    def execute_approved(
-        self,
-        pending_id: int,
-        engagement_id: str,
-        agent_name: str,
-        command: str,
-        scope_json: dict,
-        timeout: Optional[int] = None,
-        sudo_password: Optional[str] = None,
-        unattended: bool = False,
-    ) -> AsyncIterator[str]:
-        return executor.execute_approved(
-            pending_id=pending_id,
-            engagement_id=engagement_id,
-            agent_name=agent_name,
-            command=command,
-            scope_json=scope_json,
-            timeout=timeout,
-            sudo_password=sudo_password,
-            unattended=unattended,
-        )
-
     def source_ip(self) -> Optional[str]:
         return executor.source_ip()
 

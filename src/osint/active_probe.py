@@ -295,17 +295,11 @@ async def nmap_service_scan(host: str, ports: list[int],
     portspec = ",".join(str(int(p)) for p in ports)
     cmd = [binary, "-sT", "-sV", "-Pn", "-T4", "--version-light",
            "-p", portspec, "-oX", "-", host]
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        out, _err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out = await audit_exec.run_with_timeout(
+            *cmd, timeout=timeout,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         log.info("nmap -sV timed out for %s", host)
         return None
     except Exception as exc:
@@ -368,7 +362,6 @@ async def nmap_web_alive(ips: list[str], *, profile=None,
     timing = _NMAP_TIMING.get(getattr(profile, "name", ""), "-T4")
     portspec = ",".join(str(int(p)) for p in ports)
     timeout = timeout or max(120.0, min(3600.0, len(ips) * 0.25 + 60.0))
-    proc = None
     tmp = None
     try:
         fd, tmp = tempfile.mkstemp(prefix="hann-nmap-", suffix=".txt")
@@ -376,15 +369,10 @@ async def nmap_web_alive(ips: list[str], *, profile=None,
             fh.write("\n".join(ips))
         cmd = [binary, "-sT", "-Pn", "-n", timing, "--open",
                "-p", portspec, "-oX", "-", "-iL", tmp]
-        proc = await audit_exec.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out = await audit_exec.run_with_timeout(
+            *cmd, timeout=timeout,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         log.warning("nmap web pre-filter timed out after %.0fs over %d IP(s)", timeout, len(ips))
         return None                                    # fail-open
     except Exception as exc:

@@ -852,18 +852,13 @@ async def _supported_th_sources(binary: str) -> frozenset[str]:
         return _TH_SOURCES_CACHE[binary]
     from src.osint.api_services import VALID_SOURCE_IDS
     help_text = ""
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            binary, "-h", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
+        out = await audit_exec.run_with_timeout(
+            binary, "-h", timeout=15,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         help_text = (out or b"").decode("utf-8", "replace")
     except Exception:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+        pass
     # A source is "supported" if its exact id appears as a token in the help.
     result = frozenset(
         s for s in VALID_SOURCE_IDS if re.search(rf"\b{re.escape(s)}\b", help_text)
@@ -924,19 +919,12 @@ async def theharvester(target: str, sources: list[str] | None = None) -> dict:
         # and the predictable /tmp name was a symlink-TOCTOU vector. See audit M6.
         tmpdir = tempfile.mkdtemp(prefix=f"th_{safe}_{source}_")
         base = os.path.join(tmpdir, "out")
-        proc = None
         async with sem:
             try:
-                proc = await audit_exec.create_subprocess_exec(
-                    binary, "-d", domain, "-b", source, "-f", base,
+                await audit_exec.run_with_timeout(
+                    binary, "-d", domain, "-b", source, "-f", base, timeout=45,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
-                await asyncio.wait_for(proc.communicate(), timeout=45)
-            except (asyncio.TimeoutError, Exception):
-                if proc:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
+            except Exception:
                 return None
         one: dict | None = None
         try:
@@ -1114,19 +1102,13 @@ async def dnstwist_scan(target: str) -> dict:
     # High-signal phishing fuzzers only — excludes the high-volume ones
     # (insertion/subdomain/dictionary/…) so the DNS resolution stays fast.
     fuzzers = "homoglyph,transposition,omission,repetition,hyphenation,bitsquatting,replacement,addition,vowel-swap,tld-swap"
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
+        out = await audit_exec.run_with_timeout(
             binary, "-r", "-f", "json", "-t", "50", "--fuzzers", fuzzers, "--", domain,
+            timeout=90,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=90)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "error": "dnstwist timed out", "registered": [], "count": 0, "with_mx": 0}
     except Exception as exc:
         return {"installed": True, "error": str(exc)[:120], "registered": [], "count": 0, "with_mx": 0}
@@ -1256,19 +1238,13 @@ async def _s3_run_provider(binary: str, provider: str, tmp_path: str) -> tuple[l
     """Run one S3Scanner pass for `provider` over the candidate bucket-file.
     Returns (buckets, error); error is "" on success. Never raises — a failed
     provider must not sink the whole sweep."""
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
+        out = await audit_exec.run_with_timeout(
             binary, "-bucket-file", tmp_path, "-json", "-threads", "8", "-provider", provider,
+            timeout=90,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=90)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return [], f"{provider} timed out"
     except Exception as exc:
         return [], f"{provider}: {str(exc)[:100]}"
@@ -1417,18 +1393,15 @@ async def cloud_enum_scan(target: str) -> dict:
             mut_path = mf.name
         fd, log_path = tempfile.mkstemp(suffix=".json")
         os.close(fd)
-        proc = await audit_exec.create_subprocess_exec(
-            binary, "-k", keyword, "-m", mut_path, "-t", "10", "-f", "json", "-l", log_path,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
         try:
-            await asyncio.wait_for(proc.communicate(), timeout=240)
+            await audit_exec.run_with_timeout(
+                binary, "-k", keyword, "-m", mut_path, "-t", "10", "-f", "json", "-l", log_path,
+                timeout=240,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
         except asyncio.TimeoutError:
-            try:
-                proc.kill()
-            except Exception:
-                pass
             # Partial logfile is still parsed below — cloud-enum appends as it finds.
+            pass
         try:
             with open(log_path, encoding="utf-8", errors="replace") as fh:
                 text = fh.read()
@@ -1459,19 +1432,12 @@ async def subfinder_scan(target: str) -> dict:
     binary = shutil.which("subfinder")
     if not binary:
         return {"installed": False, "subdomains": [], "count": 0}
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            binary, "-d", domain, "-silent", "-all", "-json",
+        out = await audit_exec.run_with_timeout(
+            binary, "-d", domain, "-silent", "-all", "-json", timeout=120,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "error": "subfinder timed out", "subdomains": [], "count": 0}
     except Exception as exc:
         return {"installed": True, "error": str(exc)[:120], "subdomains": [], "count": 0}
@@ -1602,19 +1568,12 @@ async def sublist3r_scan(target: str) -> dict:
     binary = shutil.which("sublist3r")
     if not binary:
         return {"installed": False, "subdomains": [], "count": 0}
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            binary, "-d", domain, "-n",
+        out = await audit_exec.run_with_timeout(
+            binary, "-d", domain, "-n", timeout=180,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=180)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "error": "sublist3r timed out", "subdomains": [], "count": 0}
     except Exception as exc:
         return {"installed": True, "error": str(exc)[:120], "subdomains": [], "count": 0}
@@ -1640,19 +1599,12 @@ async def dnsrecon_scan(target: str) -> dict:
     binary = shutil.which("dnsrecon")
     if not binary:
         return {"installed": False, "subdomains": [], "count": 0}
-    proc = None
     try:
-        proc = await audit_exec.create_subprocess_exec(
-            binary, "-d", domain, "-t", "std", "-j", "/dev/stdout",
+        out = await audit_exec.run_with_timeout(
+            binary, "-d", domain, "-t", "std", "-j", "/dev/stdout", timeout=120,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         return {"installed": True, "error": "dnsrecon timed out", "subdomains": [], "count": 0}
     except Exception as exc:
         return {"installed": True, "error": str(exc)[:120], "subdomains": [], "count": 0}
@@ -1693,11 +1645,11 @@ async def zone_transfer(target: str) -> dict:
         nonlocal vulnerable
         try:
             async with sem:
-                proc = await audit_exec.create_subprocess_exec(
+                out = await audit_exec.run_with_timeout(
                     "dig", "AXFR", f"@{ns}", domain, "+noall", "+answer", "+time=6", "+tries=1",
+                    timeout=12,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                 )
-                out, _ = await asyncio.wait_for(proc.communicate(), timeout=12)
         except Exception:
             return {"ns": ns, "ok": False, "records": 0, "hosts": []}
         lines = [ln for ln in out.decode("utf-8", "replace").splitlines() if ln.strip() and not ln.startswith(";")]
@@ -1954,20 +1906,13 @@ async def _trufflehog_repos(repos: list[str], token: str,
         remaining = deadline - loop.time()
         if remaining <= 1:                 # overall budget spent — stop rather than start another
             break
-        proc = None
         try:
-            proc = await audit_exec.create_subprocess_exec(
+            out = await audit_exec.run_with_timeout(
                 binary, "github", f"--repo=https://github.com/{full}",
                 "--results=verified", "--json", "--no-update",
+                timeout=min(_TRUFFLEHOG_PER_REPO, remaining),
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, env=env)
-            out, _ = await asyncio.wait_for(
-                proc.communicate(), timeout=min(_TRUFFLEHOG_PER_REPO, remaining))
         except asyncio.TimeoutError:
-            if proc:
-                try:
-                    proc.kill(); await proc.wait()
-                except Exception:
-                    pass
             continue
         except Exception:
             continue

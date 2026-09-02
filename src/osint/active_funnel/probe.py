@@ -105,11 +105,6 @@ def liveness_ports(profile) -> str:
         else _WIDE_LIVENESS_PORTS
 
 
-def liveness_ports_flag(profile) -> list[str]:
-    """`-ports <scheme:port,...>` httpx flag for the liveness pass (see liveness_ports)."""
-    return ["-ports", liveness_ports(profile)]
-
-
 def _host_of(url: str) -> str:
     u = (url or "").strip().lower().rstrip(".")
     if u.startswith("http"):

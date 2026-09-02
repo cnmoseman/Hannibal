@@ -19,6 +19,10 @@ RUN pip install --no-cache-dir -r signer/requirements.txt
 COPY . .
 RUN chmod +x signer/entrypoint.sh
 
+# Drop root: run the signing sidecar as an unprivileged user.
+RUN useradd --create-home --uid 10001 app && chown -R app /app
+USER app
+
 EXPOSE 9001
 
 # The entrypoint bootstraps step-ca trust + the provisioner password, then execs

@@ -47,6 +47,7 @@ from src.api.routes import (
     doctor as doctor_route,
     team_server as team_server_route,
     templates as templates_route,
+    schedule as schedule_route,
 )
 from src.api.websocket import chat_websocket, autopilot_websocket
 
@@ -136,9 +137,25 @@ async def lifespan(app: FastAPI):
         except Exception:
             log.warning("embedder self-test skipped (error)", exc_info=True)
 
+    # Continuous-monitoring rescan scheduler (W6). DEFAULT-DISABLED per engagement and HARD-OFF
+    # via HANNIBAL_DISABLE_SCHEDULER — an unattended timer that runs loud scans is the biggest
+    # hazard in this wave, so it starts only when neither guard is set. Never blocks startup.
+    _scheduler_task = None
+    if os.getenv("HANNIBAL_DISABLE_SCHEDULER") == "1":
+        log.info("Rescan scheduler disabled (HANNIBAL_DISABLE_SCHEDULER=1)")
+    elif "pytest" not in sys.modules:      # never spin the loop inside a test run
+        from src.scheduler import scheduler_loop
+        _scheduler_task = asyncio.create_task(scheduler_loop())
+
     log.info("Server ready on http://%s:%d", cfg.server.host, cfg.server.port)
     yield
 
+    if _scheduler_task is not None:
+        _scheduler_task.cancel()
+        try:
+            await _scheduler_task
+        except (asyncio.CancelledError, Exception):
+            pass
     tool_registry.stop_watcher()
     skill_registry.stop_watcher()
     log.info("Hannibal shut down")
@@ -226,6 +243,7 @@ def create_app() -> FastAPI:
     app.include_router(findings_route.router)
     app.include_router(doctor_route.router)
     app.include_router(team_server_route.router)
+    app.include_router(schedule_route.router)
 
     # WebSocket chat endpoint
     @app.websocket("/ws/chat")

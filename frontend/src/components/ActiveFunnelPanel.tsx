@@ -103,7 +103,14 @@ function cmpNodes(a: FunnelNode, b: FunnelNode, key: SortKey, stages: string[]):
 }
 
 // Live URL for a host/IP — its detected scheme (from liveness) or https by default.
-const hostUrl = (n: { value: string; scheme?: string }) => `${n.scheme || 'https'}://${n.value}`;
+// Hard-gate the scheme: a content-derived scheme (liveness/OSINT) that isn't exactly
+// http/https could yield a javascript:/data: href that executes in the app origin when
+// the operator clicks it. Anything but http(s) falls back to https, so normal hosts are
+// unchanged and no unsafe scheme ever reaches an anchor href. See safeUrl.ts / audit L.
+const hostUrl = (n: { value: string; scheme?: string }) => {
+  const scheme = n.scheme === 'http' || n.scheme === 'https' ? n.scheme : 'https';
+  return `${scheme}://${n.value}`;
+};
 
 // Priority (EASM 0–100) → heat colour, so the column scans by severity at a glance
 // rather than by bar length alone. Bands: critical / high / medium / low.

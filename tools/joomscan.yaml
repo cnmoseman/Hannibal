@@ -1,0 +1,25 @@
+name: joomscan
+purpose: OWASP JoomScan — Joomla CMS vulnerability scanner. Fingerprints the Joomla version, enumerates installed components, and checks for known component vulnerabilities, misconfigurations, and exposed files. Fills the Joomla gap next to the existing wpscan (WordPress).
+binary: joomscan
+install: "sudo apt install joomscan   (or re-run scripts/setup.sh)"
+platform: cross-platform
+stage: cms_enum
+tier: 2
+invocations:
+  - description: Scan a Joomla site
+    template: "joomscan --url {target}"
+    example: "joomscan --url https://example.com"
+  - description: Enumerate components only
+    template: "joomscan --url {target} --enumerate-components"
+    example: "joomscan --url https://example.com --enumerate-components"
+attack_technique_ids:
+  - T1595.002  # Active Scanning: Vulnerability Scanning
+  - T1190      # Exploit Public-Facing Application
+output_parsing: |
+  Prints a human-readable report to stdout (detected version, vulnerable components with
+  CVE/exploit references, exposed admin/config paths) and writes an HTML/text report under
+  its reports/ directory. Actionable findings are the version+component CVEs.
+notes: |
+  ACTIVE CMS ENUMERATION — sends many HTTP requests to the target and is visible in logs.
+  Keep behind engagement authorization. No credentials required. Tier 2 (operator confirm)
+  because it actively probes the live application.

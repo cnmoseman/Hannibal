@@ -201,6 +201,57 @@ CREATE TABLE IF NOT EXISTS ts_sync_state (
     ok            INTEGER NOT NULL DEFAULT 0,
     message       TEXT NOT NULL DEFAULT ''
 );
+
+-- Continuous monitoring (W6). Asset inventory is a host→port→technology→finding PROJECTION
+-- over active_funnel_nodes.data_json + findings — materialized so the dashboard/report can
+-- render the tree and so a scheduled rescan can diff each host's content_hash to re-attack
+-- ONLY what changed. One row per (engagement, host); content_hash is the incremental-diff key.
+CREATE TABLE IF NOT EXISTS inventory_assets (
+    engagement_id TEXT NOT NULL,
+    host          TEXT NOT NULL,
+    ip            TEXT,
+    cname         TEXT,
+    ports_json    TEXT NOT NULL DEFAULT '[]',
+    tech_json     TEXT NOT NULL DEFAULT '[]',
+    takeover_json TEXT,
+    content_hash  TEXT NOT NULL,
+    alive         INTEGER NOT NULL DEFAULT 1,
+    first_seen    TEXT NOT NULL,
+    last_seen     TEXT NOT NULL,
+    PRIMARY KEY (engagement_id, host),
+    FOREIGN KEY (engagement_id) REFERENCES engagements(id)
+);
+CREATE INDEX IF NOT EXISTS idx_inventory_eng ON inventory_assets(engagement_id);
+
+-- Scheduled re-scan config. DEFAULT-DISABLED per engagement (enabled=0): a schedule never
+-- runs until the operator explicitly turns it on. The asyncio scheduler polls this table.
+CREATE TABLE IF NOT EXISTS rescan_schedules (
+    engagement_id TEXT PRIMARY KEY,
+    enabled       INTEGER NOT NULL DEFAULT 0,
+    cadence_secs  INTEGER NOT NULL DEFAULT 86400,
+    stages_json   TEXT NOT NULL DEFAULT '[]',
+    next_run_at   TEXT,
+    last_run_at   TEXT,
+    last_status   TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    FOREIGN KEY (engagement_id) REFERENCES engagements(id)
+);
+
+-- One row per re-scan run (scheduled or manual) — the rescan history + the incremental diff
+-- it produced (which hosts changed, the findings delta).
+CREATE TABLE IF NOT EXISTS rescan_runs (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    engagement_id       TEXT NOT NULL,
+    trigger             TEXT NOT NULL,
+    status              TEXT NOT NULL DEFAULT 'running',
+    started_at          TEXT NOT NULL,
+    finished_at         TEXT,
+    changed_json        TEXT,
+    findings_delta_json TEXT,
+    FOREIGN KEY (engagement_id) REFERENCES engagements(id)
+);
+CREATE INDEX IF NOT EXISTS idx_rescan_runs_eng ON rescan_runs(engagement_id);
 """
 
 
@@ -258,6 +309,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         ("do_not_reactivate", "INTEGER NOT NULL DEFAULT 0"),
         ("promoted", "INTEGER NOT NULL DEFAULT 0"),   # explicit "promote to report" gate
         ("exploitable", "INTEGER"),                    # tri-state triage: NULL=unassessed, 1=exploitable, 0=not
+        ("port", "INTEGER"),              # the asset's primary responding port (host→port→tech projection)
+        ("tech", "TEXT"),                 # the asset's technology stack (comma-joined) for the inventory projection
+        ("mitigated_at", "TEXT"),         # when a rescan reconciled this finding as resolved (drives CP withdrawal)
         ("first_seen", "TEXT"),
         ("last_seen", "TEXT"),
         ("closed_at", "TEXT"),

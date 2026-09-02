@@ -14,14 +14,17 @@ Design decisions: ADR 0001 (tiers), 0003 (staged playbook), 0004 (stop condition
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import ipaddress
 import time as _time
 from dataclasses import dataclass
 from enum import Enum
-from typing import Awaitable, Callable, Optional, Protocol, Sequence, Union
+from typing import Awaitable, Callable, List, Optional, Protocol, Sequence, Union
 
-from src.autopilot.classify import STAGES, classify
+from src.autopilot.classify import STAGES, classify, resolve_tool
+from src.autopilot.typed_output import extract_all
+from src.common.fanout import as_completed_bounded
 from src.safeguards import command_lint, scope_gate
 from src.tools import registry
 from src.tools.schema import ToolDefinition
@@ -96,10 +99,18 @@ class ExecResult(Protocol):
 # select_step(stage, allowed_tools, context) -> a concrete command, or None to end the
 # stage. May be sync (tests) or async (real LLM selector).
 SelectStep = Callable[[str, list[str], dict], Union[Optional[str], Awaitable[Optional[str]]]]
+# select_batch(stage, allowed_tools, context) -> a list of candidate commands to consider for
+# concurrent fan-out within the stage (each meant to be INDEPENDENT of the others' output). The
+# controller still gates every one (lint/tier/scope) and only runs the leading eligible prefix.
+# May be sync (tests) or async (real LLM batch selector). None => synthesized from select_step.
+SelectBatch = Callable[[str, list[str], dict], Union[List[str], Awaitable[List[str]]]]
 # execute(command) -> a result exposing exit_code. May be sync or async.
 Execute = Callable[[str], Union[ExecResult, Awaitable[ExecResult]]]
 # lint(command) -> list of issues; empty = clean.
 Lint = Callable[[str], list[str]]
+# chain(stage, allowed_tools, facts) -> a deterministic next command, or None to defer to the LLM
+# selector. Injected (src.autopilot.chaining.make_chain_step); may be sync or async. See step().
+ChainStep = Callable[[str, list[str], dict], Union[Optional[str], Awaitable[Optional[str]]]]
 
 
 @dataclass
@@ -111,8 +122,17 @@ class RunConfig:
     enabled_tools: Optional[list[str]] = None  # None => all registered tools enabled
     step_cap: int = 20
     stage_step_cap: int = 4  # max commands per stage before force-advancing (anti-churn)
+    # Max commands run CONCURRENTLY within one stage's batch. Kept modest (<= stage_step_cap so a
+    # batch can never exceed the per-stage budget) because the StealthGovernor is NOT wired into
+    # the autopilot CLI executor — a burst of loud scanners on one host is a rate/scope hazard, so
+    # this is the ceiling on that burst. Default 4 mirrors stage_step_cap.
+    stage_concurrency: int = 4
     time_cap_secs: float = 1800.0
     failure_threshold: int = _DEFAULT_FAILURE_THRESHOLD
+    # Kill-switch for the deterministic I/O-typed chainer (W4). True (default) lets the injected
+    # `chain` selector take a first try each step; False means the chainer is never consulted and
+    # every step goes to the LLM selector exactly as before.
+    deterministic_chaining: bool = True
 
 
 @dataclass
@@ -126,6 +146,7 @@ class StepEvent:
     reason: Optional[str] = None
     pause_kind: Optional[str] = None  # 'tier2' | 'scope' — why a paused event paused
     blocked_hosts: Optional[list[str]] = None  # for a scope pause: the host(s) to authorize
+    selected_by: Optional[str] = None  # 'chain' | 'llm' — how the command was chosen (W4 metric)
 
 
 class AutopilotRun:
@@ -135,6 +156,8 @@ class AutopilotRun:
         *,
         select_step: SelectStep,
         execute: Execute,
+        select_batch: Optional[SelectBatch] = None,
+        chain: Optional[ChainStep] = None,
         now: Callable[[], float] = _time.monotonic,
         lint: Lint = command_lint.lint_command,
         tools: Optional[Sequence[ToolDefinition]] = None,
@@ -142,6 +165,20 @@ class AutopilotRun:
         self.config = config
         self._select_step = select_step
         self._execute = execute
+        # The deterministic I/O-typed chainer (W4). Optional and DI: when None (or the config
+        # kill-switch is off) the loop behaves byte-identically to before — every step goes to the
+        # LLM selector. When set, it gets a first try each step (see step()); anything it returns
+        # still flows through the identical lint -> tier -> scope gates.
+        self._chain: Optional[ChainStep] = chain
+        # Run-scoped typed-output fact store {kind: [validated tokens]}, populated after every
+        # successful command (serial AND batched) and read by the chainer. Facts persist for the
+        # whole run so a fact produced early (e.g. nmap's open_ports) is available to a later stage.
+        self._facts: dict[str, list[str]] = {}
+        # A batch selector is optional. When omitted, step_batch() routes straight to the serial
+        # step() (see there), so it is byte-identical to the serial contract AND never double-runs
+        # a stateful selector. External callers that never pass select_batch keep the exact serial
+        # behavior (backward-compat). Only an explicit batch selector enables intra-stage fan-out.
+        self._select_batch: Optional[SelectBatch] = select_batch
         self._now = now
         self._lint = lint
         self._tools = list(tools) if tools is not None else None
@@ -211,6 +248,27 @@ class AutopilotRun:
             except ValueError:
                 sj.setdefault("domains", []).append(h)
 
+    def _record_facts(self, command: str, result: object) -> None:
+        """Drain a successfully executed command's typed output into the run fact store.
+
+        SINGLE chokepoint for fact population, called from BOTH the serial `_run_command` AND the
+        `_run_parallel` batch fold (W3's parallel path folds results inline and never calls
+        _run_command, so populating facts only in _run_command would starve the chainer of any
+        fact produced by a batched command). Resolves the command's tool, extracts only its
+        declared `produces` via the whitelist-validating typed_output extractor, and merges the
+        validated tokens (de-duplicated, order-preserving) into self._facts."""
+        tool = resolve_tool(command, tools=self._tool_list())
+        if tool is None or not tool.produces:
+            return
+        output = getattr(result, "output", "") or ""
+        if not output:
+            return
+        for kind, tokens in extract_all(tool.produces, output).items():
+            bucket = self._facts.setdefault(kind, [])
+            for tok in tokens:
+                if tok not in bucket:
+                    bucket.append(tok)
+
     async def _run_command(self, command: str) -> StepEvent:
         """Scope-gate, then execute a (already tier-cleared, lint-clean) command."""
         scope = scope_gate.check_scope(command, self.config.scope_json)
@@ -246,6 +304,7 @@ class AutopilotRun:
                 return ev
         else:
             self._consecutive_failures = 0
+            self._record_facts(command, result)  # feed typed output into the chainer (success only)
         cls = classify(command, tools=self._tool_list())
         return StepEvent(kind="executed", status=self.status, stage=self.stage,
                          command=command, tier=cls.tier, result=result)
@@ -280,29 +339,204 @@ class AutopilotRun:
             return StepEvent(kind="stage_skipped", status=self.status, stage=stage,
                              reason="no_enabled_tools")
 
-        command = await _maybe_await(self._select_step(stage, stage_tools, {"stage": stage}))
+        # Deterministic chaining gets the FIRST try (W4): if the run's typed facts unambiguously
+        # imply the next command for this stage, use it and skip the LLM call. The kill-switch
+        # (config.deterministic_chaining) and a None chainer both fall straight through to the LLM
+        # selector, so the default/legacy path is unchanged. Whatever is chosen still flows through
+        # the identical lint -> classify(tier) -> scope gates below — chaining never bypasses them.
+        command: Optional[str] = None
+        selected_by = "llm"
+        if self._chain is not None and self.config.deterministic_chaining:
+            chained = await _maybe_await(self._chain(stage, stage_tools, self._facts))
+            if chained:
+                command = chained
+                selected_by = "chain"
+        if command is None:
+            command = await _maybe_await(self._select_step(stage, stage_tools, {"stage": stage}))
+            selected_by = "llm"
         if not command:
             self._advance_stage()
             return StepEvent(kind="stage_advanced", status=self.status, stage=stage)
 
+        return await self._gate_and_run(command, selected_by, stage)
+
+    async def _gate_and_run(self, command: str, selected_by: str, stage: str) -> StepEvent:
+        """Apply the per-command gates (lint -> classify(tier) -> scope, via _run_command) to an
+        already-SELECTED command and run it if clean. The single chokepoint both step() and
+        step_batch() route a chosen command through, so a chain-chosen, LLM-chosen, or single-
+        eligible-batch command all get identical gating — a Tier-2 always confirm-pauses, an
+        out-of-scope one scope-pauses (in _run_command), and nothing rides in unchecked."""
         # Per-step command lint — a flagged command is never executed; move past it so a
         # single malformed proposal can't run and can't wedge the stage in a retry loop.
         issues = self._lint(command)
         if issues:
             self._advance_stage()
             return StepEvent(kind="rejected", status=self.status, stage=stage,
-                             command=command, reason="lint: " + "; ".join(issues))
+                             command=command, reason="lint: " + "; ".join(issues),
+                             selected_by=selected_by)
 
         cls = classify(command, tools=self._tool_list())
         if cls.tier == 2:
-            # Pause for operator confirm before any active/exploitation step (ADR 0001).
+            # Pause for operator confirm before any active/exploitation step (ADR 0001). A chained
+            # Tier-2 command parks here exactly like an LLM-chosen one — chaining cannot skip it.
             self._pending_command = command
             self._pause_kind = "tier2"
             self.status = RunStatus.PAUSED_CONFIRM
             return StepEvent(kind="paused", status=self.status, stage=stage,
-                             command=command, tier=2, pause_kind="tier2")
+                             command=command, tier=2, pause_kind="tier2",
+                             selected_by=selected_by)
 
-        return await self._run_command(command)
+        ev = await self._run_command(command)
+        ev.selected_by = selected_by  # a scope pause inside _run_command carries it too
+        return ev
+
+    async def step_batch(self) -> list[StepEvent]:
+        """Advance the run by a BATCH of independent same-stage commands run concurrently.
+
+        Runs the exact same preflight as step() (terminal/pause short-circuit, cap check, stage
+        guards), then asks the batch selector for candidates and builds the leading CONCURRENT-
+        ELIGIBLE prefix — walking candidates in order and stopping at the first that is lint-
+        flagged, Tier-2, or scope-blocked, capped to the remaining stage/step/concurrency budget.
+        A prefix of <= 1 command routes back through the untouched serial step(), so Tier-2
+        confirm-pause, scope-pause, lint-reject, env-error and failure-threshold semantics are
+        preserved EXACTLY (only a genuine burst of >= 2 clean Tier-1 commands fans out). The
+        gate (lint + tier + scope) runs on EVERY command before any executes — nothing rides in
+        unchecked — and results are folded in submission order so ordering/attribution hold."""
+        # No batch selector wired => serial contract, exactly. Route to step() and never touch a
+        # (possibly stateful) selector twice.
+        if self._select_batch is None:
+            return [await self.step()]
+
+        if _terminal(self.status):
+            return [StepEvent(kind="noop", status=self.status, reason=self.stop_reason)]
+        if self.status == RunStatus.PAUSED_CONFIRM:
+            return [StepEvent(kind="paused", status=self.status,
+                              command=self._pending_command, tier=2)]
+
+        capped = self._check_caps()
+        if capped is not None:
+            return [capped]
+
+        if self._stage_index >= len(self._stages):
+            return [self._stop(RunStatus.DONE, "stages_done")]
+
+        stage = self._stages[self._stage_index]
+
+        if self._stage_step_count >= self.config.stage_step_cap:
+            self._advance_stage()
+            return [StepEvent(kind="stage_advanced", status=self.status, stage=stage,
+                              reason="stage_cap")]
+
+        stage_tools = self._stage_tools(stage)
+        if not stage_tools:
+            self._advance_stage()
+            return [StepEvent(kind="stage_skipped", status=self.status, stage=stage,
+                              reason="no_enabled_tools")]
+
+        # W4 chain-first on the batch path too: if the run's typed facts unambiguously imply the
+        # next command, run it and skip the LLM batch selector entirely — a chainable step costs
+        # ZERO LLM calls. (Probe the chainer only ONCE: it marks the command seen on return, so a
+        # second probe would defer; hence we run it here via _gate_and_run rather than re-entering
+        # step(), which would re-probe.) The chained command still flows through every gate.
+        if self._chain is not None and self.config.deterministic_chaining:
+            chained = await _maybe_await(self._chain(stage, stage_tools, self._facts))
+            if chained:
+                return [await self._gate_and_run(chained, "chain", stage)]
+
+        candidates = await _maybe_await(
+            self._select_batch(stage, stage_tools, {"stage": stage}))
+        candidates = list(candidates or [])
+
+        # A batch may run at most `stage_concurrency` at once, and never more than the stage's
+        # remaining per-stage budget or the run's remaining total budget — so concurrent commands
+        # are counted against step_cap/stage_step_cap exactly like serial ones (each still does
+        # +1 in the fold below).
+        budget = min(self.config.stage_concurrency,
+                     self.config.stage_step_cap - self._stage_step_count,
+                     self.config.step_cap - self.step_count)
+
+        prefix: list[str] = []
+        for cand in candidates:
+            if len(prefix) >= budget:
+                break
+            if not cand:
+                break
+            if self._lint(cand):                                   # lint gate — every command
+                break
+            if classify(cand, tools=self._tool_list()).tier == 2:  # tier gate — Tier-2 stops fan-out
+                break
+            if not scope_gate.check_scope(cand, self.config.scope_json).allowed:  # scope gate — every command
+                break
+            prefix.append(cand)
+
+        # Exactly one eligible command: it is already lint-clean, Tier-1 and in-scope (the builder
+        # stops at the first that is not), so run it DIRECTLY via the shared gate chokepoint. Do
+        # NOT discard it and re-enter step() — that would spend a SECOND LLM selection call on the
+        # dominant data-dependent single-command path (the W3/W4 efficiency regression).
+        if len(prefix) == 1:
+            return [await self._gate_and_run(prefix[0], "llm", stage)]
+        # Nothing eligible (first candidate was Tier-2 / scope-blocked / lint-flagged, or the
+        # selector returned none / DONE): the serial step() produces the correct pause / advance /
+        # DONE event. The chainer was already probed above and deferred, so step()'s re-probe is a
+        # harmless no-op (it mutates `seen` only when it returns a command).
+        if not prefix:
+            return [await self.step()]
+        return await self._run_parallel(prefix)
+
+    async def _run_parallel(self, commands: list[str]) -> list[StepEvent]:
+        """Execute an already-gated (lint-clean, Tier-1, in-scope) batch concurrently, bounded by
+        `stage_concurrency`, then fold the results in SUBMISSION order.
+
+        Concurrency is only the execution; every command was scope/tier/lint-checked in
+        step_batch() before we got here, so no command rides into execution unchecked. Results
+        are collected by index and applied in submission order, so findings ordering is
+        deterministic and each StepEvent carries its own .command/.result (attribution is
+        intrinsic — concurrent distillation downstream can't cross-attribute). Per-result
+        bookkeeping (step/stage counters, env-error neutrality, consecutive-failure threshold)
+        mirrors _run_command exactly."""
+        sem = asyncio.Semaphore(self.config.stage_concurrency)
+
+        async def one(i: int, cmd: str):
+            async with sem:
+                return i, cmd, await _maybe_await(self._execute(cmd))
+
+        results: list[object] = [None] * len(commands)
+        async for i, _cmd, result in as_completed_bounded(
+                one(i, c) for i, c in enumerate(commands)):
+            results[i] = result
+
+        events: list[StepEvent] = []
+        for i in range(len(commands)):
+            command = commands[i]
+            result = results[i]
+            self.step_count += 1
+            self._stage_step_count += 1
+            exit_code = getattr(result, "exit_code", 0)
+            cls = classify(command, tools=self._tool_list())
+            if exit_code != 0 and _is_env_error(exit_code, getattr(result, "output", "") or ""):
+                # Environment error — neutral w.r.t. the fatal repeated-failure counter, same as
+                # the serial path; surfaced as an executed step so the selector self-corrects.
+                events.append(StepEvent(kind="executed", status=self.status, stage=self.stage,
+                                        command=command, tier=cls.tier, result=result,
+                                        reason="environment_error", selected_by="llm"))
+                continue
+            if exit_code != 0:
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= self.config.failure_threshold:
+                    ev = self._stop(RunStatus.ERROR, "repeated_failures")
+                    ev.command = command
+                    ev.result = result
+                    events.append(ev)
+                    break  # drop the remaining batch events — the run is terminal
+            else:
+                self._consecutive_failures = 0
+                # Same fact chokepoint as the serial path — a fact produced by a BATCHED command
+                # is merged here (in submission order) so a later chained step can consume it.
+                self._record_facts(command, result)
+            events.append(StepEvent(kind="executed", status=self.status, stage=self.stage,
+                                    command=command, tier=cls.tier, result=result,
+                                    selected_by="llm"))
+        return events
 
     async def confirm(self) -> StepEvent:
         """Operator confirmed the pause — for a Tier-2 step, run it; for a scope pause,

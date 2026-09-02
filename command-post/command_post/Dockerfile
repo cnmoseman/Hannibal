@@ -15,6 +15,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Prototype tree: pure core + app package.
 COPY . .
 
+# Drop root: run the internet-facing process as an unprivileged user.
+RUN useradd --create-home --uid 10001 app && chown -R app /app
+USER app
+
 EXPOSE 8000
 
 # App reads DATABASE_URL / COMMAND_POST_TRUST_FILE from env at boot.

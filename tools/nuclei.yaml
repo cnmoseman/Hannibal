@@ -14,3 +14,6 @@ attack_technique_ids:
   - T1190
 stage: vuln_scan
 tier: 1
+# autopilot deterministic chaining (W4): scan a discovered URL with all templates.
+consumes: [http_urls]
+chain_template: "nuclei -u {url}"
