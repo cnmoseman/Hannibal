@@ -5,7 +5,7 @@
 .DEFAULT_GOAL := help
 COMPOSE := docker compose
 
-.PHONY: help test up down ca-bootstrap e2e
+.PHONY: help test up down ca-bootstrap e2e doctor doctor-check
 
 help:  ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -25,3 +25,9 @@ ca-bootstrap:  ## Init the team CA + mint operator certs (deferred)
 
 e2e:  ## P0 acceptance: up -> mTLS push -> assert Postgres rows + no-cert reject
 	bash scripts/e2e.sh
+
+doctor:  ## Self-heal: pull -> rebuild -> restart -> re-resolve nginx -> verify (run on the box)
+	bash scripts/cp-doctor.sh
+
+doctor-check:  ## Diagnose only — report health + fixes, change nothing
+	bash scripts/cp-doctor.sh --check
