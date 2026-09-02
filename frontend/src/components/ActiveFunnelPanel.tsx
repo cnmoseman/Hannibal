@@ -279,6 +279,79 @@ function MetricBox({ value, label, color, active, title, onClick }: {
 // The Commands tab uses the app's REAL per-host generator (getHostScanCommands) — never the
 // mockup's hardcoded strings.
 type DossierTab = 'overview' | 'cves' | 'scans' | 'commands' | 'notes' | 'shots';
+// Notes tab: a big, directly-editable text box (no separate ✎ Edit step). Auto-saves on blur, and
+// makes a best-effort flush on unmount so an edit is not usually lost when the dossier is closed via
+// Escape/✕ before onBlur fires — through the same note-enrichment endpoint the ✎ editor uses.
+// data-nogreek keeps operator text out of the cipher.
+function NotesEditor({ engId, node, onChanged }: {
+  engId: string; node: FunnelNode; onChanged?: () => void;
+}) {
+  const [draft, setDraft] = useState(node.notes ?? '');
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const savedRef = useRef(node.notes ?? '');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const nodeValueRef = useRef(node.value);
+  nodeValueRef.current = node.value;
+  // Adopt the server value when the dossier switches host (node.value) OR the note is edited
+  // elsewhere (the ✎ Edit → Note path writes the same field), but never clobber an in-progress
+  // local edit: if the operator has unsaved text we keep their draft and only advance the saved
+  // baseline. This closes the lost-update where an external note-write would otherwise be
+  // overwritten by a stale draft on the next blur.
+  useEffect(() => {
+    const incoming = node.notes ?? '';
+    const hadUnsavedEdit = draftRef.current !== savedRef.current;
+    savedRef.current = incoming;
+    if (!hadUnsavedEdit) { setDraft(incoming); setStatus('idle'); }
+  }, [node.value, node.notes]);
+
+  async function save() {
+    const text = draftRef.current;
+    if (text === savedRef.current) return;
+    const prev = savedRef.current;
+    savedRef.current = text; // optimistic: also blocks the unmount-flush from firing a duplicate POST
+    setStatus('saving');
+    try {
+      await enrichFunnelNode(engId, node.value, { kind: 'note', text });
+      setStatus('saved');
+      onChanged?.();
+    } catch {
+      savedRef.current = prev; // revert so the edit reads as unsaved again and a later blur retries
+      setStatus('error');
+    }
+  }
+  // Best-effort flush of an unsaved edit on unmount (dossier closed via Escape/✕ before onBlur).
+  // Fire-and-forget: the component is already gone, so a failure here cannot be surfaced — the
+  // onBlur path (which does show errors) is the primary save. Reads refs so it targets the
+  // currently-displayed host/draft, not a first-render capture.
+  useEffect(() => () => {
+    if (draftRef.current !== savedRef.current) {
+      enrichFunnelNode(engId, nodeValueRef.current, { kind: 'note', text: draftRef.current }).then(() => onChanged?.()).catch(() => {});
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dirty = draft !== savedRef.current;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <textarea data-nogreek value={draft}
+        onChange={e => { setDraft(e.target.value); if (status !== 'idle') setStatus('idle'); }}
+        onBlur={save}
+        placeholder="Operator notes for this host — type here; saved when you click away."
+        style={{ width: '100%', minHeight: 260, resize: 'vertical', boxSizing: 'border-box',
+          border: '1px solid var(--border)', borderRadius: 8, padding: '12px 14px',
+          background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: 13,
+          fontFamily: 'inherit', lineHeight: 1.55 }} />
+      <div style={{ fontSize: 11, minHeight: 14, textAlign: 'right',
+        color: status === 'error' ? 'var(--danger, #c0392b)' : 'var(--text-muted)' }}>
+        {status === 'saving' ? 'Saving…'
+          : status === 'error' ? 'Save failed — your edit is kept; click away to retry'
+          : status === 'saved' ? 'Saved'
+          : dirty ? 'Unsaved — click away to save' : ''}
+      </div>
+    </div>
+  );
+}
+
 function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChanged, onInfo }: {
   engId: string; node: FunnelNode; initialTab: DossierTab; onClose: () => void; onDrop?: () => void;
   onShot?: (s: { file: string; host: string; tech: string[]; status?: number | null }) => void;
@@ -300,7 +373,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
   const otherPorts = (node.shodan?.ports ?? []).filter(p => !webPorts.some(w => w.port === p));
 
   // Every screenshot this host carries: the primary page, any per-port captures, and the
-  // ffuf/feroxbuster discovered-page shots. A dedicated Shots tab appears only when there are 2+.
+  // ffuf/feroxbuster discovered-page shots. A dedicated Screen tab appears only when there are 2+.
   const allShots = useMemo(() => {
     const out: { file: string; label: string; status?: number | null }[] = [];
     if (node.screenshot) out.push({ file: node.screenshot, label: node.value, status: node.http_status });
@@ -310,7 +383,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
   }, [node]);
 
   const TABS: [DossierTab, string, number | null][] = [['overview', 'Overview', null]];
-  if (allShots.length > 1) TABS.push(['shots', 'Shots', allShots.length]);
+  if (allShots.length > 1) TABS.push(['shots', 'Screen', allShots.length]);
   TABS.push(['cves', 'CVEs', cves.length || null], ['scans', 'Scans', null],
     ['commands', 'Commands', null], ['notes', 'Notes', null]);
   const siteType = (node.operator_type || '').trim() || node.ai_type?.type || '';
@@ -536,14 +609,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
 
         {tab === 'commands' && <DossierHistory engId={engId} node={node} />}
 
-        {tab === 'notes' && (
-          node.notes ? (
-            <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '12px 14px',
-              background: 'var(--bg-surface)', color: 'var(--text-secondary)', fontSize: 13, whiteSpace: 'pre-wrap' }}>{node.notes}</div>
-          ) : (
-            <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No operator notes on this host yet. Use <b>✎ Edit → Note</b> to add one.</div>
-          )
-        )}
+        {tab === 'notes' && <NotesEditor engId={engId} node={node} onChanged={onChanged} />}
       </div>
     </Modal>
   );
@@ -1885,7 +1951,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       {/* screenshot lightbox — click outside the image (or Esc) to close */}
       {shot && (
         <div onClick={() => setShot(null)} style={{
-          position: 'fixed', inset: 0, zIndex: 1000 /* --z-modal */, display: 'flex', flexDirection: 'column',
+          // Above the dossier <Modal> (--z-modal:1000) that launches it, or the screenshot opens
+          // BEHIND the still-open dossier. --z-lightbox (1050) sits above the modal, below toasts.
+          position: 'fixed', inset: 0, zIndex: 'var(--z-lightbox)' as unknown as number, display: 'flex', flexDirection: 'column',
           // Anchor to the top and reserve a banner-clearing gap (scales with zoom / viewport)
           // so the app header never crops the top of the screenshot.
           alignItems: 'center', justifyContent: 'flex-start', gap: 10,
