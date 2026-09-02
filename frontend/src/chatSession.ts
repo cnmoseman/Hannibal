@@ -139,13 +139,24 @@ function connect(): void {
     // in-flight turn and tell the operator to reload to re-authenticate, then STOP the
     // reconnect loop. All other codes settle + reconnect as before.
     if (e.code === 1008) {
+      // Null the socket so a later ensureConnected() can retry once the cookie is
+      // restored (ensureConnected no-ops while `ws` is truthy, even if dead).
+      ws = null;
       const last = state.messages[state.messages.length - 1];
-      const base = (last?.role === 'assistant' && last?.streaming)
-        ? state.messages.slice(0, -1) : state.messages;
-      commitMessages(
-        [...base, { id: newMsgId(), ts: Date.now(), role: 'assistant',
-          content: '[Auth] Session not authorized — reload the page to re-authenticate.' }],
-        { sending: false });
+      const alreadyWarned = last?.role === 'assistant'
+        && typeof last.content === 'string' && last.content.startsWith('[Auth]');
+      // Post the notice only when it adds signal: not on a deliberate cancel (Stop /
+      // switch) and not if it's already the last message (avoid piling up on retries).
+      if (!cancelled && !alreadyWarned) {
+        const base = (last?.role === 'assistant' && last?.streaming)
+          ? state.messages.slice(0, -1) : state.messages;
+        commitMessages(
+          [...base, { id: newMsgId(), ts: Date.now(), role: 'assistant',
+            content: '[Auth] Session not authorized — reload the page to re-authenticate.' }],
+          { sending: false });
+      } else {
+        setState({ sending: false });
+      }
       return;
     }
     interruptInFlight();

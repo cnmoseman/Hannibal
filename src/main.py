@@ -200,6 +200,38 @@ def _seed_if_empty() -> None:
         log.info("Seeded sample engagement: %s", eid)
 
 
+_access_log_redaction_installed = False
+
+
+def _install_access_log_redaction() -> None:
+    """Add a filter to uvicorn's access logger that redacts the bootstrap token from
+    the request line (GET /api/auth/bootstrap?k=<token>). The token is a long-lived
+    credential and the access log reaches a far wider audience (stdout/journald, shipped
+    logs, CI, a screen-share) than the 0600 data/api_token file. Idempotent, and
+    defensive: if a log record is not the expected string-tuple it no-ops."""
+    global _access_log_redaction_installed
+    if _access_log_redaction_installed:
+        return
+    import re
+
+    class _RedactBootstrapToken(logging.Filter):
+        _pat = re.compile(r"([?&]k=)[^&\s\"']+")
+
+        def filter(self, record: logging.LogRecord) -> bool:
+            try:
+                if record.args:
+                    record.args = tuple(
+                        self._pat.sub(r"\1[REDACTED]", a) if isinstance(a, str) else a
+                        for a in record.args
+                    )
+            except Exception:
+                pass
+            return True
+
+    logging.getLogger("uvicorn.access").addFilter(_RedactBootstrapToken())
+    _access_log_redaction_installed = True
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Hannibal",
@@ -232,6 +264,11 @@ def create_app() -> FastAPI:
     # kill-switch is honored live.
     from src.api.auth import register_auth_middleware, router as auth_router
     register_auth_middleware(app, get_config)
+
+    # Keep the bootstrap token out of uvicorn's access log. Installed HERE (create_app)
+    # rather than only in run() so it also applies when the app is launched directly
+    # (`uvicorn src.main:app`, gunicorn, a systemd ExecStart) and not just via `hannibal`.
+    _install_access_log_redaction()
 
     # API routers
     app.include_router(engagement.router)
@@ -323,31 +360,10 @@ app = create_app()
 def run() -> None:
     """Console entry point (`hannibal` / `uv run hannibal`): start the server
     using host/port from config.yaml."""
-    import logging
-    import re
     import uvicorn
     cfg = get_config()
-
-    # Keep the one-time bootstrap token (GET /api/auth/bootstrap?k=<token>) out of
-    # uvicorn's access log. It is a long-lived credential and the access log reaches a
-    # far wider audience (stdout/journald, shipped log files, CI output, a screen-share)
-    # than the 0600 data/api_token file it was hardened to. Defensive: if the log record
-    # is not the expected (…, path, …) string tuple, this no-ops rather than raising.
-    class _RedactBootstrapToken(logging.Filter):
-        _pat = re.compile(r"([?&]k=)[^&\s\"']+")
-
-        def filter(self, record: logging.LogRecord) -> bool:
-            try:
-                if record.args:
-                    record.args = tuple(
-                        self._pat.sub(r"\1[REDACTED]", a) if isinstance(a, str) else a
-                        for a in record.args
-                    )
-            except Exception:
-                pass
-            return True
-
-    logging.getLogger("uvicorn.access").addFilter(_RedactBootstrapToken())
+    # Access-log token redaction is installed in create_app() so it applies to every
+    # launch path (including `uvicorn src.main:app`), not only this entrypoint.
     uvicorn.run("src.main:app", host=cfg.server.host, port=cfg.server.port, reload=False)
 
 

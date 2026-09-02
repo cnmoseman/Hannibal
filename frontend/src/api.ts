@@ -1977,16 +1977,22 @@ export async function updateOperatorSettings(name: string): Promise<OperatorSett
 // ── Local API auth: is this browser carrying a valid hb_auth cookie? ──────────
 // The credential is a same-origin HttpOnly cookie, so nothing here reads/sends a
 // token — we only ask the server whether the cookie we already carry is valid.
-// Returns false on any error (unreachable / older build) so the boot gate shows.
+// A real HTTP response (200 {authenticated} or a non-ok status) is authoritative and
+// returns immediately. Only NETWORK failures are retried briefly, so a transient hiccup
+// at boot (server still starting / a dropped request) doesn't wrongly show the Unlock
+// gate to an already-authenticated operator. Persistent failure falls back to false.
 export async function getAuthStatus(): Promise<boolean> {
-  try {
-    const r = await fetch(`${BASE}/auth/status`, { credentials: 'same-origin' });
-    if (!r.ok) return false;
-    const j = await r.json();
-    return !!j.authenticated;
-  } catch {
-    return false;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      const r = await fetch(`${BASE}/auth/status`, { credentials: 'same-origin' });
+      if (!r.ok) return false;
+      const j = await r.json();
+      return !!j.authenticated;
+    } catch {
+      if (attempt < 3) await new Promise(res => setTimeout(res, 400));
+    }
   }
+  return false;
 }
 
 // ── Vault: per-session passphrase unlock for encrypted credentials ────────────

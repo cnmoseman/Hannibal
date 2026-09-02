@@ -5,8 +5,12 @@ page via DNS-rebinding) could drive it. This adds two defense layers in one HTTP
 middleware plus one WebSocket helper:
 
   L1  Host allowlist (anti-DNS-rebinding). Every request — even the tokenless SPA
-      shell and asset routes — must carry a loopback Host header. This is the ONLY
-      rebinding guard those unauthenticated routes get.
+      shell and asset routes — must carry a loopback Host header, so a page whose
+      hostname rebinds to a public name is rejected. Note this does NOT make the
+      tokenless routes un-reachable cross-origin: a page can embed http://127.0.0.1
+      directly (Host: 127.0.0.1 passes). Those routes are safe because they carry no
+      secrets and the sensitive routes still require L2 + SameSite — the Host check
+      specifically defeats rebinding, it is not a blanket cross-origin gate.
   L2  Token check (anti-local-process). Protected paths must present a valid
       `hb_auth` cookie whose value is the persisted plaintext API token.
 
@@ -26,15 +30,23 @@ from pathlib import Path
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
+from src.database import anchor_path
+
 log = logging.getLogger(__name__)
 
 COOKIE_NAME = "hb_auth"
-TOKEN_FILE = Path("data/api_token")
+# Anchor to the REPO ROOT, not the process CWD, so a launch from a different directory
+# (systemd WorkingDirectory, a different launcher) resolves the SAME token file that
+# run.sh minted and printed — a CWD-relative path would generate a divergent token and
+# 401 the operator's bootstrap link. Mirrors src/database.py's anchor_path() rationale.
+TOKEN_FILE = Path(anchor_path("data/api_token"))
 _MAX_AGE = 31536000  # one year
 
 # The live token, read-or-generated once at startup and held for constant-time
 # compares. An env override (HANNIBAL_API_TOKEN) always wins over the file.
 _api_token: str | None = None
+# Latch so the fail-closed "no token configured" error logs once, not per request.
+_warned_no_token: bool = False
 
 # Paths under /api that are reachable WITHOUT a token (the bootstrap grant + the
 # status probe). Everything else under /api/ needs the cookie.
@@ -59,13 +71,30 @@ def ensure_api_token() -> str:
         _api_token = env.strip()
         return _api_token
     if TOKEN_FILE.exists():
-        _api_token = TOKEN_FILE.read_text(encoding="utf-8").strip()
-        return _api_token
-    # Generate + persist. data/ is gitignored; create it if missing and write the
-    # file with owner-only perms so no other local user can read the token.
+        existing = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if existing:
+            _api_token = existing
+            return _api_token
+        # Empty / truncated file (crash mid-write, disk-full, an operator `touch`).
+        # Do NOT cache the empty value — that would fail-close login forever with no
+        # self-heal; fall through and regenerate over it.
+    # Generate + persist. data/ is gitignored; create it if missing and write the file
+    # with owner-only perms so no other local user can read the token. O_EXCL guards a
+    # concurrent first-run (run.sh mints in one process, the server lifespan in another):
+    # the loser re-reads the winner's token instead of O_TRUNC-clobbering it, so the
+    # printed bootstrap link always matches the running server's token.
     TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
     token = secrets.token_urlsafe(32)
-    fd = os.open(str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        fd = os.open(str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        existing = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if existing:
+            _api_token = existing
+            return _api_token
+        # Raced against a process that created-but-not-yet-wrote, or an empty file: take
+        # it over with a plain (truncating) write so we still end up with a valid token.
+        fd = os.open(str(TOKEN_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, token.encode("utf-8"))
     finally:
@@ -91,10 +120,17 @@ def token_matches(candidate: str | None) -> bool:
     FAIL CLOSED: if the stored token is empty/None, deny everything and log at
     ERROR — a misconfigured server must never authenticate anyone.
     """
+    global _warned_no_token
     stored = get_api_token()
     if not stored:
-        log.error("API auth fail-closed: no API token is configured; denying request")
+        # Log ONCE, not per-request: while fail-closed every incoming request (incl. the
+        # SPA polling /api/auth/status) would otherwise emit an ERROR line and flood the
+        # journal. Reset the latch once a token reappears so a later loss logs again.
+        if not _warned_no_token:
+            log.error("API auth fail-closed: no API token is configured; denying all requests")
+            _warned_no_token = True
         return False
+    _warned_no_token = False
     if not candidate:
         return False
     return hmac.compare_digest(candidate.encode("utf-8"), stored.encode("utf-8"))

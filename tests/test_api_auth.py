@@ -65,6 +65,20 @@ def test_empty_env_token_is_treated_as_unset(monkeypatch):
     assert c.get("/api/tools/health").status_code == 200
 
 
+def test_empty_token_file_self_heals(monkeypatch, tmp_path):
+    # A 0-byte / truncated token file (crash mid-write, an operator `touch`) must NOT
+    # cache the empty value and fail-close login forever — it regenerates over it.
+    import src.api.auth as auth
+    f = tmp_path / "api_token"
+    f.write_text("")
+    monkeypatch.setattr(auth, "TOKEN_FILE", f)
+    monkeypatch.delenv("HANNIBAL_API_TOKEN", raising=False)
+    monkeypatch.setattr(auth, "_api_token", None)
+    tok = auth.ensure_api_token()
+    assert tok and len(tok) > 20
+    assert f.read_text().strip() == tok  # a fresh token was written over the empty file
+
+
 def test_is_loopback_host_edge_cases():
     from src.api.auth import is_loopback_host as f
     # False-accept guard: a spoofed ":port.suffix" must not strip down to "localhost".
