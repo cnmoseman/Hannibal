@@ -205,18 +205,21 @@ def test_failed_run_waits_full_cadence_and_closes_run_row(db):
 # ── hard kill-switch regression ─────────────────────────────────────────────────
 
 def test_kill_switch_disables_scheduled_tick_and_loop(db, monkeypatch):
-    """HANNIBAL_DISABLE_SCHEDULER=1 is a hard off: a scheduled tick returns 'disabled' and the
+    """HANNIBAL_DISABLE_SCHEDULER=1 is a hard off: EVERY rescan trigger returns 'disabled' and the
     poll loop returns immediately without entering the poll cycle. Guards against a future
-    refactor silently breaking the early-return."""
+    refactor silently letting a manual/coalesced rescan bypass the early-return."""
     monkeypatch.setenv("HANNIBAL_DISABLE_SCHEDULER", "1")
     scheduler.set_schedule("e1", enabled=True, cadence_secs=3600)
 
     async def must_not_run(*a, **k):
         raise AssertionError("scheduler ran a tick despite the kill-switch")
 
-    r = asyncio.run(scheduler.run_engagement_rescan(
-        "e1", trigger="scheduled", quiet_fn=must_not_run, loud_fn=must_not_run))
-    assert r == {"status": "disabled"}
+    # the kill-switch blocks scheduled, manual (HTTP /run) AND coalesced reruns — all run the same
+    # loud machinery, so none may slip past the documented hard-off.
+    for trig in ("scheduled", "manual", "coalesced"):
+        r = asyncio.run(scheduler.run_engagement_rescan(
+            "e1", trigger=trig, quiet_fn=must_not_run, loud_fn=must_not_run))
+        assert r["status"] == "disabled"
 
     # the loop returns promptly (never enters the infinite poll cycle)
     async def run_loop():

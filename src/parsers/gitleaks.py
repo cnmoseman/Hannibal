@@ -20,21 +20,10 @@ from __future__ import annotations
 from typing import Any
 
 from src.parsers.common import Target, load_json
-
-
-def _redact(secret: str) -> str:
-    """Mask a matched secret so it stays identifiable but is never disclosed.
-
-    Local copy of the webscan.secret_scan.redact contract (kept here so the
-    parser package does not import the webscan/http stack). A short value shows
-    only its first and last character; a longer one shows a 4-char head, a
-    3-char tail, and its length — never the middle."""
-    s = (secret or "").strip()
-    if not s:
-        return "…"
-    if len(s) <= 10:
-        return (s[0] + "…" + s[-1]) if len(s) > 2 else "…"
-    return f"{s[:4]}…{s[-3:]} ({len(s)} chars)"
+# Shared, dependency-light redactor — one source of truth for secret masking, so this
+# parser's contract can never drift from the webscan scanner's (and it pulls in no
+# webscan/http stack). See src/common/redact.py.
+from src.common.redact import redact as _redact
 
 
 def _get(d: dict, *keys: str) -> Any:

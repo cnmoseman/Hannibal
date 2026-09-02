@@ -50,8 +50,10 @@ LoudFn = Callable[[str, object, list, object, object], Awaitable[None]]
 
 
 def scheduler_disabled() -> bool:
-    """Hard kill-switch. When HANNIBAL_DISABLE_SCHEDULER=1 the loop never runs and every tick
-    no-ops — the unattended-scanning hazard is off by a single env var."""
+    """Hard kill-switch. When HANNIBAL_DISABLE_SCHEDULER=1 the loop never starts AND every
+    rescan is refused — scheduled, coalesced, and manual (the HTTP /run surface) alike — so
+    the env var is a true single-switch off for ALL scheduler-driven loud scanning, not just
+    the automatic timer."""
     return os.getenv("HANNIBAL_DISABLE_SCHEDULER") == "1"
 
 
@@ -306,8 +308,11 @@ async def run_engagement_rescan(engagement_id: str, *, trigger: str = "scheduled
     """Run one rescan for an engagement, overlap-guarded. A second call while one is already
     running for the same engagement returns immediately (skipped_overlap) and coalesces into a
     single rerun after the in-flight one finishes — never a concurrent double-run."""
-    if scheduler_disabled() and trigger == "scheduled":
-        return {"status": "disabled"}
+    # Honour the kill-switch for EVERY trigger (scheduled / coalesced / manual). A manual POST
+    # /run or a coalesced rerun runs the same loud incremental-scan machinery, so the documented
+    # hard-off must stop them too — otherwise the HTTP surface silently bypasses it.
+    if scheduler_disabled():
+        return {"status": "disabled", "trigger": trigger}
     with _lock:
         if engagement_id in _inflight:
             _pending.add(engagement_id)

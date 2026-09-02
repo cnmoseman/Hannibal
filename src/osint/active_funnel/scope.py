@@ -56,5 +56,11 @@ class ScopeGate:
     def allows(self, value: str) -> bool:
         """True if `value` (host or IP) is in authorized scope. Deny-wins, then fail-closed
         when the scope is unconfigured, then in-scope membership — all via the canonical
-        Scope so the funnel and command gate never diverge."""
+        Scope so the funnel and command gate never diverge.
+
+        Cost note: a hostname check is pure (suffix/CIDR match, no I/O). The ONLY I/O path is an
+        IP value under a domain-only scope with `resolve_dns_expansion` on — it may resolve the
+        scope domains to see if the IP is one they point at. That lookup is per-domain memoized
+        (TTL cache) and 1.5s timeout-bounded in a daemon thread, so across a hot per-host loop it
+        costs at most one bounded lookup per scope domain, then cache hits — not a per-host query."""
         return self.scope.allows(_clean_host(value))

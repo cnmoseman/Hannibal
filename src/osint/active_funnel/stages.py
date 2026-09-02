@@ -168,9 +168,12 @@ async def run_resolve(funnel: Funnel, *, resolve: Optional[Resolve] = None,
                 node.data["cname"] = cname               # dangling-CNAME takeover input
             else:
                 # Clear a stale CNAME on re-resolve: a host whose dangling CNAME was removed
-                # between rescans must lose it here, or run_takeover keeps flagging the fixed
-                # host as a takeover (a false positive in the continuous-monitoring loop).
+                # between rescans must lose it here. Also drop any prior takeover finding — it
+                # was predicated on that CNAME, and a now-CNAME-less host never enters the
+                # run_takeover cohort (which selects on `cname`), so this is the ONLY place a
+                # fixed takeover can reconcile to a withdrawal in the continuous-monitoring loop.
                 node.data.pop("cname", None)
+                node.data.pop("takeover", None)
         return node, [ip] if ip else []
 
     async for node, ips in _as_completed(one(n) for n in nodes):
@@ -203,7 +206,11 @@ async def run_takeover(funnel: Funnel, *, check_fn: Optional[TakeoverCheck] = No
     Enrich-only: never advances or eliminates — a takeover is a FINDING, not a stage gate.
     `check_fn(host, cname)` is injected in tests (no network); the default runs
     ``takeover.check`` with a governor-paced HTTPS fetch, feeding back the CNAME already
-    resolved at RESOLVE so no second DNS query is issued. `only` scopes to a hand-picked subset."""
+    resolved at RESOLVE so no second DNS query is issued. `only` scopes to a hand-picked subset.
+    `rerun` is accepted for signature parity with the other stage runners but is intentionally
+    unused: takeover is enrich-only and re-sweeps the full alive-with-CNAME cohort on every run,
+    so there is no ready-vs-reached distinction to switch on (a fixed takeover reconciles via the
+    CNAME clear in run_resolve, not by re-scoping this cohort)."""
     from src.osint import takeover
     if only is not None:
         only_set = {v for v in only}

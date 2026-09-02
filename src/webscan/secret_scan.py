@@ -23,6 +23,7 @@ from typing import Awaitable, Callable, Optional
 from urllib.parse import urljoin
 
 from src.osint import http_client
+from src.common.redact import redact
 
 # category -> compiled pattern. Ordered most-specific first so a JWT isn't also a "token=".
 SECRET_PATTERNS: list[tuple[str, "re.Pattern[str]"]] = [
@@ -50,14 +51,6 @@ _SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "b
               ".next", ".cache", "vendor", ".idea", ".vscode"}
 _MAX_FILE_BYTES = 1_000_000
 _MAX_FILES = 5000
-
-
-def redact(secret: str) -> str:
-    """Mask a matched secret so it's identifiable but not disclosed."""
-    s = secret.strip()
-    if len(s) <= 10:
-        return s[0] + "…" + s[-1] if len(s) > 2 else "…"
-    return f"{s[:4]}…{s[-3:]} ({len(s)} chars)"
 
 
 def redact_text(text: str) -> str:

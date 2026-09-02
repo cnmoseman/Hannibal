@@ -130,16 +130,22 @@ async def test_batch_respects_stage_step_cap_budget():
 
 
 async def test_batch_stops_on_failure_threshold_in_submission_order():
-    """Consecutive failures fold in submission order; hitting the threshold stops the run ERROR
-    and drops the remaining batch events."""
+    """Consecutive failures fold in submission order; hitting the threshold stops the run ERROR.
+    The whole batch already executed concurrently, so every result is still folded (findings/
+    facts/step counts preserved) rather than dropped, and one terminal stop marker — tagged with
+    the command that tripped the threshold — is appended last."""
     ex = _Exec(exit_code=1)
     cmds = [f"tool{c} {IN}" for c in "abc"]
     run = _run(select_batch=_batch(cmds), execute=ex, failure_threshold=2,
                tools=[_tool(f"tool{c}") for c in "abc"])
     events = await run.step_batch()
     assert run.status == RunStatus.ERROR and run.stop_reason == "repeated_failures"
-    assert [e.command for e in events][-1] == f"toolb {IN}"     # stopped at the 2nd failure
-    assert f"toolc {IN}" not in [e.command for e in events]     # remainder dropped
+    # every already-executed command is folded — nothing dropped (the bug was dropping toolc)
+    executed = [e.command for e in events if e.kind == "executed"]
+    assert executed == [f"toola {IN}", f"toolb {IN}", f"toolc {IN}"]
+    assert run.step_count == 3                                  # all three really ran → all counted
+    # terminal stop marker last, carrying the command that tripped the threshold (the 2nd failure)
+    assert events[-1].command == f"toolb {IN}" and events[-1].status == RunStatus.ERROR
 
 
 # ---- halt teardown: the regression the verifier caught -----------------------

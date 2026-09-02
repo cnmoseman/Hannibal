@@ -456,6 +456,7 @@ class AutopilotRun:
                      self.config.step_cap - self.step_count)
 
         prefix: list[str] = []
+        scope_blocked: Optional[str] = None
         for cand in candidates:
             if len(prefix) >= budget:
                 break
@@ -466,22 +467,42 @@ class AutopilotRun:
             if classify(cand, tools=self._tool_list()).tier == 2:  # tier gate — Tier-2 stops fan-out
                 break
             if not scope_gate.check_scope(cand, self.config.scope_json).allowed:  # scope gate — every command
+                scope_blocked = cand   # remember it so its authorization pause isn't lost below
                 break
             prefix.append(cand)
 
-        # Exactly one eligible command: it is already lint-clean, Tier-1 and in-scope (the builder
-        # stops at the first that is not), so run it DIRECTLY via the shared gate chokepoint. Do
-        # NOT discard it and re-enter step() — that would spend a SECOND LLM selection call on the
-        # dominant data-dependent single-command path (the W3/W4 efficiency regression).
-        if len(prefix) == 1:
-            return [await self._gate_and_run(prefix[0], "llm", stage)]
         # Nothing eligible (first candidate was Tier-2 / scope-blocked / lint-flagged, or the
         # selector returned none / DONE): the serial step() produces the correct pause / advance /
-        # DONE event. The chainer was already probed above and deferred, so step()'s re-probe is a
-        # harmless no-op (it mutates `seen` only when it returns a command).
+        # DONE event (a scope-blocked FIRST candidate pauses there). The chainer was already probed
+        # above and deferred, so step()'s re-probe is a harmless no-op (it mutates `seen` only when
+        # it returns a command).
         if not prefix:
             return [await self.step()]
-        return await self._run_parallel(prefix)
+
+        # Run the eligible prefix: exactly one command goes DIRECTLY through the shared gate
+        # chokepoint (do NOT re-enter step() and spend a SECOND LLM selection call on the dominant
+        # single-command path — the W3/W4 efficiency regression); >= 2 fan out concurrently.
+        if len(prefix) == 1:
+            events = [await self._gate_and_run(prefix[0], "llm", stage)]
+        else:
+            events = await self._run_parallel(prefix)
+
+        # A scope-blocked candidate sitting BEHIND the eligible prefix must still raise the operator
+        # scope-authorization pause (parity with the serial _run_command path) rather than vanish —
+        # unless running the prefix already drove the run terminal or into a pause.
+        if (scope_blocked is not None
+                and not _terminal(self.status)
+                and self.status != RunStatus.PAUSED_CONFIRM):
+            sc = scope_gate.check_scope(scope_blocked, self.config.scope_json)
+            if not sc.allowed:
+                self._pending_command = scope_blocked
+                self._pause_kind = "scope"
+                self._blocked_hosts = list(sc.blocked_targets)
+                self.status = RunStatus.PAUSED_CONFIRM
+                events.append(StepEvent(kind="paused", status=self.status, stage=stage,
+                                        command=scope_blocked, reason=sc.reason,
+                                        pause_kind="scope", blocked_hosts=list(sc.blocked_targets)))
+        return events
 
     async def _run_parallel(self, commands: list[str]) -> list[StepEvent]:
         """Execute an already-gated (lint-clean, Tier-1, in-scope) batch concurrently, bounded by
@@ -506,6 +527,9 @@ class AutopilotRun:
             results[i] = result
 
         events: list[StepEvent] = []
+        threshold_hit = False
+        trip_cmd = None
+        trip_result = None
         for i in range(len(commands)):
             command = commands[i]
             result = results[i]
@@ -522,12 +546,15 @@ class AutopilotRun:
                 continue
             if exit_code != 0:
                 self._consecutive_failures += 1
-                if self._consecutive_failures >= self.config.failure_threshold:
-                    ev = self._stop(RunStatus.ERROR, "repeated_failures")
-                    ev.command = command
-                    ev.result = result
-                    events.append(ev)
-                    break  # drop the remaining batch events — the run is terminal
+                # The whole batch ALREADY executed concurrently — these commands can't be un-run.
+                # So keep folding every result (findings, facts, step counts) rather than dropping
+                # the rest on a mid-fold break; that would silently lose the output of loud scans
+                # that already hit the target and under-count what actually ran. Record that the
+                # run is terminal and emit ONE stop marker after the fold.
+                if not threshold_hit and self._consecutive_failures >= self.config.failure_threshold:
+                    threshold_hit = True
+                    trip_cmd = command
+                    trip_result = result
             else:
                 self._consecutive_failures = 0
                 # Same fact chokepoint as the serial path — a fact produced by a BATCHED command
@@ -536,6 +563,11 @@ class AutopilotRun:
             events.append(StepEvent(kind="executed", status=self.status, stage=self.stage,
                                     command=command, tier=cls.tier, result=result,
                                     selected_by="llm"))
+        if threshold_hit:
+            stop_ev = self._stop(RunStatus.ERROR, "repeated_failures")
+            stop_ev.command = trip_cmd
+            stop_ev.result = trip_result
+            events.append(stop_ev)
         return events
 
     async def confirm(self) -> StepEvent:
