@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import asyncio
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 import re
 import secrets
 import threading
@@ -1209,6 +1209,14 @@ def create_app() -> FastAPI:
                 _audit_ingest_locks[key] = lk
             return lk
 
+    def _db_ingest_lock(engagement_id: str, operator_id: str):
+        """Cross-WORKER companion to _audit_ingest_lock. The in-process lock above only serializes
+        threads within one worker; a Postgres store additionally takes a session-level advisory
+        lock so the read-tip -> seq -> INSERT section serializes across worker PROCESSES too (the
+        multi-worker half of R1). The in-memory store is single-process and needs nothing."""
+        adv = getattr(store, "advisory_lock", None)
+        return adv(engagement_id, operator_id) if adv is not None else nullcontext()
+
     def require_lead(request: Request,
                      creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
         """HTTP Basic against NAMED lead accounts (not the shared viewer cred). The
@@ -2125,26 +2133,35 @@ def create_app() -> FastAPI:
         # compute_tip used above — so the stored chain tip is bit-for-bit the signed tip
         # (the badge can later re-verify the persisted signature against the stored chain).
         # Hold the per-(eng,op) ingest lock across read-tip -> assign seq -> INSERT so two
-        # concurrent pushes for the same operator can't compute the same seq and collide.
-        with _audit_ingest_lock(engagement_id, operator_id):
-            chain = store.operator_audit_chain(engagement_id, operator_id)
-            seen = store.operator_audit_fingerprints(engagement_id, operator_id)
-            new_rows: list[dict] = []
-            for e in raw_entries:
-                if not isinstance(e, dict):
-                    continue
-                row = operator_audit_mod.normalize_row(e)
-                fp = operator_audit_mod.entry_fingerprint(engagement_id, row)
-                if fp in seen:
-                    continue  # replay / duplicate — the chain is immutable once written
-                seen.add(fp)
-                ae = operator_audit_mod.append_entry(chain, operator_id, row)
-                new_rows.append({
-                    **row, "engagement_id": engagement_id, "operator_id": operator_id,
-                    "fingerprint": fp, "seq": ae.seq, "payload_hash": ae.payload_hash,
-                    "prev_hash": ae.prev_hash, "entry_hash": ae.entry_hash,
-                })
-            accepted = store.add_operator_audit(new_rows)
+        # concurrent pushes for the same operator can't compute the same seq and collide. The
+        # in-process lock covers threads in this worker; _db_ingest_lock adds a Postgres advisory
+        # lock so the guarantee also holds across worker PROCESSES (multi-worker; R1). That whole
+        # section is synchronous and, under the advisory lock, may BLOCK on another worker; run it
+        # in the threadpool so a contended lock never parks THIS worker's event loop (F2). The
+        # locks serialize it identically whether it runs on the loop or in a worker thread.
+        def _ingest_locked() -> int:
+            with _audit_ingest_lock(engagement_id, operator_id), \
+                    _db_ingest_lock(engagement_id, operator_id):
+                chain = store.operator_audit_chain(engagement_id, operator_id)
+                seen = store.operator_audit_fingerprints(engagement_id, operator_id)
+                new_rows: list[dict] = []
+                for e in raw_entries:
+                    if not isinstance(e, dict):
+                        continue
+                    row = operator_audit_mod.normalize_row(e)
+                    fp = operator_audit_mod.entry_fingerprint(engagement_id, row)
+                    if fp in seen:
+                        continue  # replay / duplicate — the chain is immutable once written
+                    seen.add(fp)
+                    ae = operator_audit_mod.append_entry(chain, operator_id, row)
+                    new_rows.append({
+                        **row, "engagement_id": engagement_id, "operator_id": operator_id,
+                        "fingerprint": fp, "seq": ae.seq, "payload_hash": ae.payload_hash,
+                        "prev_hash": ae.prev_hash, "entry_hash": ae.entry_hash,
+                    })
+                return store.add_operator_audit(new_rows)
+
+        accepted = await run_in_threadpool(_ingest_locked)
 
         # Persist + mirror the verified signature AFTER the entries are stored (D4/D5).
         # Both are bound to the tip the signature covered; the mirror publish is best-

@@ -11,15 +11,7 @@ It stores what `core/` computes; it never re-derives merge/idempotency/audit
 logic. psycopg (v3), synchronous, over a bounded connection pool (a connection
 borrowed per operation) — no longer one shared connection behind a global lock.
 
-TWO P0 CONSTRAINTS baked into this design, to lift before real load:
-  * SEQ-ASSIGNED WRITES STILL NEED A DB-SIDE GUARD BEFORE >1 WORKER. Independent
-    DB ops now run concurrently via the pool, but the audit writers whose `seq` is
-    computed in app.py (read chain-tip, then INSERT here) are not yet serialized in
-    the DB, so with multiple workers/threads two concurrent same-(engagement,
-    operator) batches can compute the same seq and collide on the `audit_chain` /
-    `operator_audit` PK. Raising workers requires a per-(engagement,operator)
-    advisory lock spanning read-tip + insert (see add_operator_audit) — a change
-    that reaches into app.py's seq assignment, so it is deliberately left out here.
+ONE P0 CONSTRAINT baked into this design, to lift before real load:
   * O(N) PER PUSH. The `aggregates` getter SELECTs every findings_agg row and the
     setter upserts the whole merged map, so a push costs O(table), not O(batch) —
     fine for prototype volumes, a quadratic cliff for a long engagement. Fix is to
@@ -34,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import zlib
 from contextlib import contextmanager
 from typing import Any
 
@@ -259,6 +252,23 @@ class _ConnectionPool:
             _safe_close(conn)
 
 
+# Namespace for our Postgres advisory locks (the high key of the two-int4 form), so a lock we
+# take can never collide with another advisory-lock user in the same database. Value is a fixed
+# positive int4 ("HAC1"); the low key is derived per (engagement, operator).
+_ADVISORY_NS = 0x48414331
+
+
+def _advisory_keys(engagement_id: str, operator_id: str) -> tuple[int, int]:
+    """Map (engagement_id, operator_id) to the (int4, int4) key pair for pg_advisory_lock.
+    Deterministic and collision-namespaced: the high key is our constant namespace, the low key
+    is crc32 of the pair folded into signed-int4 range (Postgres advisory keys are signed)."""
+    raw = f"{engagement_id}\x00{operator_id}".encode("utf-8")
+    low = zlib.crc32(raw) & 0xFFFFFFFF
+    if low >= 0x80000000:          # fold to signed int4 [-2^31, 2^31)
+        low -= 0x100000000
+    return _ADVISORY_NS, low
+
+
 # --------------------------------------------------------------------------- #
 # PgStore
 # --------------------------------------------------------------------------- #
@@ -311,6 +321,41 @@ class PgStore:
             with conn.transaction():
                 with conn.cursor() as cur:
                     yield cur
+
+    @contextmanager
+    def advisory_lock(self, engagement_id: str, operator_id: str):
+        """Cluster-wide serialization for the audit read-tip -> assign-seq -> INSERT section,
+        lifting the multi-worker half of R1. The in-process ingest lock in app.py only serializes
+        threads inside ONE worker; with >1 worker two processes can still read the same chain tip,
+        compute the same seq and collide on the audit PK. This holds a Postgres SESSION-level
+        advisory lock keyed on (engagement, operator) on a dedicated pooled connection for the
+        whole block, so a second worker's push for the SAME operator blocks here until release,
+        while distinct (eng, op) pairs hash to different keys and never wait on each other.
+
+        Holds one connection for the duration; the guarded reads/writes borrow their own, so the
+        pool must allow >= 2 checkouts (default maxsize is 10 — fine). Session-scoped (not xact)
+        so it spans the multiple autocommit statements of the section; a dropped session releases
+        it server-side, so a failed unlock is non-fatal."""
+        k1, k2 = _advisory_keys(engagement_id, operator_id)
+        with self._pool.connection() as conn:
+            with conn.cursor() as cur:
+                # ::int4 casts pin the two-arg overload. Postgres has pg_advisory_lock(int,int)
+                # and (bigint) but NOT (bigint,bigint); if psycopg adapts the keys as bigint the
+                # call would fail to resolve and 500 every push, so cast explicitly.
+                cur.execute("SELECT pg_advisory_lock(%s::int4, %s::int4)", (k1, k2))
+            try:
+                yield
+            finally:
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT pg_advisory_unlock(%s::int4, %s::int4)", (k1, k2))
+                except Exception:
+                    # Unlock failed on a possibly-still-live session: DROP the connection rather
+                    # than return it to the pool still holding the lock (which would wedge this
+                    # (eng,op) key forever). Closing the session releases the lock server-side.
+                    _log.debug("pg_advisory_unlock failed; closing connection to release lock",
+                               exc_info=True)
+                    _safe_close(conn)
 
     def close(self) -> None:
         self._pool.close()
@@ -835,13 +880,14 @@ class PgStore:
         return {r["fingerprint"] for r in rows}
 
     def add_operator_audit(self, rows: list[dict]) -> int:
-        # SINGLE WRITER (the module's --workers 1 constraint applies here too). seq is
-        # app-assigned from the chain tip read just before this call, so the ON CONFLICT
-        # arbiter is the fingerprint index (dedup a replay); a genuinely-new row is a
-        # fresh seq. With >1 worker two concurrent same-(engagement, operator) batches
-        # could compute the same seq and collide on the PRIMARY KEY (a gap-free chain
-        # rules out a BIGSERIAL) — the F4 concurrency gap. Lift with a per-(eng,op)
-        # advisory lock around read-tip + insert before raising workers.
+        # seq is app-assigned from the chain tip read just before this call, so the ON CONFLICT
+        # arbiter is the fingerprint index (dedup a replay); a genuinely-new row is a fresh seq.
+        # Two concurrent same-(engagement, operator) batches could otherwise compute the same seq
+        # and collide on the PRIMARY KEY (a gap-free chain rules out a BIGSERIAL). The app.py
+        # /v1/audit handler now wraps read-tip -> assign-seq -> this INSERT in BOTH the in-process
+        # ingest lock AND PgStore.advisory_lock (a Postgres session advisory lock keyed on
+        # (eng,op)), so the section is serialized across threads AND worker processes — the F4
+        # multi-worker gap is closed. Distinct operators still ingest concurrently.
         added = 0
         for r in rows:
             res = self._all(
