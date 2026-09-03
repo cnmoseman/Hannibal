@@ -113,8 +113,13 @@ class Scope:
     extra_ips: list[str]    # individual IPs not covered by a CIDR
     time_window: Optional[dict]  # {"start": ISO, "end": ISO} or None
     resolve_dns: bool = True      # resolve scope domains to IPs so scanning an authorized
-                                  # domain's own A-record is in scope; set
-                                  # resolve_dns_expansion:false to harden against rebinding/CDN
+                                  # domain's own A-record is in scope. parse_scope sets a smart
+                                  # default (opt-in when an explicit IP scope is drawn, on for
+                                  # domain-only); non-public resolved IPs are rejected unless...
+    allow_private_expansion: bool = False  # ...this is set (an INTERNAL engagement): then a scope
+                                  # domain may resolve to an RFC1918/CGNAT host. Loopback,
+                                  # link-local (incl. cloud metadata), multicast and unspecified
+                                  # stay blocked even so — those are never a legit scan target.
     deny_domains: list[str] = field(default_factory=list)   # carve-outs that always win
     deny_cidrs: list = field(default_factory=list)          # denied networks that always win
 
@@ -192,14 +197,26 @@ def parse_scope(scope_json) -> Scope:
                               + [x for x in raw_deny if _is_bare_ip(x)])
 
     time_window = data.get("time_window")
-    # DNS-based scope expansion is ON by default: scanning the IP an authorized domain resolves
-    # to is the same authorized host, and domain-only engagements rely on it. It can be turned
-    # OFF per engagement (resolve_dns_expansion:false) to harden against DNS rebinding / shared-
-    # CDN records admitting an out-of-scope IP (audit S7 — made configurable, safe default kept).
-    resolve_dns = bool(data.get("resolve_dns_expansion", True))
+    # DNS-based scope expansion: scanning the IP an authorized DOMAIN resolves to counts as the
+    # same authorized host. Smart default (audit S7): an engagement that draws an explicit IP
+    # boundary (any CIDR or bare IP in scope) defaults expansion OFF — opt-in — so a DNS-rebinding
+    # or shared-CDN record can't silently widen that boundary; a DOMAIN-ONLY engagement defaults
+    # ON, since resolving its domains is the only way its hosts get scanned by IP. An explicit
+    # resolve_dns_expansion overrides either way. Independently of this flag, expansion NEVER
+    # admits a non-public IP (see _ip_matches_scope_domains) — the classic rebinding/SSRF pivot
+    # is always blocked.
+    has_explicit_ip_scope = bool(cidrs or extra_ips)
+    _rd = data.get("resolve_dns_expansion")
+    resolve_dns = bool(_rd) if _rd is not None else (not has_explicit_ip_scope)
+    # Internal engagement opt-in (audit S7 / F3): when set, DNS expansion may reach RFC1918/CGNAT
+    # hosts (a domain-only internal engagement resolving dc01.corp.local -> 10.x). Off by default
+    # so a normal external engagement still can't be rebound to internal space.
+    allow_private_expansion = bool(data.get("allow_private_expansion")
+                                   or data.get("internal_engagement"))
 
     return Scope(cidrs=cidrs, domains=domains, extra_ips=extra_ips,
                  time_window=time_window, resolve_dns=resolve_dns,
+                 allow_private_expansion=allow_private_expansion,
                  deny_domains=deny_domains, deny_cidrs=deny_cidrs)
 
 
@@ -255,13 +272,60 @@ def _resolve_domain_ips(domain: str) -> frozenset[str]:
     return frozen
 
 
+# Carrier-grade NAT (RFC 6598): `ipaddress` does NOT classify 100.64/10 as private on any current
+# Python (3.13 included), so DNS expansion must check it explicitly to treat it as non-public.
+_CGNAT4 = ipaddress.ip_network("100.64.0.0/10")
+
+
+def _ip_is_public_routable(ip_str: str) -> bool:
+    """True only for a globally-routable public IP. Excludes private (RFC1918 + CGNAT 100.64/10),
+    loopback, link-local (which includes 169.254.169.254 cloud metadata), reserved, multicast and
+    the unspecified address — exactly the targets a DNS-rebinding record points at to pivot inward.
+    """
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    if (ip.is_private or ip.is_loopback or ip.is_link_local
+            or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+        return False
+    if isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT4:
+        return False
+    return True
+
+
+def _ip_allowed_for_expansion(ip_str: str, allow_private: bool) -> bool:
+    """Whether a DNS-resolved IP may widen scope. Public IPs always may. When the engagement is
+    explicitly internal (`allow_private`), RFC1918/CGNAT hosts may too — but loopback, link-local
+    (incl. cloud metadata), multicast and the unspecified address are NEVER admitted via expansion,
+    internal or not: a scope domain rebinding to those is the SSRF/infra pivot the guard exists for.
+    """
+    if _ip_is_public_routable(ip_str):
+        return True
+    if not allow_private:
+        return False
+    try:
+        ip = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return False
+    return True  # RFC1918 / CGNAT under a deliberate internal engagement
+
+
 def _ip_matches_scope_domains(ip_str: str, scope: Scope) -> bool:
     """True if the target IP is one that an authorized domain resolves to.
 
-    Gated behind the engagement's explicit opt-in (default OFF): with it off, resolving a
-    scope domain never widens the authorized IP set, so DNS rebinding / shared-CDN records
-    can't admit an out-of-scope IP (audit S7)."""
+    Gated behind the engagement's DNS-expansion setting (smart default in parse_scope: opt-in
+    when an explicit IP boundary is drawn, on for domain-only engagements). With it off, resolving
+    a scope domain never widens the authorized IP set. A resolved NON-PUBLIC IP is admitted only
+    when the engagement is explicitly internal (`allow_private_expansion`, and even then loopback/
+    link-local/metadata stay blocked — see _ip_allowed_for_expansion); otherwise it is the classic
+    DNS-rebinding / SSRF pivot and is refused (audit S7). Explicitly scoped internal IPs always pass
+    via _ip_in_scope; this guard only limits DNS-derived expansion."""
     if not scope.resolve_dns:
+        return False
+    if not _ip_allowed_for_expansion(ip_str, scope.allow_private_expansion):
         return False
     for d in scope.domains:
         host = d[2:] if d.startswith("*.") else d
