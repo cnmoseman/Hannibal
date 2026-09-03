@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { Engagement, AuditEntry } from '../types';
 import {
   addTargetsToEngagement, advanceFunnelStage, buildCveDb, bulkSelectFunnel, classifyFunnelTypes, correlateFunnelVersionCves, cveDbStatus, enrichFunnelCveSeverity, enrichFunnelShodan, funnelCsvUrl, funnelXlsxUrl, funnelHtmlUrl, funnelNodeAction, getFunnel,
@@ -65,6 +65,38 @@ const STEP_STAGES = ['resolve', 'liveness', 'visual', 'fingerprint'] as const;
 const PROFILES = ['paranoid', 'sneaky', 'polite', 'normal', 'aggressive'];
 
 const MONO = 'var(--font-mono)';
+
+// Alive-table windowing: rows mounted per reveal step. Rows are memoized (NodeRow), but a
+// thousand-host funnel still costs a thousand mounted <tr>s; render a page at a time and grow
+// as the sentinel scrolls into view. Select-all / counts still operate over the FULL filtered
+// list — only the DOM render is capped.
+const RENDER_PAGE = 200;
+
+// A sentinel table row that fires onReveal when it nears the bottom of the scroll box, so the
+// alive host table grows a page at a time instead of mounting every row up front.
+function RevealRow({ rootRef, onReveal, remaining, colSpan }: {
+  rootRef: { current: HTMLDivElement | null }; onReveal: () => void; remaining: number; colSpan: number;
+}) {
+  const ref = useRef<HTMLTableCellElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      entries => { if (entries.some(e => e.isIntersecting)) onReveal(); },
+      { root: rootRef.current ?? null, rootMargin: '400px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [onReveal, rootRef]);
+  return (
+    <tr>
+      <td ref={ref} colSpan={colSpan} style={{ padding: '10px 8px', textAlign: 'center',
+        color: 'var(--text-muted)', fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
+        Loading {remaining.toLocaleString()} more…
+      </td>
+    </tr>
+  );
+}
 
 // A thin vertical rule that separates the toolbar's weight groups (primary · populate · enrich).
 function TbDiv() {
@@ -250,8 +282,8 @@ function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
 // Compact metric tile that matches the CVE badge chrome — a bordered box with a big mono
 // number, a small uppercase label, and a full-width colour bar. Greys out when inactive so the
 // Priority / Findings / CVE cells all read as one family. Renders a <button> when clickable.
-function MetricBox({ value, label, color, active, title, onClick }: {
-  value: ReactNode; label: string; color: string; active: boolean; title?: string; onClick?: () => void;
+function MetricBox({ value, label, color, active, title, onClick, fill }: {
+  value: ReactNode; label: string; color: string; active: boolean; title?: string; onClick?: () => void; fill?: number;
 }) {
   const boxStyle: CSSProperties = {
     display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56,
@@ -266,7 +298,15 @@ function MetricBox({ value, label, color, active, title, onClick }: {
         <span style={{ fontFamily: MONO, fontSize: 16, fontWeight: 600, lineHeight: 1, color: active ? color : 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{value}</span>
         <span style={{ fontSize: 9, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{label}</span>
       </span>
-      <span style={{ display: 'flex', height: 4, borderRadius: 3, background: active ? color : 'var(--border)' }} />
+      {typeof fill === 'number' ? (
+        // Proportional score fill (e.g. Priority 0–100): the filled portion is `fill` of the
+        // full width on a muted track, so a 75 reads as a ~3/4-filled bar at a glance.
+        <span style={{ display: 'flex', height: 4, borderRadius: 3, background: 'var(--border)', overflow: 'hidden' }}>
+          <span style={{ width: `${Math.max(0, Math.min(1, fill)) * 100}%`, background: active ? color : 'var(--text-muted)', borderRadius: 3 }} />
+        </span>
+      ) : (
+        <span style={{ display: 'flex', height: 4, borderRadius: 3, background: active ? color : 'var(--border)' }} />
+      )}
     </>
   );
   return onClick
@@ -855,6 +895,12 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   const [dossier, setDossier] = useState<{ node: FunnelNode; tab: DossierTab } | null>(null);   // V1 click-through host codex
   const [xlsxScope, setXlsxScope] = useState<'selected' | 'live' | 'eliminated' | 'all'>('all');
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'priority', dir: 'desc' });
+  // Alive-table windowing-lite (see RENDER_PAGE): cap mounted rows, reveal more on scroll. The cap
+  // is reset render-phase (keyed on list identity, below) rather than in an effect, so switching
+  // engagements or re-sorting after scrolling never mounts a stale-size window or double-paints.
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
+  const [renderCap, setRenderCap] = useState(RENDER_PAGE);
+  const revealMore = useCallback(() => setRenderCap(c => c + RENDER_PAGE), []);
   const [expandedClusters, setExpandedClusters] = useState<Set<string>>(new Set());
   // Which host rows have the per-host Scan panel expanded (independent of the funnel run-lock).
   const [scanExpanded, setScanExpanded] = useState<Set<string>>(new Set());
@@ -883,6 +929,21 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     setHostFilter('');
     setElimSel(new Set());
   }
+
+  // Reset the render window + shift-select anchor whenever the LIST IDENTITY changes (engagement,
+  // filter, or sort) — render-phase, React's sanctioned "reset on change" pattern, so a re-sort
+  // after scrolling doesn't first paint the old (large) window in the new order then trim it.
+  const listId = `${engId} ${hostFilter} ${sort.key} ${sort.dir}`;
+  const prevListId = useRef(listId);
+  if (prevListId.current !== listId) {
+    prevListId.current = listId;
+    setRenderCap(RENDER_PAGE);
+    stepAnchor.current = null;   // a re-ordered/filtered list invalidates the numeric anchor
+  }
+  // Snap the scroll box to the top of the new ordering (best-priority rows) on any identity change.
+  useLayoutEffect(() => {
+    if (scrollBoxRef.current) scrollBoxRef.current.scrollTop = 0;
+  }, [listId]);
 
   // Tracks the engagement currently shown, so an in-flight getFunnel() that resolves
   // AFTER the operator switches engagements can be dropped instead of painting one
@@ -1389,6 +1450,11 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   // so shift-select must read the LIVE list (not the array captured when that row last rendered),
   // else a row inserted after the anchor is silently missed from the range.
   visibleAliveRef.current = visibleAlive;
+  // Windowing-lite: mount only the first `renderCap` filtered rows; the RevealRow sentinel grows
+  // the cap as it scrolls into view. rowIdx is a slice-from-0 index, so it still lines up with
+  // visibleAlive for shift-select. Reset to page one whenever the list identity changes.
+  const renderedAlive = renderCap < visibleAlive.length ? visibleAlive.slice(0, renderCap) : visibleAlive;
+  const moreCount = visibleAlive.length - renderedAlive.length;
   // Select-all state for the leading step-selection column (over the visible, non-duplicate rows).
   const allStepSel = visibleAlive.length > 0 && visibleAlive.every(n => n.selected);
   const someStepSel = visibleAlive.some(n => n.selected);
@@ -1755,9 +1821,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           eliminated bucket and the funnel rail are untouched. */}
       {seeded && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>FILTER</span>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>SEARCH</span>
           <input type="text" value={hostFilter} onChange={e => setHostFilter(e.target.value)}
-            placeholder="host · title · tech · status · owner…" aria-label="Filter hosts"
+            placeholder="host · ip · title · tech · status…" aria-label="Search hosts"
             style={{ fontFamily: MONO, fontSize: 'var(--text-base)', padding: '3px 8px', width: 'auto', minWidth: 260,
               background: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4 }} />
           {filterActive && (
@@ -1765,7 +1831,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: MONO }}>
                 {visibleAlive.length} of {visibleAliveAll.length} shown
               </span>
-              <Button variant="ghost" size="sm" onClick={() => setHostFilter('')} title="Clear the filter">✕ Clear</Button>
+              <Button variant="ghost" size="sm" onClick={() => setHostFilter('')} title="Clear the search">✕ Clear</Button>
             </>
           )}
         </div>
@@ -1777,7 +1843,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           reachable way to scroll to them). minWidth keeps the columns readable so the box
           scrolls horizontally instead of crushing them. */}
       {seeded && (
-        <div style={{ overflow: 'auto', maxHeight: '60vh' }}>
+        <div ref={scrollBoxRef} style={{ overflow: 'auto', maxHeight: '60vh' }}>
           <table style={{ width: '100%', minWidth: 1150, borderCollapse: 'collapse', fontSize: 'var(--text-base)' }}>
             <thead>
               <tr style={{ textAlign: 'left', color: 'var(--text-muted)', fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
@@ -1806,7 +1872,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               </tr>
             </thead>
             <tbody>
-              {visibleAlive.map((n, rowIdx) => {
+              {renderedAlive.map((n, rowIdx) => {
                 const members = membersByRep.get(n.value) ?? [];
                 const open = expandedClusters.has(n.value);
                 const scanOpen = scanExpanded.has(n.value);
@@ -1865,6 +1931,9 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                   </Fragment>
                 );
               })}
+              {moreCount > 0 && (
+                <RevealRow rootRef={scrollBoxRef} onReveal={revealMore} remaining={moreCount} colSpan={9} />
+              )}
             </tbody>
           </table>
           {alive.length === 0 && <div className="empty-state">All hosts eliminated — check the bucket below.</div>}
@@ -2989,7 +3058,8 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
       </td>
       <td style={{ padding: '4px 8px', whiteSpace: 'nowrap', verticalAlign: 'top' }} title={priorityTitle}>
         <MetricBox value={scored ? n.score : '—'} label="PRI"
-          color={scored ? scoreColor(n.score!) : 'var(--text-muted)'} active={scored} />
+          color={scored ? scoreColor(n.score!) : 'var(--text-muted)'} active={scored}
+          fill={scored ? n.score! / 100 : undefined} />
       </td>
       <td style={{ padding: '4px 8px', verticalAlign: 'top' }}>
         <MetricBox value={n.findings ?? 0} label="FIND" color="var(--red)" active={!!n.findings}

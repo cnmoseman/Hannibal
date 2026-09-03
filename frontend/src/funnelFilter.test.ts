@@ -36,6 +36,16 @@ describe('nodeMatchesFilter', () => {
     expect(nodeMatchesFilter(node({ http_status: undefined }), '403')).toBe(false);
   });
 
+  it('matches the resolved IP and PTR, not only the host value', () => {
+    // Regression: a domain that resolves to a 192.x address must surface on a "192" query,
+    // not just bare-IP rows whose value IS the address.
+    const n = node({ value: 'portal.barca-logistics.example', ip: '192.0.2.20', ptr: 'edge-20.cdn.example' });
+    expect(nodeMatchesFilter(n, '192')).toBe(true);
+    expect(nodeMatchesFilter(n, '192.0.2.20')).toBe(true);
+    expect(nodeMatchesFilter(n, 'edge-20')).toBe(true);
+    expect(nodeMatchesFilter(n, '10.0')).toBe(false);
+  });
+
   it('matches site type, owner and stage', () => {
     const n = node({ operator_type: 'Login Portal', net_org: 'Acme Corp', stage: 'fingerprint' });
     expect(nodeMatchesFilter(n, 'login')).toBe(true);
