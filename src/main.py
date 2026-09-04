@@ -152,15 +152,27 @@ async def lifespan(app: FastAPI):
         from src.scheduler import scheduler_loop
         _scheduler_task = asyncio.create_task(scheduler_loop())
 
+    # Team Server auto-sync (bidirectional): when the CP connection is enabled + auto_sync is on,
+    # a background loop pushes this instance's findings up and pulls teammates' findings down on a
+    # timer, so the team view stays current with no manual button. HARD-OFF via
+    # HANNIBAL_DISABLE_TEAM_SYNC. No LLM calls, so no token cost. Never blocks startup.
+    _team_sync_task = None
+    if os.getenv("HANNIBAL_DISABLE_TEAM_SYNC") == "1":
+        log.info("Team auto-sync disabled (HANNIBAL_DISABLE_TEAM_SYNC=1)")
+    elif "pytest" not in sys.modules:      # never spin the loop inside a test run
+        from src.team_server.autosync import team_autosync_loop
+        _team_sync_task = asyncio.create_task(team_autosync_loop())
+
     log.info("Server ready on http://%s:%d", cfg.server.host, cfg.server.port)
     yield
 
-    if _scheduler_task is not None:
-        _scheduler_task.cancel()
-        try:
-            await _scheduler_task
-        except (asyncio.CancelledError, Exception):
-            pass
+    for _task in (_scheduler_task, _team_sync_task):
+        if _task is not None:
+            _task.cancel()
+            try:
+                await _task
+            except (asyncio.CancelledError, Exception):
+                pass
     tool_registry.stop_watcher()
     skill_registry.stop_watcher()
     log.info("Hannibal shut down")

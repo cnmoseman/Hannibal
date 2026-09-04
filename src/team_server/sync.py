@@ -11,7 +11,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
-from src import findings_store
+from src import findings_store, team_findings_store
 from src.config import CommandPostConfig
 from src.database import get_conn
 from src.findings_store import _fp
@@ -20,6 +20,11 @@ from src.team_server import audit_tip
 from src.team_server.client import PushClient, PushError
 
 BATCH = 500
+
+# Per-finding ceiling on the pulled `data` blob (a teammate carrier finding can carry a
+# ~160KB host blob incl. a screenshot thumbnail); over this the blob is dropped to '{}' on
+# ingest, keeping the metadata, so the local mirror can't be bloated by many carriers.
+_MAX_TEAM_DATA_BYTES = 262144
 
 # Local finding-row keys folded into the CP `data` blob — everything the wire form
 # doesn't carry as a top-level field, so the operator's enrichment reaches the CP.
@@ -577,10 +582,39 @@ def fetch_deconfliction(cfg: CommandPostConfig,
         return client.pull_deconfliction(engagement_id)
 
 
-def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
+def push_all_meta(cfg: CommandPostConfig) -> int:
+    """Push engagement metadata (name/type/phase) for ALL local engagements to the CP in ONE
+    client, best-effort per engagement. The auto-sync sweep calls this ONCE per sweep so the
+    meta fan-out is decoupled from any single engagement's findings push (a per-engagement
+    run_once with push_meta=True would otherwise redo the whole fan-out N times → O(N^2)).
+    Never raises — a config problem or a transport failure yields a count and no exception."""
+    if _config_problem(cfg):
+        return 0
+    n = 0
+    try:
+        with _client_for(cfg) as client:
+            for _meid, _meta in _read_all_engagement_meta():
+                try:
+                    client.push_meta(cfg.operator_id, _meid, _meta)
+                    n += 1
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return n
+
+
+def run_once(cfg: CommandPostConfig, engagement_id: str, *,
+             push_meta: bool = True, push_audit: bool = True) -> SyncResult:
     """Push this engagement's findings + command log to the CP, persist the result to
     ts_sync_state, and return it. Never raises — every failure (config, DB read, or a
-    push error) lands in SyncResult.ok/message so the route returns a clean payload."""
+    push error) lands in SyncResult.ok/message so the route returns a clean payload.
+
+    push_meta / push_audit default True (the manual-button behavior). The background auto-sync
+    loop passes push_meta=False on all but one engagement per sweep (the meta fan-out covers ALL
+    engagements, so doing it once per sweep avoids O(N^2) meta round-trips), and push_audit=False
+    when the local audit log is unchanged since the last push (the full log is re-read + re-signed
+    each time it's sent, so re-sending an unchanged log every minute is pure waste)."""
     res = SyncResult()
     problem = _config_problem(cfg)
     if problem:
@@ -623,11 +657,12 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
             # name + type/phase badges — and UNCONDITIONALLY (even with zero findings). FULLY
             # best-effort PER engagement: a read miss, a 403 (not enrolled for that id), or any
             # push error is swallowed and never fails the accepted findings push below.
-            for _meid, _meta in _read_all_engagement_meta():
-                try:
-                    client.push_meta(cfg.operator_id, _meid, _meta)
-                except Exception:
-                    pass
+            if push_meta:
+                for _meid, _meta in _read_all_engagement_meta():
+                    try:
+                        client.push_meta(cfg.operator_id, _meid, _meta)
+                    except Exception:
+                        pass
 
             for batch in _chunk(wire, BATCH):
                 r = client.push(cfg.operator_id, engagement_id, batch)
@@ -652,7 +687,7 @@ def run_once(cfg: CommandPostConfig, engagement_id: str) -> SyncResult:
             # Signing is best-effort inside build_tip_sig: a missing/unsupported key yields
             # tip_sig=None and the batch pushes UNSIGNED rather than failing.
             try:
-                entries = _read_full_audit(engagement_id)
+                entries = _read_full_audit(engagement_id) if push_audit else []
                 if entries:
                     tip_sig = audit_tip.build_tip_sig(
                         engagement_id, cfg.operator_id, entries, cfg.client_key)
@@ -727,4 +762,144 @@ def get_status(engagement_id: str) -> dict | None:
 
 def result_payload(res: SyncResult) -> dict:
     """SyncResult → JSON-safe dict for the route response."""
+    return asdict(res)
+
+
+# ── Team Findings PULL (bidirectional sync, the DOWN half) ────────────────────
+# Fetch the CP's merged cross-operator findings for an engagement and mirror them into the
+# read-only `team_findings` table so this operator can SEE what teammates found. This path is
+# strictly separate from the push path above: it writes ONLY team_findings (never `findings`)
+# and calls no push verb, so a pulled teammate finding can never echo back under this cert.
+
+
+@dataclass
+class PullResult:
+    pulled: int = 0             # rows the CP returned
+    stored: int = 0            # rows written to the local mirror
+    withdrawn: int = 0         # of the stored rows, how many are CP-withdrawn (shown marked)
+    skipped_oversize: int = 0  # rows whose oversized data blob was trimmed to '{}'
+    ok: bool = False
+    message: str = ""
+
+
+def _wire_to_team_finding(engagement_id: str, d: dict) -> dict | None:
+    """Inverse of _finding_to_wire for the PULL path: a CP aggregate payload (the _agg_to_dict
+    shape) → a team_findings mirror row (native lists + a pre-serialized, size-guarded data_json
+    string). Returns None for a non-dict or a row with no fingerprint (the identity). The `data`
+    blob is size-guarded: a teammate carrier finding can carry a ~160KB host blob, so a blob over
+    _MAX_TEAM_DATA_BYTES is dropped to '{}' (metadata kept) and flagged via '_oversize' so the
+    driver can report how many were trimmed. engagement_id is taken from the pull argument, never
+    the payload, so a row can't be mislabeled onto another engagement."""
+    if not isinstance(d, dict):
+        return None
+    fp = d.get("fingerprint")
+    if not fp:
+        return None
+    data = d.get("data")
+    if not isinstance(data, dict):
+        data = {}
+    data_json = json.dumps(data, separators=(",", ":"), default=str)
+    # Measure BYTES, not code points, against the byte ceiling. (json.dumps defaults to
+    # ensure_ascii=True so the two are equal today, but encode() makes the intent explicit and
+    # stays correct if a non-ASCII serialization is ever introduced.)
+    oversize = len(data_json.encode("utf-8")) > _MAX_TEAM_DATA_BYTES
+    if oversize:
+        data_json = "{}"
+
+    def _slist(v):
+        return [str(x) for x in v] if isinstance(v, list) else []
+
+    return {
+        "fingerprint": str(fp),
+        "source": d.get("source") or "",
+        "severity": d.get("severity") or "info",
+        "title": d.get("title") or "",
+        "asset": d.get("asset") or "",
+        "reported_by": _slist(d.get("reported_by")),
+        "first_seen": d.get("first_seen") or "",
+        "last_seen": d.get("last_seen") or "",
+        "promoted": bool(d.get("promoted")),
+        "withdrawn": bool(d.get("withdrawn")),
+        "withdrawn_by": _slist(d.get("withdrawn_by")),
+        "lead_withdrawn": bool(d.get("lead_withdrawn")),
+        "withdrawn_reason": d.get("withdrawn_reason") or "",
+        "data_json": data_json,
+        "_oversize": oversize,   # driver-only signal; the store ignores unknown keys
+    }
+
+
+def pull_team_findings(cfg: CommandPostConfig, engagement_id: str) -> PullResult:
+    """Pull the CP's merged cross-operator findings for an engagement and REPLACE the local
+    read-only mirror (team_findings) with the snapshot, so this operator's Hannibal shows what
+    teammates found. Never raises — every failure (config, transport, mapping, DB) lands in
+    PullResult.ok/message, mirroring run_once. Writes ONLY the team_findings mirror; it calls no
+    push verb and never touches the `findings` table, so pulled rows cannot echo back to the CP
+    under this operator's cert."""
+    res = PullResult()
+    # Empty engagement id first (never persist a ts_pull_state row keyed on '') — then the
+    # config guard, which has a real engagement_id to key its status row on.
+    if not engagement_id:
+        res.message = "engagement_id is required."
+        return res
+    problem = _config_problem(cfg)
+    if problem:
+        res.message = problem
+        _save_pull(engagement_id, res)
+        return res
+    try:
+        with _client_for(cfg) as client:
+            raw = client.pull_team_findings(engagement_id)
+        mapped = [m for m in (_wire_to_team_finding(engagement_id, d) for d in raw) if m]
+        res.pulled = len(raw)
+        res.skipped_oversize = sum(1 for m in mapped if m.get("_oversize"))
+        res.withdrawn = sum(1 for m in mapped if m.get("withdrawn"))
+        res.stored = team_findings_store.replace_engagement(engagement_id, mapped)
+        res.ok = True
+        res.message = (
+            f"Pulled {res.stored} team finding(s)"
+            + (f", {res.withdrawn} withdrawn" if res.withdrawn else "")
+            + (f", {res.skipped_oversize} oversize blob(s) trimmed"
+               if res.skipped_oversize else "")
+            + ".")
+    except PushError as e:
+        res.message = str(e)
+    except Exception as e:  # mapping / DB error → clean result, never a 500
+        res.message = f"Pull failed: {e}"
+    _save_pull(engagement_id, res)
+    return res
+
+
+def _save_pull(engagement_id: str, res: PullResult) -> None:
+    """Persist the last pull result to ts_pull_state. Best-effort: a DB error is swallowed so
+    the never-raises pull contract holds even if the status write fails."""
+    if not engagement_id:
+        return
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                "INSERT INTO ts_pull_state (engagement_id, last_pull_at, count, ok, message)"
+                " VALUES (?,?,?,?,?)"
+                " ON CONFLICT(engagement_id) DO UPDATE SET"
+                "  last_pull_at=excluded.last_pull_at, count=excluded.count,"
+                "  ok=excluded.ok, message=excluded.message",
+                (engagement_id, _now(), res.stored, 1 if res.ok else 0, res.message))
+    except Exception:
+        pass
+
+
+def get_pull_status(engagement_id: str) -> dict | None:
+    """Last persisted pull result for an engagement, or None if never pulled."""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT * FROM ts_pull_state WHERE engagement_id=?", (engagement_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["ok"] = bool(d["ok"])
+        return d
+
+
+def pull_result_payload(res: PullResult) -> dict:
+    """PullResult → JSON-safe dict for the route response."""
     return asdict(res)

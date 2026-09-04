@@ -2029,6 +2029,8 @@ export interface CpConfig {
   enabled: boolean; base_url: string; operator_id: string;
   client_cert: string; client_key: string; ca_cert: string; verify_tls: boolean;
   ca_fingerprint?: string;
+  auto_sync?: boolean; auto_sync_interval_seconds?: number;
+  auto_sync_active?: boolean;   // server-truth: auto_sync AND not the env kill-switch
 }
 export interface CpSyncResult {
   read: number; pushed: number; replayed: number; commands: number;
@@ -2169,4 +2171,60 @@ export async function tsGetDeconfliction(engagementId: string): Promise<CpDeconf
     throw new Error(e.detail ?? `Deconfliction fetch failed: ${r.status}`);
   }
   return (await r.json()).targets || [];
+}
+
+// ── Team Findings (bidirectional sync: pull teammates' findings DOWN) ─────────
+// A read-only local mirror of the Command Post's merged cross-operator findings for a
+// shared engagement, so this operator can SEE what teammates found (with reported_by
+// attribution). Refreshed by tsPullTeamFindings; the rows never enter this operator's own
+// findings/reports.
+export interface CpTeamFinding {
+  engagement_id: string; fingerprint: string; source: string; severity: string;
+  title: string; asset: string; reported_by: string[]; first_seen: string; last_seen: string;
+  promoted: boolean; withdrawn: boolean; withdrawn_by: string[]; lead_withdrawn: boolean;
+  withdrawn_reason: string; data: Record<string, unknown>; pulled_at: string;
+}
+
+export interface CpPullResult {
+  pulled: number; stored: number; withdrawn: number; skipped_oversize: number;
+  ok: boolean; message: string;
+}
+
+export interface CpPullStatus {
+  engagement_id: string; last_pull_at: string; count: number; ok: boolean; message: string;
+}
+
+// Pull the team's merged findings from the Command Post over mTLS and refresh the local
+// mirror. The driver never raises — a config/transport problem returns ok=false + message.
+export async function tsPullTeamFindings(engagementId: string): Promise<CpPullResult> {
+  const r = await fetch(`${BASE}/team-server/pull-findings`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Pull failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// The locally-mirrored teammate findings (read-only). Withdrawn rows are hidden unless
+// includeWithdrawn is set.
+export async function tsGetTeamFindings(
+  engagementId: string, includeWithdrawn = false,
+): Promise<CpTeamFinding[]> {
+  const q = `?engagement_id=${encodeURIComponent(engagementId)}`
+    + (includeWithdrawn ? '&include_withdrawn=true' : '');
+  const r = await fetch(`${BASE}/team-server/team-findings${q}`);
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Team findings fetch failed: ${r.status}`);
+  }
+  return (await r.json()).findings || [];
+}
+
+export async function tsGetPullStatus(engagementId: string): Promise<CpPullStatus | null> {
+  const r = await fetch(`${BASE}/team-server/pull-status?engagement_id=${encodeURIComponent(engagementId)}`);
+  if (!r.ok) throw new Error(`Pull status fetch failed: ${r.status}`);
+  return (await r.json()).pull ?? null;
 }

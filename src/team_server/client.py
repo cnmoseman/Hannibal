@@ -222,3 +222,19 @@ class PushClient:
             raise PushError(_friendly(e)) from e
         data = resp.json() if resp.content else {}
         return data.get("targets", []) if isinstance(data, dict) else []
+
+    def pull_team_findings(self, engagement_id: str | None = None) -> list[dict]:
+        """GET the merged cross-operator findings for an engagement this operator is enrolled
+        in: EVERY operator's findings for the engagement, aggregated by (engagement, fingerprint)
+        with reported_by attribution and withdrawal state, so this operator can SEE what
+        teammates found. Read-only; the CP gates visibility to the client cert's enrolled
+        engagements (and requires the engagement id). Mirrors pull_deconfliction — the CP peer
+        is GET /v1/team-findings (mTLS), NOT the browser-facing /v1/findings (Basic)."""
+        params = {"engagement_id": engagement_id} if engagement_id else None
+        try:
+            resp = self._ensure().get("/v1/team-findings", params=params)
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        data = resp.json() if resp.content else {}
+        return data.get("findings", []) if isinstance(data, dict) else []

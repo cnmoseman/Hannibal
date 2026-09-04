@@ -151,6 +151,13 @@ class CommandPostConfig(BaseModel):
     # Verify the CP's server cert against ca_cert. Keep True; only a trusted lab CA
     # should ever set this False (this channel carries findings + the command log).
     verify_tls: bool = True
+    # Auto-sync: when enabled AND connected, a background loop in the Hannibal server
+    # periodically PUSHES this instance's findings/commands/audit up and PULLS teammates'
+    # findings down for every local engagement, so the team view stays current with no manual
+    # button. Default on (turning it off restores the manual buttons). The interval is floored
+    # at 30s (see src/team_server/autosync.py) so it can never hammer the Command Post.
+    auto_sync: bool = True
+    auto_sync_interval_seconds: int = 60
 
 
 class AppConfig(BaseModel):

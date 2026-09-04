@@ -4,7 +4,9 @@ import {
   tsGetConfig, tsTestConnection, tsPushSync, tsGetSyncStatus,
   tsJoinCommandPost, tsGetAssignments, tsSetAssignmentStatus, tsGetDeconfliction,
   tsUpdateConfig, tsRotateCa, fetchOperatorSettings,
+  tsPullTeamFindings, tsGetTeamFindings, tsGetPullStatus,
   type CpConfig, type CpSyncStatus, type CpAssignment, type CpDeconflictTarget,
+  type CpTeamFinding, type CpPullStatus,
 } from '../api';
 import { toast } from '../toast';
 import { copyText } from '../clipboard';
@@ -38,6 +40,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [assignments, setAssignments] = useState<CpAssignment[]>([]);
   const [deconfliction, setDeconfliction] = useState<CpDeconflictTarget[]>([]);
   const [deconflictErr, setDeconflictErr] = useState<string | null>(null);
+  const [teamFindings, setTeamFindings] = useState<CpTeamFinding[]>([]);
+  const [teamFindingsErr, setTeamFindingsErr] = useState<string | null>(null);
+  const [showWithdrawn, setShowWithdrawn] = useState(false);
+  const [pullingFindings, setPullingFindings] = useState(false);
+  const [pullStatus, setPullStatus] = useState<CpPullStatus | null>(null);
 
   useEffect(() => {
     tsGetConfig()
@@ -75,14 +82,52 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   }, [cfg.enabled, cfg.base_url, engagement?.id]);
   useEffect(() => { loadDeconfliction(); }, [loadDeconfliction]);
 
-  // Poll both panels while connected so lead-directed work appears without a manual
-  // reload. Without this, My Assignments only refetches on a config change and Team
-  // Coverage only on an engagement switch, so a mid-session assignment stays invisible.
+  // Team Findings mirror: a READ-ONLY local view of teammates' findings, refreshed from the
+  // Command Post only when the operator clicks Pull (the local mirror doesn't change on its
+  // own, so it is read on mount/engagement-change/withdrawn-toggle, never polled). Same
+  // stale-response guard as the deconfliction map.
+  // Fetch the FULL mirror (including withdrawn) once and filter client-side, so the
+  // Show-withdrawn toggle stays reachable even when EVERY teammate finding is withdrawn
+  // (otherwise the toggle, gated on the visible list, would vanish and strand the rows).
+  const teamFindReq = useRef(0);
+  const loadTeamFindings = useCallback(() => {
+    if (!engagement) { setTeamFindings([]); setTeamFindingsErr(null); return; }
+    const seq = ++teamFindReq.current;
+    tsGetTeamFindings(engagement.id, true)
+      .then(f => { if (seq === teamFindReq.current) { setTeamFindings(f); setTeamFindingsErr(null); } })
+      .catch(e => { if (seq === teamFindReq.current) { setTeamFindings([]); setTeamFindingsErr(e instanceof Error ? e.message : String(e)); } });
+  }, [engagement?.id]);
+  useEffect(() => { loadTeamFindings(); }, [loadTeamFindings]);
+
+  const loadPullStatus = useCallback(() => {
+    if (!engagement) { setPullStatus(null); return; }
+    tsGetPullStatus(engagement.id).then(setPullStatus).catch(() => { /* never pulled */ });
+  }, [engagement?.id]);
+  useEffect(() => { loadPullStatus(); }, [loadPullStatus]);
+
+  const pullTeamFindings = async () => {
+    if (!engagement) return;
+    setPullingFindings(true); setError(null);
+    try {
+      const res = await tsPullTeamFindings(engagement.id);
+      if (res.ok) toast.success(res.message); else setError(res.message);
+      loadTeamFindings();
+      loadPullStatus();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setPullingFindings(false); }
+  };
+
+  // Poll while connected so lead-directed work AND the background auto-sync's results appear
+  // without a manual reload: assignments + the deconfliction map, plus the push status and the
+  // team-findings mirror the server's auto-sync loop refreshes on its own timer.
   useEffect(() => {
     if (!cfg.enabled || !cfg.base_url) return;
-    const id = setInterval(() => { loadAssignments(); loadDeconfliction(); }, 30000);
+    const id = setInterval(() => {
+      loadAssignments(); loadDeconfliction(); loadStatus(); loadTeamFindings(); loadPullStatus();
+    }, 30000);
     return () => clearInterval(id);
-  }, [cfg.enabled, cfg.base_url, loadAssignments, loadDeconfliction]);
+  }, [cfg.enabled, cfg.base_url, loadAssignments, loadDeconfliction, loadStatus,
+      loadTeamFindings, loadPullStatus]);
 
   const setAssignStatus = async (id: number, status: string) => {
     try {
@@ -133,6 +178,17 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     finally { setBusy(false); }
   };
 
+  // Auto-sync toggle: on = the server background loop pushes + pulls on a timer (no manual
+  // button); off = fall back to the manual Push / Pull buttons.
+  const setAutoSyncOn = async (on: boolean) => {
+    setBusy(true); setError(null);
+    try {
+      setCfg(await tsUpdateConfig({ auto_sync: on }));
+      toast.success(on ? 'Auto-sync on — pushing + pulling on a timer' : 'Auto-sync off — use the manual buttons');
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
   const setVerify = async (on: boolean) => {
     setBusy(true); setError(null); setReach(null);   // verification change invalidates any prior reach result
     try {
@@ -174,6 +230,19 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     : !cfg.enabled ? 'disconnected · sync paused'
     : 'configured · test to confirm';
 
+  // The mirror is fetched in full (incl. withdrawn); split it here so the Show-withdrawn
+  // toggle stays reachable even when every teammate finding is withdrawn.
+  const teamHasWithdrawn = teamFindings.some(f => f.withdrawn);
+  const visibleTeamFindings = showWithdrawn ? teamFindings : teamFindings.filter(f => !f.withdrawn);
+
+  // Auto-sync is effectively running only when connected (active) AND the server reports it is
+  // actually on (config toggle AND not the env kill-switch — auto_sync_active is server-truth).
+  // When it is, the manual Push/Pull buttons hide in favour of a status line; when the env
+  // kill-switch is set the server reports auto_sync_active=false, so the manual buttons return
+  // and the "auto-syncing" indicator never lies. syncInterval mirrors the backend 30s floor.
+  const autoSync = active && cfg.auto_sync_active !== false && cfg.auto_sync !== false;
+  const syncInterval = Math.max(30, cfg.auto_sync_interval_seconds || 60);
+
   return (
     <div style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
       {error && (
@@ -211,15 +280,28 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-4)' }}>
-          <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !active}>
-            {pushing ? 'Pushing…' : 'Push findings'}
-          </Button>
+          {autoSync ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO,
+              fontSize: 'var(--text-sm)', color: 'var(--green)' }}>
+              <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--green)' }} />
+              auto-syncing every {syncInterval}s
+            </span>
+          ) : (
+            // Manual fallback (auto-sync off): the explicit Push button.
+            <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !active}>
+              {pushing ? 'Pushing…' : 'Push findings'}
+            </Button>
+          )}
           <Button variant="secondary" size="sm" onClick={test} disabled={testing || !configured}>{testing ? 'Testing…' : 'Test connection'}</Button>
           {configured && cfg.enabled && (
             <Button variant="ghost" size="sm" onClick={() => setEnabled(false)} disabled={busy}>{busy ? 'Working…' : 'Disconnect'}</Button>
           )}
           {configured && !cfg.enabled && (
             <Button variant="primary" size="sm" onClick={() => setEnabled(true)} disabled={busy}>{busy ? 'Working…' : 'Reconnect'}</Button>
+          )}
+          {configured && cfg.enabled && (
+            <Toggle checked={cfg.auto_sync !== false} onChange={setAutoSyncOn} disabled={busy}
+              label="Auto-sync" description="Push + pull automatically on a timer" />
           )}
           {engagement && <Button variant="ghost" size="sm" onClick={() => copyText(engagement.id, 'Engagement id copied')}>Copy engagement id</Button>}
           {syncStatus?.last_push_at && (
@@ -230,7 +312,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         </div>
         {!engagement && (
           <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: 'var(--space-2)' }}>
-            Select an engagement to push its findings.
+            {autoSync ? 'Select an engagement to sync.' : 'Select an engagement to push its findings.'}
           </div>
         )}
         {reach && (
@@ -381,6 +463,80 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           )}
         </Card>
       </div>
+
+      {/* Team Findings — a READ-ONLY mirror of what teammates found on this engagement,
+          pulled from the Command Post. Visibility-only: these never enter this operator's
+          own findings or reports. reported_by chips attribute each finding to its author(s). */}
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginBottom: 'var(--space-2)' }}>
+          <SectionLabel>Team Findings</SectionLabel>
+          <span style={{ flex: 1 }} />
+          {engagement && teamHasWithdrawn && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO,
+              fontSize: 'var(--text-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', cursor: 'pointer' }}>
+              <input type="checkbox" checked={showWithdrawn} onChange={e => setShowWithdrawn(e.target.checked)} />
+              Show withdrawn
+            </label>
+          )}
+          {!autoSync && (
+            <Button variant="secondary" size="sm" onClick={pullTeamFindings} disabled={pullingFindings || !engagement || !active}>
+              {pullingFindings ? 'Pulling…' : 'Pull team findings'}
+            </Button>
+          )}
+        </div>
+        <Card padding="var(--space-4)">
+          {!engagement ? (
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+              Select an engagement to see what teammates found.
+            </div>
+          ) : teamFindingsErr ? (
+            <div data-nogreek style={{ fontSize: 'var(--text-sm)', color: 'var(--red)' }}>{teamFindingsErr}</div>
+          ) : visibleTeamFindings.length === 0 ? (
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
+              {teamHasWithdrawn
+                ? 'All teammate findings for this engagement are withdrawn — toggle “Show withdrawn” to view them.'
+                : pullStatus?.last_pull_at
+                  ? 'No teammate findings for this engagement yet.'
+                  : autoSync ? `Auto-syncing every ${syncInterval}s — teammates’ findings will appear here.`
+                    : active ? 'Click “Pull team findings” to fetch what teammates found.'
+                      : configured ? 'Reconnect, then pull team findings.'
+                        : 'Configure the connection first.'}
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              {visibleTeamFindings.map(f => (
+                <div key={f.fingerprint} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap',
+                  padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
+                  opacity: f.withdrawn ? 0.55 : 1 }}>
+                  <SeverityDot severity={f.severity} />
+                  <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)',
+                    textDecoration: f.withdrawn ? 'line-through' : 'none' }}>{f.title || '(untitled)'}</span>
+                  {f.asset && <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{f.asset}</span>}
+                  {f.withdrawn && (
+                    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
+                      letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
+                      withdrawn{f.withdrawn_reason ? ` · ${f.withdrawn_reason}` : ''}
+                    </span>
+                  )}
+                  {f.promoted && (
+                    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
+                      letterSpacing: '0.06em', color: 'var(--green)', border: '1px solid var(--green)', borderRadius: 'var(--radius-sm)', padding: '1px 6px' }}>promoted</span>
+                  )}
+                  <span style={{ flex: 1 }} />
+                  <div style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
+                    {f.reported_by.map(op => <OperatorChip key={op} operator={op} status="reported" />)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {pullStatus?.last_pull_at && (
+            <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 'var(--space-3)' }} data-nogreek>
+              last pulled {pullStatus.last_pull_at.slice(0, 16).replace('T', ' ')} · {visibleTeamFindings.length} shown
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }
@@ -420,6 +576,29 @@ function StatusBadge({ status }: { status: string }) {
     <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
       letterSpacing: '0.06em', color, border: `1px solid ${color}`, borderRadius: '99px', padding: '1px 8px' }}>
       {status.replace('_', ' ')}
+    </span>
+  );
+}
+
+// Severity → color, tiered on the theme palette (critical/high are the loud ones).
+function severityColor(sev: string): string {
+  const s = (sev || '').toLowerCase();
+  return s === 'critical' ? 'var(--red)'
+    : s === 'high' ? 'var(--orange)'
+    : s === 'medium' ? 'var(--purple-bright)'
+    : s === 'low' ? 'var(--text-secondary)'
+    : 'var(--text-muted)';
+}
+
+// A team finding's severity as a small colored dot + label. The label is a fixed vocabulary
+// (not operator data), so it isn't marked data-nogreek.
+function SeverityDot({ severity }: { severity: string }) {
+  const c = severityColor(severity);
+  return (
+    <span title={severity} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)',
+      fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.06em', color: c }}>
+      <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: c }} />
+      {severity || 'info'}
     </span>
   );
 }

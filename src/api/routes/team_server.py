@@ -24,6 +24,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from src import team_findings_store
 from src.config import get_config
 from src.team_server import sync
 from src.team_server.client import PushError
@@ -68,14 +69,23 @@ class CommandPostSettings(BaseModel):
     ca_cert: str = ""
     verify_tls: bool = True
     ca_fingerprint: str = ""   # SHA-256 of the pinned team CA; display-only, verify out-of-band
+    auto_sync: bool = True     # background loop auto push+pull on a timer (no manual button)
+    auto_sync_interval_seconds: int = 60
+    # SERVER-TRUTH: whether auto-sync is actually running — the config toggle AND NOT the env
+    # kill-switch (HANNIBAL_DISABLE_TEAM_SYNC). The UI keys off THIS (not auto_sync) so a
+    # hard-off loop shows the manual buttons instead of a lying "auto-syncing" indicator.
+    auto_sync_active: bool = True
 
 
 class CommandPostSettingsUpdate(BaseModel):
     # Post-enrol tweaks only. Identity + cert paths are set by /join (from a token) and
     # the CA by /config/ca (validated PEM) — never repointed through a raw PATCH, so a
     # local caller can't swap in an arbitrary cert/key path or an unvalidated operator id.
+    # auto_sync + interval ARE tweakable here (they gate the background loop, not identity).
     enabled: bool | None = None
     verify_tls: bool | None = None
+    auto_sync: bool | None = None
+    auto_sync_interval_seconds: int | None = None
 
 
 def _ca_fingerprint(ca_path: str) -> str:
@@ -114,10 +124,13 @@ def _pem_has_cert(pem: str) -> bool:
 
 def _current() -> CommandPostSettings:
     cp = get_config().command_post
+    from src.team_server.autosync import autosync_disabled
     return CommandPostSettings(
         enabled=cp.enabled, base_url=cp.base_url, operator_id=cp.operator_id,
         client_cert=cp.client_cert, client_key=cp.client_key, ca_cert=cp.ca_cert,
         verify_tls=cp.verify_tls, ca_fingerprint=_ca_fingerprint(cp.ca_cert),
+        auto_sync=cp.auto_sync, auto_sync_interval_seconds=cp.auto_sync_interval_seconds,
+        auto_sync_active=bool(cp.auto_sync) and not autosync_disabled(),
     )
 
 
@@ -312,3 +325,37 @@ def deconfliction(engagement_id: str | None = None) -> dict:
         return {"targets": targets}
     except PushError as e:
         raise HTTPException(400, str(e))
+
+
+# ── team findings (bidirectional sync: pull teammates' findings DOWN) ──────────
+
+class PullFindingsRequest(BaseModel):
+    engagement_id: str
+
+
+@router.post("/pull-findings", dependencies=[LocalOnly])
+def pull_findings(req: PullFindingsRequest) -> dict:
+    """Pull the team's merged findings for an engagement from the Command Post over mTLS and
+    refresh the local READ-ONLY mirror, so this operator can see what teammates found. The pull
+    driver never raises — a config/transport/DB problem comes back as ok=false + message, not a
+    500. Mirror of POST /push (the up direction)."""
+    if not req.engagement_id:
+        raise HTTPException(400, "engagement_id is required")
+    res = sync.pull_team_findings(get_config().command_post, req.engagement_id)
+    return sync.pull_result_payload(res)
+
+
+@router.get("/team-findings", dependencies=[LocalOnly])
+def team_findings(engagement_id: str, include_withdrawn: bool = False) -> dict:
+    """The locally-mirrored teammate findings for an engagement (read-only; call /pull-findings
+    to refresh from the Command Post). Withdrawn rows are hidden unless include_withdrawn=true."""
+    if not engagement_id:
+        raise HTTPException(400, "engagement_id is required")
+    return {"findings": team_findings_store.list_team_findings(
+        engagement_id, include_withdrawn=include_withdrawn)}
+
+
+@router.get("/pull-status", dependencies=[LocalOnly])
+def pull_status(engagement_id: str) -> dict:
+    """Last persisted team-findings pull result for an engagement (null if never pulled)."""
+    return {"engagement_id": engagement_id, "pull": sync.get_pull_status(engagement_id)}

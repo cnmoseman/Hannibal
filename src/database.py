@@ -202,6 +202,44 @@ CREATE TABLE IF NOT EXISTS ts_sync_state (
     message       TEXT NOT NULL DEFAULT ''
 );
 
+-- Team Findings (bidirectional sync, PULL half): a READ-ONLY local mirror of the Command
+-- Post's merged cross-operator findings for an engagement this operator is enrolled in, so
+-- an operator can SEE what teammates found. Deliberately SEPARATE from `findings`: nothing
+-- here feeds _fp / findings_store.list_findings / reports / RAG / the push read, so a pulled
+-- teammate finding can NEVER be re-pushed under this operator's cert (attribution-forgery is
+-- structurally impossible). No FK to engagements (mirror rows, like ts_sync_state); the row
+-- set for an engagement is fully replaced on each pull (a fingerprint the CP purged vanishes).
+CREATE TABLE IF NOT EXISTS team_findings (
+    engagement_id    TEXT NOT NULL,
+    fingerprint      TEXT NOT NULL,
+    source           TEXT,
+    severity         TEXT,
+    title            TEXT,
+    asset            TEXT,
+    reported_by_json TEXT NOT NULL DEFAULT '[]',   -- operator ids who reported it (attribution)
+    first_seen       TEXT,
+    last_seen        TEXT,
+    promoted         INTEGER NOT NULL DEFAULT 0,
+    withdrawn        INTEGER NOT NULL DEFAULT 0,
+    withdrawn_by_json TEXT NOT NULL DEFAULT '[]',
+    lead_withdrawn   INTEGER NOT NULL DEFAULT 0,
+    withdrawn_reason TEXT,
+    data_json        TEXT NOT NULL DEFAULT '{}',
+    pulled_at        TEXT NOT NULL,
+    PRIMARY KEY (engagement_id, fingerprint)   -- mirrors the CP findings_agg identity
+);
+CREATE INDEX IF NOT EXISTS idx_team_findings_eng ON team_findings(engagement_id);
+
+-- Team Findings PULL status per engagement (twin of ts_sync_state; no cursor — the MVP pull
+-- is a full snapshot, not an incremental delta).
+CREATE TABLE IF NOT EXISTS ts_pull_state (
+    engagement_id TEXT PRIMARY KEY,
+    last_pull_at  TEXT,
+    count         INTEGER NOT NULL DEFAULT 0,
+    ok            INTEGER NOT NULL DEFAULT 0,
+    message       TEXT NOT NULL DEFAULT ''
+);
+
 -- Continuous monitoring (W6). Asset inventory is a host→port→technology→finding PROJECTION
 -- over active_funnel_nodes.data_json + findings — materialized so the dashboard/report can
 -- render the tree and so a scheduled rescan can diff each host's content_hash to re-attack

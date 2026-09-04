@@ -1982,6 +1982,38 @@ def create_app() -> FastAPI:
         return JSONResponse({"engagement_id": engagement_id,
                              "targets": assignments_mod.deconfliction(rows)})
 
+    @app.get("/v1/team-findings")
+    async def team_findings(request: Request,
+                            engagement_id: str | None = None,
+                            limit: int = 2000) -> JSONResponse:
+        """Read-only cross-operator findings for an engagement the caller is enrolled in:
+        the merged aggregate rows (reported_by attribution, withdrawal reasons, enrichment
+        `data`) so a teammate's Hannibal can SEE what other operators found on the shared
+        engagement. Enrollment-gated exactly like /v1/assignments/team and /v1/pull (the shared
+        _operator ladder: trusted cert -> operator id -> is_enrolled), so it is visible only for
+        engagements the caller is in, and it is read-only.
+
+        Deliberately NOT /v1/findings/team: /v1/findings/{fingerprint} is a catch-all that would
+        capture 'team' as a fingerprint. This is the mTLS operator peer of the browser-facing
+        GET /v1/findings (require_viewer Basic), which stays unchanged.
+
+        include_withdrawn=True (unlike /v1/findings, which hides them): a teammate finding the CP
+        has withdrawn is carried WITH its withdrawn flag/reason so the puller can reconcile the
+        retraction locally instead of resurrecting stale intel. The result is clamped to a server
+        limit so a pathological engagement cannot return an unbounded body."""
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        try:
+            lim = max(1, min(int(limit), 5000))
+        except (TypeError, ValueError):
+            lim = 2000
+        rows = store.list_findings(engagement_id=engagement_id,
+                                   include_withdrawn=True)[:lim]
+        return JSONResponse({"engagement_id": engagement_id,
+                             "findings": [_agg_to_dict(a) for a in rows],
+                             "count": len(rows)})
+
     @app.patch("/v1/assignments/{assignment_id}")
     async def update_my_assignment(assignment_id: str, request: Request) -> JSONResponse:
         """Advance an assignment's status. Status-only, and only on the caller's OWN
