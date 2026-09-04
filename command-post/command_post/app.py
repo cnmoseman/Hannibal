@@ -26,7 +26,7 @@ import secrets
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Iterable
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -45,6 +45,7 @@ from core import idempotency as idem
 from core import leads
 from core import metrics as metrics_mod
 from core import operator_audit as operator_audit_mod
+from core import presence as presence_mod
 from core.fingerprint import Finding, compute_fingerprint, merge, _derive_withdrawn
 
 from . import config, dashboard, mtls
@@ -57,10 +58,12 @@ _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "unknow
 
 # Assignment vocab.
 _TARGET_TYPES = {"host", "ip", "cve", "asset"}
-_ASSIGN_STATUSES = {"assigned", "in_progress", "done"}
-# Statuses an OPERATOR may set on their own item: they can advance (or reopen) but
-# never move it back to 'assigned' (only the lead's create sets that).
-_OPERATOR_STATUSES = {"in_progress", "done"}
+_ASSIGN_STATUSES = {"assigned", "in_progress", "done", "declined"}
+# Statuses an OPERATOR may set on their own item: they can advance/reopen or DECLINE, but
+# never move it back to 'assigned' (only the lead's create/reassign or an admin edit sets that).
+_OPERATOR_STATUSES = {"in_progress", "done", "declined"}
+# Assignment priority a lead sets (default 'normal'); lead-only, an operator can never change it.
+_PRIORITIES = {"low", "normal", "high", "urgent"}
 
 # Upper bound on a Phase-2 tip-signature's base64 length. A P-256 ECDSA signature is
 # ~72 bytes (~100 b64 chars) and an RSA-4096 one ~512 bytes (~684 b64 chars); this cap
@@ -254,6 +257,10 @@ class MemoryStore:
         # Engagement metadata (HC -> CP): engagement_id -> {name, engagement_type,
         # phase}. PgStore twins this over the engagements table (migration 011).
         self._engagements: dict[str, dict] = {}
+        # Operator presence (ITEM 9): (operator_id, engagement_id) -> {operator_id,
+        # engagement_id, last_seen, last_activity, source_ip}. Server-stamped last_seen.
+        # PgStore twins this over the operator_presence table (migration 013).
+        self._presence: dict[tuple, dict] = {}
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -296,14 +303,32 @@ class MemoryStore:
         self._rbac.pop(operator_id, None)
         return known
 
+    # -- operator presence (ITEM 9; PgStore twins over operator_presence) ------
+    def touch_presence(self, operator_id: str, engagement_id: str, activity: str,
+                       source_ip: str = "") -> None:
+        """Server-stamped liveness upsert keyed on (operator_id, engagement_id). last_seen is
+        set to _now() HERE — never client-supplied — so a beacon/body can't poison freshness."""
+        self._presence[(operator_id, engagement_id or "")] = {
+            "operator_id": operator_id, "engagement_id": engagement_id or "",
+            "last_seen": _now(), "last_activity": activity or "", "source_ip": source_ip or "",
+        }
+
+    def list_presence(self, engagement_id: str | None = None) -> list[dict]:
+        out = [dict(v) for (op, eng), v in self._presence.items()
+               if engagement_id is None or eng == engagement_id]
+        out.sort(key=lambda r: (r["operator_id"], r["engagement_id"]))
+        return out
+
     # -- assignments (lead directs -> operator sees) ------------------------
     def create_assignment(self, engagement_id: str, operator_id: str, target_type: str,
-                          target_value: str, note: str = "", assigned_by: str = "") -> dict:
+                          target_value: str, note: str = "", assigned_by: str = "",
+                          priority: str = "normal") -> dict:
         self._assignment_seq += 1
         a = {"id": self._assignment_seq, "engagement_id": engagement_id,
              "operator_id": operator_id, "target_type": target_type,
              "target_value": target_value, "note": note, "status": "assigned",
-             "assigned_by": assigned_by}
+             "assigned_by": assigned_by, "priority": priority or "normal",
+             "decline_reason": "", "reassigned_from": ""}
         self._assignments.append(a)
         return dict(a)
 
@@ -316,12 +341,48 @@ class MemoryStore:
         return out
 
     def update_assignment_status(self, assignment_id: int, operator_id: str,
-                                 status: str) -> dict | None:
-        """Status-only update, scoped to the OWNING operator (they can advance their
-        own work but never reassign or touch someone else's). None if not theirs."""
+                                 status: str, reason: str = "") -> dict | None:
+        """Status-only update, scoped to the OWNING operator (they can advance/decline their
+        own work but never reassign or touch someone else's). A 'declined' status records the
+        operator's decline_reason. None if not theirs."""
         for a in self._assignments:
             if a["id"] == assignment_id and a["operator_id"] == operator_id:
                 a["status"] = status
+                if status == "declined":
+                    a["decline_reason"] = reason or ""
+                return dict(a)
+        return None
+
+    def reassign_assignment(self, assignment_id: int, new_operator_id: str,
+                            by: str = "") -> dict | None:
+        """Lead reassigns an item to a different operator: record reassigned_from = the OLD
+        owner, move it to new_operator_id, reset to 'assigned' and clear any decline_reason so
+        the new owner starts fresh. None if the id is unknown."""
+        for a in self._assignments:
+            if a["id"] == assignment_id:
+                a["reassigned_from"] = a["operator_id"]
+                a["operator_id"] = new_operator_id
+                a["status"] = "assigned"
+                a["decline_reason"] = ""
+                return dict(a)
+        return None
+
+    def update_assignment_admin(self, assignment_id: int, *, priority: str | None = None,
+                                note: str | None = None, status: str | None = None,
+                                by: str = "") -> dict | None:
+        """Lead partial edit: only the non-None fields are written; the lead may set ANY status
+        (including reopening a declined item to 'assigned'). None if nothing to change or the id
+        is unknown."""
+        if priority is None and note is None and status is None:
+            return None
+        for a in self._assignments:
+            if a["id"] == assignment_id:
+                if priority is not None:
+                    a["priority"] = priority
+                if note is not None:
+                    a["note"] = note
+                if status is not None:
+                    a["status"] = status
                 return dict(a)
         return None
 
@@ -439,6 +500,22 @@ class MemoryStore:
             "events": len(self.events),
             "audit_len": len(self.audit),
         }
+
+    # -- aggregates: batch-scoped read/write for the push hot path (ITEM 8) ----
+    def aggregates_subset(self, keys: Iterable[tuple[str, str]]) -> dict[tuple, Any]:
+        """Batch-scoped read of the aggregate rows whose (engagement_id, fingerprint) keys are
+        in `keys` — the input core.fingerprint.merge needs on the push hot path, replacing a full
+        `self.aggregates` scan (ITEM 8; twins PgStore.aggregates_subset). Uses ONLY __contains__/
+        __getitem__ — never .values()/.items()/iteration — so a caller (or a test) that forbids a
+        full-table scan of store.aggregates still works."""
+        return {k: self.aggregates[k] for k in keys if k in self.aggregates}
+
+    def write_aggregates(self, aggs: Iterable[Any]) -> None:
+        """Write back ONLY the merge-changed rows (O(changed); twins PgStore.write_aggregates).
+        Uses ONLY __setitem__ on self.aggregates — never a wholesale replacement — so the dict
+        object the handler/tests hold onto is preserved."""
+        for agg in aggs:
+            self.aggregates[(agg.engagement_id, agg.fingerprint)] = agg
 
     # -- P1 read/triage queries (mirrored by PgStore) -----------------------
     def list_findings(self, engagement_id: str | None = None,
@@ -1022,15 +1099,26 @@ async def _lifespan(app: FastAPI):
     # Forward-compatible lifespan (not the deprecated @app.on_event): start the sweep on startup,
     # cancel it on shutdown. store is on app.state by the time the app is served.
     app.state._maintenance_task = asyncio.create_task(_maintenance_sweep(app))
+    # OPTIONAL server-push notifier drain (ITEM 9c). Started only when a backend is configured, so
+    # an unconfigured deploy (and every test) runs no extra task.
+    notifier = getattr(app.state, "notifier", None)
+    app.state._notifier_task = (
+        asyncio.create_task(notifier.run())
+        if notifier is not None and notifier.enabled else None)
     try:
         yield
     finally:
-        task = app.state._maintenance_task
-        task.cancel()
-        try:
-            await task
-        except asyncio.CancelledError:
-            pass
+        tasks = [app.state._maintenance_task, app.state._notifier_task]
+        for task in tasks:
+            if task is not None:
+                task.cancel()
+        for task in tasks:
+            if task is None:
+                continue
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app() -> FastAPI:
@@ -1089,6 +1177,24 @@ def create_app() -> FastAPI:
             _log.exception("startup mirror spool flush failed")
     # The CSR-signer sidecar client. On app.state so tests can inject a fake.
     app.state.signer = SignerClient(config.signer_url(), config.signer_token())
+
+    # OPTIONAL server-push notifier (ITEM 9c), default OFF. Disabled == emit() is a cheap no-op
+    # and the lifespan starts no drain task, so an unconfigured deploy and every test are unaffected.
+    from .notifier import build_notifier
+    app.state.notifier = build_notifier()
+
+    def _emit_notify(event: str, payload: dict) -> None:
+        """Best-effort notifier fan-out — never raises, never blocks the request path."""
+        n = getattr(app.state, "notifier", None)
+        if n is None:
+            return
+        try:
+            n.emit(event, payload)
+        except Exception:
+            _log.debug("notifier emit failed", exc_info=True)
+
+    # Presence tunables (ITEM 9): the online/idle window + the per-request write throttle.
+    _presence_cfg = config.presence_config()
 
     # Shared secret proving a request came through the mTLS terminator (nginx injects
     # X-CP-Proxy-Auth). When set, forwarded client-cert identity headers are trusted
@@ -1217,6 +1323,37 @@ def create_app() -> FastAPI:
         adv = getattr(store, "advisory_lock", None)
         return adv(engagement_id, operator_id) if adv is not None else nullcontext()
 
+    # -- presence write chokepoint (ITEM 9) ---------------------------------
+    # Throttle presence DB writes per (operator, engagement) so a busy operator does not write
+    # a row on every request — mirrors the lockout limiter (in-process, lock-guarded, closure-
+    # local for test isolation). The touch is best-effort and NEVER raises: a presence failure
+    # must not fail a push/pull. A key seen for the FIRST time this process is a real join, which
+    # (when configured) fires the notifier operator_join event.
+    _presence_last: dict[tuple, float] = {}
+    _presence_lock = threading.Lock()
+
+    def _mark_seen(operator_id: str, engagement_id: str, activity: str,
+                   request: Request | None) -> None:
+        if not operator_id:
+            return
+        key = (operator_id, engagement_id or "")
+        now = time.monotonic()
+        with _presence_lock:
+            last = _presence_last.get(key)
+            if last is not None and now - last < _presence_cfg.write_min_secs:
+                return
+            first = last is None
+            _presence_last[key] = now
+        try:
+            store.touch_presence(operator_id, engagement_id or "", activity,
+                                 source_ip=_client_ip(request))
+        except Exception:
+            _log.exception("presence touch failed for %s in %s", operator_id, engagement_id)
+            return
+        if first:
+            _emit_notify("operator_join",
+                         {"operator_id": operator_id, "engagement_id": engagement_id or ""})
+
     def require_lead(request: Request,
                      creds: HTTPBasicCredentials | None = Depends(_basic)) -> str:
         """HTTP Basic against NAMED lead accounts (not the shared viewer cred). The
@@ -1303,6 +1440,7 @@ def create_app() -> FastAPI:
         if not store.is_enrolled(operator_id, engagement_id):
             return operator_id, JSONResponse(
                 {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
+        _mark_seen(operator_id, engagement_id, "activity", request)
         return operator_id, None
 
     @app.post("/v1/push")
@@ -1343,6 +1481,11 @@ def create_app() -> FastAPI:
                 {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403
             )
 
+        # Presence: an authenticated, enrolled push marks the operator live (ITEM 9). Best-effort
+        # and throttled — never fails the push (the push inlines the trust+enroll gate, so it does
+        # not go through the shared _operator helper that marks presence for pull/team reads).
+        _mark_seen(operator_id, engagement_id, "push", request)
+
         raw_findings = body.get("findings") or []
         try:
             findings = [
@@ -1363,7 +1506,7 @@ def create_app() -> FastAPI:
         # BEFORE the replay decision so that decision can consult CURRENT state: `merge`
         # is a pure copy-on-write over store.aggregates, so this never applies anything
         # on its own.
-        # BACKLOG (F4, concurrency): this read (store.aggregates) → merge → write (line below)
+        # BACKLOG (F4, concurrency): this read (store.aggregates_subset) → merge → write (below)
         # is NOT atomic and holds no per-engagement lock, and the PgStore upsert splits
         # last_seen=GREATEST(...) from data/data_operator=EXCLUDED.* . Under two truly concurrent
         # pushes to the same fingerprint the winner's fresher last_seen can persist while the
@@ -1371,7 +1514,13 @@ def create_app() -> FastAPI:
         # self-heals on the next fresher scan). Fine for a single/serialized writer; before heavy
         # concurrent multi-operator pushing, guard with a per-engagement lock or a transactional
         # read-modify-write. Surfaced by the 2026-08-13 multi-operator merge review.
-        new_map, delta = merge(store.aggregates, findings)
+        # ITEM 8: read is now BATCH-SCOPED — only the rows this batch's (engagement_id, fingerprint)
+        # keys touch, not the whole table. merge is batch-local (clones `existing`, mutates only
+        # agg_key(f)), so a subset restricted to the batch keys is identical input for those keys
+        # and every other row is untouched — O(batch) read + O(changed) write, not O(table).
+        batch_keys = {(engagement_id, f.fingerprint) for f in findings}
+        existing = store.aggregates_subset(batch_keys)
+        new_map, delta = merge(existing, findings)
 
         # A seen idempotency key is only a genuine network RETRY when re-merging the
         # batch changes nothing NOW. The key is content+timestamp-derived, so an exact
@@ -1386,7 +1535,12 @@ def create_app() -> FastAPI:
             stored = store.ledger.result_for(key) or {}
             return JSONResponse({**stored, "idempotent_replay": True}, 200)
 
-        store.aggregates = new_map
+        # ITEM 8: write back ONLY the rows the merge actually changed (O(changed)), not the whole
+        # map. delta["changed"] is the authoritative set of new/mutated fingerprints and each maps
+        # to a key via the single validated engagement_id (all findings in a push share it).
+        store.write_aggregates(
+            new_map[(engagement_id, fp)] for fp in delta.get("changed", [])
+        )
 
         # 5. Append-only event log for pull-sync — one row per finding the merge
         # ACTUALLY changed (new or updated), NOT one per finding in the batch. A
@@ -1407,6 +1561,16 @@ def create_app() -> FastAPI:
                 "severity": f.severity, "title": f.title, "asset": f.asset,
                 "last_seen": f.last_seen, "withdrawn": bool(f.withdrawn),
             })
+
+        # Optional server-push notifications (ITEM 9c) — no-op unless a backend is configured.
+        # Fire on genuinely-new findings and on any KEV among the changed set.
+        changed_set = set(delta.get("changed", []))
+        if delta.get("new"):
+            _emit_notify("findings", {"engagement_id": engagement_id,
+                                      "operator_id": operator_id, "new": delta["new"]})
+        if changed_set and any((f.data or {}).get("kev") and f.fingerprint in changed_set
+                               for f in findings):
+            _emit_notify("kev", {"engagement_id": engagement_id, "operator_id": operator_id})
 
         # 6. Tamper-evident audit entry (off-box, hash-chained).
         audit.append(store.audit, ts, operator_id, "push", {
@@ -1851,6 +2015,7 @@ def create_app() -> FastAPI:
         target_type = body.get("target_type")
         target_value = body.get("target_value")
         note = body.get("note") or ""
+        priority = body.get("priority") or "normal"
         if not certs.valid_operator_id(operator_id):
             return JSONResponse({"error": "valid operator_id required"}, 400)
         if not isinstance(engagement_id, str) or not engagement_id:
@@ -1860,6 +2025,9 @@ def create_app() -> FastAPI:
                 {"error": f"target_type must be one of {sorted(_TARGET_TYPES)}"}, 400)
         if not isinstance(target_value, str) or not target_value.strip():
             return JSONResponse({"error": "target_value required"}, 400)
+        if priority not in _PRIORITIES:
+            return JSONResponse(
+                {"error": f"priority must be one of {sorted(_PRIORITIES)}"}, 400)
         # A revoked operator must never receive new work. Revoke can leave an orphaned
         # engagement grant behind (so is_enrolled may still be true), so gate on operator
         # STATUS as well as enrollment — otherwise a lead can assign into a dead identity
@@ -1878,12 +2046,96 @@ def create_app() -> FastAPI:
                           "grant the engagement first"}, 409)
         a = store.create_assignment(engagement_id, operator_id, target_type,
                                     target_value.strip(), str(note)[:2000],
-                                    assigned_by=lead)
+                                    assigned_by=lead, priority=priority)
         audit.append(store.audit, _now(), lead, "assign", {
             "operator_id": operator_id, "engagement_id": engagement_id,
             "target_type": target_type, "target_value": target_value.strip(),
+            "priority": priority,
         })
+        _emit_notify("assignment", {"kind": "assign", "id": a.get("id"),
+                                    "operator_id": operator_id, "engagement_id": engagement_id,
+                                    "priority": priority})
         return JSONResponse(a, 201)
+
+    @app.post("/admin/assignments/{assignment_id}/reassign")
+    async def reassign_assignment_admin(assignment_id: str, request: Request,
+                                        lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead moves an assignment to a DIFFERENT operator. Runs the SAME target guards create
+        does — valid id, operator not revoked, enrolled in the engagement — then records
+        reassigned_from and resets the item to 'assigned'."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        new_op = body.get("operator_id")
+        if not certs.valid_operator_id(new_op):
+            return JSONResponse({"error": "valid operator_id required"}, 400)
+        try:
+            aid = int(assignment_id)
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "assignment id must be an integer"}, 400)
+        existing = next((a for a in store.list_assignments() if a["id"] == aid), None)
+        if existing is None:
+            return JSONResponse({"error": "assignment not found"}, 404)
+        engagement_id = existing["engagement_id"]
+        _op = next((o for o in store.list_operators() if o.get("id") == new_op), None)
+        if _op is not None and _op.get("status") == "revoked":
+            return JSONResponse(
+                {"error": f"{new_op} is revoked; re-enroll the operator before assigning"}, 409)
+        if not store.is_enrolled(new_op, engagement_id):
+            return JSONResponse(
+                {"error": f"{new_op} is not enrolled in {engagement_id}; "
+                          "grant the engagement first"}, 409)
+        updated = store.reassign_assignment(aid, new_op, by=lead)
+        if updated is None:
+            return JSONResponse({"error": "assignment not found"}, 404)
+        audit.append(store.audit, _now(), lead, "reassign", {
+            "id": aid, "from": existing["operator_id"], "to": new_op,
+            "engagement_id": engagement_id,
+        })
+        _emit_notify("assignment", {"kind": "reassign", "id": aid,
+                                    "from": existing["operator_id"], "to": new_op,
+                                    "engagement_id": engagement_id})
+        return JSONResponse(updated)
+
+    @app.patch("/admin/assignments/{assignment_id}")
+    async def edit_assignment_admin(assignment_id: str, request: Request,
+                                    lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead partial edit of an assignment: set {priority?, note?, status?}. The lead may set
+        ANY status (including reopening a declined item to 'assigned')."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        try:
+            aid = int(assignment_id)
+        except (TypeError, ValueError):
+            return JSONResponse({"error": "assignment id must be an integer"}, 400)
+        priority = body.get("priority")
+        note = body.get("note")
+        status = body.get("status")
+        if priority is not None and priority not in _PRIORITIES:
+            return JSONResponse(
+                {"error": f"priority must be one of {sorted(_PRIORITIES)}"}, 400)
+        if status is not None and status not in _ASSIGN_STATUSES:
+            return JSONResponse(
+                {"error": f"status must be one of {sorted(_ASSIGN_STATUSES)}"}, 400)
+        if note is not None:
+            note = str(note)[:2000]
+        if priority is None and note is None and status is None:
+            return JSONResponse({"error": "nothing to update"}, 400)
+        updated = store.update_assignment_admin(aid, priority=priority, note=note,
+                                                status=status, by=lead)
+        if updated is None:
+            return JSONResponse({"error": "assignment not found"}, 404)
+        audit.append(store.audit, _now(), lead, "assignment_edit", {
+            "id": aid, "priority": priority, "status": status,
+        })
+        return JSONResponse(updated)
 
     @app.get("/admin/assignments")
     async def list_assignments_admin(engagement_id: str | None = None,
@@ -1954,6 +2206,7 @@ def create_app() -> FastAPI:
         if not operator_id:
             return "", JSONResponse(
                 {"error": "client certificate carries no operator identity"}, 403)
+        _mark_seen(operator_id, "", "activity", request)
         return operator_id, None
 
     @app.get("/v1/assignments")
@@ -2016,8 +2269,9 @@ def create_app() -> FastAPI:
 
     @app.patch("/v1/assignments/{assignment_id}")
     async def update_my_assignment(assignment_id: str, request: Request) -> JSONResponse:
-        """Advance an assignment's status. Status-only, and only on the caller's OWN
-        assignments (the store scopes the update to operator_id)."""
+        """Advance or DECLINE an assignment's status. Status-only (plus an optional decline
+        `reason`), and only on the caller's OWN assignments (the store scopes to operator_id).
+        An operator can never move an item back to 'assigned' (lead reassign/edit does that)."""
         operator_id, err = _cert_operator(request)
         if err is not None:
             return err
@@ -2029,14 +2283,71 @@ def create_app() -> FastAPI:
         if status not in _OPERATOR_STATUSES:
             return JSONResponse(
                 {"error": f"status must be one of {sorted(_OPERATOR_STATUSES)}"}, 400)
+        reason = (body.get("reason") if isinstance(body, dict) else "") or ""
         try:
             aid = int(assignment_id)
         except (TypeError, ValueError):
             return JSONResponse({"error": "assignment id must be an integer"}, 400)
-        updated = store.update_assignment_status(aid, operator_id, status)
+        updated = store.update_assignment_status(aid, operator_id, status,
+                                                 reason=str(reason)[:2000])
         if updated is None:
             return JSONResponse({"error": "assignment not found"}, 404)
+        if status == "declined":
+            _emit_notify("assignment", {"kind": "decline", "id": aid,
+                                        "operator_id": operator_id,
+                                        "engagement_id": updated.get("engagement_id", "")})
         return JSONResponse(updated)
+
+    # -- presence (ITEM 9): heartbeat + read surfaces -----------------------
+    @app.post("/v1/beacon")
+    async def beacon(request: Request) -> JSONResponse:
+        """Lightweight liveness ping so an HC that is open but not pushing stays online. mTLS
+        (trusted cert -> operator id); an optional body {engagement_id} scopes the mark to one
+        engagement (enrollment-gated) — without it, a global heartbeat. last_seen is server-
+        stamped, never taken from the body."""
+        operator_id, err = _cert_operator(request)
+        if err is not None:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        engagement_id = body.get("engagement_id") if isinstance(body, dict) else None
+        if engagement_id:
+            if not store.is_enrolled(operator_id, engagement_id):
+                return JSONResponse(
+                    {"error": f"{operator_id} not enrolled in {engagement_id}"}, 403)
+            _mark_seen(operator_id, engagement_id, "beacon", request)
+        else:
+            _mark_seen(operator_id, "", "beacon", request)
+        return JSONResponse({"ok": True, "server_time": _now()})
+
+    @app.get("/v1/presence")
+    async def presence_view(request: Request,
+                            engagement_id: str | None = None) -> JSONResponse:
+        """Live per-operator presence for an engagement the caller is enrolled in (online/idle/
+        stale + last_seen). Enrollment-gated exactly like /v1/assignments/team (the shared
+        _operator ladder)."""
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        ops = presence_mod.annotate(store.list_presence(engagement_id), _now(),
+                                    _presence_cfg.online_secs, _presence_cfg.idle_secs)
+        # A peer operator sees teammates' liveness (state/last_seen) but NOT their egress IP;
+        # source_ip stays on the lead-only /admin/presence roster.
+        for o in ops:
+            o.pop("source_ip", None)
+        return JSONResponse({"engagement_id": engagement_id, "operators": ops})
+
+    @app.get("/admin/presence")
+    async def admin_presence(engagement_id: str | None = None,
+                             lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead presence roster: every enrolled operator with a live state, so even a never-seen
+        operator surfaces as 'never' (roster-joined) rather than vanishing."""
+        ops = presence_mod.roster_presence(
+            store.list_operators(), store.list_presence(engagement_id), _now(),
+            _presence_cfg.online_secs, _presence_cfg.idle_secs)
+        return JSONResponse({"operators": ops})
 
     # -- P1 read API (viewer Basic auth) ------------------------------------
     @app.get("/v1/findings")
@@ -2408,8 +2719,11 @@ def create_app() -> FastAPI:
                 audit_state = mirror.management_state(db_audit, audit_ok)
             except Exception:
                 audit_state = "LOCAL_ONLY"  # never 500 the badge on a mirror hiccup
+        presence = presence_mod.annotate(
+            store.list_presence(engagement_id), _now(),
+            _presence_cfg.online_secs, _presence_cfg.idle_secs)
         return JSONResponse(metrics_mod.compute_metrics(
-            findings, commands, assignments=assignments,
+            findings, commands, assignments=assignments, presence=presence,
             engagement_id=engagement_id, audit_ok=audit_ok, audit_state=audit_state))
 
     @app.get("/", response_class=HTMLResponse)

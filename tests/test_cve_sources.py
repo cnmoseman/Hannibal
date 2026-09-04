@@ -10,8 +10,8 @@ from __future__ import annotations
 import pytest
 
 from src.osint import cve_lookup
-from src.osint.cve_sources import (base, cvecrowd, cvedb, epss, euvd, ghsa, nvd, osv, registry,
-                                   vulncheck)
+from src.osint.cve_sources import (base, by_id, cvecrowd, cvedb, epss, euvd, ghsa, nvd, osv,
+                                   registry, vulncheck)
 
 
 # ── stubs ─────────────────────────────────────────────────────────────────────
@@ -187,8 +187,8 @@ def test_merge_dedupes_unions_sources_and_nvd_cvss_wins():
 
 
 def test_merge_ors_signal_flags_and_fills_epss():
-    a = [{"cve_id": "CVE-2021-1", "kev": None, "trending": None, "exploited": None, "source": "nvd"}]
-    b = [{"cve_id": "CVE-2021-1", "kev": True, "trending": True, "epss": 0.5, "source": "cvedb"}]
+    a = [{"cve_id": "CVE-2021-0001", "kev": None, "trending": None, "exploited": None, "source": "nvd"}]
+    b = [{"cve_id": "CVE-2021-0001", "kev": True, "trending": True, "epss": 0.5, "source": "cvedb"}]
     r = base.merge_records([a, b])[0]
     assert r["kev"] is True and r["trending"] is True and r["epss"] == 0.5
 
@@ -245,13 +245,13 @@ async def test_discover_all_skips_keyed_provider_without_key(monkeypatch):
     async def vc_boom(*a, **k):                        # must never be called (no key)
         raise AssertionError("vulncheck ran without a key")
     async def nvd_ok(term, *, api_key, limit, client):
-        return [{"cve_id": "CVE-2021-1", "cvss": 7.5, "source": "nvd"}]
+        return [{"cve_id": "CVE-2021-0001", "cvss": 7.5, "source": "nvd"}]
     monkeypatch.setattr(registry.vulncheck, "discover", vc_boom)
     monkeypatch.setattr(cve_lookup, "_lookup_nvd", nvd_ok)
 
     records, used = await registry.discover_all("nginx", "1.0", source="auto",
                                                 client=_Client(_Resp(200, {})), creds={})
-    assert used == ["nvd"] and records[0]["cve_id"] == "CVE-2021-1"
+    assert used == ["nvd"] and records[0]["cve_id"] == "CVE-2021-0001"
 
 
 async def test_discover_all_applies_signal_overlays_in_auto(monkeypatch):
@@ -277,7 +277,7 @@ async def test_discover_all_applies_signal_overlays_in_auto(monkeypatch):
 async def test_discover_all_single_provider_skips_signals(monkeypatch):
     # source="nvd" back-compat: no signal overlay calls (keeps the single-provider path identical).
     async def nvd_ok(term, *, api_key, limit, client):
-        return [{"cve_id": "CVE-2021-1", "cvss": 7.5, "source": "nvd"}]
+        return [{"cve_id": "CVE-2021-0001", "cvss": 7.5, "source": "nvd"}]
     async def epss_boom(*a, **k):
         raise AssertionError("EPSS overlay ran in single-provider mode")
     monkeypatch.setattr(cve_lookup, "_lookup_nvd", nvd_ok)
@@ -298,7 +298,142 @@ async def test_nvd_adapter_uniform_discover_entrypoint():
 
 
 async def test_cvedb_adapter_carries_epss_kev():
-    payload = {"cves": [{"cve_id": "CVE-2021-1", "cvss": 8.1, "epss": 0.3, "kev": True,
+    payload = {"cves": [{"cve_id": "CVE-2021-0001", "cvss": 8.1, "epss": 0.3, "kev": True,
                          "summary": "x"}]}
     out = await cvedb.discover("nginx", "1.0", client=_Client(_Resp(200, payload)), limit=15)
     assert out[0]["epss"] == 0.3 and out[0]["kev"] is True and out[0]["source"] == "cvedb"
+
+
+# ── by_id: CVE-id-keyed multi-source resolver ─────────────────────────────────────
+async def test_nvd_by_id_parses_cveid_payload_and_categorizes():
+    # The cveId endpoint returns the single vulnerability; id-lookup keeps the CWE list (which the
+    # keyword nvd.discover drops) so it can fill the exploit category.
+    payload = {"vulnerabilities": [{"cve": {
+        "id": "CVE-2021-44228",
+        "descriptions": [{"lang": "en", "value": "Log4Shell JNDI RCE"}],
+        "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 10.0, "baseSeverity": "CRITICAL"}}]},
+        "weaknesses": [{"description": [{"value": "CWE-502"}]}],
+        "cisaExploitAdd": "2021-12-10"}}]}
+    rec = await by_id.nvd_by_id("cve-2021-44228", api_key=None, client=_Client(_Resp(200, payload)))
+    assert rec["cve_id"] == "CVE-2021-44228" and rec["cvss"] == 10.0
+    assert rec["severity"] == "critical" and rec["category"] == "rce"       # CWE-502 → rce
+    assert rec["kev"] is True and rec["sources"] == ["nvd"]
+
+
+async def test_vulncheck_by_id_parses_and_sets_kev():
+    payload = {"data": [{
+        "id": "CVE-2021-44228",
+        "descriptions": [{"lang": "en", "value": "Log4Shell"}],
+        "metrics": {"cvssMetricV31": [{"cvssData": {"baseScore": 10.0, "baseSeverity": "CRITICAL"}}]},
+        "vulncheck_kev": True}]}
+    rec = await by_id.vulncheck_by_id("CVE-2021-44228", api_key="vc_x",
+                                      client=_Client(_Resp(200, payload)))
+    assert rec["cvss"] == 10.0 and rec["kev"] is True and rec["exploited"] is True
+    assert rec["source"] == "vulncheck"
+
+
+async def test_vulncheck_by_id_skips_without_key():
+    assert await by_id.vulncheck_by_id("CVE-2021-0001", api_key=None,
+                                       client=_Client(_Resp(200, {}))) is None
+
+
+async def test_cvedb_by_id_parses_single_cve_endpoint():
+    # The single-CVE /cve/{id} endpoint answers with a bare object (not {"cves": [...]}).
+    payload = {"cve_id": "CVE-2021-0001", "cvss": 8.1, "epss": 0.3, "kev": True, "summary": "x"}
+    rec = await by_id.cvedb_by_id("CVE-2021-0001", client=_Client(_Resp(200, payload)))
+    assert rec["cvss"] == 8.1 and rec["epss"] == 0.3 and rec["kev"] is True
+    assert rec["source"] == "cvedb"
+
+
+async def test_osv_by_id_parses_single_vuln_endpoint():
+    payload = {"id": "CVE-2021-23017", "aliases": ["CVE-2021-23017"],
+               "summary": "nginx resolver off-by-one",
+               "severity": [{"type": "CVSS_V3", "score": "9.8"}],
+               "database_specific": {"severity": "CRITICAL"}}
+    rec = await by_id.osv_by_id("CVE-2021-23017", client=_Client(_Resp(200, payload)))
+    assert rec["cve_id"] == "CVE-2021-23017" and rec["severity"] == "critical"
+    assert rec["cvss"] == 9.8 and rec["source"] == "osv"
+
+
+async def test_by_id_adapters_swallow_client_errors_and_reject_malformed():
+    c = _BoomClient()
+    assert await by_id.nvd_by_id("CVE-2021-0001", api_key=None, client=c) is None
+    assert await by_id.vulncheck_by_id("CVE-2021-0001", api_key="k", client=c) is None
+    assert await by_id.cvedb_by_id("CVE-2021-0001", client=c) is None
+    assert await by_id.osv_by_id("CVE-2021-0001", client=c) is None
+    ok = _Client(_Resp(200, {}))
+    assert await by_id.nvd_by_id("not-a-cve", api_key=None, client=ok) is None
+    assert await by_id.osv_by_id("", client=ok) is None
+
+
+async def test_resolve_ids_merges_authority_ors_kev_and_fills_epss(monkeypatch):
+    # NVD (authority 100) must win CVSS over CVEDB (70); VulnCheck's kev must OR up over an
+    # NVD-null kev; category rides from the NVD record; EPSS fills from the batched FIRST overlay.
+    monkeypatch.setattr(registry, "_configured_order",
+                        lambda: ["nvd", "vulncheck", "cvedb", "osv"])
+
+    async def fake_nvd(cid, *, api_key, client):
+        rec = base.normalized(cid, cvss=9.8, severity="critical", source="nvd", sources=["nvd"])
+        rec["category"] = "rce"
+        return rec
+
+    async def fake_vc(cid, *, api_key, client):
+        rec = base.normalized(cid, cvss=None, kev=True, source="vulncheck", sources=["vulncheck"])
+        rec["category"] = None
+        return rec
+
+    async def fake_cvedb(cid, *, client):
+        rec = base.normalized(cid, cvss=7.0, source="cvedb", sources=["cvedb"])
+        rec["category"] = None
+        return rec
+
+    async def fake_osv(cid, *, client):
+        return None
+
+    async def fake_epss(ids, *, client):
+        return {"CVE-2021-44228": 0.97}
+
+    monkeypatch.setattr(by_id, "nvd_by_id", fake_nvd)
+    monkeypatch.setattr(by_id, "vulncheck_by_id", fake_vc)
+    monkeypatch.setattr(by_id, "cvedb_by_id", fake_cvedb)
+    monkeypatch.setattr(by_id, "osv_by_id", fake_osv)
+    monkeypatch.setattr("src.osint.cve_db.fetch_epss", fake_epss)
+
+    out = await by_id.resolve_ids(["CVE-2021-44228"], client=_Client(_Resp(200, {})),
+                                  creds={"vulncheck_api_key": "vc_x"})
+    r = out["CVE-2021-44228"]
+    assert r["cvss"] == 9.8 and r["severity"] == "critical"     # NVD authority over CVEDB 7.0
+    assert r["kev"] is True                                     # OR-ed up from VulnCheck
+    assert r["category"] == "rce"                               # NVD CWE-derived category
+    assert r["epss"] == pytest.approx(0.97)                     # batched FIRST overlay filled it
+    assert set(r["sources"]) == {"nvd", "vulncheck", "cvedb"}
+
+
+async def test_resolve_ids_skips_vulncheck_without_key(monkeypatch):
+    monkeypatch.setattr(registry, "_configured_order", lambda: ["nvd", "vulncheck"])
+
+    async def vc_boom(cid, *, api_key, client):
+        raise AssertionError("vulncheck_by_id ran without a key")
+
+    async def fake_nvd(cid, *, api_key, client):
+        rec = base.normalized(cid, cvss=7.5, source="nvd", sources=["nvd"])
+        rec["category"] = None
+        return rec
+
+    async def no_epss(ids, *, client):
+        return {}
+
+    monkeypatch.setattr(by_id, "vulncheck_by_id", vc_boom)
+    monkeypatch.setattr(by_id, "nvd_by_id", fake_nvd)
+    monkeypatch.setattr("src.osint.cve_db.fetch_epss", no_epss)
+
+    out = await by_id.resolve_ids(["CVE-2021-0001"], client=_Client(_Resp(200, {})), creds={})
+    assert out["CVE-2021-0001"]["cvss"] == 7.5              # from_cvss → "high"
+    assert out["CVE-2021-0001"]["severity"] == "high" and out["CVE-2021-0001"]["sources"] == ["nvd"]
+
+
+async def test_resolve_ids_never_raises_on_boom_client(monkeypatch):
+    # Real adapters against a client that raises on every call → each returns None → {} (no raise).
+    monkeypatch.setattr(registry, "_configured_order", lambda: ["nvd", "osv", "cvedb"])
+    out = await by_id.resolve_ids(["CVE-2021-0001", "CVE-2021-0002"], client=_BoomClient(), creds={})
+    assert out == {}

@@ -6,10 +6,13 @@ The reports render `findings_store.list_findings(promoted_only=True)`; RAG inges
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+import os
+
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from src import findings_store, findings_writeups
+from src import findings_export, findings_store, findings_writeups
+from src.config import get_config
 from src.database import get_conn
 
 router = APIRouter(prefix="/api/findings", tags=["findings"])
@@ -46,6 +49,22 @@ class ExploitableRequest(BaseModel):
     id: int
     # tri-state: True = exploitable, False = not exploitable, None = clear/unassessed.
     exploitable: bool | None = None
+
+
+class DefectDojoPushRequest(BaseModel):
+    # Push only promoted findings by default (the report-worthy set). reimport uses
+    # DefectDojo's reimport-scan so a re-push reconciles an existing test instead of
+    # creating a duplicate.
+    promoted_only: bool = True
+    reimport: bool = False
+    active: bool = True
+    verified: bool = False
+
+
+# Export formats -> (serializer media type, file extension).
+_EXPORT_FORMATS = {"sarif": ("application/sarif+json", "sarif"),
+                   "json": ("application/json", "json"),
+                   "csv": ("text/csv", "csv")}
 
 
 def _require_engagement(conn, engagement_id: str) -> None:
@@ -153,3 +172,84 @@ async def set_exploitable(engagement_id: str, body: ExploitableRequest):
             raise HTTPException(status_code=404, detail="Finding not found")
     _schedule_intel_reindex(engagement_id)
     return {"id": body.id, "exploitable": body.exploitable}
+
+
+def _engagement_name(conn, engagement_id: str) -> str:
+    """The engagement's display name (falls back to its id when unset)."""
+    row = conn.execute("SELECT name FROM engagements WHERE id=?", (engagement_id,)).fetchone()
+    name = (dict(row).get("name") if row else "") or ""
+    return name or engagement_id
+
+
+def _enriched_scrubbed(engagement_id: str, *, promoted_only: bool, active_only: bool) -> list[dict]:
+    """The exact list_findings + findings_writeups.enrich pipeline the triage/report views use,
+    then secret-scrubbed so a credential in evidence/command never leaves the box in an export."""
+    items = findings_store.list_findings(engagement_id, promoted_only=promoted_only,
+                                         active_only=active_only)
+    items = [findings_writeups.enrich(f) for f in items]
+    return [findings_export._scrub(f) for f in items]
+
+
+@router.get("/{engagement_id}/export")
+async def export_findings(engagement_id: str, fmt: str = Query("json"),
+                          promoted_only: bool = False, active_only: bool = True):
+    """Stream a machine-readable export of the findings store (sarif | json | csv) as a
+    download. Reuses the triage/report pipeline (list_findings + enrich) and scrubs secrets
+    from free text before serializing."""
+    fmt = (fmt or "json").lower()
+    if fmt not in _EXPORT_FORMATS:
+        raise HTTPException(status_code=400,
+                            detail=f"fmt must be one of {sorted(_EXPORT_FORMATS)}")
+    with get_conn() as conn:
+        _require_engagement(conn, engagement_id)
+        eng_name = _engagement_name(conn, engagement_id)
+    findings = _enriched_scrubbed(engagement_id, promoted_only=promoted_only,
+                                  active_only=active_only)
+    meta = {"engagement_id": engagement_id, "engagement_name": eng_name}
+    if fmt == "sarif":
+        content = findings_export.to_sarif(findings, meta)
+    elif fmt == "csv":
+        content = findings_export.to_csv(findings)
+    else:
+        content = findings_export.to_json(findings, meta)
+    media_type, ext = _EXPORT_FORMATS[fmt]
+    return Response(
+        content=content, media_type=media_type,
+        headers={"Content-Disposition":
+                 f'attachment; filename="hannibal_findings_{engagement_id}.{ext}"'},
+    )
+
+
+@router.post("/{engagement_id}/defectdojo")
+async def push_to_defectdojo(engagement_id: str, body: DefectDojoPushRequest):
+    """Push the engagement's findings (as SARIF) into a configured DefectDojo instance via its
+    import/reimport-scan API. 400 when the integration is disabled/unconfigured or the API token
+    env var is unset; 502 on a DefectDojo transport/HTTP error."""
+    cfg = get_config().defectdojo
+    if not cfg.enabled or not cfg.base_url.strip():
+        raise HTTPException(status_code=400,
+                            detail="DefectDojo integration is not enabled — configure it in Settings.")
+    api_key = os.environ.get(cfg.api_key_env)
+    if not api_key:
+        raise HTTPException(status_code=400,
+                            detail=f"DefectDojo API token not set (env {cfg.api_key_env}).")
+    with get_conn() as conn:
+        _require_engagement(conn, engagement_id)
+        eng_name = _engagement_name(conn, engagement_id)
+    findings = _enriched_scrubbed(engagement_id, promoted_only=body.promoted_only, active_only=True)
+    meta = {"engagement_id": engagement_id, "engagement_name": eng_name}
+    sarif_text = findings_export.to_sarif(findings, meta)
+
+    from src.integrations.defectdojo import DefectDojoClient, DefectDojoError
+    product_name = cfg.product_name.strip() or eng_name
+    dd_engagement = cfg.engagement_name.strip() or eng_name
+    try:
+        with DefectDojoClient(cfg.base_url, api_key, verify_tls=cfg.verify_tls) as client:
+            result = client.import_scan(
+                sarif_text, product_name=product_name, engagement_name=dd_engagement,
+                reimport=body.reimport, active=body.active, verified=body.verified,
+                minimum_severity=cfg.minimum_severity, close_old_findings=cfg.close_old_findings,
+                scan_type=cfg.scan_type)
+    except DefectDojoError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"pushed": len(findings), **result}

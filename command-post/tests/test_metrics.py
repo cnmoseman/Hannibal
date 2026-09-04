@@ -473,3 +473,22 @@ def test_metrics_metadata_populated_after_meta_upsert(monkeypatch):
     assert after["eng-1"]["name"] == "Cannae"
     assert after["eng-1"]["engagement_type"] == "red_team"
     assert after["eng-1"]["current_phase"] == "recon"
+
+
+# ── ITEM 9: presence surfaced in metrics ──────────────────────────────────────
+
+def test_compute_metrics_echoes_presence():
+    pres = [{"operator_id": "alice", "state": "online"}]
+    m = M.compute_metrics([], [], presence=pres)
+    assert m["presence"] == pres
+    # default (no presence passed) is a clean None, so the badge can fall back.
+    assert M.compute_metrics([], [])["presence"] is None
+
+
+def test_metrics_response_carries_presence_key(monkeypatch):
+    c = _client(monkeypatch)
+    _seed(c)   # alice pushes -> she is marked present on eng-1
+    m = c.get("/v1/metrics", params={"engagement_id": "eng-1"}, auth=_VIEWER).json()
+    assert "presence" in m
+    ops = {o["operator_id"]: o for o in (m["presence"] or [])}
+    assert ops.get("alice", {}).get("state") == "online"

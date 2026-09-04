@@ -28,6 +28,9 @@ export function ReportPanel({ engagement }: Props) {
   const [showReportEditor, setShowReportEditor] = useState(false);
   const [history, setHistory] = useState<OsintRun[]>([]);
   const [surusRun, setSurusRun] = useState(false);   // has a Surus pass run? gates its report
+  // Redact secrets before export (default ON, default-deny): masks breach passwords/hashes
+  // and embedded API keys/tokens/private keys in the generated report + offline bundle.
+  const [redact, setRedact] = useState(true);
 
   useEffect(() => {
     getFindingsSections()
@@ -74,7 +77,7 @@ export function ReportPanel({ engagement }: Props) {
     if (!engagement || selected.size === 0) return;
     // All selected → full report (no filter); otherwise pass the chosen subset.
     const sel = allOn ? undefined : sections.filter(s => selected.has(s.id)).map(s => s.id);
-    openOsintExecReport(engagement.id, { classification: reportClass, preparedFor, title: reportTitle, sections: sel });
+    openOsintExecReport(engagement.id, { classification: reportClass, preparedFor, title: reportTitle, sections: sel, redact });
     setGenerated(true);
   }
 
@@ -136,6 +139,12 @@ export function ReportPanel({ engagement }: Props) {
           <span style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>Prepared for</span>
           <input value={preparedFor} onChange={e => setPreparedFor(e.target.value)} placeholder="Client / recipient" style={{ fontSize:'var(--text-base)' }} />
         </div>
+        <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:'var(--text-base)',
+          color:'var(--text-secondary)', marginBottom:14, lineHeight:1.5 }}
+          title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report">
+          <input type="checkbox" checked={redact} onChange={e => setRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
+          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>— mask passwords, hashes &amp; keys in the export</span></span>
+        </label>
         <div style={{ display:'flex', gap:6, alignItems:'center', marginTop:12 }}>
           <Button variant="primary" style={{ flex:1 }} onClick={handleGenerateFindings} disabled={selected.size === 0}>
             ↓ Generate Findings Report
@@ -165,10 +174,16 @@ export function ReportPanel({ engagement }: Props) {
       </div>
 
       <Card>
-        <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }} onClick={() => downloadOsintReport(engagement.id)}>↓ Download Technical Report</Button>
+        <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:'var(--text-base)',
+          color:'var(--text-secondary)', marginBottom:'var(--space-1-5)', lineHeight:1.5 }}
+          title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report + bundle">
+          <input type="checkbox" checked={redact} onChange={e => setRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
+          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>— mask passwords, hashes &amp; keys in the export</span></span>
+        </label>
+        <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }} onClick={() => downloadOsintReport(engagement.id, undefined, redact)}>↓ Download Technical Report</Button>
         <Button variant="secondary" style={{ width:'100%', fontSize:'var(--text-base)', marginTop:'var(--space-1-5)' }}
           title="Download a self-contained .zip (HTML + screenshots) — opens and works offline, hand it to anyone"
-          onClick={() => downloadOsintReportBundle(engagement.id)}>↓ Download Offline Bundle (.zip)</Button>
+          onClick={() => downloadOsintReportBundle(engagement.id, redact)}>↓ Download Offline Bundle (.zip)</Button>
       </Card>
 
       {/* ── Surus Report — standalone deliverable, only the loud offensive-scan findings. ── */}
@@ -188,7 +203,7 @@ export function ReportPanel({ engagement }: Props) {
           disabled={!surusRun}
           title={surusRun ? "Open a standalone report of just this engagement's Surus findings"
                           : 'Run Surus first — no Surus pass has been run for this engagement yet'}
-          onClick={() => openSurusReport(engagement.id)}>↓ Generate Surus Report</Button>
+          onClick={() => openSurusReport(engagement.id, redact)}>↓ Generate Surus Report</Button>
         <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
           {surusRun ? 'opens in a new tab · Save as PDF'
                     : 'Run Surus first — this report unlocks once a Surus pass has run'}

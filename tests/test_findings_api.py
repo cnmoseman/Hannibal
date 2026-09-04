@@ -120,3 +120,129 @@ def test_promoted_report_renders_library_remediation(client):
     assert count >= 1
     assert "Recommendation:" in html             # remediation renders under the Recommendation label
     assert "apply the vendor patch" in html      # the by_category:vulnerability text
+
+
+# ── machine exports (SARIF / JSON / CSV) ─────────────────────────────────────
+import json as _json
+
+
+def test_export_json(client):
+    client.post("/api/findings/e1/collect")
+    r = client.get("/api/findings/e1/export?fmt=json")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/json")
+    assert 'attachment; filename="hannibal_findings_e1.json"' in r.headers["content-disposition"]
+    doc = _json.loads(r.text)
+    assert doc["tool"] == "Hannibal" and doc["engagement"] == "e1" and doc["count"] >= 1
+
+
+def test_export_sarif(client):
+    client.post("/api/findings/e1/collect")
+    r = client.get("/api/findings/e1/export?fmt=sarif")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("application/sarif+json")
+    doc = _json.loads(r.text)
+    assert doc["version"] == "2.1.0" and doc["runs"][0]["results"]
+
+
+def test_export_csv(client):
+    client.post("/api/findings/e1/collect")
+    r = client.get("/api/findings/e1/export?fmt=csv")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert r.text.splitlines()[0].startswith('"id","fingerprint","source"')
+
+
+def test_export_defaults_to_json(client):
+    client.post("/api/findings/e1/collect")
+    r = client.get("/api/findings/e1/export")
+    assert r.status_code == 200 and _json.loads(r.text)["tool"] == "Hannibal"
+
+
+def test_export_rejects_bad_format(client):
+    assert client.get("/api/findings/e1/export?fmt=xml").status_code == 400
+
+
+def test_export_unknown_engagement_404s(client):
+    assert client.get("/api/findings/nope/export?fmt=json").status_code == 404
+
+
+# ── DefectDojo push ──────────────────────────────────────────────────────────
+def test_defectdojo_push_disabled_400(client):
+    # Default config has the integration disabled -> 400.
+    assert client.post("/api/findings/e1/defectdojo", json={}).status_code == 400
+
+
+def test_defectdojo_push_success(client, monkeypatch):
+    from types import SimpleNamespace
+    from src.api.routes import findings as findings_route
+    from src.config import DefectDojoConfig
+
+    client.post("/api/findings/e1/collect")
+
+    cfg = SimpleNamespace(defectdojo=DefectDojoConfig(
+        enabled=True, base_url="https://dojo.test", api_key_env="DEFECTDOJO_API_KEY"))
+    monkeypatch.setattr(findings_route, "get_config", lambda: cfg)
+    monkeypatch.setenv("DEFECTDOJO_API_KEY", "SECRET")
+
+    captured = {}
+
+    class _FakeClient:
+        def __init__(self, base_url, api_key, **kw):
+            captured["base_url"] = base_url
+            captured["api_key"] = api_key
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def import_scan(self, sarif_text, **kw):
+            captured["sarif"] = sarif_text
+            captured["kw"] = kw
+            return {"status_code": 201, "test_id": 42, "reimport": kw.get("reimport")}
+
+    monkeypatch.setattr("src.integrations.defectdojo.DefectDojoClient", _FakeClient)
+
+    r = client.post("/api/findings/e1/defectdojo", json={"promoted_only": False})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["test_id"] == 42 and body["pushed"] >= 1
+    assert captured["api_key"] == "SECRET"
+    assert captured["kw"]["product_name"]           # derived from engagement name
+    assert '"version": "2.1.0"' in captured["sarif"]
+
+
+def test_defectdojo_push_missing_token_400(client, monkeypatch):
+    from types import SimpleNamespace
+    from src.api.routes import findings as findings_route
+    from src.config import DefectDojoConfig
+
+    cfg = SimpleNamespace(defectdojo=DefectDojoConfig(
+        enabled=True, base_url="https://dojo.test", api_key_env="DEFECTDOJO_API_KEY"))
+    monkeypatch.setattr(findings_route, "get_config", lambda: cfg)
+    monkeypatch.delenv("DEFECTDOJO_API_KEY", raising=False)
+
+    assert client.post("/api/findings/e1/defectdojo", json={}).status_code == 400
+
+
+def test_defectdojo_push_translates_client_error_to_502(client, monkeypatch):
+    from types import SimpleNamespace
+    from src.api.routes import findings as findings_route
+    from src.config import DefectDojoConfig
+    from src.integrations.defectdojo import DefectDojoError
+
+    client.post("/api/findings/e1/collect")
+    cfg = SimpleNamespace(defectdojo=DefectDojoConfig(
+        enabled=True, base_url="https://dojo.test", api_key_env="DEFECTDOJO_API_KEY"))
+    monkeypatch.setattr(findings_route, "get_config", lambda: cfg)
+    monkeypatch.setenv("DEFECTDOJO_API_KEY", "SECRET")
+
+    class _BoomClient:
+        def __init__(self, *a, **k): ...
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def import_scan(self, *a, **k):
+            raise DefectDojoError("DefectDojo returned HTTP 500: boom")
+
+    monkeypatch.setattr("src.integrations.defectdojo.DefectDojoClient", _BoomClient)
+    r = client.post("/api/findings/e1/defectdojo", json={})
+    assert r.status_code == 502 and "500" in r.json()["detail"]

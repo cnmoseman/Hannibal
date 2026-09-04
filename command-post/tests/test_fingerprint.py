@@ -240,3 +240,31 @@ def test_newer_push_with_identical_data_transfers_ownership():
     result, d = merge(result, [_f(operator_id="bob", last_seen=LS2,
                                   data={"host": {"os": "Linux", "cve": "X"}})])  # bob edits at a tie
     assert d["updated"] == 1 and result[("eng1", "fp1")].data["host"]["cve"] == "X"
+
+
+def test_merge_over_subset_equals_merge_over_full():
+    # ITEM 8 correctness anchor: merge is BATCH-LOCAL — it clones `existing` and only ever
+    # reads/writes keys present in `incoming`. So merging a batch over the FULL map and over the
+    # batch-scoped SUBSET of that map yields an IDENTICAL delta and identical AggFinding values for
+    # every changed key. This is what lets the push handler scope the read to the batch keys.
+    def _agg(fp, sev="high", op="alice", ls="2026-01-01T00:00:00+00:00"):
+        return AggFinding(engagement_id="e", fingerprint=fp, source="s", severity=sev,
+                          title="t", asset="a", reported_by={op}, first_seen=ls, last_seen=ls,
+                          data={}, data_operator=op)
+    full = {("e", "fp1"): _agg("fp1"), ("e", "fp2"): _agg("fp2"),
+            ("e", "other1"): _agg("other1"), ("e", "other2"): _agg("other2")}
+    batch = [
+        _f(engagement_id="e", fingerprint="fp1", severity="critical", title="t2",
+           operator_id="bob", last_seen="2026-02-01T00:00:00+00:00"),         # mutates fp1
+        _f(engagement_id="e", fingerprint="fp3", severity="low", title="new",
+           operator_id="bob", last_seen="2026-02-01T00:00:00+00:00"),         # new fp3
+    ]
+    batch_keys = {agg_key(f) for f in batch}
+    subset = {k: v for k, v in full.items() if k in batch_keys}
+    full_map, full_delta = merge(full, batch)
+    sub_map, sub_delta = merge(subset, batch)
+    assert full_delta == sub_delta
+    for fp in full_delta["changed"]:
+        assert full_map[("e", fp)] == sub_map[("e", fp)]
+    # the unrelated rows are untouched output — absent from the subset result, unchanged in the full
+    assert full_map[("e", "other1")] == full[("e", "other1")]

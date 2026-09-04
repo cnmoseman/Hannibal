@@ -160,6 +160,23 @@ class CommandPostConfig(BaseModel):
     auto_sync_interval_seconds: int = 60
 
 
+class DefectDojoConfig(BaseModel):
+    """Connection to a DefectDojo instance for pushing findings (as SARIF) into its
+    import/reimport-scan API. Like OSINTConfig/LLMConfig, the API TOKEN is never written to
+    config.yaml — only api_key_env (the name of the env var holding the token) is persisted;
+    the value is read from os.environ[api_key_env] at push time. This channel exfiltrates
+    findings, so verify_tls defaults on — turn it off only for a trusted lab instance."""
+    enabled: bool = False
+    base_url: str = ""                 # e.g. https://defectdojo.team
+    api_key_env: str = "DEFECTDOJO_API_KEY"
+    product_name: str = ""             # blank -> the Hannibal engagement name at push time
+    engagement_name: str = ""          # blank -> the Hannibal engagement name at push time
+    verify_tls: bool = True
+    minimum_severity: str = "Info"
+    scan_type: str = "SARIF"
+    close_old_findings: bool = False
+
+
 class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
@@ -172,6 +189,7 @@ class AppConfig(BaseModel):
     osint: OSINTConfig = Field(default_factory=OSINTConfig)
     gophish: GophishConfig = Field(default_factory=GophishConfig)
     command_post: CommandPostConfig = Field(default_factory=CommandPostConfig)
+    defectdojo: DefectDojoConfig = Field(default_factory=DefectDojoConfig)
 
     @model_validator(mode="before")
     @classmethod

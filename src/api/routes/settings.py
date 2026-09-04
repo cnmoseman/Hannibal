@@ -370,6 +370,124 @@ async def update_egress_settings(payload: EgressSettingsUpdate) -> EgressSetting
     return await get_egress_settings()
 
 
+# ── DefectDojo integration (defectdojo) ──────────────────────────────────────
+# Read/write the DefectDojo push connection. The API token itself is never written to
+# config.yaml — only api_key_env (the var name) is persisted; the token value goes to
+# os.environ (guarded by is_safe_env_name) and, when the vault is unlocked, is persisted
+# encrypted at rest exactly like the LLM key. GET reports whether the token is set.
+ALLOWED_DD_SEVERITIES = {"Info", "Low", "Medium", "High", "Critical"}
+
+
+class DefectDojoSettings(BaseModel):
+    enabled: bool = False
+    base_url: str = ""
+    api_key_env: str = "DEFECTDOJO_API_KEY"
+    product_name: str = ""
+    engagement_name: str = ""
+    verify_tls: bool = True
+    minimum_severity: str = "Info"
+    scan_type: str = "SARIF"
+    close_old_findings: bool = False
+    api_key_set: bool = False
+
+
+class DefectDojoSettingsUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    base_url: Optional[str] = None
+    api_key_env: Optional[str] = None
+    product_name: Optional[str] = None
+    engagement_name: Optional[str] = None
+    verify_tls: Optional[bool] = None
+    minimum_severity: Optional[str] = None
+    scan_type: Optional[str] = None
+    close_old_findings: Optional[bool] = None
+    # Secret. Sets os.environ for the running process AND (vault unlocked) is persisted
+    # encrypted at rest — never written to config.yaml.
+    api_key: Optional[str] = None
+
+    @field_validator("api_key_env")
+    @classmethod
+    def _safe_dd_key_env(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v.strip() and not is_safe_env_name(v):
+            raise ValueError("api_key_env must be an uppercase env var ending in KEY or TOKEN")
+        return v
+
+
+@router.get("/defectdojo", response_model=DefectDojoSettings)
+async def get_defectdojo_settings() -> DefectDojoSettings:
+    cfg = get_config().defectdojo
+    return DefectDojoSettings(
+        enabled=cfg.enabled,
+        base_url=cfg.base_url,
+        api_key_env=cfg.api_key_env,
+        product_name=cfg.product_name,
+        engagement_name=cfg.engagement_name,
+        verify_tls=cfg.verify_tls,
+        minimum_severity=cfg.minimum_severity,
+        scan_type=cfg.scan_type,
+        close_old_findings=cfg.close_old_findings,
+        api_key_set=bool(os.environ.get(cfg.api_key_env)),
+    )
+
+
+@router.patch("/defectdojo", response_model=DefectDojoSettings)
+async def update_defectdojo_settings(payload: DefectDojoSettingsUpdate) -> DefectDojoSettings:
+    if payload.minimum_severity is not None and payload.minimum_severity not in ALLOWED_DD_SEVERITIES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"minimum_severity must be one of {sorted(ALLOWED_DD_SEVERITIES)}",
+        )
+
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(status_code=500, detail="config.yaml not found")
+
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+
+    dd = dict(raw.get("defectdojo") or {})
+
+    for field in ("enabled", "api_key_env", "verify_tls", "minimum_severity", "scan_type",
+                  "close_old_findings"):
+        val = getattr(payload, field)
+        if val is not None:
+            dd[field] = val
+
+    # base_url / product_name / engagement_name are optional text — a blank clears them.
+    for opt in ("base_url", "product_name", "engagement_name"):
+        val = getattr(payload, opt)
+        if val is not None:
+            if val.strip():
+                dd[opt] = val.strip()
+            else:
+                dd.pop(opt, None)
+
+    raw["defectdojo"] = dd
+
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+
+    # Set the token in-process so the next push can authenticate; persist it encrypted at
+    # rest ONLY when the vault is unlocked. Never written to config.yaml.
+    if payload.api_key is not None and payload.api_key.strip():
+        env_name = dd.get("api_key_env") or "DEFECTDOJO_API_KEY"
+        if not is_safe_env_name(env_name):
+            raise HTTPException(422, f"Unsafe api_key_env in config: {env_name!r}")
+        secret_val = payload.api_key.strip()
+        os.environ[env_name] = secret_val
+        if secrets.secret_available():
+            from src.safeguards import llm_secret
+            llm_secret.save_llm_key(env_name, secret_val)
+            llm_secret.mark_applied(env_name)   # so /vault/lock revokes it too
+            log.info("DefectDojo API token set in-process and persisted for env var %s", env_name)
+        else:
+            log.warning("DefectDojo API token set in-process only for %s — vault locked, not persisted",
+                        env_name)
+
+    return await get_defectdojo_settings()
+
+
 @router.get("/wordlists")
 async def get_wordlists() -> dict:
     """Content-discovery wordlists available on this host (seclists Web-Content)."""

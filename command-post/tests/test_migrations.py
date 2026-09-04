@@ -50,3 +50,14 @@ def test_migration_010_operator_cert_keys_discovered(monkeypatch):
     names = M.discover_migrations(M.migrations_dir())
     assert "010_operator_cert_keys.sql" in names
     assert names == sorted(names)
+
+
+def test_migration_013_presence_and_assignment_depth_discovered(monkeypatch):
+    # ITEM 9: the presence + assignment-depth migration (013) is picked up by the runner, in
+    # apply order, and pending ordering is preserved. Its SQL is idempotent (CREATE TABLE/INDEX IF
+    # NOT EXISTS + ALTER TABLE ADD COLUMN IF NOT EXISTS), so a re-apply on a legacy volume is a no-op.
+    monkeypatch.delenv("COMMAND_POST_MIGRATIONS_DIR", raising=False)
+    names = M.discover_migrations(M.migrations_dir())
+    assert "013_presence_and_assignment_depth.sql" in names
+    assert names == sorted(names)
+    assert M.pending_migrations(names, set(names[:-1])) == ["013_presence_and_assignment_depth.sql"]

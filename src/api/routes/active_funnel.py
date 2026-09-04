@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import ipaddress
 import json
 import logging
+import re
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Body, HTTPException
@@ -32,6 +34,9 @@ from src.osint.active_funnel.typer import classify_types
 from src.osint.active_funnel.store import load_funnel, save_funnel
 from src.osint.active_funnel.xlsx_export import EXPORT_SCOPES, build_workbook, escape_formula, filter_nodes
 from src.osint.active_funnel.html_export import build_html
+from src.osint.active_funnel.model import NodeType
+from src.osint.asn_expand import expand_scope_from_ips
+from src.safeguards.scope_gate import Scope, parse_scope, _ip_is_public_routable
 
 log = logging.getLogger(__name__)
 
@@ -1196,3 +1201,167 @@ async def set_config(engagement_id: str, body: ConfigRequest):
             funnel.stealth_profile = body.stealth_profile
         save_funnel(funnel, conn=conn)
     return _state_dict(funnel)
+
+
+# ── ASN scope expansion (operator-gated) ──────────────────────────────────────
+# Turn the engagement's already-known public IPs into candidate scope CIDRs via the ASes
+# routing them (src/osint/asn_expand.py — passive, talks to Team Cymru / RIPEstat, never the
+# target). Expansion is READ-ONLY review; scope changes only when the operator clicks Add/Deny.
+
+class AsnExpandRequest(BaseModel):
+    keywords: list[str] | None = None   # org keywords; None → derive from name + scope domains
+    only_ips: list[str] | None = None   # override the auto-gathered known-IP seed set
+
+
+class ScopeCandidatesRequest(BaseModel):
+    add: list[str] = []                 # CIDRs the operator chose to ADD to in-scope
+    deny: list[str] = []                # CIDRs the operator chose to DENY (out_of_scope)
+
+
+def _known_ips(funnel: Funnel, scope: Scope) -> list[str]:
+    """Every public, routable IP already known for this engagement — the seed set an ASN
+    expansion grows from. Node IPs (an IP node's own value + a resolved host node's A-record in
+    data['ip']) UNION the engagement's individually-scoped IPs (scope.extra_ips), filtered through
+    the canonical public-routable gate so RFC1918 / CGNAT / loopback / link-local are NEVER sent
+    for expansion. Deduped, first-seen order."""
+    raw: list[str] = []
+    for n in funnel.nodes.values():
+        if n.ntype == NodeType.IP:
+            raw.append(n.value)
+        ip = n.data.get("ip")
+        if ip:
+            raw.append(str(ip))
+    raw.extend(scope.extra_ips)
+    seen: set[str] = set()
+    out: list[str] = []
+    for ip in raw:
+        ip = (ip or "").strip()
+        if ip and ip not in seen and _ip_is_public_routable(ip):
+            seen.add(ip)
+            out.append(ip)
+    return out
+
+
+def _derive_keywords(name: str, domains: list[str]) -> list[str]:
+    """Fallback org keywords when the operator provides none: alphanumeric tokens of the
+    engagement name (len>=3, lowercased) plus each scope domain's registrable label
+    (www.example.com -> 'example'). Deduped, first-seen order. Empty when nothing is derivable —
+    the caller then REFUSES to expand, since an empty keyword filter means expand-everything."""
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tok: str) -> None:
+        tok = (tok or "").strip().lower()
+        if len(tok) >= 3 and tok not in seen:
+            seen.add(tok)
+            out.append(tok)
+
+    for tok in re.split(r"[^a-zA-Z0-9]+", name or ""):
+        _add(tok)
+    for d in domains or []:
+        d = (d or "").strip().lower().lstrip("*.")
+        if not d:
+            continue
+        parts = d.rsplit(".", 2)
+        _add(parts[-2] if len(parts) >= 2 else parts[0])
+    return out
+
+
+@router.post("/{engagement_id}/asn-expand")
+async def asn_expand(engagement_id: str, body: AsnExpandRequest | None = None) -> dict:
+    """Grow candidate scope CIDRs from the engagement's already-known public IPs. Gathers the
+    known IPs (funnel nodes + scope IPs, public-routable only) and org keywords (operator-supplied
+    or derived from the engagement name + scope domains), resolves each IP to its AS, keeps the
+    keyword-matching non-CDN ASes, and expands them to their announced prefixes. READ-ONLY: returns
+    review candidates plus which are already in-scope / already-denied — nothing is scoped here."""
+    with get_conn() as conn:
+        _require_engagement(conn, engagement_id)
+        row = conn.execute("SELECT scope_json, name FROM engagements WHERE id=?",
+                           (engagement_id,)).fetchone()
+        funnel = load_funnel(engagement_id, conn=conn)
+    scope = parse_scope(row["scope_json"] if row else "")
+    name = (row["name"] if row and row["name"] else "")
+
+    only = [i.strip() for i in ((body.only_ips if body else None) or []) if i and i.strip()]
+    if only:
+        # An explicit seed set still passes the public-routable filter — never expand private space.
+        known = list(dict.fromkeys(i for i in only if _ip_is_public_routable(i)))
+    else:
+        known = _known_ips(funnel, scope)
+    if not known:
+        raise HTTPException(status_code=400,
+                            detail="No known public IPs yet — run Resolve on the funnel or add IPs to scope first")
+
+    kw = [k.strip() for k in ((body.keywords if body else None) or []) if k and k.strip()]
+    if not kw:
+        kw = _derive_keywords(name, scope.domains)
+    if not kw:
+        # Empty keywords = NO filter in expand_scope_from_ips (expands every non-CDN ASN) — the
+        # dangerous case. Refuse rather than pass an empty tuple.
+        raise HTTPException(status_code=400,
+                            detail="Provide at least one org keyword — expanding with no filter would pull in every non-CDN ASN")
+
+    # Passive (Cymru + RIPEstat), non-target, but auditable — record the queries in the trail.
+    with audit_context(engagement_id, "asn-expand"):
+        result = await expand_scope_from_ips(known, tuple(kw))
+    return {**result, "known_ips": known,
+            "existing_cidrs": [str(c) for c in scope.cidrs],
+            "existing_deny": [str(c) for c in scope.deny_cidrs]}
+
+
+@router.post("/{engagement_id}/scope-candidates")
+async def apply_scope_candidates(engagement_id: str, body: ScopeCandidatesRequest) -> dict:
+    """Apply the operator's per-CIDR review into engagement scope: `add` → in-scope "cidrs",
+    `deny` → "out_of_scope" (the canonical deny key the funnel gate AND the command gate both
+    honor). The ONLY scope-mutation path here; runs only on an explicit operator click. Every
+    CIDR is validated + canonicalized first; the read-modify-write is one transaction so a
+    concurrent scope edit can't clobber it, and entries are deduped so scope_json stays clean."""
+    def _norm(items: list[str]) -> tuple[list[str], list[str]]:
+        good: list[str] = []
+        bad: list[str] = []
+        for x in items or []:
+            try:
+                good.append(str(ipaddress.ip_network(str(x).strip(), strict=False)))
+            except ValueError:
+                bad.append(str(x))
+        return good, bad
+
+    add_ok, add_bad = _norm(body.add)
+    deny_ok, deny_bad = _norm(body.deny)
+    invalid = add_bad + deny_bad
+    if invalid:
+        raise HTTPException(status_code=400, detail=f"invalid CIDR(s): {', '.join(invalid)}")
+
+    with get_conn() as conn:
+        # BEGIN IMMEDIATE so the read-modify-write of scope_json is ONE atomic transaction: a
+        # concurrent scope writer waits on the RESERVED lock (busy_timeout) instead of racing on
+        # a stale read and silently clobbering a just-added/denied CIDR. get_conn commits on exit.
+        conn.execute("BEGIN IMMEDIATE")
+        _require_engagement(conn, engagement_id)
+        row = conn.execute("SELECT scope_json FROM engagements WHERE id=?",
+                           (engagement_id,)).fetchone()
+        try:
+            scope_data = json.loads(row["scope_json"]) if row and row["scope_json"] else {}
+        except (ValueError, TypeError):
+            scope_data = {}
+        if not isinstance(scope_data, dict):
+            scope_data = {}
+
+        def _merge(key: str, additions: list[str]) -> None:
+            cur = scope_data.get(key)
+            base = [str(x) for x in cur] if isinstance(cur, list) else ([str(cur)] if cur else [])
+            scope_data[key] = list(dict.fromkeys(base + additions))   # dedup, first-seen order
+
+        _merge("cidrs", add_ok)
+        _merge("out_of_scope", deny_ok)
+        ts = datetime.now(timezone.utc).isoformat()
+        conn.execute("UPDATE engagements SET scope_json=?, updated_at=? WHERE id=?",
+                     (json.dumps(scope_data), ts, engagement_id))
+
+    scope = parse_scope(scope_data)
+    return {
+        "cidrs": [str(c) for c in scope.cidrs],
+        "ips": list(scope.extra_ips),
+        "domains": list(scope.domains),
+        "out_of_scope": [str(c) for c in scope.deny_cidrs] + list(scope.deny_domains),
+    }

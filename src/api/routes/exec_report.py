@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 from src.api.routes.report_common import (_esc, _safe_href, _now, _BRAND, _norm_url, _xtbl_cap,
                                           flatten_breach_creds, report_head_open, REPORT_HTML_CLOSE)
 from src.osint.dorks import (normalize_category, normalize_severity)
+from src import secrets_scan
 
 
 def _exec_sec_id(title: str) -> str:
@@ -593,7 +594,7 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
                             classification: str = "Confidential",
                             prepared_for: str = "", report_title: str = "",
                             overrides: dict | None = None, pdf_mode: bool = False,
-                            include: set[str] | None = None) -> str:
+                            include: set[str] | None = None, redact: bool = True) -> str:
     """Executive deliverable: paginated, client-facing OSINT report (bronze theme).
 
     `overrides` carries non-destructive, report-scoped edits from the AI report editor
@@ -862,10 +863,14 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
         note = ("<div class='warn'><b>Sensitive.</b> These records exist in public breach datasets; "
                 "no password was tested against any live system. Treat every listed account as compromised "
                 "until reset.</div>")
+        def _m(v: str) -> str:
+            # Mask the RAW plaintext password / hash before escaping — arbitrary strings no
+            # pattern can catch. _identify_hash still keys off the raw hash for its type.
+            return secrets_scan.mask_value(v) if (redact and v) else v
         rows = "".join(
             f"<tr><td><span class='em'>{_esc(r['email'])}</span></td>"
-            f"<td class='pw'>{_esc(r['pw']) or '—'}</td>"
-            f"<td><span class='hash'>{_esc(r['hash']) or '—'}</span></td>"
+            f"<td class='pw'>{_esc(_m(r['pw'])) or '—'}</td>"
+            f"<td><span class='hash'>{_esc(_m(r['hash'])) or '—'}</span></td>"
             f"<td>{_esc(_identify_hash(r['hash'])) if r['hash'] else '—'}</td>"
             f"<td>{_esc(r['src']) or '—'}</td><td>{_esc(r['year']) or '—'}</td></tr>"
             for r in sorted(breach_flat, key=lambda r: (r.get("email") or "").lower()))
@@ -1130,4 +1135,9 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
     if want_print:
         h.append("<script>window.addEventListener('load',function(){setTimeout(function(){window.print();},350);});</script>")
     h.append(REPORT_HTML_CLOSE)
-    return "".join(h)
+    page = "".join(h)
+    # Final patterns-only sweep — catches distinctive-shape keys/tokens embedded anywhere in
+    # the assembled deliverable, on top of the cell-level password/hash masking above.
+    if redact:
+        page, _summ = secrets_scan.redact_html(page)
+    return page

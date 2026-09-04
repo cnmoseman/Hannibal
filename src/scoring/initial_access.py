@@ -24,6 +24,7 @@ from typing import Callable, Optional
 
 import httpx
 
+from src.common.fanout import as_completed_bounded
 from src.config import AppConfig, get_config
 from src.llm.provider import get_chat_model
 from src.osint.active_funnel.tech_detect import httpx_technologies, merge_tech
@@ -43,6 +44,11 @@ _CLOUD_VISION_HINTS = ("gpt-4o", "gpt-4.1", "o1", "o3", "gemini", "grok",
 _vision_cache: dict[tuple[str, str], bool] = {}
 
 _TIER_ORDER = {"critical": 3, "high": 2, "medium": 1, "low": 0}
+
+# Bounded per-target fan-out for rank_targets (each target = one LLM judgement +
+# httpx tech-detect + CVE lookup); 5-8 is the sweet spot — high enough to hide the
+# serial LLM latency, low enough to stay a modest outbound load on an authorized target.
+_RANK_CONCURRENCY = 6
 
 
 def _ollama_root(base_url: str) -> Optional[str]:
@@ -366,7 +372,8 @@ async def rank_targets(aggregate: dict, web_intel: dict, apex: str, *,
                        cfg: Optional[AppConfig] = None, model=None,
                        screenshot_dir: Optional[Path] = None, cap: int = 50,
                        cve_source: str = "nvd",
-                       on_progress: Optional[Callable[[int, int, dict], None]] = None) -> dict:
+                       on_progress: Optional[Callable[[int, int, dict], None]] = None,
+                       concurrency: int = _RANK_CONCURRENCY) -> dict:
     """Rank resolving hosts by initial-access priority (per-target LLM judgement,
     then a deterministic order by tier+priority — a few ugly hosts should top it).
 
@@ -390,28 +397,46 @@ async def rank_targets(aggregate: dict, web_intel: dict, apex: str, *,
         model = get_chat_model(cfg)
 
     system_prompt = _load_system_prompt()          # load the rubric once per ranking run
-    ranked: list[dict] = []
     total = len(targets)
-    for i, t in enumerate(targets, 1):
-        # Deep tech-detect: httpx's fingerprint DB adds backend/version detail the gowitness
-        # browser sniff misses ("PHP:8.1", "Apache 2.4.52"), which is exactly what the CVE
-        # matcher needs to find real version-matched CVEs. Enrich BEFORE the lookup + LLM so
-        # both see it. Best-effort — no-op if httpx is absent or the host is unreachable.
-        if t.get("is_web") and t.get("url"):
-            extra = await httpx_technologies(t["url"])
-            if extra:
-                t["technologies"] = merge_tech(t.get("technologies"), extra)
-        # Real CVE lookup for the host's fingerprinted product/version (no-op when
-        # there's no versioned product) — becomes evidence for the LLM's judgement.
-        t["cves"] = await _enrich_cves(t, source=cve_source)
-        entry = await _assess(t, model, with_vision=vision, screenshot_dir=screenshot_dir,
-                              system_prompt=system_prompt)
-        ranked.append(entry)
+    limit = max(1, min(concurrency, total))
+    ranked_by_idx: list[Optional[dict]] = [None] * total
+
+    async def _rank_one(idx: int, t: dict) -> tuple[int, dict]:
+        """Full per-target chain (tech-detect -> CVE enrich -> LLM judge), isolated so
+        one bad host never drops the batch. Mirrors the serial body exactly otherwise:
+        - Deep tech-detect: httpx's fingerprint DB adds backend/version detail the
+          gowitness browser sniff misses ("PHP:8.1", "Apache 2.4.52"), which is exactly
+          what the CVE matcher needs. Enrich BEFORE the lookup + LLM so both see it.
+          Best-effort — no-op if httpx is absent or the host is unreachable.
+        - Real CVE lookup for the host's fingerprinted product/version (no-op when
+          there's no versioned product) — becomes evidence for the LLM's judgement.
+        On any unexpected failure, fall back to the deterministic surface score."""
+        try:
+            if t.get("is_web") and t.get("url"):
+                extra = await httpx_technologies(t["url"])
+                if extra:
+                    t["technologies"] = merge_tech(t.get("technologies"), extra)
+            t["cves"] = await _enrich_cves(t, source=cve_source)
+            entry = await _assess(t, model, with_vision=vision,
+                                  screenshot_dir=screenshot_dir, system_prompt=system_prompt)
+        except Exception as exc:  # belt-and-suspenders: _assess/_enrich already never raise
+            log.warning("initial-access rank failed for %s (%s) — using surface score",
+                        t.get("host"), exc)
+            entry = _normalize({}, t)
+        return idx, entry
+
+    done = 0
+    async for idx, entry in as_completed_bounded(
+            (_rank_one(i, t) for i, t in enumerate(targets)), limit=limit):
+        ranked_by_idx[idx] = entry
+        done += 1
         if on_progress:
             try:
-                on_progress(i, total, entry)
+                on_progress(done, total, entry)
             except Exception:
                 pass
+
+    ranked: list[dict] = [e for e in ranked_by_idx if e is not None]
 
     # Final ranking pass: tier, then priority, then surface score, worst-first.
     ranked.sort(key=lambda e: (_TIER_ORDER.get(e["tier"], 0), e["priority"],

@@ -1297,15 +1297,35 @@ async function opRevoke(op){
   catch(e){const m=document.getElementById('op_rmsg');m.className='opmsg err';m.textContent=e.message;}
 }
 // assignment-status colour, shared by the deconfliction map (mirrors the coverage
-// panel: assigned=muted, in_progress=blue, done=green).
-const ASTAT={assigned:'var(--text-muted)',in_progress:'var(--blue)',done:'var(--green)'};
+// panel: assigned=muted, in_progress=blue, done=green, declined=red).
+const ASTAT={assigned:'var(--text-muted)',in_progress:'var(--blue)',done:'var(--green)',declined:'var(--red)'};
 const statusCol=s=>ASTAT[s]||'var(--text-secondary)';
+// presence-state colour (ITEM 9): online=green dot, idle=amber, stale/never=muted grey.
+const PSTAT={online:'var(--green)',idle:'var(--yellow)',stale:'var(--text-muted)',never:'var(--text-muted)'};
+const presCol=s=>PSTAT[s]||'var(--text-muted)';
+// a small online/idle/stale dot for an operator, used on presence roster views.
+const presDot=s=>`<span class="presdot" title="${esc(s||'')}" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:${presCol(s)};margin-right:5px;vertical-align:middle"></span>`;
+// priority pill (ITEM 9): urgent/high accented, low/normal muted; nothing for a blank/normal.
+const PRIOCOL={urgent:'var(--red)',high:'var(--yellow)',normal:'var(--text-muted)',low:'var(--text-muted)'};
+function prioPill(p){p=(p||'').toLowerCase();if(!p||p==='normal')return '';const c=PRIOCOL[p]||'var(--text-muted)';return `<span class="priopill" style="font-size:9px;text-transform:uppercase;letter-spacing:.05em;border:1px solid ${c};color:${c};border-radius:3px;padding:0 4px;margin-left:4px">${esc(p)}</span>`;}
+// Lead reassigns a target's assignment to a different operator (ITEM 9). Prompts for the new
+// operator id, POSTs the reassign, and reloads the map. Best-effort UI over the guarded endpoint.
+async function reassignAssignment(id){
+  const to=(window.prompt('Reassign assignment #'+id+' to operator id:')||'').trim();
+  if(!to)return;
+  try{await opApi('POST','/admin/assignments/'+encodeURIComponent(id)+'/reassign',{operator_id:to});
+    if(typeof loadAssignments==='function')loadAssignments();}
+  catch(e){alert('Reassign failed: '+e.message);}
+}
 function renderDecon(decon){
   const de=document.getElementById('decon_list');
   if(!de) return;
   if(!decon||!decon.length){de.innerHTML='<div class="opempty">No assignments yet.</div>';return;}
   de.innerHTML='<div class="deconlist">'+decon.map(t=>{
-    const chips=(t.operators||[]).map(o=>`<span class="covchip" title="${esc(o.status)}" style="border-color:${statusCol(o.status)};color:${statusCol(o.status)}">${esc(o.operator)}</span>`).join('');
+    const chips=(t.operators||[]).map(o=>{
+      const rb=o.id!=null?`<button class="decon-reassign" title="Reassign #${o.id}" onclick="reassignAssignment(${o.id})" style="margin-left:4px;font-size:9px;background:none;border:1px solid var(--border);color:var(--text-muted);border-radius:3px;cursor:pointer">&#8646;</button>`:'';
+      return `<span class="covchip" title="${esc(o.status)}" style="border-color:${statusCol(o.status)};color:${statusCol(o.status)}">${esc(o.operator)}${prioPill(o.priority)}</span>${rb}`;
+    }).join('');
     const eng=t.engagement_id?`<span class="eng">${esc(t.engagement_id)}</span>`:'';
     const tag=t.collision?`<span class="decontag">COLLISION &middot; ${(t.operators||[]).length}</span>`:'';
     return `<div class="deconrow${t.collision?' hot':''}"><span class="deconval">${esc(t.value)}${eng}</span><span class="deconops">${chips}</span>${tag}</div>`;
@@ -1960,9 +1980,14 @@ function _checkNotif(m){
     _sendNotif('New Findings',((nk.findings||0)-(pk.findings||0))+' new findings pushed');
   if(_notifPref('kev')&&(nk.kev||0)>(pk.kev||0))
     _sendNotif('KEV Detected','New known-exploited vulnerability');
-  const nO=(m.operators||[]).length,pO=(_PREV_METRICS.operators||[]).length;
-  if(_notifPref('operators')&&nO>pO)
-    _sendNotif('Operator Joined','New operator contributing findings');
+  // Operator-join is now REAL presence (ITEM 9): diff the set of operators currently ONLINE
+  // against the previous poll's online set, instead of inferring a join from the findings-
+  // contributor count. An operator coming online (heartbeat/activity) fires the notification.
+  const _onlineSet=x=>new Set(((x&&x.presence)||[]).filter(p=>p&&p.state==='online').map(p=>p.operator_id));
+  const nOn=_onlineSet(m),pOn=_onlineSet(_PREV_METRICS);
+  const joined=[...nOn].filter(o=>!pOn.has(o));
+  if(_notifPref('operators')&&joined.length)
+    _sendNotif('Operator Online',joined.length===1?joined[0]+' came online':joined.length+' operators came online');
   const nD=(m.coverage||{}).assigned_assets||0,pD=(_PREV_METRICS.coverage||{}).assigned_assets||0;
   if(_notifPref('coverage')&&nD>pD)
     _sendNotif('Coverage Update','Asset coverage increased to '+nD);}

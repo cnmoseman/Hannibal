@@ -743,6 +743,9 @@ async def osint_report(engagement_id: str, request: Request):
     # Technical-report section picker: csv of _sec_id ids. Empty/absent = all sections.
     sections_param = params.pop("sections", "")
     include = {s for s in (x.strip() for x in sections_param.split(",")) if s} if sections_param else None
+    # Redact secrets before export (default ON). Popped BEFORE `theme = params` so it is
+    # never mistaken for a theme color key. Only "0"/"false"/"no" opts out to raw values.
+    redact = params.pop("redact", "1") not in ("0", "false", "no")
     params.pop("_bust", None)  # iframe cache-buster (AI report editor live preview); ignore
     theme = params  # remaining keys are theme color overrides
     with get_conn() as conn:
@@ -781,7 +784,7 @@ async def osint_report(engagement_id: str, request: Request):
                 eng_d, [dict(r) for r in runs], [dict(f) for f in findings],
                 theme=theme, want_print=False, classification=classification,
                 prepared_for=prepared_for, report_title=report_title,
-                overrides=ov, pdf_mode=True, include=include,
+                overrides=ov, pdf_mode=True, include=include, redact=redact,
             )
             header_html, footer_html = exec_pdf_templates(
                 eng_d.get("name", "Engagement"), classification, ov)
@@ -799,14 +802,14 @@ async def osint_report(engagement_id: str, request: Request):
             dict(eng), [dict(r) for r in runs], [dict(f) for f in findings],
             theme=theme, want_print=want_print, classification=classification,
             prepared_for=prepared_for, report_title=report_title,
-            overrides=load_overrides(engagement_id), include=include,
+            overrides=load_overrides(engagement_id), include=include, redact=redact,
         )
         filename = f"osint_exec_report_{engagement_id[:8]}.html"
     else:
         page = _build_report_html(
             dict(eng), [dict(r) for r in runs], [dict(f) for f in findings],
             commands=[dict(c) for c in commands], theme=theme, want_print=want_print,
-            tz=tz, hour=hour, include=include,
+            tz=tz, hour=hour, include=include, redact=redact,
         )
         filename = f"osint_report_{engagement_id[:8]}.html"
 
@@ -829,6 +832,9 @@ async def osint_report_bundle(engagement_id: str, request: Request):
     match the live system color at download time.
     """
     params = dict(request.query_params)
+    # Redact secrets before export (default ON) — popped before `theme = params` so it is
+    # never mistaken for a theme color key. This zip is explicitly built to be handed off-box.
+    redact = params.pop("redact", "1") not in ("0", "false", "no")
     params.pop("_bust", None)
     theme = params  # remaining keys are theme color overrides
     with get_conn() as conn:
@@ -854,7 +860,7 @@ async def osint_report_bundle(engagement_id: str, request: Request):
     eng_d = dict(eng)
     data = build_report_bundle(
         eng_d, [dict(r) for r in runs], [dict(f) for f in findings],
-        commands=[dict(c) for c in commands], theme=theme,
+        commands=[dict(c) for c in commands], theme=theme, redact=redact,
     )
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", (eng_d.get("name") or engagement_id))[:40] or "report"
     return Response(
@@ -1251,6 +1257,8 @@ async def osint_run_report(run_id: int, request: Request):
     findings (the per-scan history entries open via this)."""
     params = dict(request.query_params)
     want_print = params.pop("print", "") in ("1", "true", "yes")
+    # Redact secrets before export (default ON) — popped before `theme = params`.
+    redact = params.pop("redact", "1") not in ("0", "false", "no")
     theme = params
     with get_conn() as conn:
         run = conn.execute("SELECT * FROM osint_runs WHERE id=?", (run_id,)).fetchone()
@@ -1266,6 +1274,7 @@ async def osint_run_report(run_id: int, request: Request):
     # findings or commands.
     page = _build_report_html(
         dict(eng), [dict(run)], [], commands=[], theme=theme, want_print=want_print,
+        redact=redact,
     )
 
     def _stream():

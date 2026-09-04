@@ -210,7 +210,13 @@ def test_verify_many_verifies_a_list_against_seed_identity():
     assert by["other.com"]["verdict"] == NO_MATCH
 
 
-def test_attribute_without_key_still_emits_info():
+def test_attribute_without_key_still_emits_info(monkeypatch):
+    # The no-key path now runs the keyless discovery feeders; stub the module-level discover so
+    # this stays deterministic and network-free (mirrors test_attribution_route.py).
+    async def _no_discovery(*a, **k):
+        return {}
+    monkeypatch.setattr("src.osint.attribution_discover.discover", _no_discovery)
+
     async def rdap(domain):
         return {"domain": domain, "found": True, "registrant": {}, "emails": [],
                 "contacts": {}, "nameservers": []}

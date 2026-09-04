@@ -41,10 +41,17 @@ def test_attribute_stream_no_key_emits_info(monkeypatch):
                 "contacts": {}, "nameservers": []}
     monkeypatch.setattr(A, "_default_rdap", rdap)
     monkeypatch.setattr("src.osint.passive._api_key", lambda *a: "")
+    # Keep the keyless-discovery feeders offline in this route test — the no-key path now runs
+    # them; stub the module-level discover so the assertion is deterministic and network-free.
+    async def _no_discovery(*a, **k):
+        return {}
+    monkeypatch.setattr("src.osint.attribution_discover.discover", _no_discovery)
 
     r = _client().post("/api/attribution", json={"seeds": ["test.com"]})
     assert r.status_code == 200
     events = _sse_events(r.text)
     assert events[0]["type"] == "start"
     assert events[-1]["type"] == "done"
-    assert any(e.get("type") == "info" and "WhoisXML" in e.get("message", "") for e in events)
+    # The reworded no-key info still names WhoisXML AND now advertises the keyless feeders.
+    assert any(e.get("type") == "info" and "WhoisXML" in e.get("message", "")
+               and "keyless feeders" in e.get("message", "") for e in events)

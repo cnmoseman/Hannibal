@@ -11,12 +11,17 @@ It stores what `core/` computes; it never re-derives merge/idempotency/audit
 logic. psycopg (v3), synchronous, over a bounded connection pool (a connection
 borrowed per operation) — no longer one shared connection behind a global lock.
 
-ONE P0 CONSTRAINT baked into this design, to lift before real load:
-  * O(N) PER PUSH. The `aggregates` getter SELECTs every findings_agg row and the
-    setter upserts the whole merged map, so a push costs O(table), not O(batch) —
-    fine for prototype volumes, a quadratic cliff for a long engagement. Fix is to
-    merge only the touched fingerprints (push handler passes the batch keys) once
-    P1 moves merge into a scoped query.
+O(N)-PER-PUSH CLIFF — RESOLVED on the hot path (ITEM 8):
+  * The push handler no longer reads/writes the whole table. It scopes the merge to the
+    batch: `aggregates_subset(keys)` reads ONLY the rows whose (engagement_id, fingerprint)
+    keys are in the incoming batch (index-backed `WHERE engagement_id=%s AND fingerprint=ANY(%s)`
+    over the findings_agg PRIMARY KEY), and `write_aggregates(aggs)` upserts ONLY the rows the
+    merge actually changed — O(batch) read + O(changed) write instead of O(table)+O(table). This
+    is exact because core.fingerprint.merge is batch-local (it clones `existing` and only ever
+    reads/writes keys present in `incoming`), so a batch-scoped subset is identical input for
+    those keys and every other row is untouched output. The `aggregates` getter/setter are KEPT
+    for interface parity and existing tests (test_review_fixes / test_reliability_fixes read/
+    monkeypatch the property) but are now OFF the push hot path.
 
 LAZY BY DESIGN: psycopg is imported only when a PgStore is constructed, so the
 pure-core test suite imports `command_post` with nothing installed.
@@ -28,7 +33,7 @@ import logging
 import threading
 import zlib
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Iterable
 
 from core import operator_audit as operator_audit_mod
 from core.audit_chain import AuditEntry
@@ -621,24 +626,57 @@ class PgStore:
                 (operator_id,))
         return True
 
+    # -- operator presence (ITEM 9; twins MemoryStore) ----------------------
+    def touch_presence(self, operator_id: str, engagement_id: str, activity: str,
+                       source_ip: str = "") -> None:
+        """Server-stamped liveness upsert keyed on (operator_id, engagement_id). last_seen is
+        set by the DB's now() — never client-supplied — so a beacon/body can't poison freshness."""
+        self._run(
+            "INSERT INTO operator_presence "
+            "(operator_id, engagement_id, last_seen, last_activity, source_ip) "
+            "VALUES (%s, %s, now(), %s, %s) "
+            "ON CONFLICT (operator_id, engagement_id) DO UPDATE SET "
+            "  last_seen = now(), last_activity = EXCLUDED.last_activity, "
+            "  source_ip = EXCLUDED.source_ip",
+            (operator_id, engagement_id or "", activity or "", source_ip or ""))
+
+    def list_presence(self, engagement_id: str | None = None) -> list[dict]:
+        if engagement_id is not None:
+            rows = self._all(
+                "SELECT operator_id, engagement_id, last_seen, last_activity, source_ip "
+                "FROM operator_presence WHERE engagement_id = %s ORDER BY operator_id",
+                (engagement_id,))
+        else:
+            rows = self._all(
+                "SELECT operator_id, engagement_id, last_seen, last_activity, source_ip "
+                "FROM operator_presence ORDER BY operator_id, engagement_id")
+        return [{"operator_id": r["operator_id"], "engagement_id": r["engagement_id"],
+                 "last_seen": _iso(r["last_seen"]), "last_activity": r["last_activity"] or "",
+                 "source_ip": r["source_ip"] or ""} for r in rows]
+
     # -- assignments (mirror MemoryStore) -----------------------------------
     _ASSIGN_COLS = ("id, engagement_id, operator_id, target_type, target_value, "
-                    "note, status, assigned_by")
+                    "note, status, assigned_by, priority, decline_reason, reassigned_from")
 
     @staticmethod
     def _assign_row(r: dict) -> dict:
         return {"id": int(r["id"]), "engagement_id": r["engagement_id"],
                 "operator_id": r["operator_id"], "target_type": r["target_type"],
                 "target_value": r["target_value"], "note": r["note"],
-                "status": r["status"], "assigned_by": r["assigned_by"]}
+                "status": r["status"], "assigned_by": r["assigned_by"],
+                "priority": r.get("priority") or "normal",
+                "decline_reason": r.get("decline_reason") or "",
+                "reassigned_from": r.get("reassigned_from") or ""}
 
     def create_assignment(self, engagement_id: str, operator_id: str, target_type: str,
-                          target_value: str, note: str = "", assigned_by: str = "") -> dict:
+                          target_value: str, note: str = "", assigned_by: str = "",
+                          priority: str = "normal") -> dict:
         rows = self._all(
             "INSERT INTO assignments "
-            "(engagement_id, operator_id, target_type, target_value, note, assigned_by) "
-            f"VALUES (%s,%s,%s,%s,%s,%s) RETURNING {self._ASSIGN_COLS}",
-            (engagement_id, operator_id, target_type, target_value, note, assigned_by))
+            "(engagement_id, operator_id, target_type, target_value, note, assigned_by, priority) "
+            f"VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING {self._ASSIGN_COLS}",
+            (engagement_id, operator_id, target_type, target_value, note, assigned_by,
+             priority or "normal"))
         return self._assign_row(rows[0])
 
     def list_assignments(self, engagement_id: str | None = None,
@@ -655,11 +693,51 @@ class PgStore:
         return [self._assign_row(r) for r in rows]
 
     def update_assignment_status(self, assignment_id: int, operator_id: str,
-                                 status: str) -> dict | None:
+                                 status: str, reason: str = "") -> dict | None:
+        # A 'declined' status records decline_reason; any other status leaves the stored
+        # reason untouched (COALESCE(NULL, ...) keeps the existing value). Owner-scoped.
+        dr = reason if status == "declined" else None
         rows = self._all(
-            "UPDATE assignments SET status = %s, updated_at = now() "
+            "UPDATE assignments SET status = %s, updated_at = now(), "
+            "  decline_reason = COALESCE(%s, decline_reason) "
             f"WHERE id = %s AND operator_id = %s RETURNING {self._ASSIGN_COLS}",
-            (status, assignment_id, operator_id))
+            (status, dr, assignment_id, operator_id))
+        return self._assign_row(rows[0]) if rows else None
+
+    def reassign_assignment(self, assignment_id: int, new_operator_id: str,
+                            by: str = "") -> dict | None:
+        """Lead reassign: reassigned_from is stamped from the OLD operator_id (Postgres SET RHS
+        reads the pre-UPDATE row), the item moves to new_operator_id, resets to 'assigned' and
+        clears decline_reason. None if the id is unknown."""
+        rows = self._all(
+            "UPDATE assignments SET operator_id = %s, reassigned_from = operator_id, "
+            "  status = 'assigned', decline_reason = '', updated_at = now() "
+            f"WHERE id = %s RETURNING {self._ASSIGN_COLS}",
+            (new_operator_id, assignment_id))
+        return self._assign_row(rows[0]) if rows else None
+
+    def update_assignment_admin(self, assignment_id: int, *, priority: str | None = None,
+                                note: str | None = None, status: str | None = None,
+                                by: str = "") -> dict | None:
+        """Lead partial edit: only non-None fields are written; the lead may set ANY status. Only
+        column fragments are interpolated (never user data); every value is bound. None if nothing
+        to change or the id is unknown."""
+        sets: list[str] = []
+        params: list = []
+        if priority is not None:
+            sets.append("priority = %s"); params.append(priority)
+        if note is not None:
+            sets.append("note = %s"); params.append(note)
+        if status is not None:
+            sets.append("status = %s"); params.append(status)
+        if not sets:
+            return None
+        sets.append("updated_at = now()")
+        params.append(assignment_id)
+        rows = self._all(
+            f"UPDATE assignments SET {', '.join(sets)} "
+            f"WHERE id = %s RETURNING {self._ASSIGN_COLS}",
+            tuple(params))
         return self._assign_row(rows[0]) if rows else None
 
     def advance_assignments(self, assignment_ids: list[int], operator_id: str) -> list[int]:
@@ -720,6 +798,28 @@ class PgStore:
         for agg in new_map.values():
             self._upsert_agg(agg)
 
+    def aggregates_subset(self, keys: Iterable[tuple[str, str]]) -> dict[tuple, AggFinding]:
+        """Batch-scoped read: reconstruct ONLY the aggregate rows whose (engagement_id,
+        fingerprint) keys are in `keys` — the input core.fingerprint.merge needs on the push
+        hot path, replacing the whole-table `aggregates` getter (ITEM 8). Grouped by engagement
+        so each query is a single index-backed `WHERE engagement_id=%s AND fingerprint=ANY(%s)`
+        over the (engagement_id, fingerprint) PRIMARY KEY — O(batch), not O(table). Reuses
+        _AGG_COLS/_row_to_agg so a row is byte-identical to what the getter would return; an
+        empty `keys` issues no query at all. psycopg3 adapts the Python list to a Postgres array
+        for `= ANY(%s)`."""
+        by_eng: dict[str, list[str]] = {}
+        for eng, fp in keys:
+            by_eng.setdefault(eng, []).append(fp)
+        out: dict[tuple, AggFinding] = {}
+        for eng, fps in by_eng.items():
+            rows = self._all(
+                f"SELECT {self._AGG_COLS} FROM findings_agg "
+                "WHERE engagement_id = %s AND fingerprint = ANY(%s)", (eng, fps))
+            for r in rows:
+                agg = self._row_to_agg(r)
+                out[(agg.engagement_id, agg.fingerprint)] = agg
+        return out
+
     def _upsert_agg(self, agg: AggFinding) -> None:
         # `promoted` is written on INSERT only; the ON CONFLICT SET omits it so a
         # re-push never clobbers sticky operator triage (set_promoted owns it).
@@ -755,6 +855,16 @@ class PgStore:
              bool(agg.lead_withdrawn), agg.withdrawn_reason,
              (agg.withdrawn_at or None)),
         )
+
+    def write_aggregates(self, aggs: Iterable[AggFinding]) -> None:
+        """Upsert ONLY the rows the merge actually changed (delta['changed']) — replacing the
+        whole-map `aggregates` setter on the push hot path (ITEM 8). Delegates to the existing
+        idempotent _upsert_agg unchanged, so GREATEST/LEAST last_seen/first_seen, the reported_by
+        union, the withdrawn OR-in of the sticky lead flag, and INSERT-only promoted/lead_withdrawn
+        are all preserved verbatim — merge correctness and provenance are untouched. O(changed),
+        not O(table)."""
+        for agg in aggs:
+            self._upsert_agg(agg)
 
     # -- P1 read/triage queries (mirror MemoryStore) ------------------------
     def list_findings(self, engagement_id: str | None = None,

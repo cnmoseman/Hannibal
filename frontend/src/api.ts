@@ -716,6 +716,44 @@ export async function flagFinding(eid: string, id: number, flag: string, value: 
   if (!r.ok) throw new Error(`flag failed: ${r.status}`);
 }
 
+// ── Machine findings export (SARIF/JSON/CSV) + DefectDojo push ────────────────
+export interface DefectDojoSettings {
+  enabled: boolean; base_url: string; api_key_env: string; product_name: string;
+  engagement_name: string; verify_tls: boolean; minimum_severity: string;
+  scan_type: string; close_old_findings: boolean; api_key_set: boolean;
+}
+export interface DefectDojoPushResult {
+  pushed: number; status_code?: number; reimport?: boolean;
+  test_id?: number | null; engagement_id?: number | null;
+  [k: string]: unknown;
+}
+
+export async function exportFindings(eid: string, fmt: 'sarif' | 'json' | 'csv', promotedOnly = false): Promise<Blob> {
+  const r = await fetch(`${BASE}/findings/${eid}/export?fmt=${fmt}&promoted_only=${promotedOnly}`);
+  if (!r.ok) throw new Error(`export failed: ${r.status}`);
+  return r.blob();
+}
+export async function pushToDefectDojo(eid: string, opts: { promotedOnly?: boolean; reimport?: boolean } = {}): Promise<DefectDojoPushResult> {
+  const r = await fetch(`${BASE}/findings/${eid}/defectdojo`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ promoted_only: opts.promotedOnly ?? true, reimport: opts.reimport ?? false }),
+  });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `defectdojo push failed: ${r.status}`);
+  return r.json();
+}
+export async function getDefectDojoSettings(): Promise<DefectDojoSettings> {
+  const r = await fetch(`${BASE}/settings/defectdojo`);
+  if (!r.ok) throw new Error(`defectdojo settings fetch failed: ${r.status}`);
+  return r.json();
+}
+export async function updateDefectDojoSettings(p: Partial<DefectDojoSettings> & { api_key?: string }): Promise<DefectDojoSettings> {
+  const r = await fetch(`${BASE}/settings/defectdojo`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p),
+  });
+  if (!r.ok) throw new Error(`defectdojo settings update failed: ${r.status}`);
+  return r.json();
+}
+
 export interface FunnelStageCommand { stage: string; label: string; passive: boolean; lines: string[] }
 export interface FunnelCommands { profile: string; profiles: string[]; stages: FunnelStageCommand[] }
 
@@ -740,6 +778,54 @@ export async function seedFunnel(
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.detail ?? `seed failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// ── ASN scope expansion (active-funnel) ───────────────────────────────────────
+// Grow candidate scope CIDRs from the engagement's known public IPs via their ASes
+// (passive: Team Cymru + RIPEstat). Expansion is read-only review; applyScopeCandidates
+// is the only scope-mutation call and runs only on an explicit operator Add/Deny click.
+export interface AsnCandidate { cidr: string; asn: string; org: string; matched_keyword: string; }
+export interface AsnGroup {
+  asn: string; org: string; cc: string; matched_keyword: string;
+  source_ips: string[]; prefixes: string[];
+}
+export interface AsnExpandResult {
+  asns: AsnGroup[];
+  candidates: AsnCandidate[];
+  skipped_cdn: Array<{ asn: string; org: string }>;
+  unmatched: Array<{ asn: string; org: string }>;
+  keywords: string[];
+  known_ips: string[];
+  existing_cidrs: string[];
+  existing_deny: string[];
+}
+
+export async function asnExpand(
+  engagementId: string, keywords?: string[], onlyIps?: string[],
+): Promise<AsnExpandResult> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/asn-expand`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keywords: keywords ?? null, only_ips: onlyIps ?? null }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `asn expand failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+export async function applyScopeCandidates(
+  engagementId: string, body: { add?: string[]; deny?: string[] },
+): Promise<{ cidrs: string[]; ips: string[]; domains: string[]; out_of_scope: string[] }> {
+  const r = await fetch(`${BASE}/active-funnel/${engagementId}/scope-candidates`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ add: body.add ?? [], deny: body.deny ?? [] }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `scope update failed: ${r.status}`);
   }
   return r.json();
 }
@@ -1603,20 +1689,22 @@ export async function getFindingsSections(): Promise<ReportSection[]> {
   return (await r.json()).findings as ReportSection[];
 }
 
-function osintReportUrl(engagementId: string, sel?: string[]): string {
+function osintReportUrl(engagementId: string, sel?: string[], redact: boolean = true): string {
   const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
   if (sel && sel.length) params.set('sections', sel.join(','));
+  if (!redact) params.set('redact', '0');
   return `${BASE}/osint/report/${engagementId}?${params.toString()}`;
 }
 
-export function downloadOsintReport(engagementId: string, sel?: string[]): void {
-  window.open(osintReportUrl(engagementId, sel), '_blank');
+export function downloadOsintReport(engagementId: string, sel?: string[], redact: boolean = true): void {
+  window.open(osintReportUrl(engagementId, sel, redact), '_blank');
 }
 
 // Download a self-contained .zip (index.html + screenshots/) of the full OSINT report
 // that opens and works offline. Uses an anchor click so no blank tab is left behind.
-export function downloadOsintReportBundle(engagementId: string): void {
+export function downloadOsintReportBundle(engagementId: string, redact: boolean = true): void {
   const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  if (!redact) params.set('redact', '0');
   const a = document.createElement('a');
   a.href = `${BASE}/osint/report/bundle/${engagementId}?${params.toString()}`;
   a.rel = 'noreferrer';
@@ -1630,7 +1718,7 @@ export function downloadOsintReportBundle(engagementId: string): void {
 // (chosen in the UI) is stamped on the title page and the running page footer.
 export function openOsintExecReport(
   engagementId: string,
-  opts: { classification?: string; preparedFor?: string; title?: string; sections?: string[] } = {},
+  opts: { classification?: string; preparedFor?: string; title?: string; sections?: string[]; redact?: boolean } = {},
 ): void {
   const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
   params.set('style', 'exec');
@@ -1638,6 +1726,7 @@ export function openOsintExecReport(
   if (opts.preparedFor && opts.preparedFor.trim()) params.set('prepared_for', opts.preparedFor.trim());
   if (opts.title && opts.title.trim()) params.set('title', opts.title.trim());
   if (opts.sections && opts.sections.length) params.set('sections', opts.sections.join(','));
+  if (opts.redact === false) params.set('redact', '0');
   window.open(`${BASE}/osint/report/${engagementId}?${params.toString()}`, '_blank');
 }
 
@@ -1717,7 +1806,7 @@ export async function setExecInstructions(content: string): Promise<void> {
 // Report, plus a `_bust` cache-buster so the iframe reloads after each edit.
 export function execReportPreviewUrl(
   engagementId: string,
-  opts: { classification?: string; preparedFor?: string; title?: string } = {},
+  opts: { classification?: string; preparedFor?: string; title?: string; redact?: boolean } = {},
   bust?: number,
   sections?: string[],
 ): string {
@@ -1728,6 +1817,7 @@ export function execReportPreviewUrl(
   if (opts.title && opts.title.trim()) params.set('title', opts.title.trim());
   // Scope the live preview to the operator's chosen sections so the Scribe edits what's shown.
   if (sections && sections.length) params.set('sections', sections.join(','));
+  if (opts.redact === false) params.set('redact', '0');
   if (bust) params.set('_bust', String(bust));
   return `${BASE}/osint/report/${engagementId}?${params.toString()}`;
 }
@@ -1752,8 +1842,9 @@ export function openOsintRunReport(runId: number): void {
 
 // Open the standalone Surus report — only the loud offensive pass's findings (nuclei
 // vulns, correlated CVEs, exposed paths). Server refreshes the findings store first.
-export function openSurusReport(engagementId: string): void {
+export function openSurusReport(engagementId: string, redact: boolean = true): void {
   const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  if (!redact) params.set('redact', '0');
   window.open(`${BASE}/surus/report/${engagementId}?${params.toString()}`, '_blank');
 }
 

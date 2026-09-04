@@ -19,8 +19,14 @@ from src.api.routes.report_common import (_esc, _safe_href, _now, fmt_ts, _BRAND
 from src.api.routes.dns_map import _dns_map_svg
 from src.osint import screenshots as screenshot_svc
 from src.osint.subdomain_cat import infer_role
+from src import secrets_scan
 
 log = logging.getLogger(__name__)
+
+# Sentinel where the redaction banner is spliced in after the final secrets sweep. An HTML
+# comment so it is inert if (defensively) it ever survives, and distinctive enough that the
+# patterns sweep can never touch it.
+_REDACT_BANNER_MARK = "<!--HANNIBAL_REDACT_BANNER-->"
 
 
 def _identify_hash(raw: str) -> str:
@@ -284,7 +290,7 @@ _REPORT_DEDUPE_CSS = """
 """
 
 
-def _dehashed_table_html(rows: list[dict]) -> str:
+def _dehashed_table_html(rows: list[dict], redact: bool = True) -> str:
     if not rows:
         return '<div class="empty">No Dehashed entries.</div>'
     headers = ["email", "username", "password", "hash", "type", "phone", "database"]
@@ -297,11 +303,15 @@ def _dehashed_table_html(rows: list[dict]) -> str:
         hsh = str(row.get("hashed_password") or row.get("hash") or "")
         pw = str(row.get("password") or "")
         db = str(row.get("database_name") or row.get("database") or "")
+        # Mask the RAW value, THEN escape — the mask is safe ascii+ellipsis; masking after
+        # _esc would mis-measure the length shown. _identify_hash still keys off the raw hsh.
+        pw_cell = secrets_scan.mask_value(pw) if (redact and pw) else pw
+        hsh_cell = secrets_scan.mask_value(hsh) if (redact and hsh) else hsh
         out.append("<tr class='srow'>")
         out.append(f"<td>{_esc(row.get('email'))}</td>")
         out.append(f"<td>{_esc(row.get('username'))}</td>")
-        out.append(f'<td class="pw">{_esc(pw) or "—"}</td>')
-        out.append(f'<td class="hash">{_esc(hsh) or "—"}</td>')
+        out.append(f'<td class="pw">{_esc(pw_cell) or "—"}</td>')
+        out.append(f'<td class="hash">{_esc(hsh_cell) or "—"}</td>')
         out.append(f'<td class="htype">{_esc(_identify_hash(hsh)) if hsh else "—"}</td>')
         out.append(f"<td>{_esc(row.get('phone')) or '—'}</td>")
         out.append(f"<td>{_esc(db)}</td>")
@@ -710,17 +720,25 @@ def _dedupe_rows(items: list[dict], keys: tuple[str, ...]) -> list[dict]:
     return out
 
 
-def _ai_recon_table(items: list[dict]) -> str:
+def _ai_recon_table(items: list[dict], redact: bool = True) -> str:
     """Render AI-Recon credential/infra rows as proper table HTML, dropping the URL
     column when every row's URL is blank (the LLM often omits it, leaving a wall of
     empty cells). NB: _table wants pre-rendered <tr> rows, not a list of lists —
-    passing a list here previously rendered the raw Python repr into the report."""
+    passing a list here previously rendered the raw Python repr into the report.
+
+    When ``redact``, the free-text ``detail`` line is run through the data-layer secrets
+    sweep first — the LLM sometimes echoes a leaked key/token verbatim into it."""
     has_url = any((d.get("url") or "").strip() for d in items)
     cols = ["type", "detail"] + (["url"] if has_url else [])
+
+    def _detail(d: dict) -> str:
+        v = str(d.get("detail", ""))
+        return secrets_scan.redact_free_text(v) if redact else v
+
     rows = "".join(
         "<tr class='srow'>"
         f"<td>{_esc(d.get('type', ''))}</td>"
-        f"<td style='word-break:break-word'>{_esc(d.get('detail', ''))}</td>"
+        f"<td style='word-break:break-word'>{_esc(_detail(d))}</td>"
         + (f"<td style='word-break:break-all'>{_esc(d.get('url', ''))}</td>" if has_url else "")
         + "</tr>"
         for d in items
@@ -1353,8 +1371,11 @@ def _scan_commands(runs: list[dict]) -> list[dict]:
     return out
 
 
-def _cmd_row(c: dict, tz: str = "UTC", hour: str = "24") -> str:
-    """Render one command entry (operator-run or automated scan) for the report."""
+def _cmd_row(c: dict, tz: str = "UTC", hour: str = "24", redact: bool = False) -> str:
+    """Render one command entry (operator-run or automated scan) for the report.
+
+    When ``redact``, the command's stdout is run through the data-layer secrets sweep
+    (patterns + entropy) before escaping — tool output routinely echoes tokens/keys."""
     exit_code = c.get("exit_code")
     badge_color = "var(--green)" if exit_code == 0 else "var(--red)"
     tag = ""
@@ -1364,6 +1385,8 @@ def _cmd_row(c: dict, tz: str = "UTC", hour: str = "24") -> str:
                "background:rgba(var(--purple-rgb),0.14);color:var(--purple-bright);"
                f"border:1px solid rgba(var(--purple-rgb),0.3)'>AUTO{(' · ' + _esc(src)) if src else ''}</span>")
     output = str(c.get("output") or "")
+    if redact and output:
+        output = secrets_scan.redact_free_text(output)
     pre = ""
     if output.strip():
         clipped = output[:4000] + ("\n… (truncated)" if len(output) > 4000 else "")
@@ -1971,17 +1994,21 @@ def _active_recon_html(engagement_id: str) -> tuple[int, str]:
 
 def build_report_bundle(eng: dict, runs: list[dict], findings: list[dict],
                         commands: list[dict] | None = None,
-                        theme: dict | None = None) -> bytes:
+                        theme: dict | None = None, redact: bool = True) -> bytes:
     """Self-contained .zip of the full OSINT report for offline viewing.
 
     Contains index.html (inline CSS + JS, screenshot URLs rewritten to relative) plus the
     screenshots/ folder it references. Unzip and open index.html — the full, interactive
     report works with no server. Returns the zip bytes.
+
+    ``redact`` (default on) masks live credentials before the report is written into the
+    hand-off zip — this copy is explicitly built to be handed to anyone off-box.
     """
     eng_id = eng.get("id", "")
     # for_bundle=True drops the in-report "Download" link — this IS the downloaded
     # copy, so a link back to the live /report/bundle endpoint would be dead offline.
-    page = _build_report_html(eng, runs, findings, commands=commands, theme=theme, for_bundle=True)
+    page = _build_report_html(eng, runs, findings, commands=commands, theme=theme,
+                              for_bundle=True, redact=redact)
     page = rewrite_screenshot_urls(page, eng_id)
 
     buf = io.BytesIO()
@@ -2073,17 +2100,24 @@ def _people_table_html(people: list[dict]) -> str:
             + _table(["name", "title / role", "email", "phone", "source"], rows))
 
 
-def _breach_table_html(breach_creds: list[dict]) -> tuple[int, str]:
+def _breach_table_html(breach_creds: list[dict], redact: bool = True) -> tuple[int, str]:
     """(record_count, html) for the Breached Credentials section. Uses the shared flatten
     (report_common.flatten_breach_creds); rendering stays report-specific. Returns (0, '')
-    when nothing flattens out. Module-level for reuse by the section registry."""
+    when nothing flattens out. Module-level for reuse by the section registry.
+
+    When ``redact``, the plaintext password and hash cells (arbitrary strings no pattern
+    can catch) are masked structurally on the RAW value before escaping."""
     ordered, srcs, match_modes, emails_seen = flatten_breach_creds(breach_creds)
     if not ordered:
         return 0, ""
+
+    def _m(v: str) -> str:
+        return secrets_scan.mask_value(v) if (redact and v) else v
+
     rows = "".join(
         f"<tr class='srow'><td>{_esc(r['email'])}</td>"
-        f"<td class='pw'>{_esc(r['pw']) or '—'}</td>"
-        f"<td class='hash'>{_esc(r['hash']) or '—'}</td>"
+        f"<td class='pw'>{_esc(_m(r['pw'])) or '—'}</td>"
+        f"<td class='hash'>{_esc(_m(r['hash'])) or '—'}</td>"
         f"<td class='htype'>{_esc(_identify_hash(r['hash'])) if r['hash'] else '—'}</td>"
         f"<td>{_esc(r['src']) or '—'}</td>"
         f"<td class='dim'>{_esc(r['year']) or '—'}</td></tr>"
@@ -2096,11 +2130,32 @@ def _breach_table_html(breach_creds: list[dict]) -> tuple[int, str]:
     return len(ordered), note + _table(["email", "password", "hash", "type", "source / breach", "year"], rows)
 
 
+def _count_masked_cred_fields(a: dict, breach_findings: list[dict]) -> int:
+    """How many KNOWN credential cells (breach passwords/hashes + Dehashed result cells) the
+    redaction masked — drives the banner's "N credential field(s)" count. Computed from the
+    source data (not the rendered table) so it stays deterministic and thread-safe."""
+    n = 0
+    for r in flatten_breach_creds(a.get("breach_creds") or [])[0]:
+        n += 1 if r["pw"] else 0
+        n += 1 if r["hash"] else 0
+    for f in breach_findings:
+        try:
+            d = json.loads(f.get("data_json") or "{}")
+        except (ValueError, TypeError):
+            d = {}
+        for row in (d.get("dehashed_results") or []):
+            if not isinstance(row, dict):
+                continue
+            n += 1 if row.get("password") else 0
+            n += 1 if (row.get("hashed_password") or row.get("hash")) else 0
+    return n
+
+
 def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
                        commands: list[dict] | None = None,
                        theme: dict | None = None, want_print: bool = False,
                        for_bundle: bool = False, tz: str = "UTC", hour: str = "24",
-                       include: set[str] | None = None) -> str:
+                       include: set[str] | None = None, redact: bool = True) -> str:
     commands = commands or []
     breach_findings = [f for f in findings if f.get("source") in ("dehashed", "hibp", "breach")]
     dork_findings = [f for f in findings if f.get("source") in ("dork", "dorks")]
@@ -2151,6 +2206,9 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     h.append(f"<h1>Technical Report — {_esc(eng.get('name', 'Engagement'))}</h1>")
     h.append(f"<div class='meta'>Generated: {_esc(fmt_ts(_now(), tz, hour))} by {_BRAND}</div>")
     h.append(f"<div class='meta'>Engagement ID: {_esc(eng.get('id', ''))}</div>")
+    # Placeholder for the redaction banner — filled in (or emptied) after the final
+    # secrets sweep at the end of the function, once the mask counts are known.
+    h.append(_REDACT_BANNER_MARK)
 
     # Summary cards. In v2 each tile deep-links to its section (native <details>
     # auto-opens on fragment nav); a severity roll-up sits above them so "is
@@ -2490,7 +2548,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
 
     # Breached credentials (opt-in: discovered emails checked against Dehashed/HIBP)
     if a.get("breach_creds"):
-        b_n, b_html = _breach_table_html(a["breach_creds"])
+        b_n, b_html = _breach_table_html(a["breach_creds"], redact=redact)
         if b_n:
             sections.append(("Breached Credentials", b_n, b_html, True))
 
@@ -2511,14 +2569,14 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         note = ("<div class='dim' style='margin-bottom:8px'>References to leaked credentials "
                 "found via AI-driven web search. Verify before use.</div>")
         sections.append(("Credential References (AI-Recon)", len(a["ai_recon_creds"]),
-                         note + _ai_recon_table(a["ai_recon_creds"]), True))
+                         note + _ai_recon_table(a["ai_recon_creds"], redact=redact), True))
 
     # AI-Recon: infrastructure findings
     if a.get("ai_recon_infra"):
         note = ("<div class='dim' style='margin-bottom:8px'>Infrastructure discovered "
                 "via AI-driven web search.</div>")
         sections.append(("Infrastructure (AI-Recon)", len(a["ai_recon_infra"]),
-                         note + _ai_recon_table(a["ai_recon_infra"]), False))
+                         note + _ai_recon_table(a["ai_recon_infra"], redact=redact), False))
 
     # Wayback URLs
     if a["wayback"]["urls"]:
@@ -2742,7 +2800,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
             dh_rows = data.get("dehashed_results") or []
             hibp_rows = data.get("hibp_results") or []
             if dh_rows:
-                bparts.append(f"<div class='dim'>Dehashed — {len(dh_rows)} entries</div>{_dehashed_table_html(dh_rows)}")
+                bparts.append(f"<div class='dim'>Dehashed — {len(dh_rows)} entries</div>{_dehashed_table_html(dh_rows, redact=redact)}")
             if hibp_rows:
                 bparts.append(f"<div class='dim' style='margin-top:8px'>Have I Been Pwned — {len(hibp_rows)} breaches</div>{_hibp_html(hibp_rows)}")
             if not dh_rows and not hibp_rows:
@@ -2755,7 +2813,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # Commands — automated scan operations (audit-log style) + operator-run commands
     cmd_entries = scan_cmds + list(commands)
     if cmd_entries:
-        cbody = "".join(_cmd_row(c, tz, hour) for c in cmd_entries)
+        cbody = "".join(_cmd_row(c, tz, hour, redact=redact) for c in cmd_entries)
     else:
         cbody = "<div class='empty'>No commands run.</div>"
     sections.append(("Commands", len(cmd_entries), cbody, True))
@@ -2806,6 +2864,8 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
             rparts.append("<ul>")
             for rf in rfs:
                 label = f"[{rf.get('source', '')}] {rf.get('check', '')}" if isinstance(rf, dict) else str(rf)
+                if redact:
+                    label = secrets_scan.redact_free_text(label)
                 rparts.append(f"<li class='srow dim'>{_esc(label)}</li>")
             rparts.append("</ul>")
     sections.append(("Raw Findings", len(runs), "".join(rparts) if runs else "<div class='empty'>No scans recorded.</div>", False))
@@ -2875,7 +2935,20 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     if want_print:
         h.append("<script>window.addEventListener('load',function(){ohOpenAll();setTimeout(function(){window.print();},350);});</script>")
     h.append(REPORT_HTML_CLOSE)
-    return "".join(h)
+    page = "".join(h)
+
+    # Final secrets pass. Layer 1 (cell/free-text masking above) already handled the
+    # known credential cells and high-risk free-text; this Layer-2 patterns-only sweep
+    # catches distinctive-shape keys/tokens still embedded anywhere in the assembled page.
+    # Then splice the honest redaction banner in at its header placeholder.
+    if redact:
+        page, summ = secrets_scan.redact_html(page)
+        masked_fields = _count_masked_cred_fields(a, breach_findings)
+        page = page.replace(_REDACT_BANNER_MARK,
+                            secrets_scan.redaction_banner(summ, masked_fields), 1)
+    else:
+        page = page.replace(_REDACT_BANNER_MARK, "", 1)
+    return page
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -2909,7 +2982,7 @@ h2 .sec-c{margin-left:8px;font-family:var(--mono);font-size:11px;color:var(--mut
 
 
 def _build_surus_report_html(eng: dict, theme: dict | None = None, want_print: bool = False,
-                             tz: str = "UTC", hour: str = "24") -> str:
+                             tz: str = "UTC", hour: str = "24", redact: bool = True) -> str:
     """A focused HTML report of only the engagement's Surus findings. Reuses the shared
     report chrome + the bronze client-facing palette so it prints/PDFs cleanly."""
     eng_id = eng.get("id", "")
@@ -2980,7 +3053,13 @@ def _build_surus_report_html(eng: dict, theme: dict | None = None, want_print: b
         h.append("<script>window.addEventListener('load',function(){"
                  "setTimeout(function(){window.print();},250);});</script>")
     h.append(REPORT_HTML_CLOSE)
-    return "".join(h)
+    page = "".join(h)
+    # Final secrets sweep — mirror the technical/exec deliverables so a token in a Surus finding
+    # endpoint/title can't leave the box in a shareable report. Default-on; /api/surus/report
+    # exposes redact=0 as the operator opt-out.
+    if redact:
+        page, _ = secrets_scan.redact_html(page)
+    return page
 
 
 # ════════════════════════════════════════════════════════════════════════════

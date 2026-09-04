@@ -22,10 +22,11 @@ import { SudoModal } from './SudoModal';
 import { mergeBreachEmailSelection, type BreachEmailSeed } from '../breachSelection';
 import { Alert, Button, Card, Modal, Toggle } from './ui';
 import { AttributionPanel } from './AttributionPanel';
+import { AsnExpandPanel } from './AsnExpandPanel';
 import { useAppEvent } from '../appEvents';
 
 interface Props { engagement: Engagement | null; }
-type Tab = 'recon' | 'attrib' | 'screens' | 'dorks' | 'breach';
+type Tab = 'recon' | 'attrib' | 'asn' | 'screens' | 'dorks' | 'breach';
 interface Dork { category: string; query: string; description: string; search_url: string; }
 
 // Data-dense checks that render as structured blocks instead of a text dump.
@@ -536,6 +537,7 @@ export function OSINTPanel({ engagement }: Props) {
   const TABS: Array<{ key: Tab; icon: string; label: string }> = [
     { key: 'recon', icon: '◎', label: 'RECON' },
     { key: 'attrib', icon: '⊚', label: 'ATTRIB' },
+    { key: 'asn', icon: '⌖', label: 'ASN' },
     { key: 'screens', icon: '◉', label: 'SCREENS' }, { key: 'dorks', icon: '⊙', label: 'DORKS' },
     { key: 'breach', icon: '⊗', label: 'BREACH' },
   ];
@@ -565,6 +567,7 @@ export function OSINTPanel({ engagement }: Props) {
         <div style={{ flex: 1, overflowY: 'auto', padding: 'var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', minHeight: 0, position: 'relative', zIndex: 1 }}>
           {tab === 'recon' && renderRecon()}
           {tab === 'attrib' && <AttributionPanel engagement={engagement} />}
+          {tab === 'asn' && <AsnExpandPanel engagement={engagement} />}
           {tab === 'screens' && renderScreens()}
           {tab === 'dorks' && renderDorks()}
           {tab === 'breach' && renderBreach()}

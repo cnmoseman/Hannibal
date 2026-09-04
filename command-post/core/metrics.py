@@ -92,6 +92,7 @@ def _day(ts: str) -> str:
 
 def compute_metrics(findings: list[dict], commands: list[dict], *,
                     assignments: list[dict] | None = None,
+                    presence: list[dict] | None = None,
                     engagement_id: str = "", audit_ok: bool | None = None,
                     audit_state: str | None = None) -> dict:
     """Build the full metrics dict from reconciled findings + the command log.
@@ -335,4 +336,8 @@ def compute_metrics(findings: list[dict], commands: list[dict], *,
         # 3-state off-box-mirror verdict (VERIFIED/TAMPERED/LOCAL_ONLY), or None when no
         # mirror is configured. Pure passthrough — the app computes it, this only echoes.
         "audit_state": audit_state,
+        # Live per-operator presence (online/idle/stale + last_seen), or None when the caller
+        # passes none. Pure passthrough (the app annotates via core.presence), mirroring audit_state
+        # so the dashboard renders real dots instead of inferring joins from the contributor count.
+        "presence": presence,
     }

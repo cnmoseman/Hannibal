@@ -16,6 +16,15 @@ const VERDICT: Record<string, { label: string; color: string }> = {
   no_match: { label: 'NO MATCH', color: 'var(--text-muted)' },
 };
 
+// Friendly labels for the keyless-discovery provenance sources (attribution_discover.py).
+// These are weight-0.0 signals explaining WHY a candidate surfaced — they never sway a verdict.
+const SOURCE_LABEL: Record<string, string> = {
+  disco_cert_san: 'shared cert',
+  disco_same_ns: 'shared NS',
+  disco_asn: 'ASN co-tenant',
+  disco_favicon: 'favicon',
+};
+
 function VerdictBadge({ v }: { v: string }) {
   const d = VERDICT[v] ?? { label: v.toUpperCase(), color: 'var(--text-muted)' };
   return (
@@ -75,7 +84,7 @@ function CandidateRow({ c, onSeed }: { c: AttrCandidate; onSeed: (d: string) => 
         <div style={{ marginTop: 6, marginLeft: 4, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {c.signals.map((s, i) => (
             <div key={i} style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-              <span style={{ fontFamily: MONO, color: 'var(--text-muted)' }}>[{s.source}]</span> {s.evidence}
+              <span style={{ fontFamily: MONO, color: 'var(--text-muted)' }}>[{SOURCE_LABEL[s.source] ?? s.source}]</span> {s.evidence}
               {s.source_server && (
                 <span style={{ fontFamily: MONO, color: 'var(--text-muted)' }}> · via {s.source_server}</span>
               )}

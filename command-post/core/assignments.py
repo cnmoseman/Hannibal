@@ -69,11 +69,16 @@ def deconfliction(assignments: Iterable[dict]) -> list[dict]:
         if ttype:
             g["types"].add(ttype)
         # Last write wins per operator (an operator has at most one live status on a
-        # target); keep whatever the store returned last for them.
-        g["operators"][op] = (a.get("status") or "assigned").lower()
+        # target); keep whatever the store returned last for them. Priority (ITEM 9) rides
+        # alongside so a lead map / CSV can rank by it; defaults to 'normal'.
+        g["operators"][op] = {"status": (a.get("status") or "assigned").lower(),
+                              "priority": (a.get("priority") or "normal").lower(),
+                              "id": a.get("id")}
     rows: list[dict] = []
     for g in groups.values():
-        ops = [{"operator": op, "status": g["operators"][op]} for op in sorted(g["operators"])]
+        ops = [{"operator": op, "status": g["operators"][op]["status"],
+                "priority": g["operators"][op]["priority"],
+                "id": g["operators"][op]["id"]} for op in sorted(g["operators"])]
         rows.append({"engagement_id": g["engagement_id"], "value": g["value"],
                      "types": sorted(g["types"]), "operators": ops,
                      "collision": len(ops) > 1})

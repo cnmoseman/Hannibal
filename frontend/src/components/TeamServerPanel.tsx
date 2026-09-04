@@ -10,7 +10,7 @@ import {
 } from '../api';
 import { toast } from '../toast';
 import { copyText } from '../clipboard';
-import { Button, StatTile, Alert, Card, Toggle, Modal } from './ui';
+import { Button, Alert, Card, Toggle, Modal } from './ui';
 
 // Team Server CLIENT tab. This Hannibal is a client of a remote Command Post: it
 // configures the connection (mTLS), then pushes THIS engagement's findings + command
@@ -221,15 +221,6 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 
   const configured = Boolean(cfg.base_url && cfg.client_cert);   // enrolled: certs on disk
   const active = configured && cfg.enabled;                       // enrolled AND syncing
-  const statusTone = reach ? (reach.ok ? 'var(--green)' : 'var(--red)')
-    : !configured ? 'var(--text-muted)'
-    : !cfg.enabled ? 'var(--orange)'
-    : 'var(--text-muted)';
-  const statusText = reach ? (reach.ok ? 'reachable' : 'unreachable')
-    : !configured ? 'not connected'
-    : !cfg.enabled ? 'disconnected · sync paused'
-    : 'configured · test to confirm';
-
   // The mirror is fetched in full (incl. withdrawn); split it here so the Show-withdrawn
   // toggle stays reachable even when every teammate finding is withdrawn.
   const teamHasWithdrawn = teamFindings.some(f => f.withdrawn);
@@ -242,6 +233,18 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   // and the "auto-syncing" indicator never lies. syncInterval mirrors the backend 30s floor.
   const autoSync = active && cfg.auto_sync_active !== false && cfg.auto_sync !== false;
   const syncInterval = Math.max(30, cfg.auto_sync_interval_seconds || 60);
+  // Connection status pill — one signal that folds in the auto-sync interval, replacing the
+  // old separate "configured · test" line and the "auto-syncing every Ns" indicator.
+  const pillTone = reach ? (reach.ok ? 'var(--green)' : 'var(--red)')
+    : !configured ? 'var(--text-muted)'
+    : !cfg.enabled ? 'var(--orange)'
+    : autoSync ? 'var(--green)'
+    : 'var(--text-muted)';
+  const pillText = reach ? (reach.ok ? 'reachable' : 'unreachable')
+    : !configured ? 'not connected'
+    : !cfg.enabled ? 'disconnected · paused'
+    : autoSync ? `connected · sync ${syncInterval}s`
+    : 'configured · test to confirm';
 
   return (
     <div style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>
@@ -254,62 +257,57 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         </Alert>
       )}
 
-      {/* ── Status console (Layout C): live state + Push, front and center ── */}
+      {/* ── Command Post header (Layout A): status pill + grouped toolbar ── */}
       <Card padding="var(--space-4)">
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
           <h2 style={{ margin: 0, fontWeight: 400, fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--purple-bright)', letterSpacing: '0.02em' }}>
             Command Post
           </h2>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-sm)', color: statusTone }}>
-            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: statusTone }} />
-            {statusText}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',
+            color: pillTone, background: `color-mix(in srgb, ${pillTone} 12%, transparent)`,
+            border: `1px solid color-mix(in srgb, ${pillTone} 30%, transparent)`, borderRadius: '999px', padding: 'var(--space-0-5) var(--space-2)' }}>
+            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: pillTone }} />
+            <span data-nogreek>{pillText}</span>
           </span>
           <span style={{ flex: 1 }} />
-          <Button variant="ghost" size="sm" onClick={() => setEditing(e => !e)}>
-            {editing ? 'Hide setup' : (configured ? 'Edit connection' : 'Set up connection')}
-          </Button>
+          {/* Grouped toolbar: primary actions inline, secondary + destructive in the ⋯ menu. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+            {configured && !autoSync && (
+              <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !active}>
+                {pushing ? 'Pushing…' : 'Push findings'}
+              </Button>
+            )}
+            <Button variant="secondary" size="sm" onClick={test} disabled={testing || !configured}>{testing ? 'Testing…' : 'Test connection'}</Button>
+            {configured && cfg.enabled && (
+              <Toggle checked={cfg.auto_sync !== false} onChange={setAutoSyncOn} disabled={busy} label="Auto-sync" />
+            )}
+            {configured && !cfg.enabled && (
+              <Button variant="primary" size="sm" onClick={() => setEnabled(true)} disabled={busy}>{busy ? 'Working…' : 'Reconnect'}</Button>
+            )}
+            <HeaderMenu items={[
+              { label: editing ? 'Hide setup' : (configured ? 'Edit connection' : 'Set up connection'), onClick: () => setEditing(e => !e) },
+              ...(engagement ? [{ label: 'Copy engagement id', onClick: () => copyText(engagement.id, 'Engagement id copied') }] : []),
+              ...(configured && cfg.enabled ? [{ label: 'Disconnect', onClick: () => setEnabled(false), danger: true, disabled: busy }] : []),
+            ]} />
+          </div>
         </div>
 
         {configured && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
             <StatusItem label="Operator" value={cfg.operator_id || '—'} />
             <StatusItem label="Engagement" value={engagement ? engagement.name : 'none selected'} sub={engagement && engagement.id !== engagement.name ? engagement.id : undefined} />
-            <StatusItem label="Command Post" value={cfg.base_url || '—'} />
-            {cfg.ca_fingerprint && <StatusItem label="Team CA · verify out-of-band" value={cfg.ca_fingerprint} small />}
+            <StatusItem label="Endpoint" value={cfg.base_url || '—'} />
           </div>
         )}
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', flexWrap: 'wrap', marginTop: 'var(--space-4)' }}>
-          {autoSync ? (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO,
-              fontSize: 'var(--text-sm)', color: 'var(--green)' }}>
-              <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--green)' }} />
-              auto-syncing every {syncInterval}s
-            </span>
-          ) : (
-            // Manual fallback (auto-sync off): the explicit Push button.
-            <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !active}>
-              {pushing ? 'Pushing…' : 'Push findings'}
-            </Button>
-          )}
-          <Button variant="secondary" size="sm" onClick={test} disabled={testing || !configured}>{testing ? 'Testing…' : 'Test connection'}</Button>
-          {configured && cfg.enabled && (
-            <Button variant="ghost" size="sm" onClick={() => setEnabled(false)} disabled={busy}>{busy ? 'Working…' : 'Disconnect'}</Button>
-          )}
-          {configured && !cfg.enabled && (
-            <Button variant="primary" size="sm" onClick={() => setEnabled(true)} disabled={busy}>{busy ? 'Working…' : 'Reconnect'}</Button>
-          )}
-          {configured && cfg.enabled && (
-            <Toggle checked={cfg.auto_sync !== false} onChange={setAutoSyncOn} disabled={busy}
-              label="Auto-sync" description="Push + pull automatically on a timer" />
-          )}
-          {engagement && <Button variant="ghost" size="sm" onClick={() => copyText(engagement.id, 'Engagement id copied')}>Copy engagement id</Button>}
-          {syncStatus?.last_push_at && (
-            <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }} data-nogreek>
-              last push {syncStatus.last_push_at.slice(0, 16).replace('T', ' ')}
-            </span>
-          )}
-        </div>
+        {configured && cfg.ca_fingerprint && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginTop: 'var(--space-3)',
+            padding: 'var(--space-1) var(--space-2-5)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)' }}>
+            <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', fontWeight: 600, letterSpacing: '0.08em', color: 'var(--green)', whiteSpace: 'nowrap' }}>TEAM CA · VERIFY OUT-OF-BAND</span>
+            <span title={cfg.ca_fingerprint} data-nogreek style={{ flex: 1, minWidth: 0, fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cfg.ca_fingerprint}</span>
+            <Button variant="ghost" size="sm" title="Copy fingerprint" onClick={() => copyText(cfg.ca_fingerprint!, 'Fingerprint copied')}>⧉</Button>
+          </div>
+        )}
         {!engagement && (
           <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginTop: 'var(--space-2)' }}>
             {autoSync ? 'Select an engagement to sync.' : 'Select an engagement to push its findings.'}
@@ -322,12 +320,17 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         )}
         {syncStatus && (
           <div style={{ marginTop: 'var(--space-3)' }}>
-            <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap' }}>
-              <StatTile value={syncStatus.read} label="Read" />
-              <StatTile value={syncStatus.pushed} label="Pushed" />
-              <StatTile value={syncStatus.delta?.new ?? 0} label="New" color="var(--green)" />
-              <StatTile value={syncStatus.delta?.updated ?? 0} label="Updated" color="var(--orange)" />
-              <StatTile value={syncStatus.replayed} label="Already current" />
+            <div style={{ display: 'flex', alignItems: 'stretch', flexWrap: 'wrap', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+              <StatCell first n={syncStatus.read} k="Read" color="var(--green)" />
+              <StatCell n={syncStatus.pushed} k="Pushed" />
+              <StatCell n={syncStatus.delta?.new ?? 0} k="New" color={(syncStatus.delta?.new ?? 0) ? 'var(--green)' : undefined} />
+              <StatCell n={syncStatus.delta?.updated ?? 0} k="Updated" color={(syncStatus.delta?.updated ?? 0) ? 'var(--orange)' : undefined} />
+              <StatCell n={syncStatus.replayed} k="Current" color="var(--green)" />
+              {syncStatus.last_push_at && (
+                <div style={{ marginLeft: 'auto', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: 'var(--space-1) var(--space-3)', borderLeft: '1px solid var(--border)', fontFamily: MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }} data-nogreek>
+                  last push {syncStatus.last_push_at.slice(0, 16).replace('T', ' ')}
+                </div>
+              )}
             </div>
             {syncStatus.message && (
               <div style={{ marginTop: 'var(--space-3)' }}>
@@ -542,12 +545,63 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 }
 
 // One labeled status readout in the console grid. Values are data (never ciphered).
-function StatusItem({ label, value, sub, small }: { label: string; value: string; sub?: string; small?: boolean }) {
+function StatusItem({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div>
       <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>{label}</div>
-      <div style={{ fontFamily: MONO, fontSize: small ? 'var(--text-xs)' : 'var(--text-base)', color: 'var(--text-primary)', wordBreak: 'break-all', lineHeight: 1.4 }} data-nogreek>{value}</div>
+      <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', wordBreak: 'break-all', lineHeight: 1.4 }} data-nogreek>{value}</div>
       {sub && <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', wordBreak: 'break-all', marginTop: '2px' }} data-nogreek>{sub}</div>}
+    </div>
+  );
+}
+
+// Compact sync-stat cell for the strip: value over a tiny uppercase key, divider-separated.
+// `first` omits the left divider so it sits flush against the strip's own border.
+function StatCell({ n, k, color, first }: { n: number; k: string; color?: string; first?: boolean }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: 'var(--space-1) var(--space-2-5)',
+      borderLeft: first ? undefined : '1px solid var(--border)' }}>
+      <span style={{ fontFamily: MONO, fontSize: 'var(--text-md)', fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: color || 'var(--text-secondary)' }}>{n}</span>
+      <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{k}</span>
+    </div>
+  );
+}
+
+// Kebab (⋯) overflow menu for the header toolbar — keeps secondary + destructive actions
+// (Edit, Copy id, Disconnect) out of the primary control line. Closes on outside-click or Esc.
+type MenuItem = { label: string; onClick: () => void; danger?: boolean; disabled?: boolean };
+function HeaderMenu({ items }: { items: MenuItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+  if (items.length === 0) return null;
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <Button variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={open} title="More actions" onClick={() => setOpen(o => !o)}>⋯</Button>
+      {open && (
+        <div role="menu" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, minWidth: 176,
+          background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)', padding: 'var(--space-1)', display: 'flex', flexDirection: 'column' }}>
+          {items.map((it, i) => (
+            <button key={i} role="menuitem" type="button" disabled={it.disabled}
+              onClick={() => { setOpen(false); it.onClick(); }}
+              style={{ textAlign: 'left', background: 'none', border: 0, cursor: it.disabled ? 'default' : 'pointer',
+                padding: 'var(--space-1-5) var(--space-2-5)', borderRadius: '4px', fontFamily: 'inherit', fontSize: 'var(--text-sm)',
+                color: it.disabled ? 'var(--text-muted)' : it.danger ? 'var(--red)' : 'var(--text-primary)' }}
+              onMouseEnter={e => { if (!it.disabled) e.currentTarget.style.background = 'color-mix(in srgb, var(--text-primary) 8%, transparent)'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}>
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

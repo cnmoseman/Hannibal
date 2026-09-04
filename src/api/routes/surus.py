@@ -114,6 +114,7 @@ async def surus_report(engagement_id: str, request: Request):
     params = dict(request.query_params)
     want_print = params.pop("print", "") in ("1", "true", "yes")
     fmt = params.pop("fmt", "html").lower()
+    redact = params.pop("redact", "1") not in ("0", "false", "no")
     theme = params
     with get_conn() as conn:
         eng = conn.execute("SELECT * FROM engagements WHERE id=?", (engagement_id,)).fetchone()
@@ -132,7 +133,7 @@ async def surus_report(engagement_id: str, request: Request):
     if fmt == "pdf":
         from src.osint.pdf_export import html_to_pdf, PdfRenderError
         from starlette.concurrency import run_in_threadpool
-        page = _build_surus_report_html(eng_d, theme=theme, want_print=False)
+        page = _build_surus_report_html(eng_d, theme=theme, want_print=False, redact=redact)
         name = _esc_pdf(eng_d.get("name", "Engagement"))
         footer = (
             "<div style='font-family:sans-serif;font-size:8px;color:#7a6f5d;width:100%;"
@@ -151,7 +152,7 @@ async def surus_report(engagement_id: str, request: Request):
             headers={"Content-Disposition":
                      f'attachment; filename="surus_report_{engagement_id[:8]}.pdf"'})
 
-    page = _build_surus_report_html(eng_d, theme=theme, want_print=want_print)
+    page = _build_surus_report_html(eng_d, theme=theme, want_print=want_print, redact=redact)
 
     def _stream():
         yield page

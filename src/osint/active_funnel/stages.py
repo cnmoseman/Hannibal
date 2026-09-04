@@ -1137,13 +1137,18 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
     data['shodan']['cve_meta'] = {cve_id: {cvss, severity, category, kev}}, so the report can
     colour each CVE by severity, label its exploit class, and flag known-exploited ones.
 
-    OFFLINE + deterministic: grades from the LOCAL NVD mirror (`src.osint.cve_db`) — one SQLite
-    read per CVE, no network, no rate limits, no NVD/IPv6 fragility, works air-gapped and gives
-    the same result on every box. Falls back to any CVSS the keyed-Shodan tier already carried
-    when the mirror lacks a CVE. Build/refresh the mirror once (cve_db.build_or_update, exposed
-    as the CVE-DB route/button). Enrich-only: never advances or eliminates. `grader` is
-    injectable for tests. Each event carries `unique` + `db_built`/`db_count` so the UI can say
-    'graded N of M' and prompt to build the DB when it's empty."""
+    OFFLINE-FIRST: grades from the LOCAL NVD mirror (`src.osint.cve_db`) — one SQLite read per
+    CVE, no network, no rate limits, no NVD/IPv6 fragility, works air-gapped and gives the same
+    result on every box. On a mirror MISS or a null CVSS (and only with the real grader + the lazy
+    network switch on), the miss set falls through to the resilient MULTI-SOURCE online layer
+    (`cve_sources.by_id.resolve_ids`: NVD-by-id, VulnCheck, Shodan CVEDB, OSV, + FIRST.org EPSS)
+    so a CVE still grades and VulnCheck's fresher KEV can upgrade a lagging mirror row; the mirror
+    always wins on any field it already has. Also falls back to any CVSS the keyed-Shodan tier
+    carried. Build/refresh the mirror once (cve_db.build_or_update, exposed as the CVE-DB
+    route/button). Enrich-only: never advances or eliminates. `grader` is injectable for tests
+    (an injected grader keeps the stage offline — the online fallback runs only with the default
+    grader). Each event carries `unique` + `db_built`/`db_count` so the UI can say 'graded N of M'
+    and prompt to build the DB when it's empty."""
     from src.osint import cve_db
     default_grader = grader is None
     if grader is None:
@@ -1153,6 +1158,10 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
     # single CVE from the GitHub mirror on demand. OFF by default so this stage stays offline +
     # deterministic; only active with the real grader (not a test-injected one).
     use_lazy = lazy and default_grader and not db["built"]
+    # Multi-source online fallback for the MISS set. Deliberately NOT gated on db["built"]: even a
+    # built mirror can miss a CVE or carry a null CVSS, and that per-CVE gap should still get the
+    # online layer. Only ever with the real grader (an injected test grader keeps this offline).
+    use_registry = lazy and default_grader
 
     only_set = {v for v in only} if only is not None else None
     alive = [n for n in funnel.alive_nodes()
@@ -1184,12 +1193,36 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
     unique = len(ids)
     log.info("CVE grading (local mirror built=%s, %d CVEs): %d unique across %d host(s)",
              db["built"], db["count"], unique, len(alive))
-    meta: dict[str, dict] = {}
-    graded_n = missing_n = 0
+    # Resolution pass: read each id's mirror row (+ opt-in lazy GitHub fetch), and collect the ids
+    # the mirror can't score (a miss or a null CVSS) that the keyed-Shodan seed doesn't already
+    # cover — the miss set the multi-source online layer tries to grade when the fallback is on.
+    rows: dict[str, Optional[dict]] = {}
+    unresolved: list[str] = []
     for cid in ids:
         row = grader(cid)                                  # local SQLite read — instant
         if not row and use_lazy:                           # miss → lazy GitHub fetch (opt-in)
             row = await cve_db.fetch_grade(cid)
+        rows[cid] = row
+        if (row is None or row.get("cvss") is None) and cid not in seed:
+            unresolved.append(cid)
+
+    # One batched multi-source pass over the miss set (concurrent, cross-source, EPSS-batched).
+    # Wrapped so the online fallback NEVER sinks the stage — a failure just leaves those ids
+    # ungraded exactly as before. Runs inside the route's partial-save-in-finally generator, so
+    # streaming/partial-save behavior is unchanged.
+    resolved: dict[str, dict] = {}
+    if use_registry and unresolved:
+        from src.osint.cve_sources import by_id
+        try:
+            resolved = await by_id.resolve_ids(unresolved)
+        except Exception as exc:
+            log.info("CVE multi-source fallback failed: %s", exc)
+            resolved = {}
+
+    meta: dict[str, dict] = {}
+    graded_n = missing_n = 0
+    for cid in ids:
+        row = rows[cid]
         # epss lives on the mirror row (enriched via grounding / the version-CVE signal overlay);
         # trending/exploited are live-only signals the grader never sees — default them absent
         # here and PRESERVE any that a prior version-correlation run folded (merged in below).
@@ -1199,6 +1232,17 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
             m.update({"cvss": row.get("cvss"), "severity": row.get("severity"),
                       "category": row.get("category"), "kev": bool(row.get("kev")),
                       "epss": row.get("epss")})
+        # Multi-source online fallback (mirror miss / null CVSS): fill ONLY still-null fields so the
+        # mirror always wins on a value it has, but OR-in KEV unconditionally so VulnCheck's fresher
+        # known-exploited signal upgrades a lagging mirror row that carries kev=False.
+        if m["cvss"] is None and (r := resolved.get(cid)):
+            m["cvss"] = r.get("cvss")
+            m["category"] = m["category"] or r.get("category")
+            m["epss"] = m["epss"] if m["epss"] is not None else r.get("epss")
+            if not m["severity"]:
+                m["severity"] = r.get("severity")
+        if resolved.get(cid):
+            m["kev"] = bool(m["kev"] or resolved[cid].get("kev"))
         if m["cvss"] is None and cid in seed:              # fall back to keyed-Shodan's score
             m["cvss"] = seed[cid]
         if not m["severity"]:

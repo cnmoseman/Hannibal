@@ -2,7 +2,8 @@ import { useState, useEffect, useCallback } from 'react';
 import type { Engagement } from '../types';
 import {
   collectFindings, listFindings, promoteFindings, flagFinding, setExploitable, addManualFinding,
-  type Finding, type FindingsRollup,
+  exportFindings, pushToDefectDojo, getDefectDojoSettings,
+  type Finding, type FindingsRollup, type DefectDojoSettings,
 } from '../api';
 import { toast } from '../toast';
 import { Button, StatTile } from './ui';
@@ -39,6 +40,10 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
   const [openSev, setOpenSev] = useState<Set<string>>(() => new Set());
   const toggleSev = (sev: string) =>
     setOpenSev(prev => { const n = new Set(prev); if (n.has(sev)) n.delete(sev); else n.add(sev); return n; });
+  // Machine exports + DefectDojo push. The Push button only shows when the integration is enabled.
+  const [exportOpen, setExportOpen] = useState(false);
+  const [dd, setDd] = useState<DefectDojoSettings | null>(null);
+  useEffect(() => { getDefectDojoSettings().then(setDd).catch(() => setDd(null)); }, []);
 
   const load = useCallback(async () => {
     if (!engId) { setFindings([]); setRollup(null); return; }
@@ -115,6 +120,34 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
     finally { setBusy(false); }
   }
 
+  async function doExport(fmt: 'sarif' | 'json' | 'csv') {
+    setExportOpen(false);
+    try {
+      const blob = await exportFindings(engId, fmt);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `hannibal_findings_${engId}.${fmt}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      toast.error(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  async function pushDefectDojo() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const r = await pushToDefectDojo(engId, { promotedOnly: true });
+      toast.success(`Pushed ${r.pushed} finding${r.pushed === 1 ? '' : 's'} to DefectDojo`);
+    } catch (e) {
+      toast.error(`DefectDojo push failed: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { setBusy(false); }
+  }
+
   if (!engId) return <div className="empty-state">Select an engagement to triage findings.</div>;
 
   const promotedCount = findings.filter(f => f.promoted).length;
@@ -138,6 +171,31 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
           <>
             <Button variant="secondary" size="sm" onClick={() => promoteAll(true)}>Promote all</Button>
             <Button variant="secondary" size="sm" onClick={() => promoteAll(false)}>Clear</Button>
+            <div style={{ position: 'relative' }}>
+              <Button variant="secondary" size="sm" aria-expanded={exportOpen}
+                onClick={() => setExportOpen(o => !o)}>Export ▾</Button>
+              {exportOpen && (
+                <div role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4,
+                  zIndex: 20, background: 'var(--bg-surface)', border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius-xs)', boxShadow: '0 4px 14px rgba(0,0,0,0.28)',
+                  display: 'grid', minWidth: 130 }}>
+                  {(['sarif', 'json', 'csv'] as const).map(fmt => (
+                    <button key={fmt} role="menuitem" onClick={() => doExport(fmt)}
+                      style={{ textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer',
+                        padding: '7px 12px', fontFamily: MONO, fontSize: 'var(--text-sm)',
+                        color: 'var(--text-primary)' }}>
+                      {fmt.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            {dd?.enabled && (
+              <Button variant="secondary" size="sm" disabled={busy} onClick={pushDefectDojo}
+                title="Push promoted findings to DefectDojo">
+                ⇪ Push to DefectDojo
+              </Button>
+            )}
             <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
               {promotedCount}/{findings.length} promoted
             </span>

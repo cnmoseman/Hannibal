@@ -185,6 +185,77 @@ def mirror_config() -> MirrorConfig:
     )
 
 
+def _int_env(name: str, default: int) -> int:
+    """Read an int env var, falling back to `default` on unset/blank/garbage (never raises)."""
+    try:
+        return int((os.environ.get(name, "") or "").strip() or default)
+    except (TypeError, ValueError):
+        return default
+
+
+# --------------------------------------------------------------------------- #
+# Operator presence (ITEM 9). last_seen is server-stamped at the mTLS chokepoints; these tune
+# the online/idle window the classifier reads and how often a per-request touch actually writes.
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class PresenceConfig:
+    online_secs: int    # <= this many seconds since last_seen -> "online"
+    idle_secs: int      # <= this -> "idle"; beyond -> "stale"
+    write_min_secs: int  # in-process throttle: skip a presence DB write within this window
+
+
+def presence_config() -> PresenceConfig:
+    return PresenceConfig(
+        online_secs=_int_env("COMMAND_POST_PRESENCE_ONLINE_SECS", 120),
+        idle_secs=_int_env("COMMAND_POST_PRESENCE_IDLE_SECS", 600),
+        write_min_secs=_int_env("COMMAND_POST_PRESENCE_WRITE_MIN_SECS", 15),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# OPTIONAL server-push notifications (ITEM 9c). Default OFF: a deployment (and every test) that
+# sets none of these gets a no-op notifier, so assert_secure_config and the suite are unaffected.
+# Enabled == any webhook/Slack URL or an SMTP host+recipient is configured (mirrors the
+# ViewerAuth.enabled / MirrorConfig "configured == on" idiom).
+# --------------------------------------------------------------------------- #
+_NOTIFY_EVENTS_DEFAULT = frozenset(
+    {"findings", "kev", "operator_join", "assignment", "coverage"})
+
+
+@dataclass(frozen=True)
+class NotifierConfig:
+    webhook_url: str
+    slack_url: str
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_password: str
+    smtp_from: str
+    smtp_to: str
+    events: frozenset
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.webhook_url or self.slack_url or (self.smtp_host and self.smtp_to))
+
+
+def notifier_config() -> NotifierConfig:
+    raw = os.environ.get("COMMAND_POST_NOTIFY_EVENTS", "").strip()
+    events = frozenset(e.strip().lower() for e in raw.split(",") if e.strip()) \
+        or _NOTIFY_EVENTS_DEFAULT
+    return NotifierConfig(
+        webhook_url=os.environ.get("COMMAND_POST_NOTIFY_WEBHOOK_URL", "").strip(),
+        slack_url=os.environ.get("COMMAND_POST_NOTIFY_SLACK_URL", "").strip(),
+        smtp_host=os.environ.get("COMMAND_POST_NOTIFY_SMTP_HOST", "").strip(),
+        smtp_port=_int_env("COMMAND_POST_NOTIFY_SMTP_PORT", 587),
+        smtp_user=os.environ.get("COMMAND_POST_NOTIFY_SMTP_USER", "").strip(),
+        smtp_password=os.environ.get("COMMAND_POST_NOTIFY_SMTP_PASSWORD", ""),
+        smtp_from=os.environ.get("COMMAND_POST_NOTIFY_SMTP_FROM", "").strip(),
+        smtp_to=os.environ.get("COMMAND_POST_NOTIFY_SMTP_TO", "").strip(),
+        events=events,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Phase-2 trust anchor (H1). The badge re-verify chains each enrolled operator leaf to a
 # PINNED step-ca root bundle before trusting its key, so a PutObject-only attacker who

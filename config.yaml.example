@@ -139,3 +139,20 @@ osint:
 #   client_key:  /home/you/.hannibal/certs/alice.key
 #   ca_cert:     /home/you/.hannibal/certs/team-ca.crt
 #   verify_tls: true
+
+# DefectDojo integration. Push this engagement's findings (as SARIF) into a DefectDojo
+# instance's import/reimport-scan API. The API TOKEN is NEVER inlined here — set only
+# api_key_env (the name of the env var that holds the token) and export the token in your
+# shell / .env, e.g. `export DEFECTDOJO_API_KEY=...`. product_name / engagement_name blank
+# means "derive from the Hannibal engagement name" at push time. verify_tls off is lab-only
+# (this channel exfiltrates findings). minimum_severity: Info|Low|Medium|High|Critical.
+# defectdojo:
+#   enabled: true
+#   base_url: https://defectdojo.team
+#   api_key_env: DEFECTDOJO_API_KEY
+#   product_name: ""
+#   engagement_name: ""
+#   verify_tls: true
+#   minimum_severity: Info
+#   scan_type: SARIF
+#   close_old_findings: false

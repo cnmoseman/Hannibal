@@ -532,3 +532,107 @@ def test_dashboard_beige_mode_parchment_palette():
     html = render()
     assert "--bg-black:#e7dcc4" in html
     assert "--text-primary:#2a2014" in html
+
+
+# ── ITEM 9: assignment depth (priority / reassign / decline) ──────────────────
+
+def test_create_with_priority_default_and_rejects_bad(monkeypatch):
+    c = _client(monkeypatch)
+    a = _assign(c, operator_id="alice").json()
+    assert a["priority"] == "normal"                 # default
+    assert a["decline_reason"] == "" and a["reassigned_from"] == ""
+    hi = _assign(c, operator_id="alice", priority="urgent").json()
+    assert hi["priority"] == "urgent"
+    assert _assign(c, operator_id="alice", priority="banana").status_code == 400
+
+
+def test_reassign_moves_operator_and_resets_status(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    c.patch(f"/v1/assignments/{aid}", json={"status": "in_progress"}, headers=_ALICE)
+    r = c.post(f"/admin/assignments/{aid}/reassign", json={"operator_id": "bob"}, auth=_LEAD)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["operator_id"] == "bob"
+    assert body["reassigned_from"] == "alice"
+    assert body["status"] == "assigned"             # reset for the new owner
+    # ownership moved: bob now sees it, alice does not
+    assert [a["id"] for a in c.get("/v1/assignments", headers=_BOB).json()["assignments"]] == [aid]
+    assert c.get("/v1/assignments", headers=_ALICE).json()["assignments"] == []
+
+
+def test_reassign_guards_revoked_unenrolled_and_missing(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    # unenrolled target (carol not in RBAC) -> 409
+    assert c.post(f"/admin/assignments/{aid}/reassign",
+                  json={"operator_id": "carol"}, auth=_LEAD).status_code == 409
+    # missing id -> 404
+    assert c.post("/admin/assignments/9999/reassign",
+                  json={"operator_id": "bob"}, auth=_LEAD).status_code == 404
+    # revoked target -> 409 (present the revoked-but-enrolled state via the roster)
+    store = c.app.state.store
+    monkeypatch.setattr(store, "list_operators",
+                        lambda: [{"id": "bob", "status": "revoked", "engagements": ["eng-1"]}])
+    r = c.post(f"/admin/assignments/{aid}/reassign", json={"operator_id": "bob"}, auth=_LEAD)
+    assert r.status_code == 409 and "revoked" in r.json()["error"].lower()
+
+
+def test_reassign_requires_lead(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    assert c.post(f"/admin/assignments/{aid}/reassign",
+                  json={"operator_id": "bob"}).status_code == 401           # no auth
+    assert c.post(f"/admin/assignments/{aid}/reassign", json={"operator_id": "bob"},
+                  auth=("admin", "changeme")).status_code == 401            # viewer is not a lead
+
+
+def test_operator_decline_sets_reason_and_is_not_reopened_by_push(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice", target_type="ip", target_value="1.1.1.1").json()["id"]
+    r = c.patch(f"/v1/assignments/{aid}", json={"status": "declined", "reason": "out of scope"},
+                headers=_ALICE)
+    assert r.status_code == 200
+    assert r.json()["status"] == "declined" and r.json()["decline_reason"] == "out of scope"
+    # advance_assignments only touches 'assigned', so a matching push never reopens a declined item
+    assert A.assignments_to_advance(
+        [{"id": aid, "operator_id": "alice", "target_type": "ip",
+          "target_value": "1.1.1.1", "status": "declined"}], {"1.1.1.1"}, set()) == []
+    c.post("/v1/push", headers=_ALICE, json={"engagement_id": "eng-1", "findings": [_FIND_1]})
+    st = {a["id"]: a["status"] for a in c.get("/v1/assignments", headers=_ALICE).json()["assignments"]}
+    assert st[aid] == "declined"
+
+
+def test_operator_patch_cannot_set_priority(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice").json()["id"]
+    # the operator endpoint accepts status(+reason) only; a priority field is ignored.
+    r = c.patch(f"/v1/assignments/{aid}", json={"status": "in_progress", "priority": "urgent"},
+                headers=_ALICE)
+    assert r.status_code == 200 and r.json()["priority"] == "normal"
+
+
+def test_lead_patch_sets_priority_note_status(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice").json()["id"]
+    r = c.patch(f"/admin/assignments/{aid}",
+                json={"priority": "high", "note": "prioritize", "status": "done"}, auth=_LEAD)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["priority"] == "high" and body["note"] == "prioritize" and body["status"] == "done"
+    # a lead may reopen a declined item back to 'assigned'
+    c.patch(f"/v1/assignments/{aid}", json={"status": "declined"}, headers=_ALICE)
+    reopened = c.patch(f"/admin/assignments/{aid}", json={"status": "assigned"}, auth=_LEAD)
+    assert reopened.status_code == 200 and reopened.json()["status"] == "assigned"
+
+
+def test_lead_patch_validates_and_requires_lead(monkeypatch):
+    c = _client(monkeypatch)
+    aid = _assign(c, operator_id="alice").json()["id"]
+    assert c.patch(f"/admin/assignments/{aid}",
+                   json={"priority": "banana"}, auth=_LEAD).status_code == 400
+    assert c.patch(f"/admin/assignments/{aid}",
+                   json={"status": "nope"}, auth=_LEAD).status_code == 400
+    assert c.patch(f"/admin/assignments/{aid}", json={}, auth=_LEAD).status_code == 400  # nothing
+    assert c.patch(f"/admin/assignments/{aid}", json={"priority": "high"}).status_code == 401
+    assert c.patch("/admin/assignments/9999", json={"priority": "high"}, auth=_LEAD).status_code == 404

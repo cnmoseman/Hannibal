@@ -1024,6 +1024,138 @@ def test_enrich_cve_severity_is_a_noop_without_vulns():
     assert _run(enrich_cve_severity(f, grader=lambda cid: 1 / 0)) == []
 
 
+# ── multi-source online fallback on a mirror miss (default-grader path only) ───────
+
+def _cve_host(hosts):
+    """A one-host funnel carrying the given CVE list on its shodan blob, ready to grade."""
+    f = Funnel("e")
+    f.seed(["a.com"], [])
+    a = f.nodes["a.com"]
+    a.advance_to(Stage.FINGERPRINT)
+    a.data["shodan"] = {"vulns": list(hosts)}
+    return f, a
+
+
+def test_enrich_cve_severity_falls_back_to_multisource_on_mirror_miss(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import by_id
+    f, a = _cve_host(["CVE-2021-9999"])                    # not in mirror, not Shodan-seeded
+
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+    monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: None)      # mirror miss
+
+    async def fake_resolve(ids, **kw):
+        assert list(ids) == ["CVE-2021-9999"]              # only the miss set is resolved
+        return {"CVE-2021-9999": {"cvss": 9.1, "severity": "critical", "category": "rce",
+                                  "kev": False, "epss": 0.42, "sources": ["nvd"]}}
+    monkeypatch.setattr(by_id, "resolve_ids", fake_resolve)
+
+    events = _run(enrich_cve_severity(f, lazy=True))       # default grader ⇒ online fallback armed
+    ev = events[0]
+    assert ev["outcome"] == "graded" and ev["cvss"] == 9.1 and ev["epss"] == 0.42
+    meta = a.data["shodan"]["cve_meta"]["CVE-2021-9999"]
+    assert meta["cvss"] == 9.1 and meta["severity"] == "critical"
+    assert meta["category"] == "rce" and meta["epss"] == 0.42
+
+
+def test_enrich_cve_severity_ors_in_vulncheck_kev_over_mirror(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import by_id
+    f, a = _cve_host(["CVE-2021-8888"])
+
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+    # mirror row exists but is UNSCORED (null cvss) and flags kev=False → a miss that gets the
+    # fallback, and VulnCheck's fresher KEV must OR up over the mirror's False.
+    monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: {
+        "cvss": None, "severity": None, "category": None, "kev": False, "epss": None})
+
+    async def fake_resolve(ids, **kw):
+        return {"CVE-2021-8888": {"cvss": 7.5, "severity": "high", "category": None,
+                                  "kev": True, "epss": None, "sources": ["vulncheck"]}}
+    monkeypatch.setattr(by_id, "resolve_ids", fake_resolve)
+
+    _run(enrich_cve_severity(f, lazy=True))
+    meta = a.data["shodan"]["cve_meta"]["CVE-2021-8888"]
+    assert meta["kev"] is True and meta["cvss"] == 7.5     # KEV OR-ed up from VulnCheck
+
+
+def test_enrich_cve_severity_mirror_wins_registry_fills_nulls_only(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import by_id
+    f, a = _cve_host(["CVE-2021-7777", "CVE-2021-6666"])   # first is a mirror hit, second a miss
+
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+
+    def fake_grade(cid, *a, **k):
+        if cid.upper() == "CVE-2021-7777":
+            return {"cvss": 5.0, "severity": "medium", "category": "xss", "kev": False, "epss": None}
+        return None
+    monkeypatch.setattr(cve_db, "grade", fake_grade)
+
+    async def fake_resolve(ids, **kw):
+        # Answer BOTH ids (the hit too) to prove the emit guard ignores the registry for a field
+        # the mirror already scored — the null-only fill must not let 9.9/rce overwrite 5.0/xss.
+        return {"CVE-2021-7777": {"cvss": 9.9, "severity": "critical", "category": "rce",
+                                  "kev": False, "epss": 0.5, "sources": ["nvd"]},
+                "CVE-2021-6666": {"cvss": 8.0, "severity": "high", "category": "rce",
+                                  "kev": False, "epss": None, "sources": ["nvd"]}}
+    monkeypatch.setattr(by_id, "resolve_ids", fake_resolve)
+
+    _run(enrich_cve_severity(f, lazy=True))
+    meta = a.data["shodan"]["cve_meta"]
+    assert meta["CVE-2021-7777"]["cvss"] == 5.0             # mirror wins
+    assert meta["CVE-2021-7777"]["category"] == "xss"       # mirror category kept
+    assert meta["CVE-2021-7777"]["epss"] is None            # not filled (cvss wasn't null)
+    assert meta["CVE-2021-6666"]["cvss"] == 8.0             # miss filled from the registry
+    assert meta["CVE-2021-6666"]["category"] == "rce"
+
+
+def test_enrich_cve_severity_swallows_resolver_exception(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import by_id
+    f = Funnel("e")
+    f.seed(["a.com"], [])
+    a = f.nodes["a.com"]
+    a.advance_to(Stage.FINGERPRINT)
+    # one seeded CVE (graded from keyed-Shodan) + one unresolved miss.
+    a.data["shodan"] = {"vulns": ["CVE-2021-1", "CVE-2000-9"], "cvss": {"CVE-2000-9": 5.5}}
+
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+    monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: None)
+
+    async def boom(ids, **kw):
+        raise RuntimeError("registry down")
+    monkeypatch.setattr(by_id, "resolve_ids", boom)
+
+    events = _run(enrich_cve_severity(f, lazy=True))        # must NOT raise
+    outcomes = {e["cve"]: e["outcome"] for e in events}
+    assert outcomes["CVE-2000-9"] == "graded"              # keyed-Shodan seed still applied
+    assert outcomes["CVE-2021-1"] == "no_data"             # resolver blew up → still no data
+    # partial cve_meta was still written despite the resolver failure
+    assert a.data["shodan"]["cve_meta"]["CVE-2000-9"]["cvss"] == 5.5
+
+
+def test_enrich_cve_severity_injected_grader_never_calls_resolver(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import by_id
+    f, a = _cve_host(["CVE-2021-1"])
+
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": False, "count": 0})
+
+    async def boom(ids, **kw):
+        raise AssertionError("resolver ran on the injected-grader path")
+    monkeypatch.setattr(by_id, "resolve_ids", boom)
+
+    # An injected grader keeps the stage offline: default_grader is False ⇒ use_registry False.
+    events = _run(enrich_cve_severity(f, grader=lambda cid: None, lazy=True))
+    assert events[0]["outcome"] == "no_data"               # stayed offline, resolver never ran
+
+
 # ── header-only fallback for the batched fast path (feeds the CP host detail) ──
 
 class _FakeHeaders(dict):

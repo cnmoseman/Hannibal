@@ -256,3 +256,56 @@ def test_shipped_rubric_file_is_present_and_loads():
 def test_parse_assessment_tolerates_fences():
     assert ia._parse_assessment('```json\n{"priority":50,"tier":"medium"}\n```')["tier"] == "medium"
     assert ia._parse_assessment("garbage") == {}
+
+
+def test_rank_runs_targets_concurrently(monkeypatch):
+    # With more web hosts than the concurrency bound the per-target chains must OVERLAP
+    # (bounded fan-out), not run strictly serially — track peak simultaneous _assess calls.
+    async def no_httpx(url, **kw):
+        return []
+    monkeypatch.setattr(ia, "httpx_technologies", no_httpx)
+
+    hosts = [f"h{i}.acme.com" for i in range(10)]
+    agg = {"subs": {h: {"ips": {"1.2.3.4"}} for h in hosts},
+           "ports": [], "nuclei": [], "web": []}
+    intel = {"results": [{"url": f"https://{h}/", "status": 200, "title": "x",
+                          "server": "", "technologies": [], "file": f"{h}.png"} for h in hosts]}
+
+    state = {"in_flight": 0, "max_in_flight": 0}
+
+    async def fake_assess(t, model, *, with_vision, screenshot_dir, system_prompt=None):
+        state["in_flight"] += 1
+        state["max_in_flight"] = max(state["max_in_flight"], state["in_flight"])
+        for _ in range(3):          # hold the slot open across a few event-loop turns
+            await asyncio.sleep(0)
+        state["in_flight"] -= 1
+        return ia._normalize({"priority": 10, "tier": "low", "reason": "r", "angle": "a"}, t)
+    monkeypatch.setattr(ia, "_assess", fake_assess)
+
+    model = _FakeModel({})
+    r = asyncio.run(ia.rank_targets(agg, intel, "acme.com", cfg=_cfg("claude_code"),
+                                    model=model, concurrency=4))
+    assert r["count"] == 10
+    assert state["max_in_flight"] > 1               # genuinely concurrent, not serial
+    assert state["max_in_flight"] <= 4              # …but never above the bound
+    assert state["in_flight"] == 0                  # every slot released
+
+
+def test_rank_isolates_one_bad_target(monkeypatch):
+    # One host's tech-detect raises inside the per-target chain; every target must still
+    # be returned (count preserved) and the bad host falls back to its surface score.
+    async def flaky_httpx(url, **kw):
+        if "bad" in url:
+            raise RuntimeError("httpx boom")
+        return []
+    monkeypatch.setattr(ia, "httpx_technologies", flaky_httpx)
+
+    hosts = ["good.acme.com", "bad.acme.com", "www.acme.com"]
+    agg = {"subs": {h: {"ips": {"1.2.3.4"}} for h in hosts},
+           "ports": [], "nuclei": [], "web": []}
+    intel = {"results": [{"url": f"https://{h}/", "status": 200, "title": "x",
+                          "server": "", "technologies": [], "file": f"{h}.png"} for h in hosts]}
+    model = _FakeModel({h: '{"priority":10,"tier":"low","reason":"r","angle":"a"}' for h in hosts})
+    r = asyncio.run(ia.rank_targets(agg, intel, "acme.com", cfg=_cfg("claude_code"), model=model))
+    assert r["count"] == 3
+    assert {t["host"] for t in r["targets"]} == set(hosts)

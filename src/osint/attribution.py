@@ -9,8 +9,10 @@ Every finding is a `Signal` tagged with the actual `source_server` that supplied
 (e.g. rdap.verisign.com), so a verdict is auditable at a glance. All network I/O is
 injected, so the engine is unit-testable offline.
 
-Phase 1: reverse-WHOIS discovery + full verification. The cert-SAN / favicon / ASN
-discovery pivots are Phase 2 (they add signals; they don't change this core).
+Phase 1: reverse-WHOIS discovery + full verification. Phase 2 adds the KEYLESS discovery
+feeders (cert-SAN, same-nameserver, ASN co-tenancy) in attribution_discover.py — they surface
+extra candidate apexes with weight-0.0 provenance signals when no WhoisXML key is set; the
+verdict still derives purely from each candidate's own registration.
 """
 from __future__ import annotations
 
@@ -36,6 +38,9 @@ W_NS_DIRECT = 0.80     # nameserver on a company domain (ns1.test.com)
 W_NS_INDIRECT = 0.70   # nameserver apex separately registered to the org
 W_ORG = 0.55           # registrant/admin/tech org name matches (most-redacted field)
 W_REGISTRAR = 0.15     # same brand-protection registrar — weak corroboration
+W_DISCOVERY = 0.0      # provenance-only: a keyless-discovery signal explains WHY a domain
+                       # surfaced but NEVER contributes to a verdict (discovery finds,
+                       # verification judges). See attribution_discover.py.
 
 # Registrant contact e-mail domains that are privacy proxies (never a real owner).
 _PROXY_EMAIL_DOMAINS = frozenset({
@@ -526,6 +531,7 @@ async def attribute(owner_name: Optional[str] = None, seeds=(), *,
         wx_key = _api_key("whoisxml_api_key", "WHOISXML_API_KEY")
 
     discovered: set[str] = set()
+    disc_signals: dict[str, list[Signal]] = {}
     if wx_key and terms:
         for term in dict.fromkeys(terms):
             try:
@@ -537,19 +543,38 @@ async def attribute(owner_name: Optional[str] = None, seeds=(), *,
                 apex = registrable_domain(d)
                 if apex and apex not in identity.domains:
                     discovered.add(apex)
-    elif not wx_key:
+    if not wx_key:
+        # Keyless discovery feeders (cert-SAN / same-NS / ASN co-tenancy) — the no-key path
+        # still surfaces real candidates for verification. Each apex carries a weight-0.0
+        # provenance Signal, so the operator sees WHY it surfaced without it swaying a verdict.
+        try:
+            from src.osint import attribution_discover, http_client
+            async with http_client.async_client() as client:
+                found = await asyncio.wait_for(
+                    attribution_discover.discover(identity, seeds, client=client),
+                    timeout=25.0)
+            for apex, sigs in found.items():
+                if apex and apex not in identity.domains and apex not in set(seeds):
+                    discovered.add(apex)
+                    disc_signals.setdefault(apex, []).extend(sigs)
+        except Exception as exc:
+            yield {"type": "info", "message": f"keyless discovery partial: {exc}"}
         yield {"type": "info", "message":
-               "Reverse-WHOIS discovery needs a WhoisXML API key — verification still runs "
-               "on any candidates you supply directly."}
+               "Reverse-WHOIS discovery needs a WhoisXML API key — keyless feeders "
+               "(cert-SAN / same-NS / ASN co-tenancy) still ran; verification also runs on "
+               "any candidates you supply directly."}
 
     yield {"type": "info", "message": f"{len(discovered)} candidate domain(s) to verify"}
     async for ev in _verify_stream(discovered, identity, rdap=rdap, whois=whois,
-                                   ai=ai, ai_invoke=ai_invoke):
+                                   ai=ai, ai_invoke=ai_invoke,
+                                   discovery_signals=disc_signals):
         yield ev
 
 
 async def _verify_stream(domains, identity: CompanyIdentity, *, rdap: Rdap,
-                         whois: Optional[Whois], ai: bool, ai_invoke) -> AsyncIterator[dict]:
+                         whois: Optional[Whois], ai: bool, ai_invoke,
+                         discovery_signals: Optional[dict[str, list[Signal]]] = None,
+                         ) -> AsyncIterator[dict]:
     """Verify each domain against `identity`, stream a 'candidate' event per host, then — when
     the AI judge is on — run the agentic web judge per candidate as the PRIMARY verdict and
     re-emit each updated candidate live. Ends with the final ranked list. Shared by discovery
@@ -568,6 +593,14 @@ async def _verify_stream(domains, identity: CompanyIdentity, *, rdap: Rdap,
         async with rdap_sem:
             rec_out: dict = {}
             verdict, signals = await verify(domain, identity, rdap=rdap, whois=whois, record_out=rec_out)
+            # Attach any keyless-discovery provenance AFTER verify() computed the verdict from
+            # registration data — the weight-0.0 signals show why the apex surfaced but never
+            # flip a needs_review/no_match into verified. Reuse verify()'s (source,evidence)
+            # de-dup key so a duplicate never doubles up.
+            disc = (discovery_signals or {}).get(domain) or []
+            if disc:
+                have = {(s.source, s.evidence) for s in signals}
+                signals = [d for d in disc if (d.source, d.evidence) not in have] + signals
             return Candidate(domain=domain, signals=signals, verdict=verdict), dict(rec_out)
 
     tasks = [asyncio.create_task(_verify_one(d)) for d in unique]
