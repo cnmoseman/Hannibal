@@ -128,11 +128,29 @@ export function getThemeById(id: string): Theme {
   return THEMES.find(t => t.id === id) ?? THEMES.find(t => t.id === DEFAULT_THEME_ID)!;
 }
 
+// Foreground ink to place ON an accent-colored background (solid button, checked
+// switch track, active swatch ring/check). White reads on a dark accent; near-black
+// reads on a pale one. Chosen by the accent's WCAG relative luminance — the crossover
+// (~0.179) is where white and black give equal contrast — so light hues (Light Saffron,
+// Light Bronze, …) get dark ink instead of the old invisible white. rgb is the theme's
+// "r,g,b" string.
+export function onAccent(rgb: string): string {
+  const parts = rgb.split(',').map(n => parseInt(n.trim(), 10) / 255);
+  const lin = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const [r, g, b] = parts;
+  const L = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return L > 0.179 ? '#111111' : '#ffffff';
+}
+
 export function applyTheme(theme: Theme): void {
   const r = document.documentElement.style;
   r.setProperty('--purple', theme.primary);
   r.setProperty('--purple-bright', theme.bright);
   r.setProperty('--purple-dim', theme.dim);
+  // Foreground ink for text/glyphs sitting ON the accent (buttons, switch knob). Computed
+  // from the accent luminance so it stays legible on both dark and pale accents.
+  r.setProperty('--on-accent', onAccent(theme.rgb));
+  r.setProperty('--on-accent-bright', onAccent(theme.brightRgb));
   // Highlight/selected background: a TRANSLUCENT tint of the accent (not the
   // theme's dark hex) so "selected" boxes read as a light accent tint in light
   // mode and a subtle accent tint in dark mode.

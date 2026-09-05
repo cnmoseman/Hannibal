@@ -33,7 +33,11 @@ export function ReportPanel({ engagement }: Props) {
   const [surusRun, setSurusRun] = useState(false);   // has a Surus pass run? gates its report
   // Redact secrets before export (default ON, default-deny): masks breach passwords/hashes
   // and embedded API keys/tokens/private keys in the generated report + offline bundle.
-  const [redact, setRedact] = useState(true);
+  // Each deliverable card owns its own toggle — they used to share one state, so flipping
+  // one silently flipped the other. The Technical toggle also governs the Surus deliverable
+  // below it (a technical/offensive export with no toggle of its own).
+  const [findingsRedact, setFindingsRedact] = useState(true);
+  const [techRedact, setTechRedact] = useState(true);
 
   useEffect(() => {
     getFindingsSections()
@@ -80,7 +84,7 @@ export function ReportPanel({ engagement }: Props) {
     if (!engagement || selected.size === 0) return;
     // All selected → full report (no filter); otherwise pass the chosen subset.
     const sel = allOn ? undefined : sections.filter(s => selected.has(s.id)).map(s => s.id);
-    openOsintExecReport(engagement.id, { classification: reportClass, preparedFor, title: reportTitle, sections: sel, redact });
+    openOsintExecReport(engagement.id, { classification: reportClass, preparedFor, title: reportTitle, sections: sel, redact: findingsRedact });
     setGenerated(true);
   }
 
@@ -92,22 +96,34 @@ export function ReportPanel({ engagement }: Props) {
     );
   }
 
+  // The Scribe edits the Findings Report, so it must honor that card's redact toggle — the
+  // preview URL builder (execReportPreviewUrl) reads opts.redact. Built as a const (not an
+  // inline literal) so the extra `redact` field passes through even though ExecReportEditor's
+  // ReportOpts type doesn't declare it (that file is owned elsewhere; adding redact?: boolean
+  // there would make this fully type-explicit).
+  const scribeOpts = { classification: reportClass, preparedFor, title: reportTitle, redact: findingsRedact };
+
   return (
     <div style={{ display:'flex', flexDirection:'column', height:'100%', position:'relative', overflow:'hidden' }}>
       {/* Sub-tab bar — identical layout to the OSINT / Tools tabs: a flush tab-bar at the top of
           the panel, then a scrolling content area below. */}
       <div className="tab-bar" role="tablist" aria-label="Report views" style={{ flexShrink:0, position:'relative', zIndex:1, paddingTop:'var(--space-3)', alignItems:'center' }}>
-        <button type="button" role="tab" aria-selected={reportSub === 'findings'} className={`tab ${reportSub === 'findings' ? 'active' : ''}`} onClick={() => setReportSub('findings')}><span className="tab-ico">⚑</span>FINDINGS</button>
-        <button type="button" role="tab" aria-selected={reportSub === 'reports'} className={`tab ${reportSub === 'reports' ? 'active' : ''}`} onClick={() => setReportSub('reports')}><span className="tab-ico">▤</span>REPORTS</button>
+        <button type="button" role="tab" id="report-tab-findings" aria-controls="report-panel-findings" aria-selected={reportSub === 'findings'} className={`tab ${reportSub === 'findings' ? 'active' : ''}`} onClick={() => setReportSub('findings')}><span className="tab-ico">⚑</span>FINDINGS</button>
+        <button type="button" role="tab" id="report-tab-reports" aria-controls="report-panel-reports" aria-selected={reportSub === 'reports'} className={`tab ${reportSub === 'reports' ? 'active' : ''}`} onClick={() => setReportSub('reports')}><span className="tab-ico">▤</span>REPORTS</button>
       </div>
       <div style={{ flex:1, overflowY:'auto', padding:'var(--space-4)', display:'flex', flexDirection:'column', gap:'var(--space-3)', minHeight:0, position:'relative', zIndex:1 }}>
 
-      {reportSub === 'findings' && <FindingsTriage engagement={engagement} />}
+      {reportSub === 'findings' && (
+        <div id="report-panel-findings" role="tabpanel" aria-labelledby="report-tab-findings">
+          <FindingsTriage engagement={engagement} />
+        </div>
+      )}
 
-      {reportSub === 'reports' && (<>
+      {reportSub === 'reports' && (
+      <div id="report-panel-reports" role="tabpanel" aria-labelledby="report-tab-reports" style={{ display:'contents' }}>
       {/* ── Findings Report — the client deliverable. Pick sections, generate, then edit with AI Scribe. ── */}
       <div>
-        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--purple-bright)', marginBottom:'var(--space-1)' }}>
+        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
           ▤ Findings Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
@@ -152,7 +168,7 @@ export function ReportPanel({ engagement }: Props) {
         <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:'var(--text-base)',
           color:'var(--text-secondary)', marginBottom:14, lineHeight:1.5 }}
           title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report">
-          <input type="checkbox" checked={redact} onChange={e => setRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
+          <input type="checkbox" checked={findingsRedact} onChange={e => setFindingsRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
           <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>— mask passwords, hashes &amp; keys in the export</span></span>
         </label>
         <div style={{ display:'flex', gap:6, alignItems:'center', marginTop:12 }}>
@@ -174,7 +190,7 @@ export function ReportPanel({ engagement }: Props) {
 
       {/* ── Technical Report — the full internal deliverable + offline bundle. ── */}
       <div>
-        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--purple-bright)', marginBottom:'var(--space-1)' }}>
+        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
           ≡ Technical Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
@@ -187,18 +203,18 @@ export function ReportPanel({ engagement }: Props) {
         <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:'var(--text-base)',
           color:'var(--text-secondary)', marginBottom:'var(--space-1-5)', lineHeight:1.5 }}
           title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report + bundle">
-          <input type="checkbox" checked={redact} onChange={e => setRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
+          <input type="checkbox" checked={techRedact} onChange={e => setTechRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
           <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>— mask passwords, hashes &amp; keys in the export</span></span>
         </label>
-        <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }} onClick={() => downloadOsintReport(engagement.id, undefined, redact)}>↓ Download Technical Report</Button>
+        <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }} onClick={() => downloadOsintReport(engagement.id, undefined, techRedact)}>↓ Download Technical Report</Button>
         <Button variant="secondary" style={{ width:'100%', fontSize:'var(--text-base)', marginTop:'var(--space-1-5)' }}
           title="Download a self-contained .zip (HTML + screenshots) — opens and works offline, hand it to anyone"
-          onClick={() => downloadOsintReportBundle(engagement.id, redact)}>↓ Download Offline Bundle (.zip)</Button>
+          onClick={() => downloadOsintReportBundle(engagement.id, techRedact)}>↓ Download Offline Bundle (.zip)</Button>
       </Card>
 
       {/* ── Surus Report — standalone deliverable, only the loud offensive-scan findings. ── */}
       <div>
-        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--purple-bright)', marginBottom:'var(--space-1)', display:'flex', alignItems:'center', gap:6 }}>
+        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)', display:'flex', alignItems:'center', gap:6 }}>
           <TabIcon name="mars" size={15} />Surus Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
@@ -213,7 +229,7 @@ export function ReportPanel({ engagement }: Props) {
           disabled={!surusRun}
           title={surusRun ? "Open a standalone report of just this engagement's Surus findings"
                           : 'Run Surus first — no Surus pass has been run for this engagement yet'}
-          onClick={() => openSurusReport(engagement.id, redact)}>↓ Generate Surus Report</Button>
+          onClick={() => openSurusReport(engagement.id, techRedact)}>↓ Generate Surus Report</Button>
         <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
           {surusRun ? 'opens in a new tab · Save as PDF'
                     : 'Run Surus first — this report unlocks once a Surus pass has run'}
@@ -243,14 +259,14 @@ export function ReportPanel({ engagement }: Props) {
             </div>
           )}
       </Card>
-      </>)}{/* /reports view */}
+      </div>)}{/* /reports view */}
       </div>{/* /scroll content */}
 
       {showReportEditor && (
         <ExecReportEditor
           engagementId={engagement.id}
           engagementName={engagement.name}
-          reportOpts={{ classification: reportClass, preparedFor, title: reportTitle }}
+          reportOpts={scribeOpts}
           sections={allOn ? undefined : sections.filter(s => selected.has(s.id)).map(s => s.id)}
           onClose={() => setShowReportEditor(false)}
         />

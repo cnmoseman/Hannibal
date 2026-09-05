@@ -172,10 +172,11 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
             <Button variant="secondary" size="sm" onClick={() => promoteAll(true)}>Promote all</Button>
             <Button variant="secondary" size="sm" onClick={() => promoteAll(false)}>Clear</Button>
             <div style={{ position: 'relative' }}>
-              <Button variant="secondary" size="sm" aria-expanded={exportOpen}
+              <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={exportOpen}
+                aria-controls="findings-export-menu"
                 onClick={() => setExportOpen(o => !o)}>Export ▾</Button>
               {exportOpen && (
-                <div role="menu" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4,
+                <div id="findings-export-menu" role="menu" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4,
                   zIndex: 20, background: 'var(--bg-surface)', border: '1px solid var(--border)',
                   borderRadius: 'var(--radius-xs)', boxShadow: '0 4px 14px rgba(0,0,0,0.28)',
                   display: 'grid', minWidth: 130 }}>
@@ -300,13 +301,13 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
                         borderRadius: 'var(--radius-xs)', overflow: 'hidden' }} title="Mark exploitability">
                         <button onClick={() => setExploit(f, true)} title="Mark exploitable"
                           style={{ fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer', border: 'none',
-                            background: f.exploitable === true ? 'rgba(255,69,58,0.18)' : 'transparent',
+                            background: f.exploitable === true ? 'color-mix(in srgb, var(--red) 18%, transparent)' : 'transparent',
                             color: f.exploitable === true ? 'var(--red)' : 'var(--text-muted)',
                             fontWeight: f.exploitable === true ? 600 : 400 }}>Exploitable</button>
                         <button onClick={() => setExploit(f, false)} title="Mark NOT exploitable"
                           style={{ fontSize: 'var(--text-xs)', padding: '1px 7px', cursor: 'pointer',
                             border: 'none', borderLeft: '1px solid var(--border)',
-                            background: f.exploitable === false ? 'rgba(255,255,255,0.07)' : 'transparent',
+                            background: f.exploitable === false ? 'color-mix(in srgb, var(--text-primary) 7%, transparent)' : 'transparent',
                             color: f.exploitable === false ? 'var(--text-secondary)' : 'var(--text-muted)',
                             fontWeight: f.exploitable === false ? 600 : 400 }}>Not</button>
                       </div>

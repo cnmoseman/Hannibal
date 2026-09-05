@@ -28,7 +28,7 @@ const SEV_ORDER = ['critical', 'high', 'medium', 'low'];
 function pill(active: boolean, color?: string): CSSProperties {
   return {
     background: active ? (color || 'var(--purple)') : 'var(--bg-black)',
-    color: active ? '#fff' : 'var(--text-muted)',
+    color: active ? 'var(--on-accent)' : 'var(--text-muted)',
     border: `1px solid ${active ? (color || 'var(--purple)') : 'var(--border)'}`,
     borderRadius: 4, cursor: 'pointer', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: '3px 9px',
   };
@@ -310,9 +310,9 @@ export function ParserPanel({ engagement }: Props) {
   };
 
   const copyNames = () => {
-    navigator.clipboard.writeText(filtered.map(t => t.name).join('\n')).then(() => {
+    navigator.clipboard?.writeText(filtered.map(t => t.name).join('\n')).then(() => {
       setCopied(true); setTimeout(() => setCopied(false), 1500);
-    });
+    }).catch(() => {});
   };
 
   const linkToChat = () => {

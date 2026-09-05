@@ -141,7 +141,7 @@ export function AuditLog({ engagement, refreshSignal, active = true }: Props) {
                 title={v === 'list' ? 'Command list' : 'Activity timeline'}
                 style={{
                   background: view === v ? 'var(--purple)' : 'var(--bg-black)',
-                  color: view === v ? '#fff' : 'var(--text-muted)',
+                  color: view === v ? 'var(--on-accent)' : 'var(--text-muted)',
                   border: `1px solid ${view === v ? 'var(--purple)' : 'var(--border)'}`,
                   borderRadius: 3, cursor: 'pointer', lineHeight: 1, padding: '4px 6px', minWidth: 22,
                 }}>

@@ -645,7 +645,7 @@ export function OSINTPanel({ engagement }: Props) {
                 {['', ...cats].map(c => (
                   <button key={c || 'all'} onClick={() => setShotCat(c)}
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: 'var(--space-0-5) var(--space-2-5)', borderRadius: 999, cursor: 'pointer',
-                      color: shotCat === c ? '#fff' : 'var(--text-secondary)',
+                      color: shotCat === c ? 'var(--on-accent)' : 'var(--text-secondary)',
                       background: shotCat === c ? 'var(--purple)' : 'var(--bg-surface)',
                       border: `1px solid ${shotCat === c ? 'var(--purple)' : 'var(--border)'}` }}>
                     {c || 'All'}
@@ -663,7 +663,7 @@ export function OSINTPanel({ engagement }: Props) {
                   <button key={sz} onClick={() => setShotSize(sz)}
                     style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: 'var(--space-0-5) var(--space-2-5)', border: 'none', cursor: 'pointer',
                       background: shotSize === sz ? 'var(--purple)' : 'var(--bg-surface)',
-                      color: shotSize === sz ? '#fff' : 'var(--text-secondary)' }}>{sz}</button>
+                      color: shotSize === sz ? 'var(--on-accent)' : 'var(--text-secondary)' }}>{sz}</button>
                 ))}
               </div>
             </div>
@@ -1033,7 +1033,10 @@ export function OSINTPanel({ engagement }: Props) {
           <div style={{ margin: 'var(--space-2) 0 0', paddingLeft: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               <input type="radio" name="dorkEngine" checked={dorkEngine === 'serpapi'} onChange={() => setDorkEngine('serpapi')} style={{ width: 'auto', marginTop: 'var(--space-0-5)' }} />
-              <span><b>SerpAPI + AI</b> — real Google SERPs (faithful operators), AI relevance filter. <span style={{ color: 'var(--text-muted)' }}>Paid per query.</span></span>
+              <span><b>SerpAPI + AI</b> — real Google SERPs (faithful operators), AI relevance filter. <span style={{ color: 'var(--text-muted)' }}>Paid per query.</span>
+                {' '}{apiStatus.serpapi
+                  ? <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--green)' }}>✓ Key</span>
+                  : <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--yellow)' }} title="Add a SerpAPI key in Tools → APIs to enable, or use AI only">Needs key</span>}</span>
             </label>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               <input type="radio" name="dorkEngine" checked={dorkEngine === 'claude_code'} onChange={() => setDorkEngine('claude_code')} style={{ width: 'auto', marginTop: 'var(--space-0-5)' }} />
@@ -1074,13 +1077,21 @@ export function OSINTPanel({ engagement }: Props) {
       {dorks.length > 0 && (<>
         <div style={{ display: 'flex', gap: 'var(--space-1-5)', flexWrap: 'wrap', alignItems: 'center' }}>
           <Button variant="secondary" style={{ fontSize: 'var(--text-sm)' }} onClick={saveDorks}>Save All as Finding ({dorks.length})</Button>
-          {dorkAuto && (
-            <Button variant="primary" style={{ fontSize: 'var(--text-sm)' }} disabled={dorkRunLoading || dorkPicked.size === 0} onClick={executeDorks}>
-              {dorkRunLoading
-                ? (dorkEngine === 'claude_code' ? 'Searching via AI…' : 'Running…')
-                : `▶ Run ${dorkPicked.size} ${dorkPicked.size === 1 ? 'query' : 'queries'} via ${dorkEngine === 'claude_code' ? 'AI' : 'SerpAPI'}`}
-            </Button>
-          )}
+          {dorkAuto && (() => {
+            const serpapiMissingKey = dorkEngine === 'serpapi' && !apiStatus.serpapi;
+            return (
+              <Button variant="primary" style={{ fontSize: 'var(--text-sm)' }}
+                disabled={dorkRunLoading || dorkPicked.size === 0 || serpapiMissingKey}
+                title={serpapiMissingKey ? 'SerpAPI key not configured — add one in Tools → APIs, or switch to "AI only".' : undefined}
+                onClick={executeDorks}>
+                {dorkRunLoading
+                  ? (dorkEngine === 'claude_code' ? 'Searching via AI…' : 'Running…')
+                  : serpapiMissingKey
+                    ? '▶ Run via SerpAPI (needs key)'
+                    : `▶ Run ${dorkPicked.size} ${dorkPicked.size === 1 ? 'query' : 'queries'} via ${dorkEngine === 'claude_code' ? 'AI' : 'SerpAPI'}`}
+              </Button>
+            );
+          })()}
           {dorkRuns.length > 0 && (
             <Button variant="secondary" style={{ fontSize: 'var(--text-sm)' }} onClick={saveDorkRuns}>Save Dork Hits to Report</Button>
           )}

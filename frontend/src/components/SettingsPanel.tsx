@@ -1,5 +1,5 @@
 import { useState, useEffect, useSyncExternalStore } from 'react';
-import { THEMES, applyTheme, saveTheme, type Theme, type Mode } from '../themes';
+import { THEMES, applyTheme, saveTheme, onAccent, type Theme, type Mode } from '../themes';
 import { TIMEZONES, DATE_FORMATS, AUDIT_PAGE_SIZES, getHourFormat, getTimeZone, getDateFormat, getAuditPageSize, setHourFormat, setTimeZone, setDateFormat, setAuditPageSize, type DateFormat } from '../time';
 import { chimeEnabled, setChimeEnabled } from '../chime';
 import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen } from '../sidepanel';
@@ -424,6 +424,9 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                     {ordered.map(t => {
                       const isActive = currentThemeId === t.id;
                       const isHover = hoverId === t.id;
+                      // Ring + check ink derived from THIS swatch's own accent luminance, so it
+                      // stays visible on pale swatches (Light Saffron etc.) where white vanished.
+                      const ink = onAccent(t.rgb);
                       return (
                         <button
                           key={t.id}
@@ -436,7 +439,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                           style={{
                             flex: 1, height: 24, padding: 0, borderRadius: 5, cursor: 'pointer',
                             background: t.primary,
-                            border: `2px solid ${isActive ? '#fff' : isHover ? 'rgba(255,255,255,0.45)' : 'transparent'}`,
+                            border: `2px solid ${isActive ? ink : isHover ? `color-mix(in srgb, ${ink} 45%, transparent)` : 'transparent'}`,
                             boxShadow: isActive ? '0 0 0 1px rgba(0,0,0,0.35)' : 'none',
                             transition: 'border-color 0.15s var(--ease), transform 0.1s var(--ease-out)',
                             transform: isHover && !isActive ? 'translateY(-1px)' : 'none',
@@ -444,7 +447,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                           }}
                         >
                           {isActive && (
-                            <span style={{ fontSize: 'var(--text-sm)', lineHeight: 1, color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,0.5)' }}>✓</span>
+                            <span style={{ fontSize: 'var(--text-sm)', lineHeight: 1, color: ink }}>✓</span>
                           )}
                         </button>
                       );

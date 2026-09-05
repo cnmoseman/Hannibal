@@ -18,6 +18,15 @@
   --purple-bg: rgba(192,138,62,0.14);
   --purple-rgb: 192,138,62;
   --purple-bright-rgb: 224,176,99;
+  /* Ink placed ON the accent (solid buttons, checked switch track). Rebound at runtime by
+     applyTheme() from the accent's luminance — white on dark accents, near-black on pale
+     ones. Fallback below matches the bronze-normal default (a pale gold → dark ink). */
+  --on-accent: #111111;
+  --on-accent-bright: #111111;
+  /* Accent used AS TEXT (section headers, active tab labels) on panel/surface backgrounds.
+     In dark mode the bright accent is legible; in light/beige the pale accent hues fail
+     contrast, so those modes swap in the darker --purple-dim (see the mode overrides). */
+  --accent-text: var(--purple-bright);
   /* Semantic */
   --green: #30d158;
   --red: #ff453a;
@@ -103,6 +112,8 @@
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.06);
   --shadow: 0 6px 22px rgba(0,0,0,0.10);
   --shadow-lg: 0 20px 56px rgba(0,0,0,0.16);
+  /* Pale accent hues are unreadable as text on a white base — use the darker accent shade. */
+  --accent-text: var(--purple-dim);
 }
 
 /* Beige mode — warm parchment / papyrus base (accent hue unchanged). */
@@ -124,6 +135,8 @@
   --shadow-sm: 0 1px 2px rgba(74,52,28,0.10);
   --shadow: 0 6px 22px rgba(74,52,28,0.14);
   --shadow-lg: 0 20px 56px rgba(74,52,28,0.20);
+  /* Pale accent hues are unreadable as text on parchment — use the darker accent shade. */
+  --accent-text: var(--purple-dim);
 }
 
 html { color-scheme: dark; }
@@ -818,12 +831,12 @@ button:active { transform: scale(0.97); }
 
 .btn-primary {
   background: var(--purple);
-  color: #fff;
+  color: var(--on-accent);
   font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
 
-.btn-primary:hover { background: var(--purple-bright); }
+.btn-primary:hover { background: var(--purple-bright); color: var(--on-accent-bright); }
 .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; box-shadow: none; }
 
 .btn-secondary {
@@ -885,7 +898,7 @@ button:active { transform: scale(0.97); }
   transition: left var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease);
 }
 .ui-switch:has(input:checked) { background: var(--purple); border-color: var(--purple); }
-.ui-switch:has(input:checked) .ui-switch-knob { left: 19px; background: #fff; }
+.ui-switch:has(input:checked) .ui-switch-knob { left: 19px; background: var(--on-accent); }
 .ui-switch:has(input:focus-visible) { outline: 2px solid var(--purple-bright); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .ui-switch, .ui-switch-knob { transition: none; } }
 .panel-icon { display: inline-flex; align-items: center; justify-content: center; line-height: 1; font-size: 14px; }
@@ -1304,7 +1317,7 @@ main > .tab-bar {
 
 .tab:hover { color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 8%, transparent); }
 .tab.active {
-  color: var(--purple);
+  color: var(--accent-text);
   font-weight: 600;
   background: var(--purple-bg);
 }
@@ -2168,7 +2181,7 @@ body.af-codex-open .center-watermark { display: none; }
   color: var(--purple-bright); border-radius: 5px; padding: 3px 9px;
   font-size: 11px; cursor: pointer; font-family: var(--font-mono);
 }
-.toast-action:hover { background: var(--purple); color: #fff; }
+.toast-action:hover { background: var(--purple); color: var(--on-accent); }
 .toast-close {
   flex-shrink: 0; background: none; border: none; color: var(--text-muted);
   cursor: pointer; font-size: 16px; line-height: 1; padding: 0 2px;

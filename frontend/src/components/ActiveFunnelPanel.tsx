@@ -1191,6 +1191,29 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     }, only);
   }
 
+  // Subdomain-takeover sweep — checks each alive host's CNAME/response against the
+  // dangling-service fingerprints (unclaimed S3/GitHub Pages/Heroku/… targets). Goes through the
+  // funnel's own advance route with stage 'takeover'; enrich-only (never eliminates). Runs on the
+  // selected hosts if any are picked, else the current-phase cohort. Shares the `running` lock.
+  function runTakeover() {
+    if (!engId || running) return;
+    const picked = pickedValues();
+    const only = picked.length ? picked : undefined;
+    setRunning('takeover');
+    abortRef.current = advanceFunnelStage(engId, 'takeover', ev => {
+      if (ev.type === 'done') {
+        setState(ev as unknown as FunnelState);
+        setRunning(null);
+        toast.success(only ? `Takeover sweep ran on ${only.length} selected host(s).` : 'Takeover sweep complete.');
+      } else if (ev.type === 'warning') {
+        toast.info(String(ev.message));
+      } else if (ev.type === 'error') {
+        toast.error(`Takeover sweep failed: ${ev.error}`);
+        setRunning(null);
+      }
+    }, false, false, { only });
+  }
+
   // Opt-in CVE severity grading over whatever CVEs the funnel has surfaced (typically from
   // Shodan). Passive (NVD by CVE id, never the target); shares the `running` lock. On done,
   // refresh with fresh state so the graded metadata reaches the report export.
@@ -1597,6 +1620,10 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         <Button variant="ghost" size="sm" className={running === 'vcve' ? 'btn-running' : undefined} disabled={!!running} onClick={runVersionCves}
           title="Correlate fingerprinted VERSIONS → CVEs. Takes each host's detected product versions (server banners, nmap service versions, Shodan CPEs — already gathered, no new contact) and looks up real CVEs for them via the multi-source registry (source=auto: VulnCheck, NVD, OSV, GitHub GHSA, Shodan CVEDB, ENISA EUVD — overlaid with EPSS + CISA-KEV, and an offline searchsploit fallback when every online source is down). Unlike Shodan this covers every fingerprinted host, not just Shodan-indexed IPs. Matches fold into the row's CVE chips; grade them with ▲ CVE severity. Runs on the selected hosts if any are checked, else the whole alive cohort.">
           {running === 'vcve' ? 'Correlating…' : '⊛ Version CVEs'}
+        </Button>
+        <Button variant="ghost" size="sm" className={running === 'takeover' ? 'btn-running' : undefined} disabled={!!running} onClick={runTakeover}
+          title="Subdomain-takeover sweep — checks each alive host's CNAME / response against the dangling-service fingerprints (unclaimed S3, GitHub Pages, Heroku, Azure, Fastly… endpoints an attacker could register and hijack). Enrich-only: flags takeover-vulnerable hosts as findings, never eliminates. Runs on the selected hosts if any are checked, else the current-phase cohort.">
+          {running === 'takeover' ? 'Sweeping takeovers…' : '⚑ Takeover sweep'}
         </Button>
         <Button variant="ghost" size="sm" className={running === 'cve' ? 'btn-running' : undefined} disabled={!!running} onClick={runCveSeverity}
           title="Grade the funnel's CVEs — CVSS base score, exploit category (RCE, SQLi, info-disclosure…) and the CISA-KEV known-exploited flag — so the report colour-codes them by severity. Offline-first: reads the local CVE database (build it once with the CVE DB button) for an instant, deterministic grade; on a mirror miss it falls back to the multi-source online layer (NVD / VulnCheck / OSV / Shodan CVEDB + EPSS / KEV) so a CVE still grades, and VulnCheck's fresher known-exploited flag can upgrade a lagging mirror row. Runs on the selected hosts if any are checked, else every alive host with CVEs.">

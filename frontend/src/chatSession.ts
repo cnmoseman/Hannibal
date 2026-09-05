@@ -163,7 +163,13 @@ function connect(): void {
     setTimeout(connect, 3000);
   };
   sock.onerror = () => sock.close();
-  sock.onmessage = (evt) => applyFrame(JSON.parse(evt.data));
+  sock.onmessage = (evt) => {
+    try {
+      applyFrame(JSON.parse(evt.data));
+    } catch {
+      // Ignore malformed frames rather than letting a bad JSON payload throw.
+    }
+  };
   ws = sock;
 }
 

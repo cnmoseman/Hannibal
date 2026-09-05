@@ -3,6 +3,7 @@ import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentia
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
 import { Button, Toggle } from './ui';
+import { safeHref } from '../safeUrl';
 import type { ToolStatus, ToolHealth, ApiService } from '../api';
 
 // Install-health badge styling per Doctor status. Monochrome glyphs; theme-aware
@@ -453,7 +454,7 @@ export function ToolsPanel({ engagement }: Props) {
                             </div>
                             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
                               {svc.note}
-                              {svc.signup && <> · <a href={svc.signup} target="_blank" rel="noreferrer" style={{ color: 'var(--purple-bright)' }}>get key ↗</a></>}
+                              {safeHref(svc.signup) && <> · <a href={safeHref(svc.signup)} target="_blank" rel="noreferrer" style={{ color: 'var(--purple-bright)' }}>get key ↗</a></>}
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                               {svc.fields.map(f => (

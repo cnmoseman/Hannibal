@@ -143,7 +143,7 @@ function postureToText(p: PostureData): string {
 function tbtn(active: boolean, color?: string): CSSProperties {
   return {
     background: active ? (color || 'var(--purple)') : 'var(--bg-black)',
-    color: active ? '#fff' : 'var(--text-muted)',
+    color: active ? 'var(--on-accent)' : 'var(--text-muted)',
     border: `1px solid ${active ? 'transparent' : 'var(--border)'}`,
     borderRadius: 4, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
     letterSpacing: '0.04em', cursor: 'pointer', padding: '5px 10px', whiteSpace: 'nowrap',
@@ -215,7 +215,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               style={{ ...MONO, fontSize: 'var(--text-sm)', padding: '5px 8px', background: 'var(--bg-black)', color: 'var(--text-primary)',
                 border: '1px solid var(--border)', borderRadius: 4, outline: 'none', flex: 1, boxSizing: 'border-box' }} />
             {toolbar && <>
-              <button onClick={() => { navigator.clipboard.writeText(postureToText(posture)); setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); }}
+              <button onClick={() => { navigator.clipboard?.writeText(postureToText(posture)).then(() => { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); }).catch(() => {}); }}
                 style={tbtn(false)}>{tbCopied ? '✓ COPIED' : 'COPY'}</button>
               <button onClick={() => {
                 const blob = new Blob([postureToText(posture)], { type: 'text/plain' });
