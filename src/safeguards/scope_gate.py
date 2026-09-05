@@ -6,10 +6,14 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import re
+import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 
 # IPv4 literal. IPv6 is handled separately (below) because the old single regex only
@@ -386,6 +390,7 @@ def allows(value: str, scope_json, *, allow_when_unscoped: bool = False) -> bool
 
 
 def _in_time_window(time_window: Optional[dict]) -> bool:
+    # No window configured → always inside (the engagement placed no time boundary).
     if not time_window:
         return True
     now = datetime.now(timezone.utc)
@@ -397,11 +402,18 @@ def _in_time_window(time_window: Optional[dict]) -> bool:
         if end.tzinfo is None:
             end = end.replace(tzinfo=timezone.utc)
         return start <= now <= end
-    except (KeyError, ValueError):
-        return True
+    except (KeyError, ValueError, TypeError) as e:
+        # A malformed/partial window (missing key, bad ISO, non-dict) must FAIL CLOSED — treat
+        # it as OUTSIDE the authorized window and block (audit L6). Failing open would let a
+        # typo'd time_window silently disable the engagement's time boundary entirely.
+        log.warning("Unparseable engagement time_window %r (%s) — failing CLOSED (blocking).",
+                    time_window, e)
+        return False
 
 
-_URL_RE = re.compile(r"https?://([^/:?\s]+)", re.IGNORECASE)
+# Capture the whole URL authority (host, optional userinfo and :port) up to the path/query/
+# fragment — _url_host then strips userinfo (S-D), surrounding quotes (S-B) and the port.
+_URL_RE = re.compile(r"https?://([^/?#\s]+)", re.IGNORECASE)
 # For stripping, consume the WHOLE URL (path + query), not just the host, so path
 # segments like '/Login.asp' don't leak into the hostname scan as phantom targets.
 _URL_STRIP_RE = re.compile(r"https?://\S+", re.IGNORECASE)
@@ -426,6 +438,55 @@ _TARGET_BINS = frozenset({
     "nmap", "masscan", "ping", "ping6", "ssh", "telnet", "rdesktop", "xfreerdp", "hydra",
 })
 
+# hydra (and similar) take a positional SERVICE-MODULE keyword after the host — `hydra -l a
+# -P w <host> ssh`. That keyword is not a target; extracting it over-blocks every hydra run
+# (audit S-A). Skip these in the positional host scan so only the real host is nominated.
+_SERVICE_MODULES = frozenset({
+    "ssh", "ftp", "smb", "http-get", "http-post-form", "https-get", "https-post-form",
+    "rdp", "vnc", "telnet", "mysql", "mssql", "postgres", "postgresql", "ldap", "smtp",
+    "pop3", "imap", "snmp", "rsh", "rlogin",
+})
+
+# Alternate IPv4 encoding candidate: a dotless whole (decimal 134744072 / hex 0x08080808) or a
+# FULL 4-octet dotted form (each part hex/decimal/leading-zero-octal). Partial 2- or 3-part
+# forms are intentionally NOT matched: socket.inet_aton is lenient and would expand `192.168`
+# to `192.0.0.168` / `192.168.1` to `192.168.0.1`, nominating a phantom target (review fix).
+# Only nominates; socket.inet_aton() still decides. A plain dotted-quad is also handled by the
+# normal dotted-IP scan; decoding it here is a harmless identity.
+_NUMERIC_IP_PART = r"(?:0[xX][0-9A-Fa-f]+|\d+)"
+_NUMERIC_IP_RE = re.compile(rf"^{_NUMERIC_IP_PART}(?:\.{_NUMERIC_IP_PART}){{3}}$|^{_NUMERIC_IP_PART}$")
+
+
+def _decode_numeric_ip(tok: str) -> Optional[str]:
+    """Decode an alternate IPv4 encoding — decimal (134744072), hex (0x08080808) or
+    dotted-octal (0010.0010.0010.0010) — to its canonical dotted-quad, or None if `tok` is not
+    such an encoding (audit S-C). These forms slip every dotted/hostname pattern and would
+    otherwise yield NO target (silently allowed). A bare small decimal is a port/count/rate, not
+    a host, so a single all-digit token <= 0xFFFF is rejected — 80, 100, 5000, 65535 stay
+    non-targets while 134744072 decodes to 8.8.8.8."""
+    if not tok or not _NUMERIC_IP_RE.match(tok):
+        return None
+    if tok.isdigit() and int(tok) <= 0xFFFF:      # a port / count / rate, never a host
+        return None
+    try:
+        return socket.inet_ntoa(socket.inet_aton(tok))
+    except OSError:
+        return None
+
+
+def _url_host(raw: str) -> str:
+    """Reduce a URL authority to its bare host: strip surrounding quotes (audit S-B), drop
+    `user:pw@` userinfo (audit S-D), then strip the port (IPv6-aware, mirroring _clean_host)."""
+    h = str(raw).strip().strip("'\"")
+    if "@" in h:                          # user:pw@host → host
+        h = h.rsplit("@", 1)[-1]
+    h = h.strip("'\"")
+    if h.startswith("["):                 # [2001:db8::1]:443 → 2001:db8::1
+        return h[1:].split("]")[0]
+    if h.count(":") > 1:                  # bare IPv6 literal (no brackets, no port)
+        return h
+    return h.split(":")[0]
+
 
 def extract_targets(command: str) -> list[str]:
     """Extract IP addresses and hostnames from a shell command string.
@@ -434,16 +495,20 @@ def extract_targets(command: str) -> list[str]:
     """
     targets: list[str] = []
 
-    # Pull hostnames out of URLs first so the path/TLD doesn't confuse the regex
+    # Pull hostnames out of URLs first so the path/TLD doesn't confuse the regex. _url_host
+    # strips surrounding quotes (S-B), userinfo (S-D) and the port before scope checking.
     for m in _URL_RE.finditer(command):
-        host = m.group(1).lower()
+        host = _url_host(m.group(1)).lower()
+        if not host:
+            continue
         try:
             ipaddress.ip_address(host)
-            if host not in targets:
-                targets.append(host)
         except ValueError:
-            if host not in targets:
-                targets.append(host)
+            dec = _decode_numeric_ip(host)     # http://134744072/ → 8.8.8.8 (audit S-C)
+            if dec:
+                host = dec
+        if host not in targets:
+            targets.append(host)
 
     # Strip whole URLs (host + path + query) before the general hostname scan so neither
     # the already-captured host nor a path segment is re-counted.
@@ -499,12 +564,21 @@ def extract_targets(command: str) -> list[str]:
     toks = stripped.split()
     if toks and toks[0].lower() in _TARGET_BINS:
         for i in range(1, len(toks)):
-            tok = toks[i]
-            if not _BARE_HOST_RE.match(tok) or tok.isdigit():
-                continue
             if toks[i - 1].startswith("-"):        # likely the value of a flag — skip (safe)
                 continue
+            tok = toks[i].strip("'\"")
+            # Alternate IPv4 encodings in host position (audit S-C) — decode before the
+            # bare-host test so a decimal/hex/octal-dotted host isn't dropped as "numeric".
+            dec = _decode_numeric_ip(tok)
+            if dec:
+                if dec not in targets:
+                    targets.append(dec)
+                continue
             low = tok.lower()
+            if low in _SERVICE_MODULES:            # hydra service-module keyword, not a host (S-A)
+                continue
+            if not _BARE_HOST_RE.match(tok) or tok.isdigit():
+                continue
             if low not in targets:
                 targets.append(low)
 
@@ -531,6 +605,24 @@ _SINK_BINS = frozenset({
     "python", "python2", "python3", "perl", "ruby", "node", "nodejs", "deno", "bun",
     "php", "lua", "luajit", "tclsh", "wish", "rscript", "osascript",
     "powershell", "pwsh", "eval", "exec", "source",
+})
+# Downstream pipe ALLOWLIST (audit H1): the ONLY binaries permitted after a `|`. An
+# interpreter sink (bash) runs target output as code, but so does a NON-interpreter destructive
+# binary a Tier-1 tool could be piped into — `nmap <in-scope> | dd of=/dev/sda`, `| tee -a
+# /root/.ssh/authorized_keys`, `| xargs rm -rf`, `| mkfs …`. A denylist can't enumerate every
+# such writer/executor, so downstream stages are gated by an ALLOWLIST of read-only text filters
+# that only transform stdin→stdout. Anything else (tee/dd/shred/cp/mv/chmod/chown/mkfs/rm and
+# xargs, plus any unknown binary) is blocked. Names are compared lowercased + path-stripped,
+# after the same wrapper-skipping _segment_binary already applies.
+# DELIBERATELY EXCLUDED even though they "look" like text filters: awk/gawk/sed are
+# general-purpose interpreters — awk runs shell via BEGIN{system("…")} and writes files via
+# print > "/path"; GNU sed executes via the `e` command and writes via `w`/`-i`. The pagers
+# less/more can spawn a subshell (`!cmd`, LESSOPEN). All of those would re-open the exact
+# RCE/writer hole H1 closes, so they are NOT on the allowlist. (Residual: `sort -o FILE` can
+# write a file — no code-exec — accepted as low-risk for the unattended path.)
+_SAFE_PIPE_FILTERS = frozenset({
+    "grep", "egrep", "fgrep", "rg", "sort", "uniq",
+    "head", "tail", "wc", "cut", "tr", "rev", "column", "cat", "nl", "tac",
 })
 # Wrappers that precede the real binary in a pipe segment and must be skipped to find it.
 _SEG_WRAPPERS = frozenset({
@@ -626,6 +718,17 @@ def _is_sink_binary(binary: str) -> bool:
     return bool(base) and base in _SINK_BINS
 
 
+def _is_safe_pipe_filter(binary: str) -> bool:
+    """True only for a known read-only text filter safe to appear as a DOWNSTREAM pipe stage
+    (audit H1). An empty binary (unparseable segment), an unexpanded shell variable/positional
+    (`$SHELL`, could expand to anything), or any binary not on the allowlist is UNSAFE — a
+    conservative allowlist is the only sound guard against the open set of destructive writers/
+    executors a Tier-1 tool's output could be piped into (dd, tee, shred, xargs, rm, mkfs, …)."""
+    if not binary or binary.startswith("$"):
+        return False
+    return binary in _SAFE_PIPE_FILTERS
+
+
 def check_command_chaining(command: str) -> Optional[str]:
     """Return a block reason if `command` chains or substitutes another command, else None.
 
@@ -637,8 +740,11 @@ def check_command_chaining(command: str) -> Optional[str]:
     m = _SUBST_RE.search(subst_scan)
     if m:
         return f"command substitution `{m.group(0)}` is not allowed — run one command per step"
-    # Pipe-into-interpreter (audit S1): a single `|` is allowed, but not when it feeds an
-    # interpreter sink — that turns target-controlled output into code on the operator's box.
+    # Downstream pipe containment: a single `|` is allowed only when it feeds a read-only text
+    # filter (grep/sort/cut/…). A pipe into an interpreter sink (audit S1) runs target output as
+    # code; a pipe into a destructive writer/executor (audit H1: dd/tee/shred/xargs/rm/mkfs/…)
+    # lets a Tier-1 tool's output drive a destructive local action unattended. Both are blocked
+    # via the safe-filter ALLOWLIST — a denylist can't enumerate every dangerous downstream binary.
     segs = _split_pipeline(cmd)
     for seg in segs[1:]:                                            # only DOWNSTREAM segments
         b = _segment_binary(seg)
@@ -646,6 +752,12 @@ def check_command_chaining(command: str) -> Optional[str]:
             return (f"piping into an interpreter (`{b}`) is not allowed — a pipe into a "
                     f"shell/interpreter can execute target-controlled output as code; "
                     f"run one command per step")
+        if not _is_safe_pipe_filter(b):
+            return (f"piping into `{b or '?'}` is not allowed — only read-only text filters "
+                    f"(grep, sort, uniq, cut, head, tail, wc, …) may follow a pipe; a writer or "
+                    f"executor (tee, dd, xargs, rm, and awk/sed which can run shell or write "
+                    f"files) can destroy data or run code with target-controlled output; run "
+                    f"one command per step")
     sep_scan = re.sub(r"'[^']*'|\"[^\"]*\"", " ", cmd)             # both quote styles quiet ; && &
     m = _SEP_RE.search(sep_scan)
     if m:

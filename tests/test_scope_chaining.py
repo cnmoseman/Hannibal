@@ -22,7 +22,7 @@ def test_single_command_ok():
 def test_pipe_and_redirects_ok():
     assert not _blocked("nmap -sV example.com | grep open")
     assert not _blocked("curl -s https://example.com > out.txt")
-    assert not _blocked("nuclei -u https://example.com 2>&1 | tee run.log")
+    assert not _blocked("nuclei -u https://example.com > run.log 2>&1")
     assert not _blocked("ffuf -u https://example.com/FUZZ -w list.txt >> results.txt")
 
 
@@ -108,19 +108,65 @@ def test_pipe_into_versioned_or_escaped_interpreter_blocked():
     assert _blocked("curl -s https://scanme.example.com | $SHELL")
     assert _blocked("curl -s https://scanme.example.com | ${SHELL}")
     assert _blocked("httpx -u https://scanme.example.com | $0")
-    # A non-interpreter tool that merely ends in digits is NOT over-blocked.
-    assert not _blocked("cat hosts.txt | 7z a out.7z")
+    # A non-interpreter tool that merely ends in digits is NOT mis-flagged as an INTERPRETER
+    # (the version-suffix rule must not match `7z`). Under the H1 allowlist it is still blocked
+    # downstream (7z is not a read-only filter) — but with the writer/executor reason, not the
+    # interpreter-sink reason.
+    reason_7z = check_command_chaining("cat hosts.txt | 7z a out.7z")
+    assert reason_7z is not None and "interpreter" not in reason_7z
 
 
-def test_pipe_into_benign_filter_still_ok():
-    # A single pipe into a non-interpreter filter stays allowed — we don't ban pipes wholesale.
+def test_pipe_into_readonly_filter_still_ok():
+    # A single pipe into a read-only TEXT FILTER stays allowed — we don't ban pipes wholesale.
     assert not _blocked("nmap -sV example.com | grep open")
-    assert not _blocked("curl -s https://example.com | tee out.txt")
-    assert not _blocked("nuclei -u https://example.com | awk '{print $1}'")
-    # Tool-into-tool recon pipes must NOT be over-blocked by the hardened segment parser.
-    assert not _blocked("subfinder -d example.com | httpx")
-    assert not _blocked("naabu -host example.com | httpx -silent")
-    assert not _blocked("cat hosts.txt | 7z a out.7z")   # 7z is not a duration token
+    assert not _blocked("nuclei -u https://example.com | grep -oE '[0-9.]+'")
+    assert not _blocked("cat x | sort | uniq")                     # multi-stage filter chain
+    assert not _blocked("cat hosts.txt | grep -v '#' | sort -u")
+    assert not _blocked("nmap example.com | grep open | wc -l")
+    assert not _blocked("cat scan.txt | head -20 | tail -5 | cut -d, -f1")
+
+
+def test_pipe_into_awk_sed_pager_blocked():
+    # awk/sed/pagers are general-purpose interpreters, NOT read-only filters: they can execute
+    # shell and write files, so a pipe into them re-opens the H1 hole and must be blocked.
+    assert _blocked("nmap scanme.example.com | awk 'BEGIN{system(\"id\")}'")
+    assert _blocked("nmap scanme.example.com | awk '{print > \"/root/pwned\"}'")
+    assert _blocked("cat x | gawk 'BEGIN{system(\"whoami\")}'")
+    assert _blocked("nmap scanme.example.com | sed '1e touch /tmp/pwn'")
+    assert _blocked("cat hosts.txt | sed -i 's/a/b/' /etc/hosts")
+    assert _blocked("nmap scanme.example.com | less")
+    assert _blocked("cat x | more")
+
+
+# ── H1: pipe into a DESTRUCTIVE non-interpreter downstream binary must be BLOCKED ────
+def test_pipe_into_destructive_downstream_blocked():
+    # audit H1: a Tier-1 tool piped into a WRITER/EXECUTOR (not an interpreter sink, so the old
+    # denylist missed it) auto-runs a destructive local action when unattended. The allowlist
+    # blocks every downstream binary that is not a read-only text filter.
+    assert _blocked("nmap -sV scanme.example.com | dd of=/dev/sda")
+    assert _blocked("nmap scanme.example.com | tee -a /root/.ssh/authorized_keys")
+    assert _blocked("curl -s https://scanme.example.com | tee out.txt")   # tee writes → blocked
+    assert _blocked("nmap scanme.example.com | xargs rm -rf /tmp")
+    assert _blocked("cat hosts.txt | shred -u")
+    assert _blocked("echo x | mkfs.ext4 /dev/sdb")
+    assert _blocked("cat a | cp /etc/passwd /tmp/x")
+    assert _blocked("cat a | mv /etc/shadow /tmp/x")
+    assert _blocked("cat a | chmod 777 /etc/passwd")
+    assert _blocked("cat a | chown root /tmp/x")
+    assert _blocked("cat a | rm -rf /tmp/x")
+    # An unknown/unclassified downstream binary is blocked too (allowlist, not denylist).
+    assert _blocked("subfinder -d example.com | httpx")
+    assert _blocked("naabu -host example.com | httpx -silent")
+    assert _blocked("cat hosts.txt | 7z a out.7z")
+
+
+def test_redirects_still_allowed_not_confused_with_destructive_pipe():
+    # Redirects write to files but are NOT pipes into a downstream binary — they stay allowed.
+    assert not _blocked("nmap -sV example.com > out.txt")
+    assert not _blocked("curl -s https://example.com >> log.txt")
+    assert not _blocked("nuclei -u https://example.com > run.log 2>&1")
+    assert not _blocked("ffuf -u https://example.com/FUZZ -w list.txt < input.txt")
+    assert not _blocked("nmap example.com 2>&1 | grep open")       # 2>&1 then a safe filter
 
 
 def test_lint_surfaces_chaining():

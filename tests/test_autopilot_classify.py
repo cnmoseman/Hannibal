@@ -63,8 +63,23 @@ def test_pipe_into_interpreter_is_never_unattended_runnable():
     result = classify("httpx -u https://target.local | bash", tools=tools)
     assert result.stage is None
     assert result.tier == 2
-    # A pipe into a benign filter keeps the leading tool's classification.
+    # A pipe into a benign read-only filter keeps the leading tool's classification.
     assert classify("httpx -u https://target.local | grep 200", tools=tools) == ("recon", 1)
+
+
+def test_pipe_into_destructive_downstream_is_never_unattended_runnable():
+    # audit H1: a Tier-1 tool piped into a destructive writer/executor (dd/tee/xargs/rm — not an
+    # interpreter, so the old sink denylist missed it) must NOT inherit tier 1. The allowlist
+    # forces the safe default for any downstream binary that is not a read-only text filter.
+    tools = [_tool("nmap", "nmap", "recon", 1)]
+    assert classify("nmap -sV target.local | dd of=/dev/sda", tools=tools) == (None, 2)
+    assert classify("nmap target.local | tee -a /root/.ssh/authorized_keys", tools=tools) == (
+        None, 2)
+    assert classify("nmap target.local | xargs rm -rf /tmp", tools=tools) == (None, 2)
+    # An unknown downstream tool is also not unattended-runnable (allowlist, not denylist).
+    assert classify("nmap target.local | httpx", tools=tools) == (None, 2)
+    # A multi-stage read-only filter chain keeps the leading tool's classification.
+    assert classify("nmap target.local | grep open | sort -u", tools=tools) == ("recon", 1)
 
 
 def test_tooldefinition_rejects_out_of_range_tier():

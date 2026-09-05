@@ -166,6 +166,100 @@ class TestExtractTargets:
         scope = {"cidrs": ["2001:db8::/32"], "ips": [], "domains": []}
         assert check_scope("nmap -6 2001:db8::5", scope).allowed is True
 
+    # ── S-C: alternate IPv4 encodings ────────────────────────────────────────
+    def test_decimal_encoded_ip_extracted(self):
+        # 134744072 == 8.8.8.8 — a packed-decimal host that slips every dotted pattern.
+        assert extract_targets("nmap 134744072") == ["8.8.8.8"]
+
+    def test_hex_encoded_ip_extracted(self):
+        assert extract_targets("ping 0x08080808") == ["8.8.8.8"]
+
+    def test_dotted_octal_encoded_ip_extracted(self):
+        assert extract_targets("nmap 0010.0010.0010.0010") == ["8.8.8.8"]
+
+    def test_encoded_ip_in_url_extracted(self):
+        assert extract_targets("curl http://134744072/") == ["8.8.8.8"]
+
+    def test_encoded_out_of_scope_ip_blocked(self):
+        # The whole point of S-C: an out-of-scope IP written in decimal must be BLOCKED, not
+        # silently allowed for lack of a recognizable target.
+        scope = {"domains": ["example.com"], "ips": [], "cidrs": []}
+        res = check_scope("nmap 134744072", scope)
+        assert res.allowed is False
+        assert "8.8.8.8" in res.blocked_targets
+
+    def test_ports_and_counts_not_treated_as_targets(self):
+        # Small bare integers are ports/counts/rates, never hosts — no false target.
+        assert extract_targets("nmap -p 80 --top-ports 100 --min-rate 5000 example.com") == [
+            "example.com"]
+
+    def test_version_token_not_treated_as_encoded_ip(self):
+        # A UA version like Chrome/150.0.0.0 must not be decoded into a target.
+        cmd = ('curl -A "Mozilla/5.0 ... Chrome/150.0.0.0 Safari/537.36" '
+               "https://real-target.example")
+        targets = extract_targets(cmd)
+        assert targets == ["real-target.example"]
+
+    def test_partial_dotted_numeric_not_phantom_decoded(self):
+        # inet_aton is lenient (192.168 -> 192.0.0.168, 192.168.1 -> 192.168.0.1). A partial
+        # 2-/3-part dotted-numeric token must NOT be decoded into a phantom canonical target
+        # (review fix): only a dotless whole or a full 4-octet form is a real encoded IP.
+        assert "192.0.0.168" not in extract_targets("curl http://192.168/")
+        assert "192.168.0.1" not in extract_targets("nmap 192.168.1")
+        # a genuine full dotted-quad still extracts as itself
+        assert extract_targets("nmap 192.168.1.5") == ["192.168.1.5"]
+
+    # ── S-A: hydra service-module positional ─────────────────────────────────
+    def test_hydra_service_module_not_a_target(self):
+        # `hydra -l a -P w <host> ssh` — only <host> is a target; the ssh service module is not.
+        assert extract_targets("hydra -l a -P w scanme.example.com ssh") == [
+            "scanme.example.com"]
+
+    def test_hydra_hyphenated_service_module_not_a_target(self):
+        assert extract_targets("hydra -l a -P w intranet-dc http-post-form") == ["intranet-dc"]
+
+    # ── S-B / S-D: quoted + userinfo URLs ────────────────────────────────────
+    def test_single_quoted_url_host_has_no_trailing_quote(self):
+        assert extract_targets("sqlmap -u 'https://scanme.example.com'") == [
+            "scanme.example.com"]
+
+    def test_userinfo_url_strips_credentials(self):
+        # user:pw@host must yield the host, never the 'user' userinfo token.
+        assert extract_targets("curl https://admin:secret@scanme.example.com/x") == [
+            "scanme.example.com"]
+
+    def test_userinfo_and_port_url(self):
+        assert extract_targets("curl 'http://u:p@scanme.example.com:8080/path'") == [
+            "scanme.example.com"]
+
+
+class TestTimeWindowFailClosed:
+    """L6: an unparseable/partial time_window must FAIL CLOSED (block), not fail open."""
+
+    def test_malformed_window_missing_end_blocks(self):
+        scope = {"cidrs": ["10.0.0.0/8"], "ips": [], "domains": [],
+                 "time_window": {"start": "2020-01-01T00:00:00+00:00"}}
+        res = check_scope("nmap 10.0.0.1", scope)
+        assert res.allowed is False
+        assert "window" in res.reason.lower()
+
+    def test_unparseable_iso_window_blocks(self):
+        scope = {"cidrs": ["10.0.0.0/8"], "ips": [], "domains": [],
+                 "time_window": {"start": "not-a-date", "end": "also-bad"}}
+        res = check_scope("nmap 10.0.0.1", scope)
+        assert res.allowed is False
+
+    def test_non_dict_window_blocks(self):
+        scope = {"cidrs": ["10.0.0.0/8"], "ips": [], "domains": [],
+                 "time_window": "whenever"}
+        res = check_scope("nmap 10.0.0.1", scope)
+        assert res.allowed is False
+
+    def test_absent_window_allows(self):
+        # No window at all is not a malformed window — it means "no time boundary".
+        scope = {"cidrs": ["10.0.0.0/8"], "ips": [], "domains": []}
+        assert check_scope("nmap 10.0.0.1", scope).allowed is True
+
 
 class TestScopeFacets:
     """Discovered facets of an authorized domain (subdomains + resolved IP) are in-scope."""

@@ -13,7 +13,12 @@ from __future__ import annotations
 from typing import NamedTuple, Optional, Sequence
 
 from src.safeguards.executor import _leading_binary
-from src.safeguards.scope_gate import _is_sink_binary, _segment_binary, _split_pipeline
+from src.safeguards.scope_gate import (
+    _is_safe_pipe_filter,
+    _is_sink_binary,
+    _segment_binary,
+    _split_pipeline,
+)
 from src.tools import registry
 from src.tools.schema import ToolDefinition
 
@@ -67,12 +72,16 @@ def classify(command: str, tools: Optional[Sequence[ToolDefinition]] = None) -> 
     if tools is None:
         tools = registry.list_tools()
 
-    # A pipe into an interpreter sink (`… | bash`, `… | python3 -`) runs upstream output as
-    # code (audit S1) — never unattended-runnable. Classify every DOWNSTREAM segment's binary,
-    # not just the leading one, and force the safe default if any is a sink. (The executor's
-    # chaining gate hard-blocks this too; this keeps the tier honest for the loop's own gate.)
+    # A downstream pipe stage that is not a read-only text filter is never unattended-runnable:
+    # an interpreter sink (`… | bash`, `… | python3 -`) runs upstream output as code (audit S1),
+    # and a destructive writer/executor (`… | dd`, `| tee -a …`, `| xargs rm`) drives a local
+    # side-effect off a Tier-1 tool's output (audit H1). Classify every DOWNSTREAM segment's
+    # binary, not just the leading one, and force the safe default unless it is on the safe-filter
+    # allowlist. (The executor's chaining gate hard-blocks these too; this keeps the tier honest
+    # for the loop's own gate.)
     for seg in _split_pipeline(command)[1:]:
-        if _is_sink_binary(_segment_binary(seg)):
+        b = _segment_binary(seg)
+        if _is_sink_binary(b) or not _is_safe_pipe_filter(b):
             return UNKNOWN
 
     tool = resolve_tool(command, tools)
