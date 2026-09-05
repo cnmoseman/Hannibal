@@ -13,6 +13,7 @@ from fastapi.responses import HTMLResponse
 
 from src.api.routes.report_common import _BRAND, _esc, _now
 from src.api.routes.report_full import (
+    _REDACT_BANNER_MARK,
     _REPORT_PRINT_CSS,
     _REPORT_RULES,
     _REPORT_THEME_CSS,
@@ -20,6 +21,7 @@ from src.api.routes.report_full import (
 )
 from src.autopilot.findings import get_engagement_runs, get_run, get_run_findings
 from src.database import get_conn
+from src import secrets_scan
 
 log = logging.getLogger(__name__)
 
@@ -37,8 +39,12 @@ def _engagement_name(engagement_id: str) -> str:
 
 
 def autopilot_report_html(eng_name: str, run: dict, findings: list[dict],
-                          theme: dict | None = None) -> str:
-    """Pure builder: render one run's findings into a standalone HTML report."""
+                          theme: dict | None = None, redact: bool = True) -> str:
+    """Pure builder: render one run's findings into a standalone HTML report.
+
+    ``redact`` (default on) runs the assembled page through the shared secrets sweep so an
+    L3 run's receipts-grounded evidence/description can't leak a live key/token off-box, and
+    splices the honest redaction banner. Pass ``redact=False`` for the raw operator view."""
     css = _report_root_css(theme) + _REPORT_RULES + _REPORT_THEME_CSS + _REPORT_PRINT_CSS
     h: list[str] = ["<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"]
     h.append("<meta name='viewport' content='width=device-width, initial-scale=1'>")
@@ -48,6 +54,8 @@ def autopilot_report_html(eng_name: str, run: dict, findings: list[dict],
     h.append(f"<header class='report-head'><div class='brand'>{_BRAND}</div>")
     h.append("<h1>Autonomous Pentest Report</h1>")
     h.append(f"<div class='sub'>{_esc(eng_name)}</div></header>")
+    # Placeholder for the redaction banner — filled in (or emptied) after the final sweep.
+    h.append(_REDACT_BANNER_MARK)
 
     # Run metadata
     h.append("<section><h2>Run</h2><table><tbody>")
@@ -86,7 +94,17 @@ def autopilot_report_html(eng_name: str, run: dict, findings: list[dict],
 
     h.append(f"<footer class='report-foot'>Generated {_esc(_now())} · {_BRAND} autonomous engine</footer>")
     h.append("</body></html>")
-    return "".join(h)
+    page = "".join(h)
+
+    # Final secrets sweep over the assembled page, then splice the honest banner at its
+    # placeholder (there are no known credential cells here, so masked_fields=0).
+    if redact:
+        page, summ = secrets_scan.redact_html(page)
+        page = page.replace(_REDACT_BANNER_MARK,
+                            secrets_scan.redaction_banner(summ, 0), 1)
+    else:
+        page = page.replace(_REDACT_BANNER_MARK, "", 1)
+    return page
 
 
 @router.get("/runs/{engagement_id}")
@@ -99,11 +117,16 @@ def list_runs(engagement_id: str):
 
 
 @router.get("/report/{run_id}", response_class=HTMLResponse)
-def run_report(run_id: str) -> HTMLResponse:
-    """Render the dedicated Autonomous Pentest Report for one run."""
+def run_report(run_id: str, redact: str = "1") -> HTMLResponse:
+    """Render the dedicated Autonomous Pentest Report for one run.
+
+    Secrets redaction is default-ON; ``?redact=0`` (or false/no) opts out to raw values.
+    """
     run = get_run(run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="run not found")
     findings = get_run_findings(run_id)
-    html = autopilot_report_html(_engagement_name(run["engagement_id"]), run, findings)
+    do_redact = redact not in ("0", "false", "no")
+    html = autopilot_report_html(
+        _engagement_name(run["engagement_id"]), run, findings, redact=do_redact)
     return HTMLResponse(content=html)

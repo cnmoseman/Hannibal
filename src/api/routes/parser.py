@@ -23,9 +23,10 @@ from src.parsers import analyze_uploads, classify_upload, discover
 from src.api.routes.posture_report import posture_html as _posture_html
 from src.api.routes.report_common import _esc, _now, _BRAND, _mitre_url
 from src.api.routes.report_full import (
-    _sec, _table, _chip_grid,
+    _sec, _table, _chip_grid, _REDACT_BANNER_MARK,
     _report_root_css, _REPORT_RULES, _REPORT_SCRIPT, _REPORT_THEME_CSS, _REPORT_PRINT_CSS,
 )
+from src import secrets_scan
 
 log = logging.getLogger(__name__)
 
@@ -66,6 +67,7 @@ class ReportRequest(BaseModel):
     title: str | None = None
     theme: dict[str, str] | None = None
     print: bool = False
+    redact: bool = True   # mask live secrets before the report leaves the box (opt-out)
 
 
 @router.post("/analyze", response_model=ParseResult)
@@ -400,7 +402,8 @@ def _target_row(rank: int, t: dict) -> str:
     )
 
 
-def _build_parser_report_html(res: dict, title: str, theme: dict | None, want_print: bool) -> str:
+def _build_parser_report_html(res: dict, title: str, theme: dict | None, want_print: bool,
+                              redact: bool = True) -> str:
     targets = res.get("targets") or []
     sev_counts = res.get("severity_counts") or {}
     sources = res.get("sources") or []
@@ -422,6 +425,8 @@ def _build_parser_report_html(res: dict, title: str, theme: dict | None, want_pr
     h.append(f"<h1>Target Analysis — {_esc(title)}</h1>")
     h.append(f"<div class='meta'>Generated: {_esc(_now())} by {_BRAND}</div>")
     h.append(f"<div class='meta'>Sources: {_esc(', '.join(sources) or 'none detected')}</div>")
+    # Placeholder for the redaction banner — filled in (or emptied) after the final sweep.
+    h.append(_REDACT_BANNER_MARK)
 
     # Summary cards
     h.append("<div class='cards'>")
@@ -490,7 +495,17 @@ def _build_parser_report_html(res: dict, title: str, theme: dict | None, want_pr
         h.append("<script>window.addEventListener('load',function(){ohOpenAll();"
                  "setTimeout(function(){window.print();},350);});</script>")
     h.append("</body></html>")
-    return "".join(h)
+    page = "".join(h)
+
+    # Final secrets sweep over the assembled page, then splice the honest banner at its
+    # placeholder (no known credential cells here, so masked_fields=0). redact=0 opts out.
+    if redact:
+        page, summ = secrets_scan.redact_html(page)
+        page = page.replace(_REDACT_BANNER_MARK,
+                            secrets_scan.redaction_banner(summ, 0), 1)
+    else:
+        page = page.replace(_REDACT_BANNER_MARK, "", 1)
+    return page
 
 
 class LinkRequest(BaseModel):
@@ -671,6 +686,6 @@ async def report(req: ReportRequest) -> HTMLResponse:
     """Render a ranked target-analysis result into a themed, shareable HTML report."""
     title = (req.title or "").strip() or "Untitled Engagement"
     html_doc = _build_parser_report_html(
-        req.result.model_dump(), title, req.theme, req.print,
+        req.result.model_dump(), title, req.theme, req.print, redact=req.redact,
     )
     return HTMLResponse(content=html_doc)

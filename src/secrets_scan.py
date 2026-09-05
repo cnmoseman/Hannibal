@@ -10,14 +10,17 @@ Two layers, matching how secrets actually leak into a report:
   1. FIELD-LEVEL masking of KNOWN credential cells (breach plaintext passwords / hashes —
      arbitrary strings no pattern or entropy gate can reliably catch). Callers mask the RAW
      value via ``mask_value`` before HTML-escaping it. Threaded on a ``redact`` flag.
-  2. A PATTERNS-ONLY final sweep over the assembled page (``redact_html``) that catches
-     distinctive-shape secrets (AKIA…, AIza…, eyJ.…, -----BEGIN … PRIVATE KEY-----, xox…)
-     embedded in free-text sections. It uses only ``HTML_SAFE_PATTERNS`` — the subset whose
+  2. A final sweep over the assembled page (``redact_html``) that catches distinctive-shape
+     secrets (AKIA…, AIza…, ghp_…, sk-ant-…, sk_live_…, eyJ.…, -----BEGIN … PRIVATE KEY-----,
+     xox…) embedded in free-text sections. It uses ``HTML_SAFE_PATTERNS`` — the subset whose
      shapes can't false-match markup/CSS/data-URIs (ssn/credit_card/generic_secret dropped).
+     redact_html is PATTERNS-ONLY by design — it deliberately does NOT run a whole-page entropy
+     sweep, which on an assembled page mangles legitimate long tokens (URLs, screenshot paths,
+     UUID-ish ids). Entropy detection lives only at the data layer (below), never blind over HTML.
 
-Entropy detection (``redact_free_text``) runs ONLY at the data layer, on specific high-risk
-free-text values (command stdout, raw-findings text, AI-Recon detail) under a tight gate so
-it never fires on hex colors or short tokens — it is never run blind over the whole HTML.
+The data layer also runs entropy detection (``redact_free_text``) on specific high-risk
+free-text values (command stdout, raw-findings text, AI-Recon detail) under the same tight
+gate so it never fires on hex colors or short tokens.
 
 Kept dependency-light (no http/network imports) so any report builder can import it freely.
 """
@@ -103,6 +106,13 @@ def redact_html(html: str) -> tuple[str, RedactionSummary]:
     re-match, so a page built from already-redacted HTML stays stable."""
     if not html:
         return html, RedactionSummary()
+    # PATTERNS-ONLY, by design. A whole-page entropy sweep is deliberately NOT run here: on a
+    # fully-assembled page it mangles legitimate long tokens (URLs, screenshot src/href paths,
+    # UUID-ish engagement ids — all long, /+= dense, entropy>=4.0) and corrupts the deliverable.
+    # Entropy detection stays at the DATA layer (redact_free_text), applied only to specific
+    # high-risk free-text values BEFORE assembly — never blind over the page. The distinctive-
+    # shape secrets that matter (AWS/Google/Slack/JWT/PEM/bearer/DB-URI + the added GitHub/OpenAI/
+    # Anthropic/Stripe prefixes) are all covered by HTML_SAFE_PATTERNS above.
     out = html
     by_category: dict[str, int] = {}
     for category, pattern in HTML_SAFE_PATTERNS:

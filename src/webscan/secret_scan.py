@@ -30,6 +30,15 @@ SECRET_PATTERNS: list[tuple[str, "re.Pattern[str]"]] = [
     ("aws_access_key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b")),
     ("slack_token", re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}\b")),
+    # Modern prefixed credential formats. All carry a distinctive, unambiguous prefix so they
+    # cannot false-match ordinary markup/CSS/data-URIs, and all are HTML-safe (see secrets_scan).
+    ("github_token", re.compile(r"\b(?:ghp|gho|ghs|ghu|ghr)_[0-9A-Za-z]{36}\b")),
+    ("github_pat", re.compile(r"\bgithub_pat_[0-9A-Za-z_]{22,}\b")),
+    # Anthropic MUST precede the generic OpenAI `sk-` shape so `sk-ant-…` is masked as itself.
+    ("anthropic_key", re.compile(r"\bsk-ant-[0-9A-Za-z_-]{20,}")),
+    # Stripe uses an underscore after `sk`/`rk`; OpenAI uses a dash — the two never collide.
+    ("stripe_key", re.compile(r"\b[sr]k_(?:live|test)_[0-9A-Za-z]{10,}\b")),
+    ("openai_key", re.compile(r"\bsk-(?:proj-)?[0-9A-Za-z_-]{20,}")),
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
     ("db_connection_string",

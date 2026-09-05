@@ -604,7 +604,8 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # report builder) — deferred to call time to avoid a circular import.
     from src.api.routes.report_full import (_aggregate_findings, _report_root_css,
                                             _REPORT_THEME_CSS, _identify_hash, _surus_findings,
-                                            _finding_cve_meta, _cve_rating_chip)
+                                            _finding_cve_meta, _cve_rating_chip,
+                                            _REDACT_BANNER_MARK)
     ov = overrides or {}
     # Table edits: route every caption-table through an override-aware wrapper so
     # `column_labels` (rename) and `table_edits` (add/remove columns & rows) apply
@@ -699,6 +700,9 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
         "</div>"
         f"<div class='tp-class'>{_esc(classification)}</div>"
         "</section>")
+    # Placeholder for the redaction banner — filled in (or emptied) after the final
+    # secrets sweep at the end of the function, once the mask counts are known.
+    h.append(_REDACT_BANNER_MARK)
 
     # ── Build numbered content sections (skip empty) ──
     sections: list[tuple[str, str]] = []  # (title, inner_html)
@@ -1136,8 +1140,15 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
         h.append("<script>window.addEventListener('load',function(){setTimeout(function(){window.print();},350);});</script>")
     h.append(REPORT_HTML_CLOSE)
     page = "".join(h)
-    # Final patterns-only sweep — catches distinctive-shape keys/tokens embedded anywhere in
-    # the assembled deliverable, on top of the cell-level password/hash masking above.
+    # Final secrets sweep — catches distinctive-shape keys/tokens embedded anywhere in the
+    # assembled deliverable, on top of the cell-level password/hash masking above — then
+    # splice the honest redaction banner at its header placeholder (masked_fields counts the
+    # breach password/hash cells masked in the Observed Credential Exposure section).
     if redact:
-        page, _summ = secrets_scan.redact_html(page)
+        page, summ = secrets_scan.redact_html(page)
+        masked_fields = sum(1 for r in breach_flat if r["pw"]) + sum(1 for r in breach_flat if r["hash"])
+        page = page.replace(_REDACT_BANNER_MARK,
+                            secrets_scan.redaction_banner(summ, masked_fields), 1)
+    else:
+        page = page.replace(_REDACT_BANNER_MARK, "", 1)
     return page

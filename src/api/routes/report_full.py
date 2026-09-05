@@ -3007,6 +3007,8 @@ def _build_surus_report_html(eng: dict, theme: dict | None = None, want_print: b
         h.append(f"<div class='meta'>Targets assessed: {_esc(', '.join(_hosts))}</div>")
     h.append("<div class='meta'>Scope: the overt offensive scan (Surus) — content discovery, "
              "web-vuln templates, and CVE correlation against in-scope targets.</div>")
+    # Placeholder for the redaction banner — filled in (or emptied) after the final sweep.
+    h.append(_REDACT_BANNER_MARK)
 
     # Severity roll-up tiles (mirrors the Technical report's strip).
     sev_counts: dict[str, int] = {}
@@ -3056,9 +3058,14 @@ def _build_surus_report_html(eng: dict, theme: dict | None = None, want_print: b
     page = "".join(h)
     # Final secrets sweep — mirror the technical/exec deliverables so a token in a Surus finding
     # endpoint/title can't leave the box in a shareable report. Default-on; /api/surus/report
-    # exposes redact=0 as the operator opt-out.
+    # exposes redact=0 as the operator opt-out. Splice the honest banner at its placeholder
+    # (no known credential cells in a Surus report, so masked_fields=0).
     if redact:
-        page, _ = secrets_scan.redact_html(page)
+        page, summ = secrets_scan.redact_html(page)
+        page = page.replace(_REDACT_BANNER_MARK,
+                            secrets_scan.redaction_banner(summ, 0), 1)
+    else:
+        page = page.replace(_REDACT_BANNER_MARK, "", 1)
     return page
 
 

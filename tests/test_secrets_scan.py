@@ -101,6 +101,48 @@ def test_redact_html_empty():
     assert summ.total == 0
 
 
+def test_redact_html_masks_modern_credential_formats():
+    # Modern prefixed tokens (GitHub / Anthropic / Stripe) must be masked in report free-text.
+    gh = "ghp_" + "0123456789abcdefghijABCDEFGHIJ012345"   # ghp_ + 36
+    anthropic = "sk-ant-" + "api03aAbBcCdDeEfFgGhHiIjJ"     # sk-ant- + 24
+    stripe = "sk_" + "live_" + "4eC39HqLyjWDarjtT1zxcv"     # sk_live_ + 22
+    html = (f"<p>token {gh}</p><li>anthropic: {anthropic}</li>"
+            f"<code>{stripe}</code>")
+    out, summ = ss.redact_html(html)
+    for raw in (gh, anthropic, stripe):
+        assert raw not in out, f"{raw!r} leaked through redact_html"
+    assert summ.by_category.get("github_token") == 1
+    assert summ.by_category.get("anthropic_key") == 1
+    assert summ.by_category.get("stripe_key") == 1
+
+
+def test_redact_html_does_not_mangle_urls_and_paths():
+    # redact_html is PATTERNS-ONLY: it must NOT run a whole-page entropy sweep, because on an
+    # assembled page long /+=-dense tokens are legitimate content (screenshot src/href, endpoint
+    # paths, UUID-ish engagement ids) — masking them corrupts the deliverable. These all survive.
+    page = (
+        "<img src='/api/osint/screenshot/acme-external-2025/https---vpn-gateway-prod-1a2b3c.png'>"
+        "<a href='https://api.example.com/v2/oauth/authorize-callback-endpoint?state=abcd1234'>x</a>"
+        "<code>/wp-content/plugins/some-vulnerable-plugin-name/readme.txt</code>"
+        "<span>engagement-a3f8b2c1d0e9/run-2025-09-05</span>"
+    )
+    out, summ = ss.redact_html(page)
+    assert out == page          # nothing mangled
+    assert summ.total == 0
+
+
+def test_redact_html_leaves_ordinary_markup_intact():
+    # Hex colors, hyphenated class names / ids, and a small base64 data URI must be untouched.
+    benign = (
+        "<div class='findings-table wrap-col' id='sec-attack-surface'>"
+        "<span style='color:#1a2b3c;background:#0f0f0f'>x</span>"
+        "<img src='data:image/gif;base64,R0lGODlhAQABAIAAAAUEBA=='></div>"
+    )
+    out, summ = ss.redact_html(benign)
+    assert out == benign
+    assert summ.total == 0
+
+
 # ── banner + cell mask ────────────────────────────────────────────────────────────────
 
 def test_mask_value_wraps_redact():
