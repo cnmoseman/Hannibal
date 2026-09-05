@@ -78,6 +78,16 @@ _MAX_TIP_SIG_ALG = 64  # advisory scheme label; real algs are short (e.g. "ecdsa
 # renders. A few KB is far more than any legitimate one-line field needs.
 _MAX_FIELD_LEN = 4096
 
+# L1: request-shape caps so one client can't exhaust memory or unbounded-grow a table.
+# _MAX_BODY_BYTES rejects an over-large body (413) via a Content-Length middleware BEFORE it is
+# parsed; the per-batch item caps reject an absurd findings/entries count (413, 400 only for a
+# vs. any real full-log resync but tight enough to bound a hostile client's blast radius. (nginx
+# also caps body size upstream; these are the app-level belt-and-suspenders for a request that
+# reaches the app door directly, e.g. a chunked body that carries no Content-Length.)
+_MAX_BODY_BYTES = 32 * 1024 * 1024      # 32 MiB
+_MAX_FINDINGS_PER_PUSH = 20000
+_MAX_AUDIT_ENTRIES = 50000
+
 
 def _bounded_field(value: Any, field: str, max_len: int = _MAX_FIELD_LEN) -> str:
     """Coerce an operator-pushed DISPLAY field to a safe stored form (S5): stringify a scalar,
@@ -1143,6 +1153,25 @@ def create_app() -> FastAPI:
         "form-action 'self'"
     )
 
+    # NOTE: middlewares are added inner-first — the LAST registered runs OUTERMOST. Register the
+    # body-size cap FIRST (inner) and the security headers LAST (outer) so an early 413/400 from
+    # the cap still gets the S4 headers wrapped on unwind.
+    @app.middleware("http")
+    async def _body_size_cap(request: Request, call_next):
+        # L1: reject an over-large body EARLY. A declared Content-Length over the cap is a clean
+        # 413 before any handler reads or parses it; a malformed Content-Length is a 400. A chunked
+        # body with no Content-Length slips this check (nginx caps that upstream), but the per-batch
+        # item caps in the push/audit handlers still bound how much of it is ever processed.
+        cl = request.headers.get("content-length")
+        if cl is not None:
+            try:
+                too_big = int(cl) > _MAX_BODY_BYTES
+            except ValueError:
+                return JSONResponse({"error": "invalid Content-Length"}, 400)
+            if too_big:
+                return JSONResponse({"error": "request body too large"}, 413)
+        return await call_next(request)
+
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
         response = await call_next(request)
@@ -1323,6 +1352,31 @@ def create_app() -> FastAPI:
         adv = getattr(store, "advisory_lock", None)
         return adv(engagement_id, operator_id) if adv is not None else nullcontext()
 
+    def _db_management_lock():
+        """Cross-WORKER lock for the SINGLE global management audit chain (M10). The management
+        chain's seq is app-assigned (= len(chain)), so with >1 worker two concurrent management
+        writes read the same tip, compute the same seq and collide on the audit_chain PK. PgStore
+        takes a session advisory lock around read-tip -> seq -> INSERT; MemoryStore is single-
+        process and needs nothing. All management appends funnel through _append_management_audit."""
+        adv = getattr(store, "management_advisory_lock", None)
+        return adv() if adv is not None else nullcontext()
+
+    def _append_management_audit(ts: str, operator_id: str, action: str, payload: dict):
+        """The ONE chokepoint for management audit-chain appends, held under the cross-worker
+        management lock (M10) so the app-assigned seq is serialized across workers. Returns the
+        appended entry. Runs lock-free on MemoryStore (nullcontext)."""
+        with _db_management_lock():
+            chain = store.audit   # PgStore: one fresh read-tip under the lock; MemoryStore: the list
+            return audit.append(chain, ts, operator_id, action, payload)
+
+    def _db_push_lock(engagement_id: str):
+        """Per-engagement cross-worker lock for the push aggregates read-modify-write (M12).
+        PgStore serializes aggregates_subset -> merge -> write_aggregates for one engagement so
+        two concurrent same-fingerprint pushes can't tear a fresher last_seen against older
+        data/data_operator; MemoryStore is single-process (nullcontext)."""
+        adv = getattr(store, "engagement_push_lock", None)
+        return adv(engagement_id) if adv is not None else nullcontext()
+
     # -- presence write chokepoint (ITEM 9) ---------------------------------
     # Throttle presence DB writes per (operator, engagement) so a busy operator does not write
     # a row on every request — mirrors the lockout limiter (in-process, lock-guarded, closure-
@@ -1487,6 +1541,13 @@ def create_app() -> FastAPI:
         _mark_seen(operator_id, engagement_id, "push", request)
 
         raw_findings = body.get("findings") or []
+        # L1: a batch must be a bounded list. A non-list is a clean 400 (not a 500 downstream);
+        # an absurd count is rejected before the merge so one request can't unbounded-grow the
+        # tables or exhaust memory.
+        if not isinstance(raw_findings, list):
+            return JSONResponse({"error": "findings must be a list"}, 400)
+        if len(raw_findings) > _MAX_FINDINGS_PER_PUSH:
+            return JSONResponse({"error": "too many findings in one push"}, 413)
         try:
             findings = [
                 _finding_from_dict(engagement_id, operator_id, f)
@@ -1501,46 +1562,54 @@ def create_app() -> FastAPI:
         key = request.headers.get("idempotency-key") or idem.idempotency_key(
             operator_id, engagement_id, findings
         )
+        # M9: the replay LEDGER key is NAMESPACED by (operator, engagement). A client-supplied
+        # Idempotency-Key is otherwise a GLOBAL ledger address, so an empty-batch replay carrying
+        # another party's key returned that party's cached result — a cross-engagement info leak.
+        # Namespacing makes a colliding header key resolve to THIS caller's own slot only. The
+        # audit payload below keeps the raw client `key` (what the client actually sent).
+        ledger_key = f"{operator_id}\x00{engagement_id}\x00{key}"
 
         # 4. Merge/dedupe across operators (freshest-wins + reported_by union). Computed
         # BEFORE the replay decision so that decision can consult CURRENT state: `merge`
         # is a pure copy-on-write over store.aggregates, so this never applies anything
         # on its own.
-        # BACKLOG (F4, concurrency): this read (store.aggregates_subset) → merge → write (below)
-        # is NOT atomic and holds no per-engagement lock, and the PgStore upsert splits
-        # last_seen=GREATEST(...) from data/data_operator=EXCLUDED.* . Under two truly concurrent
-        # pushes to the same fingerprint the winner's fresher last_seen can persist while the
-        # loser's older data/data_operator overwrite it — a state merge itself never produces (it
-        # self-heals on the next fresher scan). Fine for a single/serialized writer; before heavy
-        # concurrent multi-operator pushing, guard with a per-engagement lock or a transactional
-        # read-modify-write. Surfaced by the 2026-08-13 multi-operator merge review.
-        # ITEM 8: read is now BATCH-SCOPED — only the rows this batch's (engagement_id, fingerprint)
+        # M12: the read (store.aggregates_subset) → merge → write below is a read-modify-write.
+        # The PgStore upsert splits last_seen=GREATEST(...) from data/data_operator=EXCLUDED.*, so
+        # two truly concurrent pushes to the same fingerprint could persist one push's fresher
+        # last_seen while the other's older data/data_operator overwrites it — a tear a state merge
+        # itself never produces. _db_push_lock takes a per-engagement Postgres advisory lock across
+        # the whole RMW so same-engagement pushes serialize (across worker PROCESSES too); distinct
+        # engagements never wait on each other. MemoryStore is single-process (nullcontext) and the
+        # sync RMW can't interleave on its event loop, so it is unchanged.
+        # ITEM 8: read is BATCH-SCOPED — only the rows this batch's (engagement_id, fingerprint)
         # keys touch, not the whole table. merge is batch-local (clones `existing`, mutates only
         # agg_key(f)), so a subset restricted to the batch keys is identical input for those keys
         # and every other row is untouched — O(batch) read + O(changed) write, not O(table).
         batch_keys = {(engagement_id, f.fingerprint) for f in findings}
-        existing = store.aggregates_subset(batch_keys)
-        new_map, delta = merge(existing, findings)
+        with _db_push_lock(engagement_id):
+            existing = store.aggregates_subset(batch_keys)
+            new_map, delta = merge(existing, findings)
 
-        # A seen idempotency key is only a genuine network RETRY when re-merging the
-        # batch changes nothing NOW. The key is content+timestamp-derived, so an exact
-        # host-edit REVERT (same content and last_seen as an earlier push) collides with
-        # that earlier push's key even though the stored aggregate has diverged in
-        # between. Short-circuiting on the key alone would strand that intermediate state
-        # forever — the bug where an operator-added CVE could never be removed. Gate on
-        # delta["changed"]: a true retry yields no change (safe replay); a revert yields a
-        # real change and must flow through to apply. Freshest-wins is untouched — a
-        # strictly-older revert still no-ops in merge itself and is correctly a replay.
-        if store.ledger.seen(key) and not delta.get("changed"):
-            stored = store.ledger.result_for(key) or {}
-            return JSONResponse({**stored, "idempotent_replay": True}, 200)
+            # A seen idempotency key is only a genuine network RETRY when re-merging the
+            # batch changes nothing NOW. The key is content+timestamp-derived, so an exact
+            # host-edit REVERT (same content and last_seen as an earlier push) collides with
+            # that earlier push's key even though the stored aggregate has diverged in
+            # between. Short-circuiting on the key alone would strand that intermediate state
+            # forever — the bug where an operator-added CVE could never be removed. Gate on
+            # delta["changed"]: a true retry yields no change (safe replay); a revert yields a
+            # real change and must flow through to apply. Freshest-wins is untouched — a
+            # strictly-older revert still no-ops in merge itself and is correctly a replay. The
+            # ledger read/write uses the (operator, engagement)-namespaced ledger_key (M9).
+            if store.ledger.seen(ledger_key) and not delta.get("changed"):
+                stored = store.ledger.result_for(ledger_key) or {}
+                return JSONResponse({**stored, "idempotent_replay": True}, 200)
 
-        # ITEM 8: write back ONLY the rows the merge actually changed (O(changed)), not the whole
-        # map. delta["changed"] is the authoritative set of new/mutated fingerprints and each maps
-        # to a key via the single validated engagement_id (all findings in a push share it).
-        store.write_aggregates(
-            new_map[(engagement_id, fp)] for fp in delta.get("changed", [])
-        )
+            # ITEM 8: write back ONLY the rows the merge actually changed (O(changed)), not the
+            # whole map. delta["changed"] is the authoritative set of new/mutated fingerprints and
+            # each maps to a key via the single validated engagement_id (all findings share it).
+            store.write_aggregates(
+                new_map[(engagement_id, fp)] for fp in delta.get("changed", [])
+            )
 
         # 5. Append-only event log for pull-sync — one row per finding the merge
         # ACTUALLY changed (new or updated), NOT one per finding in the batch. A
@@ -1572,8 +1641,9 @@ def create_app() -> FastAPI:
                                for f in findings):
             _emit_notify("kev", {"engagement_id": engagement_id, "operator_id": operator_id})
 
-        # 6. Tamper-evident audit entry (off-box, hash-chained).
-        audit.append(store.audit, ts, operator_id, "push", {
+        # 6. Tamper-evident audit entry (off-box, hash-chained). M10: appended under the cross-
+        # worker management lock so the app-assigned seq can't collide at --workers>1.
+        _append_management_audit(ts, operator_id, "push", {
             "engagement_id": engagement_id,
             "idempotency_key": key,
             "delta": delta,
@@ -1596,7 +1666,7 @@ def create_app() -> FastAPI:
                 to_advance = assignments_mod.assignments_to_advance(mine, assets, cves)
                 advanced = store.advance_assignments(to_advance, operator_id)
                 if advanced:
-                    audit.append(store.audit, ts, operator_id, "assignment_advance", {
+                    _append_management_audit(ts, operator_id, "assignment_advance", {
                         "engagement_id": engagement_id, "assignment_ids": advanced,
                     })
         except Exception:
@@ -1610,7 +1680,7 @@ def create_app() -> FastAPI:
             "advanced_assignments": advanced,
             "cursor": cursor_mod.encode_cursor(store._seq),
         }
-        store.ledger.record(key, result)
+        store.ledger.record(ledger_key, result)   # M9: namespaced ledger key
         return JSONResponse(result, 200)
 
     @app.get("/v1/pull")
@@ -1723,7 +1793,7 @@ def create_app() -> FastAPI:
         # first stays trusted-but-undelivered. Record it best-effort (the enrollment
         # itself is already durable in operator_certs) and still return the leaf.
         try:
-            audit.append(store.audit, now, operator_id, "enroll", {
+            _append_management_audit(now, operator_id, "enroll", {
                 "engagements": engagements,
                 "fingerprint": fingerprint,
             })
@@ -1783,7 +1853,7 @@ def create_app() -> FastAPI:
             return JSONResponse({"error": "update failed (username may be taken)"}, 409)
         # Record the change in the append-only management chain (never the secret itself),
         # and drop the 60s lead-cache so the OLD credentials stop authenticating at once.
-        audit.append(store.audit, _now(), lead, "lead_account_update", {
+        _append_management_audit(_now(), lead, "lead_account_update", {
             "renamed_to": new_username or None, "password_changed": bool(new_hash),
         })
         _lead_cache.clear()
@@ -1819,7 +1889,7 @@ def create_app() -> FastAPI:
         expires_at = (datetime.now(timezone.utc) + timedelta(seconds=ttl)).isoformat()
         store.create_enrollment_token(token_hash, operator_id, engagements,
                                       expires_at, created_by=lead)
-        audit.append(store.audit, _now(), lead, "issue_token", {
+        _append_management_audit(_now(), lead, "issue_token", {
             "operator_id": operator_id, "engagements": engagements,
         })
         # token shown ONCE — it is not stored in plaintext and cannot be re-fetched.
@@ -1853,7 +1923,7 @@ def create_app() -> FastAPI:
         if not store.operator_exists(operator_id):
             return JSONResponse({"error": "operator not found"}, 404)
         store.grant_engagement(operator_id, engagement_id)
-        audit.append(store.audit, _now(), lead, "grant_engagement", {
+        _append_management_audit(_now(), lead, "grant_engagement", {
             "operator_id": operator_id, "engagement_id": engagement_id,
         })
         return JSONResponse({"operator_id": operator_id, "engagement_id": engagement_id,
@@ -1869,7 +1939,7 @@ def create_app() -> FastAPI:
         revoked = store.revoke_operator(operator_id)
         if not revoked:
             return JSONResponse({"error": "operator not found"}, 404)
-        audit.append(store.audit, _now(), lead, "revoke_operator", {
+        _append_management_audit(_now(), lead, "revoke_operator", {
             "operator_id": operator_id,
         })
         return JSONResponse({"operator_id": operator_id, "revoked": True})
@@ -1910,7 +1980,7 @@ def create_app() -> FastAPI:
                                  "retention_days": retention_days})
         # Sync + pooled DB op — keep it off the event loop exactly like the daily sweep.
         deleted = int(await asyncio.to_thread(prune, retention_days))
-        audit.append(store.audit, _now(), lead, "prune_idempotency", {
+        _append_management_audit(_now(), lead, "prune_idempotency", {
             "retention_days": retention_days, "pruned": deleted,
         })
         return JSONResponse({"pruned": deleted, "supported": True,
@@ -1942,7 +2012,7 @@ def create_app() -> FastAPI:
         store.append_event(ts, lead, engagement_id, "finding_withdrawn", {
             "fingerprint": fingerprint, "lead_withdrawn": True, "reason": reason,
         })
-        audit.append(store.audit, ts, lead, "lead_withdraw_finding", {
+        _append_management_audit(ts, lead, "lead_withdraw_finding", {
             "engagement_id": engagement_id, "fingerprint": fingerprint, "reason": reason,
         })
         return JSONResponse(_agg_to_dict(updated))
@@ -1969,7 +2039,7 @@ def create_app() -> FastAPI:
         store.append_event(ts, lead, engagement_id, "finding", {
             "fingerprint": fingerprint, "lead_withdrawn": False,
         })
-        audit.append(store.audit, ts, lead, "lead_restore_finding", {
+        _append_management_audit(ts, lead, "lead_restore_finding", {
             "engagement_id": engagement_id, "fingerprint": fingerprint,
         })
         return JSONResponse(_agg_to_dict(updated))
@@ -1985,7 +2055,7 @@ def create_app() -> FastAPI:
         store.archive_engagement(engagement_id, True, by=lead)
         ts = _now()
         store.append_event(ts, lead, engagement_id, "engagement_archived", {"archived": True})
-        audit.append(store.audit, ts, lead, "lead_archive_engagement",
+        _append_management_audit(ts, lead, "lead_archive_engagement",
                      {"engagement_id": engagement_id})
         return JSONResponse({"engagement_id": engagement_id, "archived": True})
 
@@ -1996,7 +2066,7 @@ def create_app() -> FastAPI:
         store.archive_engagement(engagement_id, False, by=lead)
         ts = _now()
         store.append_event(ts, lead, engagement_id, "engagement_unarchived", {"archived": False})
-        audit.append(store.audit, ts, lead, "lead_unarchive_engagement",
+        _append_management_audit(ts, lead, "lead_unarchive_engagement",
                      {"engagement_id": engagement_id})
         return JSONResponse({"engagement_id": engagement_id, "archived": False})
 
@@ -2047,7 +2117,7 @@ def create_app() -> FastAPI:
         a = store.create_assignment(engagement_id, operator_id, target_type,
                                     target_value.strip(), str(note)[:2000],
                                     assigned_by=lead, priority=priority)
-        audit.append(store.audit, _now(), lead, "assign", {
+        _append_management_audit(_now(), lead, "assign", {
             "operator_id": operator_id, "engagement_id": engagement_id,
             "target_type": target_type, "target_value": target_value.strip(),
             "priority": priority,
@@ -2091,7 +2161,7 @@ def create_app() -> FastAPI:
         updated = store.reassign_assignment(aid, new_op, by=lead)
         if updated is None:
             return JSONResponse({"error": "assignment not found"}, 404)
-        audit.append(store.audit, _now(), lead, "reassign", {
+        _append_management_audit(_now(), lead, "reassign", {
             "id": aid, "from": existing["operator_id"], "to": new_op,
             "engagement_id": engagement_id,
         })
@@ -2132,7 +2202,7 @@ def create_app() -> FastAPI:
                                                 status=status, by=lead)
         if updated is None:
             return JSONResponse({"error": "assignment not found"}, 404)
-        audit.append(store.audit, _now(), lead, "assignment_edit", {
+        _append_management_audit(_now(), lead, "assignment_edit", {
             "id": aid, "priority": priority, "status": status,
         })
         return JSONResponse(updated)
@@ -2448,6 +2518,12 @@ def create_app() -> FastAPI:
             return err
 
         raw_entries = body.get("entries") or []
+        # L1: a bounded list only. A non-list is a clean 400; an absurd count is rejected before
+        # the chained ingest so one request can't unbounded-grow operator_audit or exhaust memory.
+        if not isinstance(raw_entries, list):
+            return JSONResponse({"error": "entries must be a list"}, 400)
+        if len(raw_entries) > _MAX_AUDIT_ENTRIES:
+            return JSONResponse({"error": "too many audit entries in one request"}, 413)
 
         # NOTE (S5): audit entries are hash-chained AND covered by the optional Phase-2 tip
         # signature, so they are stored VERBATIM here — bounding/altering a field would break

@@ -261,6 +261,11 @@ class _ConnectionPool:
 # take can never collide with another advisory-lock user in the same database. Value is a fixed
 # positive int4 ("HAC1"); the low key is derived per (engagement, operator).
 _ADVISORY_NS = 0x48414331
+# Two MORE namespaces (distinct high keys) so a lock in one class can never wait on a lock in
+# another: the SINGLE global management audit chain (M10) and the per-engagement push RMW (M12).
+# A distinct high key guarantees no crc32 low-key collision can cross the classes.
+_ADVISORY_NS_MGMT = 0x48414332   # "HAC2" — management audit_chain read-tip -> seq -> INSERT
+_ADVISORY_NS_PUSH = 0x48414333   # "HAC3" — per-engagement aggregates read-modify-write
 
 
 def _advisory_keys(engagement_id: str, operator_id: str) -> tuple[int, int]:
@@ -268,10 +273,22 @@ def _advisory_keys(engagement_id: str, operator_id: str) -> tuple[int, int]:
     Deterministic and collision-namespaced: the high key is our constant namespace, the low key
     is crc32 of the pair folded into signed-int4 range (Postgres advisory keys are signed)."""
     raw = f"{engagement_id}\x00{operator_id}".encode("utf-8")
-    low = zlib.crc32(raw) & 0xFFFFFFFF
-    if low >= 0x80000000:          # fold to signed int4 [-2^31, 2^31)
+    return _ADVISORY_NS, _fold_int4(zlib.crc32(raw))
+
+
+def _fold_int4(u32: int) -> int:
+    """Fold an unsigned 32-bit int into signed-int4 range [-2^31, 2^31) — Postgres advisory keys
+    are signed int4."""
+    low = u32 & 0xFFFFFFFF
+    if low >= 0x80000000:
         low -= 0x100000000
-    return _ADVISORY_NS, low
+    return low
+
+
+def _engagement_advisory_key(engagement_id: str) -> int:
+    """Fold an engagement id to a signed-int4 advisory low key (crc32), used with the per-
+    engagement push namespace."""
+    return _fold_int4(zlib.crc32((engagement_id or "").encode("utf-8")))
 
 
 # --------------------------------------------------------------------------- #
@@ -328,20 +345,13 @@ class PgStore:
                     yield cur
 
     @contextmanager
-    def advisory_lock(self, engagement_id: str, operator_id: str):
-        """Cluster-wide serialization for the audit read-tip -> assign-seq -> INSERT section,
-        lifting the multi-worker half of R1. The in-process ingest lock in app.py only serializes
-        threads inside ONE worker; with >1 worker two processes can still read the same chain tip,
-        compute the same seq and collide on the audit PK. This holds a Postgres SESSION-level
-        advisory lock keyed on (engagement, operator) on a dedicated pooled connection for the
-        whole block, so a second worker's push for the SAME operator blocks here until release,
-        while distinct (eng, op) pairs hash to different keys and never wait on each other.
-
-        Holds one connection for the duration; the guarded reads/writes borrow their own, so the
-        pool must allow >= 2 checkouts (default maxsize is 10 — fine). Session-scoped (not xact)
-        so it spans the multiple autocommit statements of the section; a dropped session releases
-        it server-side, so a failed unlock is non-fatal."""
-        k1, k2 = _advisory_keys(engagement_id, operator_id)
+    def _session_advisory_lock(self, k1: int, k2: int):
+        """Hold a Postgres SESSION-level advisory lock on (k1, k2) for the block, on ONE dedicated
+        pooled connection. Session-scoped (not xact) so it spans multiple autocommit statements;
+        the guarded reads/writes borrow their OWN connection, so the pool must allow >= 2 checkouts
+        (default maxsize is 10 — fine). A dropped session releases the lock server-side, so a
+        failed unlock is non-fatal: the connection is CLOSED (releasing the lock) rather than
+        returned to the pool still holding it (which would wedge that key forever)."""
         with self._pool.connection() as conn:
             with conn.cursor() as cur:
                 # ::int4 casts pin the two-arg overload. Postgres has pg_advisory_lock(int,int)
@@ -355,12 +365,46 @@ class PgStore:
                     with conn.cursor() as cur:
                         cur.execute("SELECT pg_advisory_unlock(%s::int4, %s::int4)", (k1, k2))
                 except Exception:
-                    # Unlock failed on a possibly-still-live session: DROP the connection rather
-                    # than return it to the pool still holding the lock (which would wedge this
-                    # (eng,op) key forever). Closing the session releases the lock server-side.
                     _log.debug("pg_advisory_unlock failed; closing connection to release lock",
                                exc_info=True)
                     _safe_close(conn)
+
+    @contextmanager
+    def advisory_lock(self, engagement_id: str, operator_id: str):
+        """Cluster-wide serialization for the per-operator audit read-tip -> assign-seq -> INSERT
+        section, lifting the multi-worker half of R1. The in-process ingest lock in app.py only
+        serializes threads inside ONE worker; with >1 worker two processes can still read the same
+        chain tip, compute the same seq and collide on the audit PK. This holds a session advisory
+        lock keyed on (engagement, operator), so a second worker's push for the SAME operator
+        blocks here until release, while distinct (eng, op) pairs hash to different keys and never
+        wait on each other."""
+        k1, k2 = _advisory_keys(engagement_id, operator_id)
+        with self._session_advisory_lock(k1, k2):
+            yield
+
+    @contextmanager
+    def management_advisory_lock(self):
+        """Cluster-wide serialization for the SINGLE global management audit chain (audit_chain):
+        the read-tip -> assign-seq (= len(chain)) -> INSERT section (M10). The management chain's
+        seq is app-assigned, so under >1 worker two concurrent management writes read the same tip,
+        compute the same seq and collide on the audit_chain PK — the per-operator chain got an
+        advisory lock but the management chain never did. A FIXED key in a distinct namespace
+        (_ADVISORY_NS_MGMT) serializes every management write against each other but never against
+        a per-(eng,op) operator-chain lock or a per-engagement push lock (different high key)."""
+        with self._session_advisory_lock(_ADVISORY_NS_MGMT, 0):
+            yield
+
+    @contextmanager
+    def engagement_push_lock(self, engagement_id: str):
+        """Per-ENGAGEMENT serialization for the push aggregates read-modify-write
+        (aggregates_subset -> merge -> write_aggregates) (M12). The RMW is non-atomic and held no
+        lock, so two concurrent pushes to the same fingerprint could tear a fresher last_seen
+        against older data/data_operator (the upsert splits last_seen=GREATEST from data=EXCLUDED).
+        Keyed in a distinct namespace (_ADVISORY_NS_PUSH) so it serializes ALL operators pushing to
+        one engagement without colliding with the operator-chain or management locks."""
+        with self._session_advisory_lock(_ADVISORY_NS_PUSH,
+                                         _engagement_advisory_key(engagement_id)):
+            yield
 
     def close(self) -> None:
         self._pool.close()
