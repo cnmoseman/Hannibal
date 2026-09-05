@@ -10,6 +10,7 @@ Everything is read-only intelligence extraction:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import logging
 import re
@@ -23,6 +24,23 @@ from xml.etree import ElementTree as ET
 from src.osint import audit_exec
 
 log = logging.getLogger(__name__)
+
+# Guard every XML parse against internal-entity declarations, mirroring
+# src.parsers._XML_ENTITY_DECL_RE (defence in depth): stdlib ElementTree expands
+# declared entities, so a billion-laughs / XXE document could exhaust memory/CPU.
+# nmap's own output only carries a benign `<!DOCTYPE nmaprun>` (no <!ENTITY), so it
+# is unaffected. See audit findings L7 / M15.
+_XML_ENTITY_DECL_RE = re.compile(r"<!\s*ENTITY", re.IGNORECASE)
+
+
+def _safe_fromstring(xml_str: str) -> ET.Element:
+    """``ET.fromstring`` with the entity-declaration guard. Raises ``ET.ParseError``
+    (which every caller here already handles → returns an empty result) when the
+    document declares internal entities."""
+    if _XML_ENTITY_DECL_RE.search(xml_str or ""):
+        raise ET.ParseError("XML entity declarations are not allowed (possible entity-expansion / XXE)")
+    return ET.fromstring(xml_str)
+
 
 # A hostname or IPv4 literal we'll pass to nmap as an argument. Anything else
 # (spaces, flags, shell metacharacters) is rejected so a target string can never
@@ -259,7 +277,7 @@ def parse_nmap_xml(xml_str: str) -> list[dict]:
     version, extrainfo, cpe}]. Tolerant of missing fields."""
     out: list[dict] = []
     try:
-        root = ET.fromstring(xml_str)
+        root = _safe_fromstring(xml_str)
     except ET.ParseError:
         return out
     for host in root.iter("host"):
@@ -325,7 +343,7 @@ def _parse_nmap_open_hosts(xml_str: str) -> set[str]:
     """IPs with ≥1 OPEN port from a bulk `nmap -oX -` run (multiple <host> elements)."""
     out: set[str] = set()
     try:
-        root = ET.fromstring(xml_str)
+        root = _safe_fromstring(xml_str)
     except ET.ParseError:
         return out
     for host in root.findall("host"):
@@ -519,16 +537,23 @@ async def _run_nmap_xml(argv: list[str], *, sudo_password: Optional[str],
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
         out, err = await asyncio.wait_for(proc.communicate(input=stdin_data), timeout=timeout)
     except asyncio.TimeoutError:
-        if proc:
-            try:
-                proc.kill()
-            except Exception:
-                pass
         log.warning("nmap deep scan timed out after %.0fs", timeout)
         return None
     except Exception as exc:
         log.info("nmap deep scan failed: %s", exc)
         return None
+    finally:
+        # Never orphan nmap (it may run privileged via sudo) on ANY exit path — the
+        # timeout above, an operator Halt / client disconnect (CancelledError, a
+        # BaseException the excepts don't catch), or any other error. Kill synchronously
+        # then reap so no zombie / leaked scan is left behind.
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            with contextlib.suppress(Exception):
+                await proc.wait()
     if sudo_password and err:
         low = err.decode("utf-8", "replace").lower()
         if any(sig in low for sig in _SUDO_FAIL_SIGNS):
@@ -552,7 +577,7 @@ def parse_nmap_deep(xml_str: str) -> dict:
     scripts, and the OS guess. Returns {open_ports:[...], os:str, host_scripts:[...]}."""
     out: dict = {"open_ports": [], "os": "", "host_scripts": []}
     try:
-        root = ET.fromstring(xml_str)
+        root = _safe_fromstring(xml_str)
     except ET.ParseError:
         return out
     host = root.find("host")

@@ -14,16 +14,22 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.common import engagement_data_dir
 from src.database import get_conn
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
-MEMORY_BASE = Path("./data/engagements")
-
 
 def _memory_path(engagement_id: str) -> Path:
-    return MEMORY_BASE / engagement_id / "memory.md"
+    """Resolve data/engagements/<id>/memory.md through the hardened containment helper
+    so a non-slug / traversal id can never escape the engagements base (audit L5). An
+    unsafe id raises ValueError there, which we surface as a 404 to match the
+    unknown-engagement response and keep the id-shape from leaking."""
+    try:
+        return engagement_data_dir(engagement_id) / "memory.md"
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Engagement not found")
 
 
 def _get_engagement(engagement_id: str) -> dict:

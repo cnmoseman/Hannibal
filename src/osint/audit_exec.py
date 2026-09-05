@@ -110,11 +110,13 @@ async def run_with_timeout(program, *args, timeout, target: Optional[str] = None
     wait up to ``timeout`` seconds for it to finish, and return its stdout bytes.
 
     Consolidates the spawn -> ``asyncio.wait_for(proc.communicate(), timeout=…)`` ->
-    kill-on-timeout pattern hand-copied across the OSINT tools. On timeout the child
-    is killed and reaped (so no zombie / leaked process) before
-    ``asyncio.TimeoutError`` propagates, letting each caller keep its own bespoke
-    timeout handling (return a status dict, read a partial logfile, skip to the next
-    repo, …).
+    kill-on-timeout pattern hand-copied across the OSINT tools. On ANY exit path — the
+    timeout, an operator Halt / client disconnect (``CancelledError``, a BaseException),
+    or any other error — the child is killed and reaped in the ``finally`` (so no zombie
+    or leaked process, and no orphaned daemon a tool may have forked) before the exception
+    propagates, letting each caller keep its own bespoke timeout handling (return a status
+    dict, read a partial logfile, skip to the next repo, …). Mirrors the kill+wait teardown
+    in ``src.safeguards.executor._exec_stream``.
 
     ``target`` is forwarded to ``create_subprocess_exec`` for audit logging; all other
     kwargs (``stdout``/``stderr``/``cwd``/``env``/…) pass through to the subprocess
@@ -125,12 +127,19 @@ async def run_with_timeout(program, *args, timeout, target: Optional[str] = None
     proc = await create_subprocess_exec(program, *args, target=target, **kwargs)
     try:
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-    except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-        with contextlib.suppress(Exception):
-            await proc.wait()
-        raise
-    return stdout
+        return stdout
+    finally:
+        # Never orphan the child, whatever exit path we take. asyncio.wait_for cancels
+        # communicate() on timeout but leaves the process running; a cancelled task
+        # (operator Halt / client disconnect) raises CancelledError — a BaseException
+        # the callers' `except asyncio.TimeoutError`/`except Exception` never catch, so
+        # without this finally the child (and any daemon it forked, e.g. amass) leaks.
+        # Kill synchronously first so the teardown happens even if the reap await is
+        # itself interrupted by re-cancellation.
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+            with contextlib.suppress(Exception):
+                await proc.wait()

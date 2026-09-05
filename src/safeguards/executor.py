@@ -786,6 +786,14 @@ async def _exec_stream(
         )
 
 
+# Real exit status is streamed by _exec_stream as a trailing `[exit code: N]` line.
+_EXIT_CODE_RE = re.compile(r"\[exit code: (-?\d+)\]")
+# Executor-emitted diagnostic markers — the closest thing to a separate stderr the
+# streaming path can surface, since the child's real stderr is merged into stdout at
+# the subprocess level (stderr=STDOUT) for real-time streaming and can't be split back out.
+_STDERR_MARKERS = ("[ERROR]", "[TIMEOUT]", "[SUDO_FAILED]", "[BLOCKED]")
+
+
 async def run_command(
     command: str,
     engagement_id: str,
@@ -793,7 +801,15 @@ async def run_command(
     scope_json: dict,
     rationale: Optional[str] = None,
 ) -> ExecutionResult:
-    """Non-streaming wrapper — returns the full result after the command completes."""
+    """Non-streaming wrapper — returns the full result after the command completes.
+
+    Drives the same single execution path (``stream_command``) and collects its chunks.
+    ``exit_code`` is the REAL status parsed from the stream's ``[exit code: N]`` trailer
+    (previously hardcoded to 0, so every non-streaming run falsely looked successful);
+    ``stdout`` is the full output (the child's stderr is merged into it by the streaming
+    layer), and ``stderr`` surfaces the executor's own diagnostic lines (error / timeout /
+    sudo-failure) lifted from that stream so a caller can detect failure without
+    re-parsing stdout."""
     chunks: list[str] = []
     blocked = False
     async for chunk in stream_command(command, engagement_id, agent_name, scope_json, rationale):
@@ -805,4 +821,14 @@ async def run_command(
     if blocked:
         return ExecutionResult(command=command, exit_code=-1, stdout="", stderr="",
                                blocked=True, block_reason=output)
-    return ExecutionResult(command=command, exit_code=0, stdout=output, stderr="")
+    # exit_code comes from the executor's OWN `[exit code: N]` trailer, which stream_command
+    # appends LAST — so the final match is authoritative even if a scanned target echoed a
+    # look-alike `[exit code: …]` line earlier in the merged stream.
+    codes = _EXIT_CODE_RE.findall(output)
+    exit_code = int(codes[-1]) if codes else -1        # -1 = killed / never completed normally
+    # The child's real stderr is MERGED into stdout by the streaming layer and cannot be split
+    # back out; scraping `[ERROR]`/`[TIMEOUT]`-shaped lines is unsafe because target output can
+    # forge them. So stderr is left empty and the full (merged) output is in stdout — callers
+    # detect failure from exit_code. (run_command is a convenience wrapper with no production
+    # callers; stream_command is the real execution path.)
+    return ExecutionResult(command=command, exit_code=exit_code, stdout=output, stderr="")

@@ -127,3 +127,65 @@ def test_logging_failure_never_breaks_spawn(db, monkeypatch):
 
     proc = asyncio.run(go())
     assert proc is db  # spawn still succeeded despite the audit error
+
+
+def test_run_with_timeout_reaps_child_on_cancel():
+    """Operator Halt / client disconnect cancels the run mid-flight; run_with_timeout
+    must kill + reap its child (and thus any daemon it forked) rather than orphan it —
+    the likely cause of leaked amass daemons (audit M13). No db fixture: this spawns a
+    real `sleep` and needs the un-monkeypatched asyncio spawn."""
+    import unittest.mock as _mock
+
+    captured: dict = {}
+
+    async def go():
+        real = asyncio.create_subprocess_exec
+
+        async def capture(*args, **kwargs):
+            proc = await real(*args, **kwargs)
+            captured["proc"] = proc
+            return proc
+
+        # run_with_timeout spawns through asyncio.create_subprocess_exec — intercept
+        # to grab the child handle so we can assert it was reaped.
+        with _mock.patch.object(asyncio, "create_subprocess_exec", capture):
+            task = asyncio.ensure_future(
+                audit_exec.run_with_timeout(
+                    "sleep", "30", timeout=30,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL))
+            await asyncio.sleep(0.2)                 # let the child actually spawn
+            assert "proc" in captured, "child was never spawned"
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        return captured["proc"]
+
+    proc = asyncio.run(go())
+    assert proc.returncode is not None              # killed + reaped, not orphaned
+
+
+def test_run_with_timeout_reaps_child_on_timeout():
+    """On timeout the child is killed + reaped and asyncio.TimeoutError propagates (M13)."""
+    import unittest.mock as _mock
+
+    captured: dict = {}
+
+    async def go():
+        real = asyncio.create_subprocess_exec
+
+        async def capture(*args, **kwargs):
+            proc = await real(*args, **kwargs)
+            captured["proc"] = proc
+            return proc
+
+        with _mock.patch.object(asyncio, "create_subprocess_exec", capture):
+            with pytest.raises(asyncio.TimeoutError):
+                await audit_exec.run_with_timeout(
+                    "sleep", "30", timeout=0.2,
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL)
+        return captured["proc"]
+
+    proc = asyncio.run(go())
+    assert proc.returncode is not None              # killed + reaped on timeout

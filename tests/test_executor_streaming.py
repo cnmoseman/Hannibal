@@ -90,6 +90,30 @@ def test_halted_command_still_records_audit(tmp_path):
     assert rows[0]["exit_code"] == -1                       # marked not-completed-normally
 
 
+# ── run_command (non-streaming) returns the REAL exit code, not a hardcoded 0 (L4) ──
+def test_run_command_returns_real_exit_code(tmp_path):
+    _seed(tmp_path)
+    # exit 3 → run_command must report 3, not the old hardcoded 0.
+    res = asyncio.run(executor.run_command("sh -c 'echo hi; exit 3'", "e1", "tester", {}))
+    assert res.exit_code == 3
+    assert "hi" in res.stdout
+    assert res.blocked is False
+    assert res.stderr == ""                      # no executor diagnostic on a clean-but-nonzero run
+
+
+def test_run_command_success_reports_zero(tmp_path):
+    _seed(tmp_path)
+    res = asyncio.run(executor.run_command("sh -c 'echo ok'", "e1", "tester", {}))
+    assert res.exit_code == 0
+    assert "ok" in res.stdout
+
+
+def test_run_command_missing_binary_reports_127(tmp_path):
+    _seed(tmp_path)
+    res = asyncio.run(executor.run_command("sh -c 'this_binary_does_not_exist_xyz'", "e1", "tester", {}))
+    assert res.exit_code == 127                   # real shell exit code surfaced, not 0
+
+
 def test_exec_stream_survives_carriage_return_progress_over_64k(tmp_path):
     _seed(tmp_path)
     # ~150 KB of CR-redrawn frames (no newline) then a final newline + DONE — this is the

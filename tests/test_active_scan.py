@@ -178,6 +178,36 @@ def test_parse_nmap_xml_bad_input():
     assert ap.parse_nmap_xml("not xml") == []
 
 
+# ── XML entity-declaration guard (audit L7 / M15) ────────────────────────────
+_XXE_XML = """<?xml version="1.0"?>
+<!DOCTYPE nmaprun [ <!ENTITY lol "lol"> ]>
+<nmaprun><host><address addr="9.9.9.9" addrtype="ipv4"/>
+  <ports><port protocol="tcp" portid="443"><state state="open"/></port></ports></host></nmaprun>"""
+
+
+def test_parse_nmap_xml_refuses_entity_declarations():
+    # A doc that declares internal entities (billion-laughs / XXE) is refused → empty,
+    # never handed to stdlib ElementTree for expansion.
+    assert ap.parse_nmap_xml(_XXE_XML) == []
+
+
+def test_parse_nmap_open_hosts_refuses_entity_declarations():
+    assert ap._parse_nmap_open_hosts(_XXE_XML) == set()
+
+
+def test_parse_nmap_deep_refuses_entity_declarations():
+    assert ap.parse_nmap_deep(_XXE_XML) == {"open_ports": [], "os": "", "host_scripts": []}
+
+
+def test_benign_doctype_without_entity_still_parses():
+    # nmap's own `<!DOCTYPE nmaprun>` carries no <!ENTITY and must still parse.
+    xml = ('<?xml version="1.0"?>\n<!DOCTYPE nmaprun>\n<nmaprun><host>'
+           '<address addr="1.2.3.4" addrtype="ipv4"/>'
+           '<ports><port protocol="tcp" portid="80"><state state="open"/></port></ports>'
+           '</host></nmaprun>')
+    assert ap._parse_nmap_open_hosts(xml) == {"1.2.3.4"}
+
+
 def test_nmap_service_scan_no_binary_returns_none():
     with patch("src.osint.active_probe.shutil.which", return_value=None):
         assert asyncio.run(ap.nmap_service_scan("example.com", [80, 443])) is None
