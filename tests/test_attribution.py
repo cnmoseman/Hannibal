@@ -152,7 +152,13 @@ def test_rank_orders_verified_first():
 
 
 # ── discovery orchestration ────────────────────────────────────────────────────
-def test_attribute_discovers_and_verifies():
+def test_attribute_discovers_and_verifies(monkeypatch):
+    # Keyless discovery now ALWAYS runs (augmenting the keyed reverse-WHOIS path), so stub the
+    # module-level discover to keep this keyed-path test deterministic and network-free.
+    async def _no_discovery(*a, **k):
+        return {}
+    monkeypatch.setattr("src.osint.attribution_discover.discover", _no_discovery)
+
     async def rdap(domain):
         recs = {
             "test.com": {"found": True, "source_server": "rdap.verisign.com",

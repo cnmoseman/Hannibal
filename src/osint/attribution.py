@@ -457,13 +457,19 @@ async def verify_domain(domain: str, owner_name: str, owned_domains,
 async def _apply_ai_judge(cand: Candidate, identity: CompanyIdentity, record: dict, ai_invoke) -> None:
     """Run the agentic web judge on a candidate and, if it returns a verdict, make it the
     PRIMARY verdict — the deterministic verdict is preserved under cand.ai['rule_verdict'] and
-    the signals stay attached, so the audit trail keeps both. A failed/empty judge is a no-op
-    (the deterministic verdict stands)."""
+    the signals stay attached, so the audit trail keeps both. When the AI leg produces nothing
+    (model error / no verdict) it returns an ai_judge_failed marker instead: the deterministic
+    verdict stands, but the marker is attached to cand.ai so the panel can show the AI leg
+    produced no result rather than silently presenting the rules-only verdict as AI-confirmed."""
     from src.osint import attribution_ai
     res = await attribution_ai.judge(cand.domain, identity, record=record, invoke=ai_invoke)
-    if res:
+    if res and res.get("panel"):
         cand.ai = {**res, "rule_verdict": cand.verdict}
         cand.verdict = res["panel"]
+    elif res and res.get("ai_judge_failed"):
+        # AI leg failed/empty — keep the deterministic verdict, but surface the miss so the UI
+        # can flag it (never overwrite the verdict with a marker that has no panel state).
+        cand.ai = {**res, "rule_verdict": cand.verdict}
 
 
 # ── discovery + orchestration ────────────────────────────────────────────────
@@ -510,6 +516,7 @@ async def attribute(owner_name: Optional[str] = None, seeds=(), *,
                     whois: Optional[Whois] = None,
                     reverse_whois: Optional[ReverseWhois] = None,
                     wx_key: Optional[str] = None,
+                    active_favicon: bool = False,
                     ai: bool = False, ai_invoke=None) -> AsyncIterator[dict]:
     """Discover candidate owned-domains from a company name and/or seed domain(s), verify
     each, and stream events: {type: candidate|info|ranking}. Discovery uses reverse-WHOIS
@@ -522,12 +529,12 @@ async def attribute(owner_name: Optional[str] = None, seeds=(), *,
     # Identity + reverse-WHOIS pivot terms from the operator name + each seed's registration.
     identity, terms = await _identity_from(owner_name, seeds, rdap=rdap, whois=whois)
 
-    # Reverse-WHOIS discovery (needs a WhoisXML key).
+    # Reverse-WHOIS discovery (WhoisXML key-gated) AND the keyless feeders — both always run.
     if reverse_whois is None:
         from src.osint.passive import reverse_whois as _rw
         reverse_whois = _rw
+    from src.osint.passive import _api_key
     if not wx_key:
-        from src.osint.passive import _api_key
         wx_key = _api_key("whoisxml_api_key", "WHOISXML_API_KEY")
 
     discovered: set[str] = set()
@@ -543,22 +550,29 @@ async def attribute(owner_name: Optional[str] = None, seeds=(), *,
                 apex = registrable_domain(d)
                 if apex and apex not in identity.domains:
                     discovered.add(apex)
+
+    # Keyless discovery feeders (cert-SAN / same-NS / ASN co-tenancy, plus favicon when the
+    # operator authorized the active fetch). ALWAYS run and MERGE with any keyed reverse-WHOIS
+    # results — a WhoisXML key AUGMENTS the keyless methods, it must never REPLACE them (running
+    # them only in the no-key branch silently dropped every cert-SAN/same-NS/ASN/favicon
+    # candidate the moment a key was configured). Each apex carries a weight-0.0 provenance
+    # Signal, so the operator sees WHY it surfaced without it swaying a verdict.
+    shodan_key = _api_key("shodan_api_key", "SHODAN_API_KEY")
+    try:
+        from src.osint import attribution_discover, http_client
+        async with http_client.async_client() as client:
+            found = await asyncio.wait_for(
+                attribution_discover.discover(identity, seeds, client=client,
+                                              shodan_key=shodan_key,
+                                              active_favicon=active_favicon),
+                timeout=25.0)
+        for apex, sigs in found.items():
+            if apex and apex not in identity.domains and apex not in set(seeds):
+                discovered.add(apex)
+                disc_signals.setdefault(apex, []).extend(sigs)
+    except Exception as exc:
+        yield {"type": "info", "message": f"keyless discovery partial: {exc}"}
     if not wx_key:
-        # Keyless discovery feeders (cert-SAN / same-NS / ASN co-tenancy) — the no-key path
-        # still surfaces real candidates for verification. Each apex carries a weight-0.0
-        # provenance Signal, so the operator sees WHY it surfaced without it swaying a verdict.
-        try:
-            from src.osint import attribution_discover, http_client
-            async with http_client.async_client() as client:
-                found = await asyncio.wait_for(
-                    attribution_discover.discover(identity, seeds, client=client),
-                    timeout=25.0)
-            for apex, sigs in found.items():
-                if apex and apex not in identity.domains and apex not in set(seeds):
-                    discovered.add(apex)
-                    disc_signals.setdefault(apex, []).extend(sigs)
-        except Exception as exc:
-            yield {"type": "info", "message": f"keyless discovery partial: {exc}"}
         yield {"type": "info", "message":
                "Reverse-WHOIS discovery needs a WhoisXML API key — keyless feeders "
                "(cert-SAN / same-NS / ASN co-tenancy) still ran; verification also runs on "

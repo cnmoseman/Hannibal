@@ -566,11 +566,28 @@ async def run_visual(funnel: Funnel, engagement_id: str, *,
     # Chunk the gowitness invocation so a huge cohort can't hinge on one long-running process
     # and results stream per chunk. Each host is one headless Chrome; --threads bounds
     # concurrency, chunking bounds the batch size + the blast radius of a single failed run.
+    err_warned = False
     for start in range(0, len(nodes), _VISUAL_CHUNK):
         chunk = nodes[start:start + _VISUAL_CHUNK]
         # One screenshot per responding web port across the chunk (host-node + port-children).
         urls = [url for n in chunk for (_s, _p, url) in _web_targets(n)]
         result = await capture(engagement_id, urls) if urls else {}
+        # gowitness absent → capture_web_intel returns installed=False. Advancing every node with
+        # zero screenshots and a clean passed=True is a SILENT failure indistinguishable from
+        # "these hosts have no web surface". Mirror the per-host fuzz path (which reports
+        # `installed`): surface it as an explicit signal and DON'T advance — the hosts stay ready
+        # for VISUAL so a real run picks them up once gowitness is installed.
+        if urls and result.get("installed") is False:
+            yield {"type": "warning", "stage": Stage.VISUAL.value, "installed": False,
+                   "message": "gowitness is not installed — screenshots skipped. Install "
+                              "gowitness to capture visual recon of these hosts."}
+            return
+        # gowitness ran but produced nothing (no Chrome / unreachable hosts): still enrich-only,
+        # but surface the reason ONCE so zero shots isn't mistaken for "no web hosts".
+        if urls and result.get("error") and not err_warned:
+            err_warned = True
+            yield {"type": "warning", "stage": Stage.VISUAL.value,
+                   "message": f"gowitness captured no screenshots: {result['error']}"}
         # Accept both shapes: capture_web_intel's rich "results" and the plain "shots".
         rows = result.get("results") or result.get("shots") or []
         by_key = {_hostport_of_url(r.get("url", "")): r for r in rows}

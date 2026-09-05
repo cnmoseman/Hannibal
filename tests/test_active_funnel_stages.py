@@ -926,6 +926,45 @@ def test_run_visual_enriches_all_and_never_eliminates():
     assert f.nodes["noshot.acme.com"].alive
 
 
+def test_run_visual_surfaces_gowitness_not_installed():
+    # M7: when gowitness is absent (installed=False), run_visual must emit an explicit
+    # not-installed signal and NOT silently advance every host with zero screenshots.
+    f = Funnel("e")
+    f.seed(["web.acme.com"], [])
+    n = f.nodes["web.acme.com"]
+    n.advance_to(Stage.RESOLVE)
+    n.advance_to(Stage.LIVENESS)
+    n.data["scheme"] = "https"
+
+    async def fake_capture(eng, urls):
+        return {"installed": False, "results": [], "count": 0}
+
+    events = _run(run_visual(f, "e", capture=fake_capture))
+    warn = [e for e in events if e.get("type") == "warning"]
+    assert warn and warn[0]["installed"] is False and "gowitness" in warn[0]["message"]
+    # the host is NOT advanced — it stays ready for a real VISUAL run once gowitness is installed.
+    assert n.stage == Stage.LIVENESS
+    assert not any(e.get("passed") for e in events)
+
+
+def test_run_visual_surfaces_capture_error():
+    # gowitness ran but produced nothing (e.g. no Chrome / unreachable): surface the reason.
+    f = Funnel("e")
+    f.seed(["web.acme.com"], [])
+    n = f.nodes["web.acme.com"]
+    n.advance_to(Stage.RESOLVE)
+    n.advance_to(Stage.LIVENESS)
+    n.data["scheme"] = "https"
+
+    async def fake_capture(eng, urls):
+        return {"installed": True, "results": [], "count": 0, "error": "gowitness produced no screenshots"}
+
+    events = _run(run_visual(f, "e", capture=fake_capture))
+    warn = [e for e in events if e.get("type") == "warning"]
+    assert warn and "no screenshots" in warn[0]["message"]
+    assert n.stage == Stage.VISUAL                       # enrich-only: still advances
+
+
 def test_run_visual_rerun_refreshes_in_place_without_moving_stage():
     # A host already advanced to FINGERPRINT should be re-screenshotted by a Visual re-run,
     # refreshing its shot/tech, but its stage pointer must NOT move back to VISUAL.

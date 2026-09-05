@@ -336,3 +336,40 @@ def test_attribute_attaches_discovery_signals_without_key(monkeypatch):
     # (3) the reworded keyless info event appears (still names WhoisXML, now advertises feeders).
     assert any(e["type"] == "info" and "WhoisXML" in e.get("message", "")
                and "keyless feeders" in e.get("message", "") for e in events)
+
+
+def test_attribute_runs_keyless_feeders_even_with_a_whoisxml_key(monkeypatch):
+    """M1/M2: a configured WhoisXML key must AUGMENT, not replace, the keyless feeders — the
+    keyless candidates still surface and merge with the keyed reverse-WHOIS results, and the
+    favicon flag + any Shodan key are threaded through to discover()."""
+    seen = {}
+
+    async def rdap(domain):
+        return {"domain": domain, "found": False, "emails": [], "nameservers": [], "contacts": {}}
+
+    async def whois(domain):
+        return {"raw": "", "parsed": {}}
+
+    async def reverse_whois(term, key):
+        return {"domains": ["keyed.com"], "term": term}   # the keyed path finds keyed.com
+
+    async def fake_discover(identity, seeds, *, client, shodan_key="", active_favicon=False, **kw):
+        seen["shodan_key"] = shodan_key
+        seen["active_favicon"] = active_favicon
+        return {"keyless.com": [Signal("disco_cert_san", "shares a cert with seed.com", 0.0, "crt.sh")]}
+    monkeypatch.setattr(D, "discover", fake_discover)
+    monkeypatch.setattr("src.osint.passive._api_key",
+                        lambda name, env: "SHODANKEY" if name == "shodan_api_key" else "")
+
+    async def run():
+        return [ev async for ev in A.attribute(
+            owner_name="Acme", seeds=["seed.com"], rdap=rdap, whois=whois,
+            reverse_whois=reverse_whois, wx_key="WXKEY", active_favicon=True)]
+
+    events = asyncio.run(run())
+    cands = {e["domain"] for e in events if e["type"] == "candidate"}
+    assert "keyed.com" in cands and "keyless.com" in cands   # keyed + keyless MERGED
+    assert seen == {"shodan_key": "SHODANKEY", "active_favicon": True}
+    # with a key configured, the "needs a WhoisXML API key" info line is NOT emitted
+    assert not any(e["type"] == "info" and "needs a WhoisXML" in e.get("message", "")
+                   for e in events)

@@ -10,18 +10,25 @@ from src.osint import screenshots
 
 class _FakeProc:
     """Stands in for the gowitness process; on communicate() it drops a PNG into
-    the --screenshot-path dir, mimicking a successful capture."""
+    the --screenshot-path dir, mimicking a successful capture. `returncode`/`wait`
+    satisfy audit_exec.run_with_timeout's finally-block teardown (which reaps the
+    child), so the capture completes and its PNG-glob runs."""
     def __init__(self, screenshot_path: str, produce: str | None):
         self._sp = screenshot_path
         self._produce = produce
+        self.returncode = None
 
     async def communicate(self):
         if self._produce:
             (Path(self._sp) / self._produce).write_bytes(b"\x89PNG\r\n\x1a\n")
+        self.returncode = 0                 # process "exited" — no kill/reap in the finally
         return (b"gowitness: done", b"")
 
     def kill(self):
         pass
+
+    async def wait(self):
+        return self.returncode
 
 
 def _fake_exec_factory(produce: str | None):
@@ -92,11 +99,18 @@ def test_url_from_name():
 # ── capture_web_intel (screenshot + metadata for initial-access ranking) ─────
 
 class _FakeIntelProc:
+    def __init__(self):
+        self.returncode = None
+
     async def communicate(self):
+        self.returncode = 0                 # process "exited" — run_with_timeout's finally reaps nothing
         return (b"gowitness done", b"")
 
     def kill(self):
         pass
+
+    async def wait(self):
+        return self.returncode
 
 
 def _fake_intel_exec_factory(png_name, jsonl_line):

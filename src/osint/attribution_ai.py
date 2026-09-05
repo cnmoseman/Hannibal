@@ -169,9 +169,13 @@ def _parse_verdict(arg: str) -> Optional[dict]:
 async def judge(domain: str, identity, *, record: Optional[dict] = None,
                 invoke: Optional[Invoke] = None, fetch: Optional[Fetch] = None,
                 search: Optional[Search] = None, max_steps: int = MAX_STEPS) -> Optional[dict]:
-    """Run the agentic web judge on ONE candidate. Returns
+    """Run the agentic web judge on ONE candidate. On success returns
     {verdict, confidence, reason, sources, panel} (verdict = skill vocab, panel = the mapped
-    verified/needs_review/no_match), or None if the model never produced a valid verdict.
+    verified/needs_review/no_match). When the AI leg produces NOTHING — the model call raised,
+    or it never emitted a valid verdict — returns a FAILURE marker {ai_judge_failed: True,
+    reason: ...} (never a bare None), so the caller/UI can show that the AI leg produced no
+    result instead of silently presenting the rules-only verdict as if the AI had confirmed it.
+    A failure marker has no `panel`, so it is never mistaken for a real verdict.
 
     Best-effort and offline-testable: `invoke` (model), `fetch`, and `search` are injected.
     Web access is passive-only and refuses to touch the candidate/target hosts directly."""
@@ -191,7 +195,7 @@ async def judge(domain: str, identity, *, record: Optional[dict] = None,
             raw = await invoke(prompt)
         except Exception as exc:
             log.warning("attribution judge model call failed for %s: %s", domain, exc)
-            return None
+            return {"ai_judge_failed": True, "reason": f"model call failed: {str(exc)[:120]}"}
         kind, arg = _parse_action(raw)
 
         if kind == "verdict":
@@ -213,7 +217,9 @@ async def judge(domain: str, identity, *, record: Optional[dict] = None,
     final = f"{system}\n{transcript}\nYou are out of actions. Emit ONLY the VERDICT json now: "
     try:
         raw = await invoke(final)
-    except Exception:
-        return None
+    except Exception as exc:
+        log.warning("attribution judge final model call failed for %s: %s", domain, exc)
+        return {"ai_judge_failed": True, "reason": f"model call failed: {str(exc)[:120]}"}
     _, arg = _parse_action(raw)
-    return _parse_verdict(arg) or _parse_verdict(raw)
+    return (_parse_verdict(arg) or _parse_verdict(raw)
+            or {"ai_judge_failed": True, "reason": "no valid verdict produced"})

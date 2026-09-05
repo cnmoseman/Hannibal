@@ -471,11 +471,13 @@ async def _advance_takeover(engagement_id: str, body: AdvanceRequest):
 
     async def event_stream():
         yield f"data: {json.dumps({'type': 'start', 'stage': 'takeover'})}\n\n"
+        errored = False
         try:
           with audit_context(engagement_id, "active-funnel"):
             async for ev in run_takeover(funnel, governor=governor, rerun=body.rerun, only=only):
                 yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
         except Exception as exc:
+            errored = True
             log.warning("active-funnel takeover failed", exc_info=True)
             yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
         finally:
@@ -483,9 +485,10 @@ async def _advance_takeover(engagement_id: str, body: AdvanceRequest):
             funnel.total_blocks += governor.blocks
             with get_conn() as conn:
                 save_funnel(funnel, conn=conn)
-        done = {"type": "done", "stage": "takeover",
-                "sent": governor.sent, "blocks": governor.blocks, **_state_dict(funnel)}
-        yield f"data: {json.dumps(done)}\n\n"
+        if not errored:                                # a failed run already told the client — no 'done'
+            done = {"type": "done", "stage": "takeover",
+                    "sent": governor.sent, "blocks": governor.blocks, **_state_dict(funnel)}
+            yield f"data: {json.dumps(done)}\n\n"
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

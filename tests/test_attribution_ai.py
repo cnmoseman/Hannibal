@@ -92,12 +92,26 @@ def test_judge_forces_a_verdict_when_steps_run_out():
     assert calls["n"] == 4                              # 3 loop steps + 1 forced final
 
 
-def test_judge_returns_none_when_model_dies():
+def test_judge_flags_failure_when_model_dies():
     async def invoke(_prompt):
         raise RuntimeError("model down")
     res = asyncio.run(aj.judge("x.com", _identity(), invoke=invoke, fetch=None,
                                search=lambda *a, **k: None))
-    assert res is None
+    # No longer a silent None — a failure marker (no panel) so the caller/UI can flag it.
+    assert res and res.get("ai_judge_failed") is True
+    assert res.get("panel") is None
+
+
+def test_judge_flags_failure_when_no_valid_verdict_produced():
+    async def invoke(_prompt):
+        return "SEARCH forever, never a verdict"
+
+    async def search(q, num=6):
+        return "(no results)"
+    res = asyncio.run(aj.judge("x.com", _identity(), invoke=invoke, fetch=None,
+                               search=search, max_steps=2))
+    assert res and res.get("ai_judge_failed") is True
+    assert res.get("panel") is None
 
 
 def test_judge_grounds_the_prompt_in_the_ownership_skill():
@@ -146,3 +160,17 @@ def test_ai_off_by_default_leaves_rule_verdict():
                                        rdap=_rdap_redacted("x"), whois=_empty_whois))
     assert cand.ai is None
     assert cand.verdict == "needs_review"              # no checkable data, no AI → unchanged
+
+
+def test_ai_failure_surfaces_marker_and_keeps_rule_verdict():
+    # AI judge on, but the model dies → the deterministic verdict stands AND the failure is
+    # surfaced on cand.ai so the panel can flag "AI produced no result" (not silent rules-only).
+    async def invoke(_prompt):
+        raise RuntimeError("model down")
+
+    cand = asyncio.run(A.verify_domain(
+        "hello.com", "Nordwave", ["nordwave.com"],
+        rdap=_rdap_redacted("x"), whois=_empty_whois, ai=True, ai_invoke=invoke))
+    assert cand.verdict == "needs_review"              # deterministic verdict preserved
+    assert cand.ai and cand.ai.get("ai_judge_failed") is True
+    assert cand.ai.get("rule_verdict") == "needs_review"
