@@ -17,6 +17,9 @@ interface Props {
 }
 
 export function ReportPanel({ engagement }: Props) {
+  // Report views as sub-tabs (matches the OSINT / Active tab pattern): the findings triage, and
+  // the report deliverables — one job per view instead of one long scroll.
+  const [reportSub, setReportSub] = useState<'findings' | 'reports'>('findings');
   // Findings Report (client deliverable) — the section picker drives this report; generating
   // it unlocks the AI Scribe. Sections default to all-on.
   const [sections, setSections] = useState<ReportSection[]>([]);
@@ -90,11 +93,18 @@ export function ReportPanel({ engagement }: Props) {
   }
 
   return (
-    <div style={{ position:'relative', minHeight:'100%' }}>
-      <div style={{ padding:24, maxWidth:620, margin:'0 auto', display:'flex', flexDirection:'column', gap:18, position:'relative', zIndex:1 }}>
-      {/* Findings triage — collect + promote what enters the reports */}
-      <FindingsTriage engagement={engagement} />
+    <div style={{ display:'flex', flexDirection:'column', height:'100%', position:'relative', overflow:'hidden' }}>
+      {/* Sub-tab bar — identical layout to the OSINT / Tools tabs: a flush tab-bar at the top of
+          the panel, then a scrolling content area below. */}
+      <div className="tab-bar" role="tablist" aria-label="Report views" style={{ flexShrink:0, position:'relative', zIndex:1, paddingTop:'var(--space-3)', alignItems:'center' }}>
+        <button type="button" role="tab" aria-selected={reportSub === 'findings'} className={`tab ${reportSub === 'findings' ? 'active' : ''}`} onClick={() => setReportSub('findings')}><span className="tab-ico">⚑</span>FINDINGS</button>
+        <button type="button" role="tab" aria-selected={reportSub === 'reports'} className={`tab ${reportSub === 'reports' ? 'active' : ''}`} onClick={() => setReportSub('reports')}><span className="tab-ico">▤</span>REPORTS</button>
+      </div>
+      <div style={{ flex:1, overflowY:'auto', padding:'var(--space-4)', display:'flex', flexDirection:'column', gap:'var(--space-3)', minHeight:0, position:'relative', zIndex:1 }}>
 
+      {reportSub === 'findings' && <FindingsTriage engagement={engagement} />}
+
+      {reportSub === 'reports' && (<>
       {/* ── Findings Report — the client deliverable. Pick sections, generate, then edit with AI Scribe. ── */}
       <div>
         <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--purple-bright)', marginBottom:'var(--space-1)' }}>
@@ -233,6 +243,8 @@ export function ReportPanel({ engagement }: Props) {
             </div>
           )}
       </Card>
+      </>)}{/* /reports view */}
+      </div>{/* /scroll content */}
 
       {showReportEditor && (
         <ExecReportEditor
@@ -243,7 +255,6 @@ export function ReportPanel({ engagement }: Props) {
           onClose={() => setShowReportEditor(false)}
         />
       )}
-      </div>
     </div>
   );
 }

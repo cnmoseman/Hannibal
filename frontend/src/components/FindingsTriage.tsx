@@ -41,8 +41,8 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
   const toggleSev = (sev: string) =>
     setOpenSev(prev => { const n = new Set(prev); if (n.has(sev)) n.delete(sev); else n.add(sev); return n; });
   // Machine exports + DefectDojo push. The Push button only shows when the integration is enabled.
-  const [exportOpen, setExportOpen] = useState(false);
   const [dd, setDd] = useState<DefectDojoSettings | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
   useEffect(() => { getDefectDojoSettings().then(setDd).catch(() => setDd(null)); }, []);
 
   const load = useCallback(async () => {
@@ -175,12 +175,17 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
               <Button variant="secondary" size="sm" aria-expanded={exportOpen}
                 onClick={() => setExportOpen(o => !o)}>Export ▾</Button>
               {exportOpen && (
-                <div role="menu" style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4,
+                <div role="menu" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4,
                   zIndex: 20, background: 'var(--bg-surface)', border: '1px solid var(--border)',
                   borderRadius: 'var(--radius-xs)', boxShadow: '0 4px 14px rgba(0,0,0,0.28)',
                   display: 'grid', minWidth: 130 }}>
                   {(['sarif', 'json', 'csv'] as const).map(fmt => (
                     <button key={fmt} role="menuitem" onClick={() => doExport(fmt)}
+                      title={fmt === 'sarif' ? 'SARIF — findings for GitHub code scanning / DefectDojo'
+                        : fmt === 'json' ? 'JSON — generic machine-readable format'
+                        : 'CSV — opens in Excel / Google Sheets'}
+                      onMouseEnter={e => { e.currentTarget.style.background = 'color-mix(in srgb, var(--text-primary) 8%, transparent)'; }}
+                      onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
                       style={{ textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer',
                         padding: '7px 12px', fontFamily: MONO, fontSize: 'var(--text-sm)',
                         color: 'var(--text-primary)' }}>

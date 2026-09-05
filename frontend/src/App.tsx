@@ -510,7 +510,7 @@ export default function App() {
           </div>
           )}
           {mountedTabs.has('report') && (
-          <div id="panel-report" role="tabpanel" aria-labelledby="tab-report" className={`tab-panel scroll ${centerTab === 'report' ? 'active' : ''}`}>
+          <div id="panel-report" role="tabpanel" aria-labelledby="tab-report" className={`tab-panel ${centerTab === 'report' ? 'active' : ''}`}>
             <PanelBoundary label="Report">
               <ReportPanel engagement={activeEngagement} />
             </PanelBoundary>
