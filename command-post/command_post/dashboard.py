@@ -212,9 +212,22 @@ _PAGE = r"""<!doctype html>
   @media(max-width:900px){.frieze{display:none;}}
   .cp-title{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:3px;text-align:center;}
   .logo{font-family:var(--font-display);font-size:27px;font-weight:600;letter-spacing:0.09em;line-height:1;user-select:none;
+    position:relative;
     background:linear-gradient(135deg,var(--bronze-bright) 0%,var(--bronze) 52%,var(--bronze-bright) 100%);
     -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;
     filter:drop-shadow(0 1px 8px color-mix(in srgb,var(--bronze) 35%,transparent));}
+  /* Random glitch burst — chromatic split + jitter, mirroring the HC banner logo. The ::before/
+     ::after copies restore a solid text fill (over the gradient) so the red/cyan layers show. */
+  .logo::before,.logo::after{content:attr(data-text);position:absolute;left:0;top:0;width:100%;
+    background:none;-webkit-background-clip:border-box;background-clip:border-box;
+    -webkit-text-fill-color:currentColor;opacity:0;pointer-events:none;}
+  .logo.glitching{animation:glitch-shake 0.43s steps(3) 1;}
+  .logo.glitching::before{color:#ff2e63;opacity:0.85;mix-blend-mode:screen;animation:glitch-a 0.43s steps(2) 1;}
+  .logo.glitching::after{color:#19e6ff;opacity:0.85;mix-blend-mode:screen;animation:glitch-b 0.43s steps(2) 1;}
+  @keyframes glitch-shake{0%,100%{transform:none;}20%{transform:translate(-2px,1px);}40%{transform:translate(2px,-1px) skewX(-5deg);}60%{transform:translate(-1px,0);}80%{transform:translate(1px,1px) skewX(3deg);}}
+  @keyframes glitch-a{0%,100%{clip-path:inset(0 0 100% 0);transform:none;}20%{clip-path:inset(0 0 58% 0);transform:translateX(-4px);}45%{clip-path:inset(42% 0 30% 0);transform:translateX(4px);}70%{clip-path:inset(8% 0 72% 0);transform:translateX(-3px);}90%{clip-path:inset(62% 0 4% 0);transform:translateX(2px);}}
+  @keyframes glitch-b{0%,100%{clip-path:inset(100% 0 0 0);transform:none;}20%{clip-path:inset(70% 0 0 0);transform:translateX(4px);}45%{clip-path:inset(28% 0 44% 0);transform:translateX(-4px);}70%{clip-path:inset(54% 0 20% 0);transform:translateX(3px);}90%{clip-path:inset(16% 0 60% 0);transform:translateX(-2px);}}
+  @media(prefers-reduced-motion:reduce){.logo.glitching,.logo.glitching::before,.logo.glitching::after{animation:none;}}
   .status-text{font-size:11px;letter-spacing:0.13em;color:var(--text-muted);font-weight:500;}
 
   /* thin controls strip below the header */
@@ -2108,5 +2121,11 @@ if(document.body.classList.contains('cp-brand')){
     t.innerHTML=GK(lbl);
   });
 }
+/* Random glitch burst on the COMMΔΠD POST wordmark — mirrors the HC banner logo: a 430ms
+   chromatic-split + jitter every 20-60s. */
+(function(){var el=document.querySelector('.logo');if(!el)return;
+  function tick(){setTimeout(function(){el.classList.add('glitching');
+    setTimeout(function(){el.classList.remove('glitching');tick();},430);},20000+Math.random()*40000);}
+  tick();})();
 </script>
 </body></html>"""
