@@ -36,10 +36,37 @@ class Target:
         self.score = 0.0
         self.tags: list[str] = []
         self.reasons: list[dict] = []
+        # Structured L4 open ports (host/web-endpoint targets only). Carries no score — the
+        # port *reasons* already drive ranking; this is the machine-readable shape the Active
+        # funnel consumes on import ({port, proto, service, product, version}).
+        self.ports: list[dict] = []
+        # Scanner that produced this target (nmap/masscan/nessus/httpx). Set by the port-bearing
+        # parsers so the import path shows honest provenance instead of guessing from port shape.
+        self.source: str = ""
 
     def add(self, text: str, weight: float, severity: str) -> None:
         self.reasons.append({"text": text, "weight": weight, "severity": severity})
         self.score += weight
+
+    def add_port(self, port, proto: str = "tcp", service: str = "", product: str = "",
+                 version: str = "") -> None:
+        """Record one structured open port. De-duped on (proto, port); a later call for the
+        same (proto, port) only fills blanks (enrich), never overwrites a known value. Invalid
+        or non-positive ports are ignored so a malformed fixture can't inject junk."""
+        try:
+            p = int(port)
+        except (TypeError, ValueError):
+            return
+        if p <= 0:
+            return
+        for x in self.ports:
+            if x["proto"] == proto and x["port"] == p:
+                x["service"] = x["service"] or (service or "")
+                x["product"] = x["product"] or (product or "")
+                x["version"] = x["version"] or (version or "")
+                return
+        self.ports.append({"port": p, "proto": proto, "service": service or "",
+                           "product": product or "", "version": version or ""})
 
     def tag(self, t: str) -> None:
         if t not in self.tags:
@@ -51,7 +78,7 @@ class Target:
             self.score *= 0.3
             self.tag("disabled")
         self.reasons.sort(key=lambda r: SEVERITY_RANK.get(r["severity"], 0), reverse=True)
-        return {
+        d = {
             "name": self.name,
             "id": self.node_id,
             "type": self.type,
@@ -62,6 +89,13 @@ class Target:
             "tags": self.tags,
             "reasons": self.reasons,
         }
+        # Additive: only host/web-endpoint parsers that saw open ports emit this key, so every
+        # identity parser's finalized dict stays byte-identical to before (existing test guarantee).
+        if self.ports:
+            d["ports"] = self.ports
+        if self.source:
+            d["source"] = self.source
+        return d
 
 
 def load_json(raw: bytes) -> Any:

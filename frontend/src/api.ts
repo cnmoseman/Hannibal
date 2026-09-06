@@ -18,6 +18,9 @@ export interface ParseReason { text: string; weight: number; severity: string; }
 export interface ParseTarget {
   name: string; id: string; type: string; domain: string; enabled: boolean;
   score: number; severity: string; tags: string[]; reasons: ParseReason[]; attack?: string[];
+  // Structured L4 ports parsed from scan output (nmap/masscan/nessus/httpx); drives the
+  // Active-funnel open-ports import. Absent for identity/AD targets.
+  ports?: { port: number; proto: string; service: string; product: string; version: string }[];
 }
 export interface BreachSummary {
   checked: boolean; available: boolean; service: string; domains: string[];
@@ -142,6 +145,37 @@ export async function linkParserToEngagement(engagementId: string, result: Parse
     try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
     throw new Error(detail);
   }
+}
+
+// Import parsed scan output into the engagement: parsed hosts + open ports seed the
+// Active funnel, parsed vulnerabilities land in the Findings store (active, unpromoted).
+// Complements linkParserToEngagement (which only writes chat context) — this mutates state.
+export interface ImportToEngagementResult {
+  hosts_added: number;      // new funnel HOST/IP nodes
+  web_added: number;        // of those, from web-endpoint targets
+  ports_added: number;      // new (node, proto/port) pairs attached
+  findings_added: number;   // new + reconciled upserts
+  findings_new: number;     // of which NEW fingerprints
+  skipped_intel: number;    // AD/identity targets left as chat-intel
+  out_of_scope: number;
+  scope_enforced: boolean;
+  warnings: string[];
+}
+
+export async function importParserToEngagement(
+  engagementId: string, result: ParseResult,
+): Promise<ImportToEngagementResult> {
+  const r = await fetch(`${BASE}/parser/import-to-engagement`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ engagement_id: engagementId, result }),
+  });
+  if (!r.ok) {
+    let detail = `Import failed: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
+    throw new Error(detail);
+  }
+  return r.json();
 }
 
 export async function uploadWordlist(file: File): Promise<{ path: string; name: string; lines: number }> {

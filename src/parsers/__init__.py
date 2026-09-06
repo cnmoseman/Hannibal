@@ -314,6 +314,9 @@ def _merge(targets: list[Target]) -> list[Target]:
                 base.score += r["weight"]
         for tag in t.tags:
             base.tag(tag)
+        # Union structured ports too (same host seen by two scanners → one merged port list).
+        for p in t.ports:
+            base.add_port(p["port"], p["proto"], p["service"], p["product"], p["version"])
         if not base.node_id and t.node_id:
             base.node_id = t.node_id
         # Prefer a fully-qualified UPN over a bare displayName for the merged row.

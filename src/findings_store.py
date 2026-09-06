@@ -498,6 +498,41 @@ def add_manual(engagement_id: str, *, title: str, severity: str = "info", asset:
         return _run(c)
 
 
+def import_scan_findings(engagement_id: str, items: list[dict], conn=None) -> dict:
+    """Upsert scanner-parsed vulnerability findings from the Parser tab (source='import').
+
+    Fingerprinted on (asset, first-CVE | title) so a re-import RECONCILES (lands in `updated`,
+    preserving operator triage/promoted/first_seen) and two different CVEs on one host don't
+    collide. Findings enter active + UNPROMOTED — the operator promotes them through the same
+    /api/findings gate as every other source. Deliberately NEVER passed to reconcile_resolved,
+    so an import never auto-closes a finding (a scanner export is a point-in-time snapshot, not a
+    rescan the store owns). Inherits CP push + withdraw-never-delete via the findings-bridge.
+
+    Each item: {asset, title, severity, [cvss], [cve_ids], [category], [endpoint], [description]}.
+    Returns the upsert delta {new, updated, reactivated}.
+    """
+    cands = []
+    for it in items:
+        asset = it.get("asset") or ""
+        title = it.get("title") or "Imported finding"
+        cve_ids = it.get("cve_ids") or None
+        ident = (cve_ids or [title])[0]
+        cands.append(_finding(
+            "import", _fp(engagement_id, "import", asset, ident),
+            title, severity=_sev(it.get("severity"), it.get("cvss")),
+            category=it.get("category") or "finding",
+            asset=asset, endpoint=it.get("endpoint") or "",
+            cvss=it.get("cvss"), cve_ids=cve_ids,
+            description=it.get("description") or ""))
+
+    def _run(c) -> dict:
+        return upsert(engagement_id, cands, conn=c)
+    if conn is not None:
+        return _run(conn)
+    with get_conn() as c:
+        return _run(c)
+
+
 def severity_rollup(findings: list[dict]) -> dict:
     """Exec-report rollup over a finding list: count-by-band, worst (posture) band, total."""
     bands = [f.get("severity") for f in findings]

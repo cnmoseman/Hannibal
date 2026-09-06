@@ -1,6 +1,6 @@
 import { useState, useRef, useMemo, useEffect, type CSSProperties, type DragEvent } from 'react';
 import type { Engagement } from '../types';
-import { parseAuto, openParserReport, mitreUrl, fetchOsintApiStatus, linkParserToEngagement, rankInitialAccessFromZip, type ParseResult, type ParseTarget, type PentestToolsImportResult, type OsintPeopleImportResult, type InitialAccessResult } from '../api';
+import { parseAuto, openParserReport, mitreUrl, fetchOsintApiStatus, linkParserToEngagement, importParserToEngagement, rankInitialAccessFromZip, type ParseResult, type ParseTarget, type ImportToEngagementResult, type PentestToolsImportResult, type OsintPeopleImportResult, type InitialAccessResult } from '../api';
 import { useAppEvent } from '../appEvents';
 import { prefillChat } from '../chatPrefill';
 import { PostureSection } from './PostureSection';
@@ -138,6 +138,10 @@ export function ParserPanel({ engagement }: Props) {
   const [copied, setCopied] = useState(false);
   const [linked, setLinked] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  // "Import to engagement": seed the Active funnel + write parsed vulns to Findings.
+  const [imported, setImported] = useState<ImportToEngagementResult | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [checkBreaches, setCheckBreaches] = useState(false);
   const [dehashedOk, setDehashedOk] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -230,6 +234,7 @@ export function ParserPanel({ engagement }: Props) {
     setLoading(false);
     setLinked(false);
     setLinkError(null);
+    setImported(null); setImportBusy(false); setImportError(null);
     // Abort any in-flight gowitness import and clear its status, so the IMPORT STATUS
     // panel never shows the previous engagement's progress/result under the new name.
     gwStopRef.current?.(); gwStopRef.current = null;
@@ -246,6 +251,7 @@ export function ParserPanel({ engagement }: Props) {
       return [...prev, ...incoming.filter(f => !seen.has(f.name + f.size))];
     });
     setResult(null);
+    setImported(null); setImportError(null);   // a new upload invalidates a prior import result
   };
 
   const onDrop = (e: DragEvent) => {
@@ -265,6 +271,7 @@ export function ParserPanel({ engagement }: Props) {
       if (r.parse) {
         setResult(r.parse);
         setSevFilter(new Set()); setTypeFilter(new Set()); setSelected(null); setSearch('');
+        setImported(null); setImportError(null);   // fresh parse → clear any prior import status
       }
       if (r.pentest_tools) setPtResult(r.pentest_tools);
       if (r.osint_people) setOsintResult(r.osint_people);
@@ -280,7 +287,10 @@ export function ParserPanel({ engagement }: Props) {
     }
   };
 
-  const clearAll = () => { setFiles([]); setResult(null); setError(null); setSelected(null); setSearch(''); };
+  const clearAll = () => {
+    setFiles([]); setResult(null); setError(null); setSelected(null); setSearch('');
+    setImported(null); setImportBusy(false); setImportError(null);
+  };
 
   const totalBytes = useMemo(() => files.reduce((n, f) => n + f.size, 0), [files]);
 
@@ -321,6 +331,17 @@ export function ParserPanel({ engagement }: Props) {
     linkParserToEngagement(engagement.id, result)
       .then(() => { setLinked(true); setTimeout(() => setLinked(false), 2500); })
       .catch(e => setLinkError(e instanceof Error ? e.message : String(e)));
+  };
+
+  // Import parsed hosts + open ports into the Active funnel and parsed vulns into Findings.
+  // Distinct from linkToChat (chat context only) — this mutates engagement state.
+  const importToEngagement = () => {
+    if (!result || !engagement || importBusy) return;
+    setImportBusy(true); setImportError(null); setImported(null);
+    importParserToEngagement(engagement.id, result)
+      .then(setImported)
+      .catch(e => setImportError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setImportBusy(false));
   };
 
   // Compose a briefing from the top-ranked targets and drop it into the chat
@@ -423,8 +444,9 @@ export function ParserPanel({ engagement }: Props) {
         {error && <div style={{ color: 'var(--red)', fontSize: 'var(--text-base)', marginTop: 8, ...MONO }}>{error}</div>}
       </div>
 
-      {/* Routed-import status: Pentest-Tools + gowitness + Discover (auto-detected from the drop box) */}
-      {(gwBusy || gwResult || gwError || ptResult || osintResult) && (
+      {/* Routed-import status: Pentest-Tools + gowitness + Discover (auto-detected from the drop box),
+          plus the explicit "Import to engagement" result (funnel + findings). */}
+      {(gwBusy || gwResult || gwError || ptResult || osintResult || imported) && (
         <div style={SECTION}>
           <div style={LABEL}>IMPORT STATUS</div>
           {gwBusy && (
@@ -459,6 +481,16 @@ export function ParserPanel({ engagement }: Props) {
           {osintResult && (
             <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--green)', marginTop: (ptResult || gwResult || gwBusy) ? 8 : 0 }}>
               ✓ Discover — {osintResult.emails} email{osintResult.emails === 1 ? '' : 's'} found · stored {osintResult.stored} new into OSINT (deduped)
+            </div>
+          )}
+          {imported && (
+            <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--green)', marginTop: (gwBusy || gwResult || gwError || ptResult || osintResult) ? 8 : 0 }}>
+              ✓ Imported {imported.hosts_added + imported.web_added} host{imported.hosts_added + imported.web_added === 1 ? '' : 's'}{imported.web_added > 0 ? ` (${imported.web_added} web)` : ''} · {imported.ports_added} port{imported.ports_added === 1 ? '' : 's'} → Active funnel · {imported.findings_new} new finding{imported.findings_new === 1 ? '' : 's'} → Findings
+              {imported.out_of_scope > 0 && <span style={{ color: 'var(--text-muted)' }}>{' · '}{imported.out_of_scope} out-of-scope skipped</span>}
+              {imported.skipped_intel > 0 && <span style={{ color: 'var(--text-muted)' }}>{' · '}{imported.skipped_intel} identity/AD target{imported.skipped_intel === 1 ? '' : 's'} kept as chat intel</span>}
+              {imported.warnings.map((w, i) => (
+                <div key={i} style={{ color: 'var(--yellow)', fontSize: 'var(--text-sm)', marginTop: 2 }}>⚠ {w}</div>
+              ))}
             </div>
           )}
         </div>
@@ -538,8 +570,16 @@ export function ParserPanel({ engagement }: Props) {
                     {linked ? '✓ LINKED' : '⇢ LINK TO CHAT'}
                   </Button>
                 )}
+                {engagement && (
+                  <Button variant={imported ? 'success' : 'primary'} size="sm" onClick={importToEngagement}
+                    disabled={!result || result.target_count === 0 || importBusy}
+                    title="Add parsed hosts + open ports to the Active funnel and parsed vulnerabilities to Findings">
+                    {importBusy ? 'IMPORTING…' : imported ? '✓ IMPORTED' : '⇢ IMPORT TO ENGAGEMENT'}
+                  </Button>
+                )}
               </span>
               {linkError && <div style={{ width: '100%', color: 'var(--red)', fontSize: 'var(--text-sm)', ...MONO, marginTop: 4 }}>{linkError}</div>}
+              {importError && <div style={{ width: '100%', color: 'var(--red)', fontSize: 'var(--text-sm)', ...MONO, marginTop: 4 }}>{importError}</div>}
             </div>
           )}
 

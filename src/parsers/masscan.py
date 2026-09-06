@@ -41,6 +41,7 @@ def parse_masscan(parsed: list, targets: list[Target], stats: dict) -> None:
         t = by_ip.get(ip)
         if t is None:
             t = Target(name=ip, ttype="host", node_id=ip)
+            t.source = "masscan"
             by_ip[ip] = t
         for p in ports:
             if not isinstance(p, dict):
@@ -55,6 +56,7 @@ def parse_masscan(parsed: list, targets: list[Target], stats: dict) -> None:
             status = str(p.get("status") or "open").lower()
             if status != "open":
                 continue
+            t.add_port(portnum, proto)          # masscan carries no service/version — blanks
             hv = _HIGH_VALUE_PORTS.get(portnum)
             if hv:
                 label, weight, sev = hv

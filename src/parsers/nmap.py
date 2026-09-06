@@ -150,6 +150,7 @@ def parse_nmap(root: ET.Element, targets: list[Target], stats: dict) -> None:
         display = f"{hn} ({addr})" if hn and hn != addr else addr
 
         t = Target(name=display, ttype="host", node_id=addr)
+        t.source = "nmap"
 
         open_ports: list[str] = []
         for port in host.findall("./ports/port"):
@@ -169,6 +170,8 @@ def parse_nmap(root: ET.Element, targets: list[Target], stats: dict) -> None:
 
             total_ports += 1
             open_ports.append(f"{portnum}/{proto}")
+            # Structured port for the Active-funnel import path (reason text still drives ranking).
+            t.add_port(portnum, proto, "" if svc_name == "?" else svc_name, product, version)
 
             hv = _HIGH_VALUE_PORTS.get(portnum)
             if hv:

@@ -7,7 +7,9 @@ summary to an engagement so the chat agent can use it.
 """
 from __future__ import annotations
 
+import ipaddress
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from src import findings_store
 from src.database import get_conn
 from src.integrations.pentesttools import (
     parse_export, store_osint_findings, store_subdomains_as_passive, severity_counts,
@@ -679,6 +682,301 @@ async def link_to_engagement(req: LinkRequest) -> None:
         schedule_reindex(req.engagement_id)
     except Exception:
         log.warning("intel reindex trigger failed for %s", req.engagement_id, exc_info=True)
+
+
+# ── Import to engagement: parsed hosts+ports → Active funnel, vuln reasons → Findings ──────────
+_CVE_RE = re.compile(r"CVE-\d{4}-\d{4,7}", re.IGNORECASE)
+_CVSS_RE = re.compile(r"CVSS\s+(\d+(?:\.\d+)?)", re.IGNORECASE)
+# Port-exposure reason lines ("445/tcp open — SMB") and the wide-surface note are attack-surface
+# context, not vulnerabilities — they seed the funnel as open ports, so they are NOT re-emitted as
+# findings. Everything else at medium+ (NSE vuln, vulners CVEs, every Nessus item, httpx takeover/
+# legacy, nuclei/burp/zap) is a real finding.
+_PORT_OPEN_RE = re.compile(r"^\d+/\w+\s+open", re.IGNORECASE)
+_FINDING_SEVERITIES = {"critical", "high", "medium"}
+# Target types that are AD/identity attack-path intel (SID/GUID-keyed), not scannable network
+# assets or point-in-time vulns — left to Link-to-Chat / the parser report, never auto-ingested.
+_FUNNEL_HOST_TYPES = {"host"}
+_WEB_TYPES = {"web-endpoint"}
+_CLOUD_TYPES = {"cloud-resource"}
+
+
+class ImportToEngagementRequest(BaseModel):
+    engagement_id: str
+    result: ParseResult                 # the same parse body the panel already holds
+
+
+class ImportToEngagementResult(BaseModel):
+    hosts_added: int                    # new funnel host/IP scan-target nodes (excludes web)
+    web_added: int                      # new funnel nodes seeded from web-endpoint targets
+    # total new funnel nodes = hosts_added + web_added
+    ports_added: int                    # new (node, proto/port) pairs attached
+    findings_added: int                 # new + updated + reactivated finding upserts
+    findings_new: int                   # of which NEW fingerprints
+    skipped_intel: int                  # AD/identity targets left as chat-intel
+    out_of_scope: int                   # seeded nodes eliminated by the scope gate
+    scope_enforced: bool
+    warnings: list[str] = []
+
+
+def _clean_web_host(url: str) -> str:
+    """URL/host → bare lowercased hostname (scheme, path, port stripped). Reuses the canonical
+    scope-gate cleaner so the funnel value matches what the scope gate authorizes."""
+    from src.safeguards.scope_gate import _clean_host
+    return _clean_host(url)
+
+
+def _render_ports(ports: list[dict]) -> str:
+    """Readable text for a synthetic import scan record — same shape as the live nmap render."""
+    if not ports:
+        return "no open ports found"
+    lines = [f"{len(ports)} open port(s):"]
+    for p in ports:
+        svc = " ".join(x for x in (p.get("service"), p.get("product"), p.get("version")) if x)
+        lines.append(f"  {p.get('port')}/{p.get('proto', 'tcp')}  {svc}".rstrip())
+    return "\n".join(lines)
+
+
+def _infer_source(ttype: str, ports: list[dict]) -> str:
+    """Best-effort parser origin for a finalized target, used as the scan-record tool name and in
+    the finding description. Web-endpoints are httpx; host ports are shaped per scanner: nmap fills
+    product/version, Nessus fills the service only, masscan leaves all blank."""
+    if ttype in _WEB_TYPES:
+        return "httpx"
+    if any(p.get("product") or p.get("version") for p in ports):
+        return "nmap"
+    if any(p.get("service") for p in ports):
+        return "nessus"
+    if ports:
+        return "masscan"
+    return "import"
+
+
+def _collect_findings(tgt: dict, asset: str, endpoint: str, source: str,
+                      items: list[dict], network: bool = True) -> None:
+    """Append finding candidates for a host/web/cloud target from its qualifying reasons.
+    Port-exposure and wide-surface lines are skipped (they become funnel open ports instead).
+    `network` marks host/web findings (asset is a host/IP) so the caller can scope-gate them;
+    cloud findings (network=False) carry an account-level asset and are exempt from that gate."""
+    for r in (tgt.get("reasons") or []):
+        sev = str(r.get("severity") or "info")
+        text = str(r.get("text") or "")
+        if sev not in _FINDING_SEVERITIES:
+            continue
+        if _PORT_OPEN_RE.match(text) or text.startswith("Wide attack surface"):
+            continue
+        cves = sorted({m.upper() for m in _CVE_RE.findall(text)}) or None
+        m = _CVSS_RE.search(text)
+        cvss = float(m.group(1)) if m else None
+        if cves or "VULNERABLE" in text.upper() or "NSE " in text:
+            category = "vulnerability"
+        elif "takeover" in text.lower():
+            category = "takeover"
+        else:
+            category = "exposure"
+        items.append({
+            "asset": asset, "endpoint": endpoint, "title": text, "severity": sev,
+            "cve_ids": cves, "cvss": cvss, "category": category,
+            "description": f"Imported from {source}. {text}",
+            "_net": network,   # host/web finding → scope-gated by the caller; cloud → exempt
+        })
+
+
+@router.post("/import-to-engagement", response_model=ImportToEngagementResult)
+async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngagementResult:
+    """Import a parsed scanner result into the engagement: seed hosts + open ports into the Active
+    funnel and turn parsed vulnerabilities into (unpromoted) Findings — idempotently.
+
+    Complements /link (which only writes chat context): this MUTATES the funnel + findings store.
+    Host targets (nmap/masscan/nessus) and web-endpoints (httpx/subfinder) become funnel nodes with
+    their structured open ports; cloud-resource misconfigs become findings only; AD/identity targets
+    (BloodHound/AzureHound/Certipy/PingCastle/RoadRecon/secretsdump) are left as chat intel."""
+    from src.osint.active_funnel.model import Stage
+    from src.osint.active_funnel.scope import ScopeGate
+    from src.osint.active_funnel.store import load_funnel, save_funnel
+
+    hosts: set[str] = set()
+    ips: set[str] = set()
+    host_values: set[str] = set()             # values from a host/IP scan target
+    web_values: set[str] = set()              # values from a web-endpoint target
+    value_ports: dict[str, list[dict]] = {}   # funnel node value → UNIONED open ports (a host and
+                                              # a web-endpoint can resolve to the same value)
+    value_source: dict[str, str] = {}         # funnel node value → source (a host scanner wins)
+    finding_items: list[dict] = []
+    skipped_intel = 0
+    _HOST_SCANNERS = {"nmap", "nessus", "masscan"}
+
+    def _stash(value: str, tgt: dict, src: str) -> None:
+        # Union this target's ports into the node's port set (fill blanks, never clobber) so two
+        # scanners that name the same host don't drop each other's ports.
+        bucket = value_ports.setdefault(value, [])
+        for p in (tgt.get("ports") or []):
+            key = (p.get("proto", "tcp"), p.get("port"))
+            cur = next((x for x in bucket if (x.get("proto", "tcp"), x.get("port")) == key), None)
+            if cur is None:
+                bucket.append({"port": p.get("port"), "proto": p.get("proto", "tcp"),
+                               "service": p.get("service", ""), "product": p.get("product", ""),
+                               "version": p.get("version", "")})
+            else:
+                for f in ("service", "product", "version"):
+                    if not cur.get(f) and p.get(f):
+                        cur[f] = p[f]
+        if src and (value not in value_source or src in _HOST_SCANNERS):
+            value_source[value] = src
+
+    for tgt in req.result.targets:
+        ttype = str(tgt.get("type") or "")
+        ports = tgt.get("ports") or []
+        # Honest provenance: use the parser-stamped source; only fall back to the port-shape
+        # heuristic for a target that predates the source field.
+        source = str(tgt.get("source") or "") or _infer_source(ttype, ports)
+        if ttype in _FUNNEL_HOST_TYPES:
+            raw = str(tgt.get("id") or tgt.get("name") or "").strip()
+            if not raw:
+                continue
+            try:
+                ipaddress.ip_address(raw)
+                val = raw
+                ips.add(val)
+            except ValueError:
+                val = raw.lower()
+                hosts.add(val)
+            host_values.add(val)
+            _stash(val, tgt, source)
+            _collect_findings(tgt, val, "", source, finding_items)
+        elif ttype in _WEB_TYPES:
+            host = _clean_web_host(str(tgt.get("name") or tgt.get("id") or ""))
+            if not host:
+                continue
+            try:
+                ipaddress.ip_address(host)
+                ips.add(host)
+            except ValueError:
+                hosts.add(host)
+            web_values.add(host)
+            _stash(host, tgt, source)
+            _collect_findings(tgt, host, str(tgt.get("name") or ""), source, finding_items)
+        elif ttype in _CLOUD_TYPES:
+            asset = str(tgt.get("id") or tgt.get("name") or "").strip()
+            if asset:
+                _collect_findings(tgt, asset, "", source, finding_items, network=False)
+        else:
+            skipped_intel += 1
+
+    warnings: list[str] = []
+    hosts_added = ports_added = out_of_scope = 0
+    findings_added = findings_new = 0
+
+    with get_conn() as conn:
+        eng = conn.execute("SELECT scope_json FROM engagements WHERE id=?",
+                            (req.engagement_id,)).fetchone()
+        if not eng:
+            raise HTTPException(status_code=404, detail="Engagement not found")
+
+        from src.osint.audit_exec import audit_context
+        with audit_context(req.engagement_id, "parser-import"):
+            funnel = load_funnel(req.engagement_id, conn=conn)
+            pre = set(funnel.nodes.keys())
+            funnel.seed(sorted(hosts), sorted(ips))
+            # Split the NEW-node count by origin. A value that came from a host scan target counts
+            # as a host even if it also appeared as a web endpoint (host precedence); the rest are
+            # web-only. total new funnel nodes = hosts_added + web_added.
+            new_values = set(funnel.nodes.keys()) - pre
+            hosts_added = sum(1 for v in new_values if v in host_values)
+            web_added = len(new_values) - hosts_added
+
+            # Scope gate — same pattern as seed_funnel/add_targets. Newly seeded, out-of-scope
+            # nodes are eliminated at SEED so the funnel never touches them.
+            fallback = (sorted(hosts) or sorted(ips) or [""])[0]
+            gate = ScopeGate.from_engagement(eng["scope_json"], fallback)
+            for n in funnel.nodes.values():
+                if n.alive and n.stage == Stage.SEED and not gate.allows(n.value):
+                    n.eliminate(Stage.SEED, "out of scope")
+                    out_of_scope += 1
+
+            # Attach structured ports onto each in-scope, still-alive node. MERGE, never clobber:
+            # a prior LIVE scan (active_probe) may have written richer per-port fields (cpe, NSE
+            # scripts) and an OS/NSE scan record — imported ports only fill blank fields and never
+            # overwrite an existing scan record. Not restricted to SEED, so an already-advanced
+            # host still receives the imported ports (they were otherwise silently dropped).
+            for value, tports in value_ports.items():
+                node = funnel.nodes.get(value)
+                if node is None or not node.alive:
+                    continue
+                if not tports:
+                    continue
+                existing = {(p.get("proto", "tcp"), p.get("port")): p
+                            for p in (node.data.get("open_ports") or [])}
+                for p in tports:
+                    key = (p.get("proto", "tcp"), p.get("port"))
+                    cur = existing.get(key)
+                    if cur is None:
+                        existing[key] = {"port": p.get("port"), "proto": p.get("proto", "tcp"),
+                                         "service": p.get("service", ""), "product": p.get("product", ""),
+                                         "version": p.get("version", "")}
+                        ports_added += 1
+                    else:                                   # fill blanks only — keep richer live fields
+                        for f in ("service", "product", "version"):
+                            if not cur.get(f) and p.get(f):
+                                cur[f] = p[f]
+                node.data["open_ports"] = sorted(
+                    existing.values(),
+                    key=lambda p: (str(p.get("proto") or ""), int(p.get("port") or 0)))
+                # Only add the synthetic scan record when this source has no scan yet — never
+                # replace a real live scan's stored OS/NSE output. This still makes a freshly
+                # imported host render its Ports row (scanned_tools gains `source`).
+                source = value_source.get(value, "import")
+                scans = node.data.setdefault("scans", {})
+                if source not in scans:
+                    scans[source] = {
+                        "tool": source,
+                        "command": f"(imported from {source} via Parser tab)",
+                        "output": _render_ports(node.data["open_ports"]),
+                        "exit_code": 0,
+                        "ran_at": datetime.now(timezone.utc).isoformat(),
+                    }
+
+            save_funnel(funnel, conn=conn)
+
+            # Scope-gate the findings the SAME way as the funnel: a network (host/web) finding for
+            # an out-of-scope asset is dropped (and an unconfigured scope fails CLOSED for these,
+            # matching the funnel). Cloud findings are account-level, not network-scoped, so they
+            # are exempt from the network gate.
+            if finding_items:
+                kept = [it for it in finding_items
+                        if (not it.get("_net")) or gate.allows(it["asset"])]
+                dropped = len(finding_items) - len(kept)
+                if dropped:
+                    warnings.append(f"{dropped} out-of-scope finding(s) skipped.")
+                for it in kept:
+                    it.pop("_net", None)
+                finding_items = kept
+
+            if finding_items:
+                delta = findings_store.import_scan_findings(
+                    req.engagement_id, finding_items, conn=conn)
+                findings_new = delta.get("new", 0)
+                findings_added = (delta.get("new", 0) + delta.get("updated", 0)
+                                  + delta.get("reactivated", 0))
+
+    # Fold the imported intel into the RAG index (background, best-effort) — mirror /link.
+    try:
+        from src.rag.store import schedule_reindex
+        schedule_reindex(req.engagement_id)
+    except Exception:
+        log.warning("intel reindex trigger failed for %s", req.engagement_id, exc_info=True)
+
+    if skipped_intel:
+        warnings.append(f"{skipped_intel} identity/AD target(s) kept as chat intel — "
+                        f"use Link to Chat / the parser report.")
+
+    log.info("Parser import to engagement %s: +%d hosts (%d web), +%d ports, findings +%d (%d new), "
+             "%d out-of-scope, %d intel skipped",
+             req.engagement_id, hosts_added, web_added, ports_added, findings_added, findings_new,
+             out_of_scope, skipped_intel)
+    return ImportToEngagementResult(
+        hosts_added=hosts_added, web_added=web_added, ports_added=ports_added,
+        findings_added=findings_added, findings_new=findings_new, skipped_intel=skipped_intel,
+        out_of_scope=out_of_scope, scope_enforced=gate.enforced, warnings=warnings)
 
 
 @router.post("/report", response_class=HTMLResponse)

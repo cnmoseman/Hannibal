@@ -18,8 +18,23 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+from urllib.parse import urlsplit
 
 from src.parsers.common import Target
+
+
+def _url_port_scheme(url: str) -> tuple[int | None, str]:
+    """Derive (L4 port, scheme) from a URL: an explicit :port wins, else the scheme default
+    (443 for https, 80 for http). Returns (None, scheme) when neither is determinable."""
+    try:
+        parts = urlsplit(url if "://" in url else "//" + url, scheme="http")
+        port = parts.port                     # raises ValueError on a malformed :port
+    except ValueError:
+        return None, ""
+    scheme = (parts.scheme or "http").lower()
+    if port is None:
+        port = 443 if scheme == "https" else 80 if scheme == "http" else None
+    return port, scheme
 
 
 # Path fragments that raise the "worth probing" bar. Not exploitable on their own,
@@ -102,6 +117,13 @@ def parse_httpx(raw: bytes, targets: list[Target], stats: dict) -> None:
             cnames = [cnames]
 
         t = Target(name=url, ttype="web-endpoint", node_id=url)
+        t.source = "httpx"
+
+        # Structured L4 port for the Active-funnel import (service = scheme, product blank,
+        # version = the server banner). Derived from the URL; skipped when indeterminable.
+        _port, _scheme = _url_port_scheme(url)
+        if _port is not None:
+            t.add_port(_port, "tcp", _scheme, server, "")   # service=scheme, product=server banner
 
         # Base row so every probed URL surfaces even without a specific finding.
         base = f"{status_code or '?'} {title or server or '(no title)'}"

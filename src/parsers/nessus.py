@@ -77,6 +77,7 @@ def parse_nessus(root: ET.Element, targets: list[Target], stats: dict) -> None:
             continue
         total_hosts += 1
         t = Target(name=display, ttype="host", node_id=node)
+        t.source = "nessus"
 
         for item in host.findall("ReportItem"):
             try:
@@ -92,6 +93,13 @@ def parse_nessus(root: ET.Element, targets: list[Target], stats: dict) -> None:
             plugin_name = item.get("pluginName") or ""
             port = item.get("port") or "0"
             proto = item.get("protocol") or "tcp"
+            # Structured port for the Active-funnel import; (proto,port) de-dupe collapses the
+            # many ReportItems that share one port into a single row. Port "0" = host-level item.
+            if port != "0":
+                try:
+                    t.add_port(int(port), proto, item.get("svc_name") or "")
+                except (TypeError, ValueError):
+                    pass
             cve = _child_text(item, "cve")
             exploit_available = _child_text(item, "exploit_available").lower() == "true"
             exploited_malware = _child_text(item, "exploited_by_malware").lower() == "true"
