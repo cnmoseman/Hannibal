@@ -119,6 +119,33 @@ def load_json(raw: bytes) -> Any:
         return rows or None
 
 
+def loads_first_json(raw: str) -> Any:
+    """Best-effort extract of the first JSON value from a model reply.
+
+    LLMs wrap JSON in ```json fences or append explanatory prose; this strips a leading
+    fence, finds the first '{' or '[', and uses ``raw_decode`` so trailing text after a
+    valid value is ignored. Returns the parsed value, or None when nothing parses. Mirrors
+    the private helper in src/osint/ai_recon.py — kept here so parsers don't import across
+    packages."""
+    if not raw:
+        return None
+    s = raw.strip()
+    if s.startswith("```"):
+        # Drop a leading ```json / ``` fence line and any trailing fence.
+        s = s.split("\n", 1)[1] if "\n" in s else ""
+        if s.rstrip().endswith("```"):
+            s = s.rstrip()[:-3]
+        s = s.strip()
+    start = min((i for i in (s.find("{"), s.find("[")) if i >= 0), default=-1)
+    if start < 0:
+        return None
+    try:
+        value, _ = json.JSONDecoder().raw_decode(s[start:])
+        return value
+    except json.JSONDecodeError:
+        return None
+
+
 def prop(props: dict, key: str, default: Any = None) -> Any:
     """Case-insensitive lookup against a BloodHound `Properties` dict."""
     if not isinstance(props, dict):

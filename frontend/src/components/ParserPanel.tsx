@@ -1,10 +1,11 @@
 import { useState, useRef, useMemo, useEffect, type CSSProperties, type DragEvent } from 'react';
 import type { Engagement } from '../types';
-import { parseAuto, openParserReport, mitreUrl, fetchOsintApiStatus, linkParserToEngagement, importParserToEngagement, rankInitialAccessFromZip, type ParseResult, type ParseTarget, type ImportToEngagementResult, type PentestToolsImportResult, type OsintPeopleImportResult, type InitialAccessResult } from '../api';
+import { parseAuto, openParserReport, mitreUrl, fetchOsintApiStatus, linkParserToEngagement, importParserToEngagement, rankInitialAccessFromZip, aiExtractParser, fetchLLMSettings, type ParseResult, type ParseTarget, type ImportToEngagementResult, type PentestToolsImportResult, type OsintPeopleImportResult, type InitialAccessResult, type AiExtractEvent } from '../api';
 import { useAppEvent } from '../appEvents';
 import { prefillChat } from '../chatPrefill';
 import { PostureSection } from './PostureSection';
 import { VirtualList } from './VirtualList';
+import { AiParserReview } from './AiParserReview';
 import { Badge, Button, IconButton } from './ui';
 
 type SortKey = 'score' | 'name' | 'severity';
@@ -144,6 +145,16 @@ export function ParserPanel({ engagement }: Props) {
   const [importError, setImportError] = useState<string | null>(null);
   const [checkBreaches, setCheckBreaches] = useState(false);
   const [dehashedOk, setDehashedOk] = useState(false);
+  // AI parser: an LLM reads arbitrary files → review candidates the operator approves/edits before
+  // anything is written. Distinct from the deterministic parsers (parseAuto).
+  const [aiParser, setAiParser] = useState(false);
+  const [llmOk, setLlmOk] = useState(false);
+  const [aiResult, setAiResult] = useState<ParseResult | null>(null);
+  const [aiTruncations, setAiTruncations] = useState<string[]>([]);
+  const [aiInScope, setAiInScope] = useState<Record<string, boolean>>({});
+  const [aiProgress, setAiProgress] = useState<{ files: number; found: number } | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const aiStopRef = useRef<(() => void) | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const lastFocusRef = useRef<HTMLElement | null>(null);
 
@@ -178,8 +189,17 @@ export function ParserPanel({ engagement }: Props) {
     });
   }
 
-  // Abort any in-flight gowitness import stream when the panel unmounts.
-  useEffect(() => () => { gwStopRef.current?.(); gwStopRef.current = null; }, []);
+  // Abort any in-flight gowitness / AI-extract stream when the panel unmounts.
+  useEffect(() => () => {
+    gwStopRef.current?.(); gwStopRef.current = null;
+    aiStopRef.current?.(); aiStopRef.current = null;
+  }, []);
+
+  // Is an LLM provider configured? Gates the AI-parser toggle. claude_code is the default, so this
+  // is on out of the box; an empty provider (misconfigured) greys the box.
+  useEffect(() => {
+    fetchLLMSettings().then(s => setLlmOk(!!s.provider)).catch(() => setLlmOk(false));
+  }, []);
 
   // Is a Dehashed key configured? Gates the optional breach-correlation toggle.
   useEffect(() => {
@@ -210,6 +230,8 @@ export function ParserPanel({ engagement }: Props) {
     files: File[]; result: ParseResult | null;
     sevFilter: Set<string>; typeFilter: Set<string>;
     error: string | null;
+    aiParser: boolean; aiResult: ParseResult | null;
+    aiTruncations: string[]; aiInScope: Record<string, boolean>;
   }
   const stateByEngRef = useRef<Map<string, PanelState>>(new Map());
   const prevEngRef = useRef<string | null>(null);
@@ -220,7 +242,8 @@ export function ParserPanel({ engagement }: Props) {
     if (prev === engId) return;
     // Save the outgoing engagement's session (state still holds its values here).
     if (prev !== null) {
-      stateByEngRef.current.set(prev, { files, result, sevFilter, typeFilter, error });
+      stateByEngRef.current.set(prev, { files, result, sevFilter, typeFilter, error,
+        aiParser, aiResult, aiTruncations, aiInScope });
     }
     // Restore the incoming engagement's session, or reset to a clean slate.
     const saved = engId !== null ? stateByEngRef.current.get(engId) : undefined;
@@ -235,10 +258,16 @@ export function ParserPanel({ engagement }: Props) {
     setLinked(false);
     setLinkError(null);
     setImported(null); setImportBusy(false); setImportError(null);
-    // Abort any in-flight gowitness import and clear its status, so the IMPORT STATUS
-    // panel never shows the previous engagement's progress/result under the new name.
+    // Abort any in-flight gowitness / AI-extract stream and clear its status, so neither panel
+    // shows the previous engagement's progress/result under the new name.
     gwStopRef.current?.(); gwStopRef.current = null;
     setGwBusy(false); setGwProgress(null); setGwResult(null); setGwError(null); setPtResult(null);
+    aiStopRef.current?.(); aiStopRef.current = null;
+    setAiParser(saved?.aiParser ?? false);
+    setAiResult(saved?.aiResult ?? null);
+    setAiTruncations(saved?.aiTruncations ?? []);
+    setAiInScope(saved?.aiInScope ?? {});
+    setAiProgress(null); setAiError(null);
     prevEngRef.current = engId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engId]);
@@ -259,8 +288,48 @@ export function ParserPanel({ engagement }: Props) {
     addFiles(e.dataTransfer.files);
   };
 
+  // AI parser: stream LLM-extracted candidates for operator review (no mutation until commit).
+  const runAiExtract = () => {
+    if (!files.length || !engagement || aiProgress) return;
+    setAiError(null); setAiResult(null); setAiTruncations([]); setAiInScope({});
+    setResult(null); setImported(null); setImportError(null);
+    setAiProgress({ files: 0, found: 0 });
+    const scope: Record<string, boolean> = {};
+    aiStopRef.current = aiExtractParser(engagement.id, files, (ev: AiExtractEvent) => {
+      if (ev.type === 'start') {
+        setAiProgress({ files: ev.files, found: 0 });
+      } else if (ev.type === 'candidate') {
+        scope[`${ev.target.name}::${ev.target.type}`] = ev.in_scope;
+        setAiProgress(p => ({ files: p?.files ?? 0, found: (p?.found ?? 0) + 1 }));
+      } else if (ev.type === 'done') {
+        setAiResult(ev.result);
+        setAiTruncations(ev.truncations || []);
+        setAiInScope({ ...scope });
+        setAiProgress(null); aiStopRef.current = null;
+        if (!ev.model_ok) setAiError('The AI model failed on one or more files — results may be partial.');
+      } else if (ev.type === 'error') {
+        setAiError(ev.error || 'AI extraction failed');
+        setAiProgress(null); aiStopRef.current = null;
+      }
+    });
+  };
+
+  // Commit only the operator-approved (and edited) candidates through the normal import path.
+  const commitAi = (edited: ParseResult) => {
+    if (!engagement || importBusy) return;
+    setImportBusy(true); setImportError(null); setImported(null);
+    importParserToEngagement(engagement.id, edited)
+      .then(res => { setImported(res); setAiResult(null); })   // clear review → show IMPORT STATUS
+      .catch(e => setImportError(e instanceof Error ? e.message : String(e)))
+      .finally(() => setImportBusy(false));
+  };
+
   const analyze = async () => {
     if (!files.length || !engagement) return;
+    if (aiParser && llmOk) { runAiExtract(); return; }
+    // A deterministic parse supersedes any prior AI review — clear it so both panels can't stack.
+    aiStopRef.current?.(); aiStopRef.current = null;
+    setAiResult(null); setAiError(null); setAiProgress(null); setAiTruncations([]); setAiInScope({});
     setLoading(true); setError(null); setElapsed(0);
     // Big BloodHound dumps take a while server-side; tick an elapsed timer so the
     // user sees progress (the backend doesn't stream a percentage).
@@ -290,6 +359,8 @@ export function ParserPanel({ engagement }: Props) {
   const clearAll = () => {
     setFiles([]); setResult(null); setError(null); setSelected(null); setSearch('');
     setImported(null); setImportBusy(false); setImportError(null);
+    aiStopRef.current?.(); aiStopRef.current = null;
+    setAiResult(null); setAiError(null); setAiProgress(null); setAiTruncations([]); setAiInScope({});
   };
 
   const totalBytes = useMemo(() => files.reduce((n, f) => n + f.size, 0), [files]);
@@ -418,15 +489,22 @@ export function ParserPanel({ engagement }: Props) {
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
-          <Button variant="primary" onClick={analyze} disabled={!files.length || loading}>
-            {loading ? 'ANALYZING…' : 'ANALYZE'}
+        <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          <Button variant="primary" onClick={analyze} disabled={!files.length || loading || !!aiProgress}>
+            {aiProgress ? 'AI PARSING…' : loading ? 'ANALYZING…' : aiParser && llmOk ? 'AI PARSE' : 'ANALYZE'}
           </Button>
-          {(files.length > 0 || result) && (
+          {(files.length > 0 || result || aiResult) && (
             <Button variant="secondary" onClick={clearAll}>CLEAR</Button>
           )}
-          <label title={dehashedOk ? 'Correlate parsed accounts against Dehashed breach data' : 'Add a Dehashed API key in Settings to enable'}
+          <label title={llmOk ? 'Read any file with the AI: it extracts hosts, ports, and findings you review before importing' : 'Configure an LLM provider in Settings to enable the AI parser'}
             style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 'var(--text-sm)', ...MONO,
+              color: llmOk ? 'var(--text-muted)' : 'var(--border)', cursor: llmOk ? 'pointer' : 'not-allowed' }}>
+            <input type="checkbox" checked={aiParser && llmOk} disabled={!llmOk}
+              onChange={e => setAiParser(e.target.checked)} />
+            AI PARSER {llmOk ? '' : '(no LLM)'}
+          </label>
+          <label title={dehashedOk ? 'Correlate parsed accounts against Dehashed breach data' : 'Add a Dehashed API key in Settings to enable'}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-sm)', ...MONO,
               color: dehashedOk ? 'var(--text-muted)' : 'var(--border)', cursor: dehashedOk ? 'pointer' : 'not-allowed' }}>
             <input type="checkbox" checked={checkBreaches && dehashedOk} disabled={!dehashedOk}
               onChange={e => setCheckBreaches(e.target.checked)} />
@@ -441,8 +519,29 @@ export function ParserPanel({ engagement }: Props) {
             <div className="parse-progress-track"><div className="parse-progress-bar" /></div>
           </div>
         )}
+        {aiProgress && (
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 'var(--text-sm)', ...MONO, color: 'var(--text-muted)', marginBottom: 5 }}>
+              AI reading {aiProgress.files || files.length} file{(aiProgress.files || files.length) === 1 ? '' : 's'} — {aiProgress.found} candidate{aiProgress.found === 1 ? '' : 's'} so far…
+            </div>
+            <div className="parse-progress-track"><div className="parse-progress-bar" /></div>
+          </div>
+        )}
+        {aiError && <div style={{ color: 'var(--yellow)', fontSize: 'var(--text-sm)', marginTop: 8, ...MONO }}>⚠ {aiError}</div>}
         {error && <div style={{ color: 'var(--red)', fontSize: 'var(--text-base)', marginTop: 8, ...MONO }}>{error}</div>}
       </div>
+
+      {/* AI parser review — operator approves/edits candidates before they move into the engagement */}
+      {aiResult && (
+        <AiParserReview
+          result={aiResult}
+          truncations={aiTruncations}
+          inScopeByKey={aiInScope}
+          busy={importBusy}
+          onCommit={commitAi}
+          onCancel={() => { setAiResult(null); setAiError(null); }}
+        />
+      )}
 
       {/* Routed-import status: Pentest-Tools + gowitness + Discover (auto-detected from the drop box),
           plus the explicit "Import to engagement" result (funnel + findings). */}

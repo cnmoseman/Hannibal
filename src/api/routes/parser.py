@@ -8,13 +8,14 @@ summary to an engagement so the chat agent can use it.
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import re
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from src import findings_store
@@ -23,6 +24,7 @@ from src.integrations.pentesttools import (
     parse_export, store_osint_findings, store_subdomains_as_passive, severity_counts,
 )
 from src.parsers import analyze_uploads, classify_upload, discover
+from src.parsers.ai_extract import ALLOWED_DATA_FIELDS, OVERRIDE_FIELDS
 from src.api.routes.posture_report import posture_html as _posture_html
 from src.api.routes.report_common import _esc, _now, _BRAND, _mitre_url
 from src.api.routes.report_full import (
@@ -248,6 +250,68 @@ async def auto_parse(
     log.info("Auto-parse: %s → parse=%s pt=%s gw=%d", detected,
              bool(out.parse), bool(out.pentest_tools), len(gw_names))
     return out
+
+
+# ── AI parser: LLM extraction over ARBITRARY files → review candidates (read-only, SSE) ──
+# The per-file AI cap (AI_MAX_FILES) is enforced inside files_to_text (src.parsers.ai_extract_text);
+# the route only enforces the shared MAX_FILES/MAX_TOTAL_BYTES upload guards.
+
+
+class AiExtractDone(BaseModel):
+    """Shape of the terminal `done` SSE event's payload (documentation; the route streams JSON)."""
+    result: ParseResult          # targets: ParseTarget dicts (+ optional data/findings), enabled=True
+    model_ok: bool = True         # False if any file's LLM call failed (batch still returns)
+    truncations: list[str] = []   # per-file truncation notes for the review UI
+    meta: dict = {}
+
+
+@router.post("/ai-extract")
+async def ai_extract(
+    files: list[UploadFile] = File(...),
+    engagement_id: str = Form(...),
+) -> StreamingResponse:
+    """Run the LLM over arbitrary uploaded files and STREAM back review-ready candidates.
+
+    Read-only: nothing is written to the engagement. The operator reviews/edits the streamed
+    candidates in the panel, then commits the approved subset via /import-to-engagement. Uploads
+    are attacker-influenced, so file content is treated as untrusted data (see src.parsers.ai_extract)
+    and every candidate is sanitized against a fixed field allowlist before it reaches the UI."""
+    if not files:
+        raise HTTPException(status_code=400, detail="no files uploaded")
+    if len(files) > MAX_FILES:
+        raise HTTPException(status_code=413, detail=f"too many files (max {MAX_FILES})")
+
+    with get_conn() as conn:
+        row = conn.execute("SELECT scope_json FROM engagements WHERE id=?",
+                           (engagement_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Engagement not found")
+    scope_json = row["scope_json"]
+
+    payload: list[tuple[str, bytes]] = []
+    total = 0
+    for f in files:
+        fsize = getattr(f, "size", None)
+        if fsize is not None and total + fsize > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="upload too large (max 2 GB total)")
+        data = await f.read()
+        total += len(data)
+        if total > MAX_TOTAL_BYTES:
+            raise HTTPException(status_code=413, detail="upload too large (max 2 GB total)")
+        payload.append((f.filename or "upload", data))
+
+    from src.parsers.ai_extract import extract
+
+    async def _sse():
+        try:
+            async for ev in extract(payload, scope_json):
+                yield f"data: {json.dumps(ev)}\n\n"
+        except Exception as exc:                        # whole-request abort only
+            log.warning("ai-extract stream failed for %s: %s", engagement_id, exc)
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+
+    log.info("AI parser extract: %d file(s) for engagement %s", len(payload), engagement_id)
+    return StreamingResponse(_sse(), media_type="text/event-stream")
 
 
 # ── Pentest-Tools.com report import (kept for the CLI / direct API) ─────────────
@@ -764,6 +828,10 @@ def _collect_findings(tgt: dict, asset: str, endpoint: str, source: str,
             continue
         if _PORT_OPEN_RE.match(text) or text.startswith("Wide attack surface"):
             continue
+        # CVE ids, CVSS, and the category are derived from the RAW text first (CVE/CVSS tokens are
+        # low-entropy and must survive), THEN the human-facing text is redacted so a secret an AI
+        # reason quoted can never land in the findings store (and sync to the Command Post). This
+        # is a no-op for deterministic scanner reasons, which carry no secrets.
         cves = sorted({m.upper() for m in _CVE_RE.findall(text)}) or None
         m = _CVSS_RE.search(text)
         cvss = float(m.group(1)) if m else None
@@ -773,11 +841,43 @@ def _collect_findings(tgt: dict, asset: str, endpoint: str, source: str,
             category = "takeover"
         else:
             category = "exposure"
+        red = secrets_scan.redact_free_text(text)
         items.append({
-            "asset": asset, "endpoint": endpoint, "title": text, "severity": sev,
+            "asset": asset, "endpoint": endpoint, "title": red, "severity": sev,
             "cve_ids": cves, "cvss": cvss, "category": category,
-            "description": f"Imported from {source}. {text}",
+            "description": f"Imported from {source}. {red}",
             "_net": network,   # host/web finding → scope-gated by the caller; cloud → exempt
+        })
+
+
+def _collect_ai_findings(tgt: dict, default_asset: str, endpoint: str,
+                         items: list[dict], network: bool = True) -> None:
+    """Ingest a candidate's explicit `findings` list (AI parser only) into import items.
+
+    Deterministic parsers never set `findings`, so this is a no-op for them. Titles and
+    descriptions are redacted at extract time (src.parsers.ai_extract) AND again here, so a
+    secret can't reach the findings store (and the Command Post) even if edited after extraction."""
+    for f in (tgt.get("findings") or []):
+        if not isinstance(f, dict):
+            continue
+        title = str(f.get("title") or "").strip()
+        if not title:
+            continue
+        cves = f.get("cve_ids")
+        cves = cves if isinstance(cves, list) and cves else None
+        try:
+            cvss = float(f.get("cvss")) if f.get("cvss") is not None else None
+        except (TypeError, ValueError):
+            cvss = None
+        items.append({
+            "asset": str(f.get("asset") or default_asset),
+            "endpoint": str(f.get("endpoint") or endpoint),
+            "title": secrets_scan.redact_free_text(title),
+            "severity": str(f.get("severity") or "info"),
+            "cve_ids": cves, "cvss": cvss,
+            "category": str(f.get("category") or "finding"),
+            "description": secrets_scan.redact_free_text(str(f.get("description") or "")),
+            "_net": network,   # host/web → scope-gated by the caller; cloud → exempt
         })
 
 
@@ -801,6 +901,7 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
     value_ports: dict[str, list[dict]] = {}   # funnel node value → UNIONED open ports (a host and
                                               # a web-endpoint can resolve to the same value)
     value_source: dict[str, str] = {}         # funnel node value → source (a host scanner wins)
+    value_data: dict[str, dict] = {}          # funnel node value → AI-extracted node.data fields
     finding_items: list[dict] = []
     skipped_intel = 0
     _HOST_SCANNERS = {"nmap", "nessus", "masscan"}
@@ -822,6 +923,14 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
                         cur[f] = p[f]
         if src and (value not in value_source or src in _HOST_SCANNERS):
             value_source[value] = src
+        # Union AI-extracted host data fields (fill-blank; first candidate for a value wins each
+        # field). Deterministic parsers never set `data`, so this stays empty for them.
+        dat = tgt.get("data")
+        if isinstance(dat, dict) and dat:
+            d = value_data.setdefault(value, {})
+            for k, v in dat.items():
+                if k in ALLOWED_DATA_FIELDS and k not in d and v not in (None, "", []):
+                    d[k] = v
 
     for tgt in req.result.targets:
         ttype = str(tgt.get("type") or "")
@@ -843,6 +952,7 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
             host_values.add(val)
             _stash(val, tgt, source)
             _collect_findings(tgt, val, "", source, finding_items)
+            _collect_ai_findings(tgt, val, "", finding_items)
         elif ttype in _WEB_TYPES:
             host = _clean_web_host(str(tgt.get("name") or tgt.get("id") or ""))
             if not host:
@@ -855,10 +965,12 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
             web_values.add(host)
             _stash(host, tgt, source)
             _collect_findings(tgt, host, str(tgt.get("name") or ""), source, finding_items)
+            _collect_ai_findings(tgt, host, str(tgt.get("name") or ""), finding_items)
         elif ttype in _CLOUD_TYPES:
             asset = str(tgt.get("id") or tgt.get("name") or "").strip()
             if asset:
                 _collect_findings(tgt, asset, "", source, finding_items, network=False)
+                _collect_ai_findings(tgt, asset, "", finding_items, network=False)
         else:
             skipped_intel += 1
 
@@ -934,6 +1046,29 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
                         "exit_code": 0,
                         "ran_at": datetime.now(timezone.utc).isoformat(),
                     }
+
+            # Merge AI-extracted host data fields onto each in-scope, alive node. FILL-BLANK: a
+            # live probe's value is never clobbered. Override-vocab fields are also written under
+            # data['overrides'] so they survive a re-probe (Node.apply_overrides). String values
+            # are re-redacted here (belt-and-suspenders over extract-time redaction). Deterministic
+            # parsers set no `data`, so value_data is empty for them and this loop is a no-op.
+            for value, dat in value_data.items():
+                node = funnel.nodes.get(value)
+                if node is None or not node.alive or not dat:
+                    continue
+                ov = node.data.get("overrides") or {}
+                for k, v in dat.items():
+                    if k not in ALLOWED_DATA_FIELDS or node.data.get(k):
+                        continue                       # unknown key, or fill-blank: keep existing
+                    if isinstance(v, str):
+                        v = secrets_scan.redact_free_text(v)
+                    elif isinstance(v, list):
+                        v = [secrets_scan.redact_free_text(x) if isinstance(x, str) else x for x in v]
+                    node.data[k] = v
+                    if k in OVERRIDE_FIELDS:
+                        ov[k] = v
+                if ov:
+                    node.data["overrides"] = ov
 
             save_funnel(funnel, conn=conn)
 

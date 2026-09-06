@@ -15,12 +15,22 @@ export interface AutoConfigPayload {
 
 // ── File parser (BloodHound / AzureHound → ranked target list) ────────────────
 export interface ParseReason { text: string; weight: number; severity: string; }
+export interface ParsePort { port: number; proto: string; service: string; product: string; version: string }
+export interface FindingItem {
+  asset: string; title: string; severity: string; cvss?: number | null; cve_ids?: string[] | null;
+  category?: string; endpoint?: string; description?: string;
+}
 export interface ParseTarget {
   name: string; id: string; type: string; domain: string; enabled: boolean;
   score: number; severity: string; tags: string[]; reasons: ParseReason[]; attack?: string[];
+  source?: string;
   // Structured L4 ports parsed from scan output (nmap/masscan/nessus/httpx); drives the
   // Active-funnel open-ports import. Absent for identity/AD targets.
-  ports?: { port: number; proto: string; service: string; product: string; version: string }[];
+  ports?: ParsePort[];
+  // AI-parser only: extra Active-funnel node.data fields, and explicit findings, the operator
+  // can review/edit before commit. Deterministic parsers never set these.
+  data?: Record<string, unknown>;
+  findings?: FindingItem[];
 }
 export interface BreachSummary {
   checked: boolean; available: boolean; service: string; domains: string[];
@@ -50,6 +60,59 @@ export interface ParseResult {
   sources: string[]; stats: Record<string, number>; severity_counts: Record<string, number>;
   target_count: number; targets: ParseTarget[]; warnings: string[]; breach?: BreachSummary | null;
   posture?: PostureData | null;
+}
+
+// ── AI parser: stream LLM-extracted candidates over SSE ───────────────────────
+export interface AiExtractFileEvent { type: 'file'; name: string; kind: string; bytes: number; truncated: boolean; note: string }
+export interface AiExtractCandidateEvent { type: 'candidate'; target: ParseTarget; in_scope: boolean }
+export interface AiExtractDoneEvent { type: 'done'; result: ParseResult; model_ok: boolean; truncations: string[]; meta: Record<string, unknown> }
+export type AiExtractEvent =
+  | { type: 'start'; files: number }
+  | AiExtractFileEvent
+  | AiExtractCandidateEvent
+  | { type: 'warning'; text: string }
+  | AiExtractDoneEvent
+  | { type: 'error'; error: string };
+
+// POST arbitrary files to the AI parser and stream back review candidates. Returns a cancel fn
+// (clone of rankInitialAccessFromZip's reader loop). The backend never mutates the engagement;
+// the operator commits the approved subset via importParserToEngagement.
+export function aiExtractParser(
+  engagementId: string,
+  files: File[],
+  onEvent: (event: AiExtractEvent) => void,
+): () => void {
+  const controller = new AbortController();
+  (async () => {
+    const form = new FormData();
+    files.forEach(f => form.append('files', f));
+    form.append('engagement_id', engagementId);
+    const r = await fetch(`${BASE}/parser/ai-extract`, {
+      method: 'POST', body: form, signal: controller.signal,
+    });
+    if (!r.ok || !r.body) {
+      let detail = `HTTP ${r.status}`;
+      try { detail = (await r.json()).detail ?? detail; } catch { /* not json */ }
+      onEvent({ type: 'error', error: detail });
+      return;
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          try { onEvent(JSON.parse(line.slice(6)) as AiExtractEvent); } catch { /* partial */ }
+        }
+      }
+    }
+  })().catch((e) => { if (!controller.signal.aborted) onEvent({ type: 'error', error: String(e) }); });
+  return () => controller.abort();
 }
 
 // Render the current parse result as a themed HTML report and open it in a new tab.

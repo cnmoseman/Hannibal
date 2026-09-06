@@ -215,3 +215,89 @@ def test_unknown_engagement_404(client):
     result = _parse(("scan.xml", _NMAP))
     r = _post(client, result, engagement_id="nope")
     assert r.status_code == 404
+
+
+# ── AI parser candidates: additive `data` + explicit `findings` on import ─────
+def _ai_result(*targets) -> dict:
+    return {"sources": ["AI Parser"], "stats": {}, "severity_counts": {},
+            "target_count": len(targets), "targets": list(targets), "warnings": []}
+
+
+def test_ai_candidate_merges_data_and_findings(client):
+    # An AI candidate carries the extra `data` (node.data fields) + explicit `findings` keys the
+    # deterministic parsers never emit. Import must seed the node, attach ports, merge the data
+    # (fill-blank), write override-vocab under data['overrides'], and create the finding.
+    tgt = {"name": "10.0.0.5", "id": "10.0.0.5", "type": "host", "domain": "", "enabled": True,
+           "score": 0, "severity": "high", "tags": ["ai-extracted"], "source": "ai",
+           "reasons": [],
+           "ports": [{"port": 443, "proto": "tcp", "service": "https", "product": "nginx", "version": "1.18"}],
+           "data": {"scheme": "https", "title": "Portal", "os": "Linux", "net_asn": "AS13335"},
+           "findings": [{"asset": "10.0.0.5", "title": "Outdated nginx", "severity": "high",
+                         "cvss": 7.5, "cve_ids": ["CVE-2021-23017"], "category": "vulnerability",
+                         "description": "nginx 1.18 affected by CVE-2021-23017"}]}
+    body = _post(client, _ai_result(tgt)).json()
+    assert body["hosts_added"] == 1
+    assert body["ports_added"] == 1
+    assert body["findings_new"] == 1
+
+    node = load_funnel("e1").nodes["10.0.0.5"]
+    assert node.data["scheme"] == "https" and node.data["os"] == "Linux"
+    assert node.data["net_asn"] == "AS13335"
+    # override-vocab fields (scheme, title) are re-asserted via data['overrides'].
+    assert node.data["overrides"]["scheme"] == "https"
+    assert node.data["overrides"]["title"] == "Portal"
+    assert "os" not in node.data["overrides"]       # os is not an override field
+    findings = findings_store.list_findings("e1", active_only=True)
+    assert len(findings) == 1 and findings[0]["cve_ids"] == ["CVE-2021-23017"]
+
+
+def test_ai_data_merge_is_fill_blank(client):
+    # A live probe already wrote a title; the AI import must NOT clobber it.
+    from src.osint.active_funnel.store import save_funnel
+    funnel = load_funnel("e1")
+    funnel.seed(["10.0.0.5"], [])
+    funnel.nodes["10.0.0.5"].data["title"] = "LIVE TITLE"
+    save_funnel(funnel)
+
+    tgt = {"name": "10.0.0.5", "type": "host", "data": {"title": "AI TITLE", "server": "nginx"},
+           "reasons": [], "tags": []}
+    _post(client, _ai_result(tgt))
+    node = load_funnel("e1").nodes["10.0.0.5"]
+    assert node.data["title"] == "LIVE TITLE"       # live value preserved
+    assert node.data["server"] == "nginx"           # blank field filled
+
+
+def test_ai_finding_secret_is_redacted(client):
+    tgt = {"name": "10.0.0.6", "type": "host", "tags": [], "reasons": [],
+           "findings": [{"asset": "10.0.0.6", "title": "Exposed key",
+                         "severity": "high", "category": "exposure",
+                         "description": "AWS key AKIAIOSFODNN7EXAMPLE and secret "
+                                        "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY leaked"}]}
+    _post(client, _ai_result(tgt))
+    f = findings_store.list_findings("e1", active_only=True)[0]
+    assert "AKIAIOSFODNN7EXAMPLE" not in f["description"]
+    assert "wJalrXUtnFEMI" not in f["description"]
+
+
+def test_ai_out_of_scope_candidate_dropped(client):
+    tgt = {"name": "8.8.8.8", "type": "host", "tags": [], "reasons": [],
+           "data": {"os": "Linux"},
+           "findings": [{"asset": "8.8.8.8", "title": "x", "severity": "high", "category": "exposure"}]}
+    body = _post(client, _ai_result(tgt)).json()
+    assert body["out_of_scope"] == 1
+    assert body["findings_new"] == 0                # network finding for OOS host dropped
+    assert not load_funnel("e1").nodes["8.8.8.8"].alive
+
+
+def test_ai_import_is_idempotent(client):
+    tgt = {"name": "10.0.0.5", "type": "host", "tags": [], "reasons": [],
+           "ports": [{"port": 443, "proto": "tcp", "service": "https", "product": "", "version": ""}],
+           "data": {"title": "Portal"},
+           "findings": [{"asset": "10.0.0.5", "title": "Outdated nginx", "severity": "high",
+                         "cvss": 7.5, "cve_ids": ["CVE-2021-23017"], "category": "vulnerability"}]}
+    first = _post(client, _ai_result(tgt)).json()
+    assert first["findings_new"] == 1
+    second = _post(client, _ai_result(tgt)).json()
+    assert second["hosts_added"] == 0 and second["ports_added"] == 0 and second["findings_new"] == 0
+    assert len(load_funnel("e1").nodes) == 1
+    assert len(findings_store.list_findings("e1")) == 1
