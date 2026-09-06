@@ -48,9 +48,17 @@ function toTarget(r: Row): ParseTarget {
 const asStr = (v: unknown): string =>
   v == null ? '' : Array.isArray(v) ? v.join(', ') : String(v);
 
+// The value the backend actually adds to scope for a row: a bare host for a web-endpoint (scheme /
+// path / port stripped, lowercased — mirrors the backend _clean_host), else the name as-is. Used
+// both in the consent banner and as the exact allowlist sent to the server, so disclosure == action.
+const scopeAsset = (r: ParseTarget): string =>
+  r.type === 'web-endpoint'
+    ? (r.name || '').trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split('/')[0].replace(/:\d+$/, '')
+    : (r.name || '').trim();
+
 export function AiParserReview({ result, onCommit, onCancel, busy, truncations, inScopeByKey }: {
   result: ParseResult;
-  onCommit: (edited: ParseResult) => void;
+  onCommit: (edited: ParseResult, expandScopeAssets: string[]) => void;
   onCancel: () => void;
   busy: boolean;
   truncations: string[];
@@ -61,6 +69,8 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
     result.targets.map(t => toRow(t, inScopeByKey[key(t)] ?? true)));
 
   const selectedCount = useMemo(() => rows.filter(r => r._sel).length, [rows]);
+  // Out-of-scope rows the operator has ACCEPTED (checked) — committing will add these to scope.
+  const acceptedOOS = useMemo(() => rows.filter(r => r._sel && !r._inScope), [rows]);
 
   const patch = (i: number, fn: (r: Row) => Row) =>
     setRows(rs => rs.map((r, j) => (j === i ? fn(r) : r)));
@@ -81,7 +91,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
     onCommit({
       ...result, targets: chosen, target_count: chosen.length,
       severity_counts: chosen.reduce((acc, t) => { acc[t.severity] = (acc[t.severity] || 0) + 1; return acc; }, {} as Record<string, number>),
-    });
+    }, acceptedOOS.map(scopeAsset).filter(Boolean));   // exact assets the operator accepted → add to scope
   };
 
   return (
@@ -112,14 +122,26 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
             {result.warnings.map((w, i) => <div key={i}>⚠ {w}</div>)}
           </div>
         )}
+        {acceptedOOS.length > 0 && (
+          <div style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', border: '1px solid var(--red)',
+            borderRadius: 4, padding: '6px 10px', fontSize: 'var(--text-sm)', ...MONO, color: 'var(--red)' }}>
+            ⚠ {acceptedOOS.length} accepted asset{acceptedOOS.length === 1 ? ' is' : 's are'} OUT OF SCOPE.
+            Committing will ADD {acceptedOOS.length === 1 ? 'it' : 'them'} to this engagement's scope:
+            <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>{acceptedOOS.map(scopeAsset).join(', ')}</div>
+          </div>
+        )}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button size="sm" onClick={() => setRows(rs => rs.map(r => ({ ...r, _sel: true })))}>SELECT ALL</Button>
           <Button size="sm" onClick={() => setRows(rs => rs.map(r => ({ ...r, _sel: false })))}>CLEAR ALL</Button>
           <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6 }}>
             <Button variant="secondary" size="sm" onClick={onCancel} disabled={busy}>DISCARD</Button>
             <Button variant="primary" size="sm" onClick={commit} disabled={busy || selectedCount === 0}
-              title="Move the selected candidates into the Active funnel and Findings">
-              {busy ? 'MOVING…' : `⇢ MOVE ${selectedCount} TO ENGAGEMENT`}
+              title={acceptedOOS.length > 0
+                ? `Move ${selectedCount} candidates in, and add ${acceptedOOS.length} out-of-scope asset(s) to the engagement scope`
+                : 'Move the selected candidates into the Active funnel and Findings'}>
+              {busy ? 'MOVING…' : acceptedOOS.length > 0
+                ? `⇢ MOVE ${selectedCount} (+${acceptedOOS.length} TO SCOPE)`
+                : `⇢ MOVE ${selectedCount} TO ENGAGEMENT`}
             </Button>
           </span>
         </div>
@@ -144,7 +166,10 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
               <Badge color="var(--text-muted)">{r.type}</Badge>
               {(r.ports?.length ?? 0) > 0 && <Badge color="var(--text-muted)">{r.ports!.length}p</Badge>}
               {(r.findings?.length ?? 0) > 0 && <Badge color="var(--yellow)">{r.findings!.length}f</Badge>}
-              {!r._inScope && <Badge color="var(--red)" title="Outside the engagement scope — will be dropped on commit unless scope is updated">out of scope</Badge>}
+              {!r._inScope && <Badge color="var(--red)" title={r._sel
+                ? 'Outside the engagement scope — accepted: committing will ADD it to scope'
+                : 'Outside the engagement scope — check to accept it and add it to scope on commit'}>
+                {r._sel ? 'out of scope → will add' : 'out of scope'}</Badge>}
               <IconButton title={r._open ? 'Collapse' : 'Edit'} onClick={() => patch(i, x => ({ ...x, _open: !x._open }))}>
                 {r._open ? '▾' : '✎'}
               </IconButton>

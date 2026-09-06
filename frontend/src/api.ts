@@ -220,18 +220,23 @@ export interface ImportToEngagementResult {
   findings_added: number;   // new + reconciled upserts
   findings_new: number;     // of which NEW fingerprints
   skipped_intel: number;    // AD/identity targets left as chat-intel
-  out_of_scope: number;
+  out_of_scope: number;     // out-of-scope targets DROPPED (expandScope off)
+  scope_added: number;      // out-of-scope assets ADDED to scope (expandScope on)
+  scope_added_assets: string[];
   scope_enforced: boolean;
   warnings: string[];
 }
 
+// expandScopeAssets: the exact host/IP values the operator accepted as out-of-scope in the review
+// UI. Only these (if genuinely out of scope) are ADDED to the engagement scope and imported instead
+// of dropped. Allowlist-driven so the scope change never exceeds what the UI disclosed.
 export async function importParserToEngagement(
-  engagementId: string, result: ParseResult,
+  engagementId: string, result: ParseResult, expandScopeAssets: string[] = [],
 ): Promise<ImportToEngagementResult> {
   const r = await fetch(`${BASE}/parser/import-to-engagement`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ engagement_id: engagementId, result }),
+    body: JSON.stringify({ engagement_id: engagementId, result, expand_scope_assets: expandScopeAssets }),
   });
   if (!r.ok) {
     let detail = `Import failed: ${r.status}`;

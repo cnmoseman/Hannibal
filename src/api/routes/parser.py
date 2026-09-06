@@ -767,6 +767,12 @@ _CLOUD_TYPES = {"cloud-resource"}
 class ImportToEngagementRequest(BaseModel):
     engagement_id: str
     result: ParseResult                 # the same parse body the panel already holds
+    # Host/IP values the operator explicitly accepted as out-of-scope in the review UI. ONLY these
+    # assets (and only if they are genuinely out of scope) are ADDED to the engagement scope (host →
+    # scope domains, bare IP → scope ips) and imported instead of being dropped. Allowlist-driven so
+    # the scope change never exceeds what the UI disclosed to the operator. Empty = original behavior
+    # (out-of-scope targets eliminated at SEED).
+    expand_scope_assets: list[str] = []
 
 
 class ImportToEngagementResult(BaseModel):
@@ -777,7 +783,9 @@ class ImportToEngagementResult(BaseModel):
     findings_added: int                 # new + updated + reactivated finding upserts
     findings_new: int                   # of which NEW fingerprints
     skipped_intel: int                  # AD/identity targets left as chat-intel
-    out_of_scope: int                   # seeded nodes eliminated by the scope gate
+    out_of_scope: int                   # seeded nodes eliminated by the scope gate (dropped)
+    scope_added: int = 0                # assets added to the engagement scope (expand_scope)
+    scope_added_assets: list[str] = []  # which host/IP values were added to scope
     scope_enforced: bool
     warnings: list[str] = []
 
@@ -787,6 +795,53 @@ def _clean_web_host(url: str) -> str:
     scope-gate cleaner so the funnel value matches what the scope gate authorizes."""
     from src.safeguards.scope_gate import _clean_host
     return _clean_host(url)
+
+
+def _expand_scope(conn, engagement_id: str, scope_json, assets: list[str]) -> tuple[str, list[str]]:
+    """Add operator-accepted out-of-scope assets to the engagement scope and persist it.
+
+    Hostnames go to `domains`, bare IPs to `ips` — the same shape the engagement UI stores and
+    that parse_scope reads, so the canonical gate and the funnel adapter both honor the addition.
+    Returns (new_scope_json, assets_actually_added); values already in scope are skipped. The
+    caller runs this inside the import's get_conn()/audit_context, so the scope change commits
+    atomically with the funnel + findings writes and is audited as part of parser-import."""
+    try:
+        scope = json.loads(scope_json) if isinstance(scope_json, str) and scope_json.strip() else (scope_json or {})
+    except (json.JSONDecodeError, TypeError):
+        scope = {}
+    if not isinstance(scope, dict):
+        scope = {}
+    domains = scope.get("domains") if isinstance(scope.get("domains"), list) else []
+    ips = scope.get("ips") if isinstance(scope.get("ips"), list) else []
+    from src.parsers.ai_extract import _valid_host_name
+    dom_seen = {str(x).strip().lower() for x in domains}
+    ip_seen = {str(x).strip() for x in ips}
+    added: list[str] = []
+    for a in assets:
+        a = (a or "").strip()
+        if not a:
+            continue
+        try:
+            ipaddress.ip_address(a)
+            if a not in ip_seen:
+                ips.append(a); ip_seen.add(a); added.append(a)
+        except ValueError:
+            al = a.lower()
+            # Only a STRICT hostname may widen scope. This rejects a wildcard/malformed value like
+            # `*.target.com` that would otherwise be stored as a wildcard domain and authorize an
+            # entire suffix far beyond the single asset the operator accepted.
+            if not _valid_host_name(al):
+                continue
+            if al not in dom_seen:
+                domains.append(al); dom_seen.add(al); added.append(al)
+    if not added:
+        return (scope_json if isinstance(scope_json, str) else json.dumps(scope)), []
+    scope["domains"] = domains
+    scope["ips"] = ips
+    new_json = json.dumps(scope)
+    conn.execute("UPDATE engagements SET scope_json=?, updated_at=? WHERE id=?",
+                 (new_json, datetime.now(timezone.utc).isoformat(), engagement_id))
+    return new_json, added
 
 
 def _render_ports(ports: list[dict]) -> str:
@@ -977,6 +1032,7 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
     warnings: list[str] = []
     hosts_added = ports_added = out_of_scope = 0
     findings_added = findings_new = 0
+    scope_added_assets: list[str] = []
 
     with get_conn() as conn:
         eng = conn.execute("SELECT scope_json FROM engagements WHERE id=?",
@@ -1000,6 +1056,29 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
             # nodes are eliminated at SEED so the funnel never touches them.
             fallback = (sorted(hosts) or sorted(ips) or [""])[0]
             gate = ScopeGate.from_engagement(eng["scope_json"], fallback)
+            # expand_scope_assets: the exact host/IP values the operator accepted as out-of-scope in
+            # the review UI. Add ONLY those (and only the ones genuinely out of scope) to the
+            # engagement scope, then rebuild the gate so they pass instead of being eliminated. Scope
+            # is a safety boundary, so the change is allowlist-bounded to what the UI disclosed, never
+            # exceeds it, is logged, and is reported back.
+            if req.expand_scope_assets:
+                allow = {str(a).strip().lower() for a in req.expand_scope_assets if str(a).strip()}
+                # Reject set is computed against the RAW scope (no single-target fallback self-auth),
+                # so the alphabetically-first accepted asset on an unconfigured scope isn't hidden
+                # from the set, left unpersisted, and then eliminated by the rebuilt (enforced) gate.
+                base_gate = ScopeGate.from_engagement(eng["scope_json"], "")
+                reject = sorted({v for v in (hosts | ips)
+                                 if v.lower() in allow and not base_gate.allows(v)})
+                if reject:
+                    new_scope_json, scope_added_assets = _expand_scope(
+                        conn, req.engagement_id, eng["scope_json"], reject)
+                    if scope_added_assets:
+                        gate = ScopeGate.from_engagement(new_scope_json, fallback)
+                        warnings.append(
+                            f"{len(scope_added_assets)} out-of-scope asset(s) added to the "
+                            f"engagement scope: {', '.join(scope_added_assets)}")
+                        log.warning("Parser import EXPANDED scope for %s: +%d asset(s): %s",
+                                    req.engagement_id, len(scope_added_assets), scope_added_assets)
             for n in funnel.nodes.values():
                 if n.alive and n.stage == Stage.SEED and not gate.allows(n.value):
                     n.eliminate(Stage.SEED, "out of scope")
@@ -1105,13 +1184,14 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
                         f"use Link to Chat / the parser report.")
 
     log.info("Parser import to engagement %s: +%d hosts (%d web), +%d ports, findings +%d (%d new), "
-             "%d out-of-scope, %d intel skipped",
+             "%d out-of-scope, %d scope-added, %d intel skipped",
              req.engagement_id, hosts_added, web_added, ports_added, findings_added, findings_new,
-             out_of_scope, skipped_intel)
+             out_of_scope, len(scope_added_assets), skipped_intel)
     return ImportToEngagementResult(
         hosts_added=hosts_added, web_added=web_added, ports_added=ports_added,
         findings_added=findings_added, findings_new=findings_new, skipped_intel=skipped_intel,
-        out_of_scope=out_of_scope, scope_enforced=gate.enforced, warnings=warnings)
+        out_of_scope=out_of_scope, scope_added=len(scope_added_assets),
+        scope_added_assets=scope_added_assets, scope_enforced=gate.enforced, warnings=warnings)
 
 
 @router.post("/report", response_class=HTMLResponse)

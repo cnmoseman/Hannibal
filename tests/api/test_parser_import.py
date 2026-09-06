@@ -66,6 +66,19 @@ def client(tmp_path):
     return TestClient(app)
 
 
+@pytest.fixture
+def client_noscope(tmp_path):
+    """Engagement with an UNCONFIGURED (empty) scope — fail-closed until expanded."""
+    database.init_db(str(tmp_path / "t.db"))
+    with database.get_conn() as c:
+        c.execute(
+            "INSERT INTO engagements (id, name, scope_json, status, created_at, updated_at) "
+            "VALUES ('e1','t','{}','active','now','now')")
+    app = FastAPI()
+    app.include_router(parser_route.router)
+    return TestClient(app)
+
+
 def _post(client, result, engagement_id="e1"):
     return client.post("/api/parser/import-to-engagement",
                        json={"engagement_id": engagement_id, "result": result})
@@ -287,6 +300,92 @@ def test_ai_out_of_scope_candidate_dropped(client):
     assert body["out_of_scope"] == 1
     assert body["findings_new"] == 0                # network finding for OOS host dropped
     assert not load_funnel("e1").nodes["8.8.8.8"].alive
+
+
+def _post_expand(client, result, assets, engagement_id="e1"):
+    return client.post("/api/parser/import-to-engagement",
+                       json={"engagement_id": engagement_id, "result": result,
+                             "expand_scope_assets": assets})
+
+
+def _scope(engagement_id="e1") -> dict:
+    with database.get_conn() as c:
+        return json.loads(c.execute(
+            "SELECT scope_json FROM engagements WHERE id=?", (engagement_id,)).fetchone()["scope_json"])
+
+
+def test_ai_expand_scope_accepts_out_of_scope_ip(client):
+    # An accepted out-of-scope IP is ADDED to scope + imported, not dropped.
+    tgt = {"name": "8.8.8.8", "type": "host", "tags": [], "reasons": [],
+           "ports": [{"port": 443, "proto": "tcp", "service": "https", "product": "", "version": ""}],
+           "findings": [{"asset": "8.8.8.8", "title": "Public admin", "severity": "high",
+                         "category": "exposure"}]}
+    body = _post_expand(client, _ai_result(tgt), ["8.8.8.8"]).json()
+    assert body["scope_added"] == 1
+    assert body["scope_added_assets"] == ["8.8.8.8"]
+    assert body["out_of_scope"] == 0            # accepted, not eliminated
+    assert body["hosts_added"] == 1
+    assert body["findings_new"] == 1            # its network finding is kept now, not dropped
+    assert load_funnel("e1").nodes["8.8.8.8"].alive
+    assert "8.8.8.8" in _scope().get("ips", [])   # persisted to scope
+
+
+def test_ai_expand_scope_adds_hostname_to_domains(client):
+    tgt = {"name": "evil.attacker.net", "type": "host", "tags": [], "reasons": [],
+           "data": {"os": "Linux"}}
+    body = _post_expand(client, _ai_result(tgt), ["evil.attacker.net"]).json()
+    assert body["scope_added"] == 1
+    assert "evil.attacker.net" in _scope().get("domains", [])
+    # A subsequent normal import (no expand) now sees it as in-scope.
+    again = _post(client, _ai_result(tgt)).json()
+    assert again["out_of_scope"] == 0
+
+
+def test_ai_expand_scope_is_allowlist_bounded(client):
+    # ONLY assets in the allowlist are added, even if others in the batch are out of scope.
+    a = {"name": "1.2.3.4", "type": "host", "tags": [], "reasons": [], "data": {"os": "L"}}
+    b = {"name": "5.6.7.8", "type": "host", "tags": [], "reasons": [], "data": {"os": "L"}}
+    body = _post_expand(client, _ai_result(a, b), ["1.2.3.4"]).json()   # only a accepted
+    assert body["scope_added"] == 1 and body["scope_added_assets"] == ["1.2.3.4"]
+    assert body["out_of_scope"] == 1            # b not in allowlist → dropped
+    assert "1.2.3.4" in _scope().get("ips", []) and "5.6.7.8" not in _scope().get("ips", [])
+
+
+def test_ai_expand_scope_leaves_in_scope_untouched(client):
+    # An in-scope target must NOT be added to scope even when named in the allowlist.
+    before = _scope()
+    tgt = {"name": "10.0.0.5", "type": "host", "tags": [], "reasons": [],
+           "ports": [{"port": 80, "proto": "tcp", "service": "http", "product": "", "version": ""}]}
+    body = _post_expand(client, _ai_result(tgt), ["10.0.0.5"]).json()
+    assert body["scope_added"] == 0
+    assert _scope().get("ips", []) == before.get("ips", [])
+
+
+def test_ai_expand_scope_rejects_wildcard_hostname(client):
+    # A web-endpoint whose cleaned host is a wildcard must NOT widen scope to a whole suffix.
+    tgt = {"name": "https://*.attacker.net/", "type": "web-endpoint", "tags": [], "reasons": [],
+           "findings": [{"asset": "*.attacker.net", "title": "x", "severity": "high",
+                         "category": "exposure"}]}
+    body = _post_expand(client, _ai_result(tgt), ["*.attacker.net"]).json()
+    assert body["scope_added"] == 0
+    assert "*.attacker.net" not in _scope().get("domains", [])
+
+
+def test_ai_expand_scope_unconfigured_persists_all_accepted(client_noscope):
+    # Regression: on an UNCONFIGURED (fail-closed) scope, BOTH accepted hosts must be persisted +
+    # imported — the single-target fallback self-auth must not hide the alphabetically-first one.
+    a = {"name": "a.example.net", "type": "host", "tags": [], "reasons": [], "data": {"os": "L"}}
+    b = {"name": "b.example.net", "type": "host", "tags": [], "reasons": [], "data": {"os": "L"}}
+    body = client_noscope.post("/api/parser/import-to-engagement",
+        json={"engagement_id": "e1", "result": _ai_result(a, b),
+              "expand_scope_assets": ["a.example.net", "b.example.net"]}).json()
+    assert body["scope_added"] == 2
+    assert set(body["scope_added_assets"]) == {"a.example.net", "b.example.net"}
+    assert body["out_of_scope"] == 0
+    nodes = load_funnel("e1").nodes
+    assert nodes["a.example.net"].alive and nodes["b.example.net"].alive
+    dom = _scope().get("domains", [])
+    assert "a.example.net" in dom and "b.example.net" in dom
 
 
 def test_ai_import_is_idempotent(client):

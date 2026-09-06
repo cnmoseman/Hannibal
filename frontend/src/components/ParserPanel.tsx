@@ -315,10 +315,11 @@ export function ParserPanel({ engagement }: Props) {
   };
 
   // Commit only the operator-approved (and edited) candidates through the normal import path.
-  const commitAi = (edited: ParseResult) => {
+  // expandScopeAssets = the exact out-of-scope assets the operator accepted → added to the scope.
+  const commitAi = (edited: ParseResult, expandScopeAssets: string[]) => {
     if (!engagement || importBusy) return;
     setImportBusy(true); setImportError(null); setImported(null);
-    importParserToEngagement(engagement.id, edited)
+    importParserToEngagement(engagement.id, edited, expandScopeAssets)
       .then(res => { setImported(res); setAiResult(null); })   // clear review → show IMPORT STATUS
       .catch(e => setImportError(e instanceof Error ? e.message : String(e)))
       .finally(() => setImportBusy(false));
@@ -585,6 +586,7 @@ export function ParserPanel({ engagement }: Props) {
           {imported && (
             <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--green)', marginTop: (gwBusy || gwResult || gwError || ptResult || osintResult) ? 8 : 0 }}>
               ✓ Imported {imported.hosts_added + imported.web_added} host{imported.hosts_added + imported.web_added === 1 ? '' : 's'}{imported.web_added > 0 ? ` (${imported.web_added} web)` : ''} · {imported.ports_added} port{imported.ports_added === 1 ? '' : 's'} → Active funnel · {imported.findings_new} new finding{imported.findings_new === 1 ? '' : 's'} → Findings
+              {imported.scope_added > 0 && <span style={{ color: 'var(--yellow)' }}>{' · '}{imported.scope_added} asset{imported.scope_added === 1 ? '' : 's'} added to scope</span>}
               {imported.out_of_scope > 0 && <span style={{ color: 'var(--text-muted)' }}>{' · '}{imported.out_of_scope} out-of-scope skipped</span>}
               {imported.skipped_intel > 0 && <span style={{ color: 'var(--text-muted)' }}>{' · '}{imported.skipped_intel} identity/AD target{imported.skipped_intel === 1 ? '' : 's'} kept as chat intel</span>}
               {imported.warnings.map((w, i) => (
