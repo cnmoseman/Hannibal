@@ -115,6 +115,13 @@ def _node_dict(n) -> dict:
               "duplicate_of", "fingerprints", "os", "notes", "fuzz", "ferox", "fuzz_shots"):
         if k in n.data:
             d[k] = n.data[k]
+    # Structured L4 open ports (from a live nmap scan OR a parser import) — the {port, proto,
+    # service, product, version} shape. Surfaced so the frontend can show the actual port numbers
+    # on funnel load / reload (previously only the transient live-scan stream carried them, so an
+    # imported or reloaded host showed "port scan" with no numbers).
+    open_ports = n.data.get("open_ports")
+    if isinstance(open_ports, list) and open_ports:
+        d["open_ports"] = open_ports
     # Responding web ports (host-node + port-children): each a light summary for a sub-row.
     ports = n.data.get("ports")
     if isinstance(ports, list) and len(ports) > 1:     # only surface when there's >1 (else it's just the primary)

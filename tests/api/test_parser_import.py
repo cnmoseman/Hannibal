@@ -94,9 +94,12 @@ def test_import_seeds_funnel_and_findings(client):
     assert ports[445]["version"] == "4.6.2"
     assert "nmap" in node.data["scans"]
     assert node.data["scans"]["nmap"]["exit_code"] == 0
-    # _node_dict exposes scanned_tools so the Active tab renders the Ports row.
+    # _node_dict exposes scanned_tools AND the structured open_ports so the Active tab renders the
+    # Ports row with the actual port numbers (not just "port scan").
     from src.api.routes.active_funnel import _node_dict
-    assert "nmap" in _node_dict(node)["scanned_tools"]
+    nd = _node_dict(node)
+    assert "nmap" in nd["scanned_tools"]
+    assert {p["port"] for p in nd["open_ports"]} == {445, 80}
 
     # Findings: 2, active + unpromoted, source 'import', severity/cvss/cve parsed.
     findings = findings_store.list_findings("e1", active_only=True)

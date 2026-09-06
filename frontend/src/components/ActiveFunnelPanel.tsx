@@ -740,8 +740,12 @@ function funnelActivity(n: FunnelNode): { stage: string; tool: string; detail: s
     const fps = [...(n.fingerprints?.map(f => f.product) ?? []), ...(n.technologies ?? [])];
     out.push({ stage: 'Fingerprint', tool: 'whatweb / httpx', detail: `→ ${n.server || fps.slice(0, 4).join(', ') || 'fingerprinted'}` });
   }
-  if ((n.scanned_tools ?? []).includes('nmap') || (n.ports?.length ?? 0) > 0) {
-    const ports = (n.ports ?? []).map(p => p.port).join(', ');
+  if ((n.scanned_tools ?? []).includes('nmap') || (n.open_ports?.length ?? 0) > 0 || (n.ports?.length ?? 0) > 0) {
+    // Prefer the structured L4 open ports (nmap/masscan/import) for the actual numbers; fall back
+    // to responding web ports.
+    const op = (n.open_ports ?? []).map(p => `${p.port}/${p.proto ?? 'tcp'}`);
+    const wp = (n.ports ?? []).map(p => String(p.port));
+    const ports = (op.length ? op : wp).join(', ');
     out.push({ stage: 'Ports', tool: 'nmap', detail: ports ? `→ ${ports}` : '→ port scan' });
   }
   if (n.shodan) {

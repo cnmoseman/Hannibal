@@ -634,6 +634,8 @@ export interface FunnelNode {
   screenshot?: string; score?: number; os?: string; notes?: string;
   // Responding web ports beyond the primary (host-node + port-children); each renders as a sub-row.
   ports?: { port: number; scheme: string; http_status?: number; title?: string; server?: string; screenshot?: string }[];
+  // Structured L4 open ports from a live nmap scan OR a parser import ({port, proto, service, …}).
+  open_ports?: { port: number; proto?: string; service?: string; product?: string; version?: string }[];
   score_breakdown?: { key: string; bucket: string; points: number; desc: string }[];  // EASM signals behind the score
   technologies?: string[];                                 // gowitness browser-detected stack
   operator_type?: string;                                  // operator's manual site-type label (always wins)
