@@ -21,6 +21,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
+from src.database import Error as _DB_ERR   # union of stdlib + sqlcipher3 DB errors (see src.database)
+
 from src.rag.sanitize import sanitize_ingested
 
 log = logging.getLogger(__name__)
@@ -342,7 +344,7 @@ def ingest_engagement(engagement_id: str, conn: Optional[sqlite3.Connection] = N
                    chunks_from_audit_log, chunks_from_findings, chunks_from_funnel_nodes):
             try:
                 chunks.extend(fn(c, engagement_id))
-            except sqlite3.Error as exc:
+            except _DB_ERR as exc:   # driver-agnostic (stdlib OR sqlcipher3) — see src.database
                 log.warning("intel ingest %s failed: %s", fn.__name__, exc)
         return chunks
 

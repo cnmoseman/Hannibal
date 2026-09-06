@@ -14,6 +14,8 @@ import os
 import sqlite3
 import threading
 from dataclasses import dataclass
+
+from src.database import Error as _DB_ERR   # union of stdlib + sqlcipher3 DB errors (see src.database)
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
@@ -227,7 +229,7 @@ def _source_max_mtime(conn: sqlite3.Connection, engagement_id: str) -> str:
             row = conn.execute(
                 f"SELECT MAX({col}) FROM {table} WHERE engagement_id=?", (engagement_id,),
             ).fetchone()
-        except sqlite3.Error:
+        except _DB_ERR:   # driver-agnostic (stdlib OR sqlcipher3) — see src.database
             continue
         v = row[0] if row else None
         if v and v > best:

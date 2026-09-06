@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import sqlite3
 import uuid
 from datetime import datetime, timezone
 
@@ -15,7 +14,7 @@ from src.api.models import (
     EngagementResponse,
     UpdateEngagementRequest,
 )
-from src.database import get_conn
+from src.database import get_conn, IntegrityError
 from src.safeguards import phishing_gate
 
 log = logging.getLogger(__name__)
@@ -91,7 +90,7 @@ def create_engagement(req: CreateEngagementRequest):
                         (eid, req.name, req.description, scope_json, ts, ts),
                     )
                     break
-                except sqlite3.IntegrityError:
+                except IntegrityError:   # driver-agnostic (stdlib OR sqlcipher3) — see src.database
                     pass  # lost the race for this id; fall through to the next suffix
             eid = f"{base}-{n}"
         else:

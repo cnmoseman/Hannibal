@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+
+from src.database import Error as _DB_ERR   # union of stdlib + sqlcipher3 DB errors (see src.database)
 from pathlib import Path
 from typing import Any, Optional
 
@@ -200,7 +202,7 @@ def build_digest(engagement_id: str, conn: Optional[sqlite3.Connection] = None,
         for section in _SECTIONS:
             try:
                 lines.extend(section(c, engagement_id))
-            except sqlite3.Error as exc:  # a section is best-effort; never sink the digest
+            except _DB_ERR as exc:  # a section is best-effort; never sink the digest (driver-agnostic)
                 log.warning("digest section %s failed: %s", section.__name__, exc)
         try:
             lines.extend(_parser_section(engagement_id, base_dir))

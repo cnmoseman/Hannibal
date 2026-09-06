@@ -51,6 +51,16 @@ _VERIFIER_MARKER = "hannibal-vault-v1"
 # In-memory, per-process passphrase set by unlocking. NEVER persisted to disk.
 _session_passphrase: Optional[str] = None
 
+# ── Database encryption (SQLCipher) ───────────────────────────────────────────
+# When `data/.db_salt` exists, hannibal.db is a SQLCipher-encrypted store keyed by a raw key
+# derived from the SAME operator passphrase (one passphrase, two derived keys: the per-file Fernet
+# key for credential blobs, and this stable-salt raw key for the whole DB). The salt is stable (not
+# per-write) so every fresh connection re-derives the identical key. The derived 64-hex key is
+# CACHED in memory (scrypt is ~tens of ms — far too slow to run on every get_conn) and dropped on
+# lock. The DB key never touches disk; only the salt does.
+_DB_SALT = Path("./data/.db_salt")
+_db_key_hex_cache: Optional[str] = None
+
 
 class SecretsError(RuntimeError):
     """Raised when encryption/decryption can't proceed (locked/missing/incorrect passphrase)."""
@@ -61,12 +71,14 @@ def set_session_passphrase(passphrase: str) -> None:
     """Hold `passphrase` in memory for this process. Empty clears it."""
     global _session_passphrase
     _session_passphrase = (passphrase or "").strip() or None
+    clear_db_key()   # a new passphrase invalidates any cached DB key; re-derived on next use
 
 
 def clear_session_passphrase() -> None:
-    """Lock the vault: drop the in-memory passphrase."""
+    """Lock the vault: drop the in-memory passphrase (and the cached DB key)."""
     global _session_passphrase
     _session_passphrase = None
+    clear_db_key()
 
 
 def _current_passphrase() -> Optional[str]:
@@ -90,6 +102,60 @@ def _passphrase() -> str:
             f"Vault is locked — unlock with the operator passphrase or set {_SECRET_ENV}."
         )
     return pw
+
+
+# ── Database encryption key (SQLCipher raw key derived from the passphrase) ────
+def db_encryption_enabled() -> bool:
+    """True once hannibal.db has been switched to a SQLCipher-encrypted store (the salt exists).
+    When False, the DB is plaintext and get_conn/init_db behave exactly as before encryption."""
+    return _DB_SALT.exists()
+
+
+def enable_db_encryption() -> None:
+    """Create the stable DB-encryption salt (idempotent, 0600). After this, hannibal.db is keyed
+    by db_key_hex() and a passphrase is required to open it. Tied to the one-passphrase invariant:
+    refuses to arm encryption unless the vault verifier exists, so a stray salt can't brick a DB
+    that has no established passphrase."""
+    if _DB_SALT.exists():
+        return
+    if not is_initialized():
+        raise SecretsError("cannot enable DB encryption before a vault passphrase is established")
+    _DB_SALT.parent.mkdir(parents=True, exist_ok=True)
+    _DB_SALT.write_bytes(os.urandom(_SALT_BYTES))
+    try:
+        _DB_SALT.chmod(stat.S_IRUSR | stat.S_IWUSR)   # 0600; best-effort on non-POSIX
+    except OSError:
+        pass
+
+
+def db_key_hex() -> str:
+    """The 64-hex SQLCipher raw key = scrypt(passphrase, stable db-salt). Cached in memory after
+    the first derive (scrypt is deliberately slow); fail-closed when the vault is locked."""
+    global _db_key_hex_cache
+    if _db_key_hex_cache:
+        return _db_key_hex_cache
+    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+    if not _DB_SALT.exists():
+        raise SecretsError("DB encryption is not enabled (no salt) — call enable_db_encryption first")
+    pw = _passphrase()   # raises SecretsError when locked
+    kdf = Scrypt(salt=_DB_SALT.read_bytes(), length=32, n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P)
+    _db_key_hex_cache = kdf.derive(pw.encode("utf-8")).hex()
+    return _db_key_hex_cache
+
+
+def set_db_key() -> None:
+    """Prime the DB-key cache at unlock time so the ~tens-of-ms scrypt runs once here, not on the
+    first (latency-sensitive) get_conn. No-op when encryption is off or the vault is locked."""
+    clear_db_key()
+    if db_encryption_enabled() and secret_available():
+        db_key_hex()
+
+
+def clear_db_key() -> None:
+    """Drop the cached DB key (on lock or passphrase change). The next get_conn re-derives it."""
+    global _db_key_hex_cache
+    _db_key_hex_cache = None
 
 
 # ── Vault init / unlock (verifier-backed) ─────────────────────────────────────

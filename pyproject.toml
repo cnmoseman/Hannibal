@@ -33,6 +33,7 @@ dependencies = [
     "pillow>=12.3.0",
     "ijson>=3.5.1",
     "dnspython>=2.6",   # CNAME resolution for dangling-CNAME takeover detection (was best-effort/degraded)
+    "sqlcipher3-binary>=0.5.0",   # at-rest encryption of hannibal.db (bundled SQLCipher 4, no system libsqlcipher)
 ]
 
 [project.scripts]

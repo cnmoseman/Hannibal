@@ -1,12 +1,50 @@
-"""SQLite schema initialization and connection management."""
+"""SQLite schema initialization and connection management.
+
+hannibal.db is opened through SQLCipher (`sqlcipher3`) so it can be encrypted at rest under the
+operator passphrase. Encryption is DORMANT until enabled (secrets.enable_db_encryption creates the
+salt): with no salt the DB is a plain SQLite file and this module behaves exactly as before. Once
+enabled, every connection is keyed with a raw key derived from the passphrase; when the vault is
+locked, get_conn raises DatabaseLocked (mapped to a 503 by the API) instead of opening the DB.
+"""
 from __future__ import annotations
 
-import sqlite3
+import os
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
 
+import sqlite3 as _std                  # stdlib driver — used for the plaintext (encryption-off) DB
+try:                                    # bundled SQLCipher 4 build; a drop-in DBAPI (Row, executescript…)
+    import sqlcipher3.dbapi2 as _cipher
+except ImportError:                     # pragma: no cover - keeps the DB usable (unencrypted) if the wheel is absent
+    _cipher = None
+
+# get_conn() opens the PLAINTEXT DB with the stdlib driver (so with encryption off nothing changes,
+# down to the exception classes) and the ENCRYPTED DB with sqlcipher3. The two drivers have DISJOINT
+# exception hierarchies, so code that catches DB errors around a get_conn() connection must catch
+# THESE unions — imported as `from src.database import IntegrityError` — not `sqlite3.IntegrityError`,
+# or the catch silently stops matching once the DB is encrypted.
+def _exc(name: str) -> tuple:
+    types = [getattr(_std, name)]
+    if _cipher is not None:
+        types.append(getattr(_cipher, name))
+    return tuple(dict.fromkeys(types))   # de-dupe when sqlcipher3 is absent (both are _std)
+
+
+Error = _exc("Error")
+DatabaseError = _exc("DatabaseError")
+IntegrityError = _exc("IntegrityError")
+OperationalError = _exc("OperationalError")
+
 _db_path: str = "./hannibal.db"
+
+
+class DatabaseLocked(RuntimeError):
+    """Raised by get_conn/init_db when DB encryption is enabled but the vault is locked.
+
+    The boot-wiring layer maps this to a 503 {"code":"vault_locked"} so every data route fails
+    closed until the operator unlocks (the 218 get_conn call sites never each need their own guard).
+    Dormant while encryption is off (no salt) — get_conn never raises it in the default state."""
 
 # Anchor for relative DB/store paths: the repo root (this file is <repo>/src/database.py).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -297,9 +335,85 @@ def init_db(path: str = "./hannibal.db") -> None:
     global _db_path
     _db_path = anchor_path(path)              # repo-root-anchored so a restart never forks the store
     Path(_db_path).parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(_db_path) as conn:
+
+    from src.safeguards import secrets
+    keyed = secrets.db_encryption_enabled()
+    key_hex = None
+    if keyed:
+        if not secrets.secret_available():
+            raise DatabaseLocked("cannot initialize the encrypted database while the vault is locked")
+        if _cipher is None:
+            raise RuntimeError("DB encryption is enabled but the sqlcipher3 driver is not installed")
+        key_hex = secrets.db_key_hex()
+        _migrate_plaintext_if_needed(_db_path, key_hex)   # one-time encrypt of a legacy plaintext DB
+
+    driver = _cipher if keyed else _std
+    conn = driver.connect(_db_path)
+    try:
+        if key_hex:
+            _apply_key(conn, key_hex)
         conn.executescript(SCHEMA)
         _migrate(conn)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _migrate_plaintext_if_needed(path: str, key_hex: str) -> None:
+    """When DB encryption is enabled but hannibal.db is still a legacy PLAINTEXT file, encrypt it
+    in place with SQLCipher — atomically and crash-safely. The plaintext is never mutated until the
+    keyed copy is fully exported+fsynced; the old plaintext is kept as <path>.pre-encrypt.bak (SHRED
+    IT after verifying). Only ever runs when encryption is enabled, so it always uses sqlcipher3."""
+    tmp = path + ".enc.tmp"
+
+    # Recover an interrupted final swap: a crash BETWEEN the two os.replace calls below leaves the
+    # main file gone but a complete (fsynced) keyed copy at .enc.tmp — finish the swap, don't boot
+    # empty. (A crash BEFORE the first replace leaves a partial .enc.tmp AND the intact main file;
+    # that case is handled by removing the stale tmp before a fresh export, further down.)
+    if not os.path.exists(path) and os.path.exists(tmp):
+        os.replace(tmp, path)
+
+    if not os.path.exists(path) or os.path.getsize(path) == 0:
+        return                                            # fresh DB — nothing to migrate
+
+    # Already keyed with our key? Then no migration.
+    probe = _cipher.connect(path)
+    try:
+        _apply_key(probe, key_hex)
+        probe.execute("SELECT count(*) FROM sqlite_master")
+        return
+    except _cipher.DatabaseError:
+        pass
+    finally:
+        probe.close()
+
+    # Not keyed — is it plaintext (readable unkeyed via the sqlcipher3 driver)?
+    src = _cipher.connect(path)
+    try:
+        src.execute("SELECT count(*) FROM sqlite_master")   # succeeds only for a plaintext DB
+    except _cipher.DatabaseError as exc:
+        src.close()
+        raise _cipher.DatabaseError(
+            f"{path} is neither readable with the current key nor plaintext — wrong passphrase "
+            f"or a foreign/corrupt DB; refusing to migrate") from exc
+
+    if os.path.exists(tmp):
+        os.remove(tmp)                                     # drop a partial tmp from a pre-replace crash
+    tmp_sql = tmp.replace("'", "''")                       # escape for the ATTACH string literal
+    try:
+        src.execute("PRAGMA wal_checkpoint(TRUNCATE)")      # flush WAL into the main file first
+        src.execute(f"ATTACH DATABASE '{tmp_sql}' AS enc KEY \"x'{key_hex}'\"")
+        src.execute("SELECT sqlcipher_export('enc')")
+        src.execute("DETACH DATABASE enc")
+    finally:
+        src.close()
+    fd = os.open(tmp, os.O_RDONLY)                          # durability: the keyed copy is on disk
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(path, path + ".pre-encrypt.bak")            # keep the plaintext aside (shred after verify)
+    os.replace(tmp, path)                                   # atomic swap into place (same filesystem)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -372,20 +486,41 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("ALTER TABLE active_funnel_state ADD COLUMN total_blocks INTEGER NOT NULL DEFAULT 0")
 
 
+def _apply_key(conn, key_hex: str) -> None:
+    """PRAGMA key must be the FIRST statement on a keyed connection, before any other access."""
+    conn.execute(f"PRAGMA key = \"x'{key_hex}'\"")
+
+
 @contextmanager
-def get_conn() -> Generator[sqlite3.Connection, None, None]:
-    conn = sqlite3.connect(_db_path, check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    # Wait up to 30s for the single WAL writer instead of the 5s default, so a burst of
-    # concurrent writes (background funnel/autopilot tasks + request handlers) doesn't
-    # raise "database is locked" and 500 the request / crash the task.
-    conn.execute("PRAGMA busy_timeout=30000")
+def get_conn() -> Generator["_std.Connection", None, None]:
+    from src.safeguards import secrets
+
+    keyed = secrets.db_encryption_enabled()
+    if keyed and not secrets.secret_available():
+        # Fail closed BEFORE opening a handle — never touch the ciphertext without the key.
+        raise DatabaseLocked("vault is locked — unlock to access the database")
+    if keyed and _cipher is None:
+        raise RuntimeError("DB encryption is enabled but the sqlcipher3 driver is not installed")
+    driver = _cipher if keyed else _std   # plaintext → stdlib (byte-identical), encrypted → sqlcipher3
+    key_hex = secrets.db_key_hex() if keyed else None
+
+    conn = driver.connect(_db_path, check_same_thread=False)
     try:
+        if key_hex:
+            _apply_key(conn, key_hex)     # first, before any other statement
+        conn.row_factory = driver.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        # Wait up to 30s for the single WAL writer instead of the 5s default, so a burst of
+        # concurrent writes (background funnel/autopilot tasks + request handlers) doesn't
+        # raise "database is locked" and 500 the request / crash the task.
+        conn.execute("PRAGMA busy_timeout=30000")
         yield conn
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
         conn.close()
