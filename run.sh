@@ -29,9 +29,14 @@ _auth_off() {
 _open_url() {
   local url="$1"
   if grep -qi microsoft /proc/version 2>/dev/null; then
+    # WSL → Windows default browser. NOTE: `explorer.exe <url>` is UNRELIABLE — launched from a
+    # WSL-path CWD it ignores the URL and opens a File Explorer window instead. So prefer wslview,
+    # then PowerShell Start-Process (CWD-independent, opens the default browser), then a cmd.exe
+    # `start` run from a Windows CWD; bare explorer.exe is only a last resort.
     if command -v wslview >/dev/null 2>&1; then wslview "$url"
-    elif command -v explorer.exe >/dev/null 2>&1; then explorer.exe "$url"
-    else cmd.exe /c start "" "$url"; fi
+    elif command -v powershell.exe >/dev/null 2>&1; then powershell.exe -NoProfile -Command "Start-Process '$url'"
+    elif command -v cmd.exe >/dev/null 2>&1; then ( cd /mnt/c 2>/dev/null && cmd.exe /c start "" "$url" )
+    else explorer.exe "$url"; fi
   elif command -v xdg-open >/dev/null 2>&1 && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
     xdg-open "$url"
   elif command -v open >/dev/null 2>&1; then
