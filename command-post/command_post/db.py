@@ -39,6 +39,8 @@ from core import operator_audit as operator_audit_mod
 from core.audit_chain import AuditEntry
 from core.fingerprint import AggFinding
 
+from . import crypto
+
 _log = logging.getLogger(__name__)
 
 
@@ -297,6 +299,10 @@ def _engagement_advisory_key(engagement_id: str) -> int:
 class PgStore:
     """Postgres-backed store with MemoryStore's exact interface."""
 
+    # Blob-encryption DEK default (class-level) so instances built via __new__ (fake-pool tests)
+    # and any pre-create_app construction resolve self._dek to None = encryption off / pass-through.
+    _dek: Any = None
+
     def __init__(self, dsn: str, max_connections: int = 10) -> None:
         # Lazy driver import — never at module load (pure-core tests need none).
         import psycopg
@@ -316,6 +322,9 @@ class PgStore:
         # Off-box audit mirror sink; wired by create_app after the sink is built. None
         # means mirroring is disabled — PgStore behaves exactly as before.
         self.mirror: Any = None
+        # Blob-encryption DEK; wired by create_app (dek_client.load). None means encryption is
+        # off, and crypto.wrap_*/unwrap_* pass through — PgStore behaves exactly as before.
+        self._dek: Any = None
 
     # -- low-level (pooled connection per op, reconnect-on-drop) --------------
     def _json(self, obj: Any):
@@ -803,8 +812,15 @@ class PgStore:
                  "reported_by, first_seen, last_seen, data, data_operator, promoted, "
                  "withdrawn_by, withdrawn, lead_withdrawn, withdrawn_reason, withdrawn_at")
 
-    @staticmethod
-    def _row_to_agg(r: dict) -> AggFinding:
+    def _row_to_agg(self, r: dict) -> AggFinding:
+        # Per-row isolation: a single undecryptable blob (wrong/rotated DEK, or reads while the DEK
+        # is unavailable) degrades to empty detail + a log line, never a 500 on the whole listing.
+        try:
+            data = crypto.unwrap_json(r["data"], self._dek) or {}
+        except crypto.BlobDecryptError:
+            _log.warning("findings_agg.data undecryptable for %s/%s — showing empty detail",
+                         r.get("engagement_id"), r.get("fingerprint"))
+            data = {}
         return AggFinding(
             engagement_id=r["engagement_id"],
             fingerprint=r["fingerprint"],
@@ -815,7 +831,7 @@ class PgStore:
             reported_by=set(r["reported_by"] or []),
             first_seen=_iso(r["first_seen"]),
             last_seen=_iso(r["last_seen"]),
-            data=r["data"] or {},
+            data=data,
             data_operator=r.get("data_operator") or "",
             promoted=bool(r.get("promoted")),
             withdrawn_by=set(r.get("withdrawn_by") or []),
@@ -894,7 +910,7 @@ class PgStore:
             "  withdrawn_reason = EXCLUDED.withdrawn_reason",
             (agg.engagement_id, agg.fingerprint, agg.source, agg.severity,
              agg.title, agg.asset, sorted(agg.reported_by), agg.first_seen,
-             agg.last_seen, self._json(agg.data), agg.data_operator,
+             agg.last_seen, self._json(crypto.wrap_json(agg.data, self._dek)), agg.data_operator,
              bool(agg.promoted), sorted(agg.withdrawn_by), bool(agg.withdrawn),
              bool(agg.lead_withdrawn), agg.withdrawn_reason,
              (agg.withdrawn_at or None)),
@@ -1005,14 +1021,22 @@ class PgStore:
                 "agent_name, command, target, output, source_ip, exit_code, "
                 "payload_hash, prev_hash, entry_hash")
 
-    @staticmethod
-    def _oa_row(r: dict) -> dict:
+    def _oa_row(self, r: dict) -> dict:
+        # Per-row isolation (see _row_to_agg): an undecryptable output degrades to a marker rather
+        # than 500ing the whole audit listing. The marker won't match the plaintext payload hash, so
+        # verify_operator_chain surfaces the affected row as unverified — a loud, non-fatal signal.
+        try:
+            output = crypto.unwrap_text(r["output"], self._dek) or ""
+        except crypto.BlobDecryptError:
+            _log.warning("operator_audit.output undecryptable for %s/%s seq=%s",
+                         r.get("engagement_id"), r.get("operator_id"), r.get("seq"))
+            output = "[output unavailable: decryption failed]"
         return {
             "engagement_id": r["engagement_id"], "operator_id": r["operator_id"],
             "seq": int(r["seq"]), "fingerprint": r["fingerprint"], "ts": r["ts"] or "",
             "event_type": r["event_type"] or "", "agent_name": r["agent_name"] or "",
             "command": r["command"] or "", "target": r["target"] or "",
-            "output": r["output"] or "", "source_ip": r["source_ip"] or "",
+            "output": output, "source_ip": r["source_ip"] or "",
             "exit_code": r["exit_code"], "payload_hash": r["payload_hash"],
             "prev_hash": r["prev_hash"], "entry_hash": r["entry_hash"],
         }
@@ -1052,7 +1076,8 @@ class PgStore:
                 "RETURNING seq",
                 (r["engagement_id"], r["operator_id"], r["seq"], r["fingerprint"],
                  r.get("ts", ""), r.get("event_type", ""), r.get("agent_name", ""),
-                 r.get("command", ""), r.get("target", ""), r.get("output", ""),
+                 r.get("command", ""), r.get("target", ""),
+                 crypto.wrap_text(r.get("output", ""), self._dek),
                  r.get("source_ip", ""), r.get("exit_code"),
                  r["payload_hash"], r["prev_hash"], r["entry_hash"]))
             if res:

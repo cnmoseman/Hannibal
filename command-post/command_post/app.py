@@ -788,6 +788,15 @@ def _make_mirror() -> Any:
                                  stepca_roots=config.load_stepca_roots())
 
 
+def _make_dek() -> Any:
+    """Load the blob-encryption DEK ONCE at boot, or None when the feature is off (the default,
+    so existing deployments/tests are untouched — crypto then pass-throughs). Raises DEKError if
+    encryption is enabled but the key is missing/wrong size (fail closed, never silent plaintext)."""
+    from . import dek_client
+
+    return dek_client.load()
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -1194,6 +1203,9 @@ def create_app() -> FastAPI:
     mirror = _make_mirror()
     app.state.mirror = mirror
     store.mirror = mirror
+    # Blob-encryption DEK (None when the feature is off). Read once here and cached on the store;
+    # PgStore's read/write anchors pass it to crypto.wrap_*/unwrap_*. Harmless on MemoryStore.
+    store._dek = _make_dek()
     if mirror is not None:
         # Drain any records left in the durable spool by a previous run: a crash/restart
         # after enqueue but before the async flush landed would otherwise leave a scope

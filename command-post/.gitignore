@@ -2,6 +2,8 @@
 .env
 *.env
 !.env.example
+secrets/
+cp_dek
 
 # Certs + CA material (minted by step-ca bootstrap)
 certs/

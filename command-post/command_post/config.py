@@ -286,6 +286,28 @@ def load_stepca_roots() -> bytes:
 
 
 # --------------------------------------------------------------------------- #
+# OPTIONAL at-rest blob encryption. Encrypts two sensitive columns (findings_agg.data
+# jsonb + operator_audit.output text) with a Docker-secret DEK read once at boot.
+# Default OFF: a deployment (and every test) that sets neither var gets pure pass-through,
+# so assert_secure_config and the suite are unaffected. Opt-in requires an EXPLICIT flag
+# (=on) AND a readable 32-byte DEK; a missing/bad DEK while the flag is on fails closed at
+# boot (dek_client), it never silently writes plaintext. This module exposes only the
+# flag + path (a pure env surface); the key BYTES are read in dek_client.py.
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class BlobEncryptionConfig:
+    enabled: bool       # COMMAND_POST_BLOB_ENCRYPTION on/off (explicit opt-in)
+    dek_file: str       # path to the 32-byte DEK secret (Docker secret / 0600 bind-mount)
+
+
+def blob_encryption_config() -> BlobEncryptionConfig:
+    return BlobEncryptionConfig(
+        enabled=_truthy(os.environ.get("COMMAND_POST_BLOB_ENCRYPTION", "")),
+        dek_file=os.environ.get("COMMAND_POST_DEK_FILE", "/run/secrets/cp_dek").strip(),
+    )
+
+
+# --------------------------------------------------------------------------- #
 # CSR-signer sidecar. /v1/enroll forwards CSRs here; the CA credential lives only
 # on that internal service, never on this internet-facing process.
 # --------------------------------------------------------------------------- #

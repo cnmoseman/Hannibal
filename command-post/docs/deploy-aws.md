@@ -346,9 +346,22 @@ cert). After revoking, delete the stale local bundle: `rm -rf ~/operators/<id>`.
   so it invalidates every lead cert at once; there is no per-lead revocation (no CRL/OCSP).
   For several leads who must be revoked independently, mint per-lead leaves and track them the
   way operators are tracked.
-- **Secrets manager** (SSM / Secrets Manager) instead of a plaintext `.env`.
+- **Secrets manager** (SSM / Secrets Manager) instead of a plaintext `.env`. This is also the
+  right long-term home for the blob-encryption DEK below — today it rides the same EBS as `.env`.
+- **Blob encryption at rest (optional).** Encrypts the two sensitive columns — `findings_agg.data`
+  (aggregated finding detail) and `operator_audit.output` (command output) — with AES-256-GCM under
+  a 32-byte DEK read once at boot. The root EBS is already encrypted (§1), which protects the DEK +
+  `pgdata` *on the box*; blob encryption is defense-in-depth for anything that **leaves** the box —
+  `pg_dump`/snapshot copies and any full-column export. (The off-box audit mirror is NOT affected:
+  it carries only chain hashes + metadata, never the `output` field.) It is **opt-in and
+  default-off**; enabling:
+  1. Generate the key: `head -c32 /dev/urandom > secrets/cp_dek && chmod 600 secrets/cp_dek && chown 10001 secrets/cp_dek` (10001 = the app container UID). `secrets/` is git-ignored.
+  2. In `.env` set `CP_BLOB_ENCRYPTION=on`; uncomment the `cp_dek` volume mount in `docker-compose.yml`.
+  3. Recreate the app: `docker compose up -d --build command-post`. It **fails closed** at boot if the flag is on but the DEK is missing or not exactly 32 bytes — it never silently writes plaintext.
+  New rows are encrypted from then on; existing plaintext rows are auto-detected and read back with no migration. **Back the DEK up SEPARATELY from `pgdata`** (and NOT inside the same snapshot) — losing it makes the encrypted rows unrecoverable, and keeping it beside the data buys nothing. **Enabling is a one-way door:** once rows are encrypted, the DEK must remain present to READ them — setting `CP_BLOB_ENCRYPTION=off` (or unmounting the DEK) while encrypted rows exist makes those rows show as undecryptable (empty finding detail / an `[output unavailable]` marker, logged), not plaintext. There is no decrypt-in-place path; keep the DEK mounted.
 - **Backups:** snapshot the `pgdata`, `certs`, `stepca` volumes (losing `stepca`/`certs`
-  means re-issuing the CA + every operator cert).
+  means re-issuing the CA + every operator cert). If blob encryption is on, store the DEK apart
+  from these snapshots.
 - **Atomic push merge (concurrency — "F4"):** the `/v1/push` handler does a non-atomic
   read→merge→write of `store.aggregates` with no per-engagement lock, and the PgStore upsert
   splits `last_seen=GREATEST(...)` from `data/data_operator=EXCLUDED.*`. Two *truly concurrent*
