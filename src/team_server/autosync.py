@@ -23,6 +23,7 @@ import os
 
 from src.config import get_config
 from src.database import get_conn
+from src.safeguards import secrets
 from src.team_server import sync
 
 log = logging.getLogger(__name__)
@@ -143,6 +144,11 @@ async def team_autosync_loop() -> None:
         try:
             cp = get_config().command_post
             interval = _interval_secs(cp)
+            if secrets.db_locked():
+                # Encrypted DB + locked vault: skip the tick (don't crash on a locked store);
+                # resume automatically once the operator unlocks. No-op for a plaintext install.
+                await asyncio.sleep(interval)
+                continue
             if not autosync_disabled() and cp.enabled and getattr(cp, "auto_sync", True) \
                     and cp.base_url and cp.client_cert:
                 await sweep_once(cp)

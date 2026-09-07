@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable, Optional
 
 from src.database import get_conn
+from src.safeguards import secrets
 
 log = logging.getLogger(__name__)
 
@@ -344,6 +345,11 @@ async def scheduler_loop(poll_secs: int = DEFAULT_POLL_SECS) -> None:
     log.info("Rescan scheduler started (poll every %ss)", poll_secs)
     while True:
         try:
+            if secrets.db_locked():
+                # Encrypted DB + locked vault: skip the tick (don't crash on a locked store);
+                # resume automatically once the operator unlocks. No-op for a plaintext install.
+                await asyncio.sleep(poll_secs)
+                continue
             for eid in due_schedules():
                 try:
                     await run_engagement_rescan(eid, trigger="scheduled")

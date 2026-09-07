@@ -8,7 +8,9 @@ locked, get_conn raises DatabaseLocked (mapped to a 503 by the API) instead of o
 """
 from __future__ import annotations
 
+import logging
 import os
+import stat
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generator
@@ -18,6 +20,8 @@ try:                                    # bundled SQLCipher 4 build; a drop-in D
     import sqlcipher3.dbapi2 as _cipher
 except ImportError:                     # pragma: no cover - keeps the DB usable (unencrypted) if the wheel is absent
     _cipher = None
+
+log = logging.getLogger(__name__)
 
 # get_conn() opens the PLAINTEXT DB with the stdlib driver (so with encryption off nothing changes,
 # down to the exception classes) and the ENCRYPTED DB with sqlcipher3. The two drivers have DISJOINT
@@ -37,6 +41,12 @@ IntegrityError = _exc("IntegrityError")
 OperationalError = _exc("OperationalError")
 
 _db_path: str = "./hannibal.db"
+
+# Set True only while the one-time plaintext->encrypted migration is rewriting the file. During that
+# window the salt already exists (so get_conn would pick the keyed driver) but the on-disk file is
+# still plaintext until the atomic swap — so get_conn must fail CLOSED (DatabaseLocked -> 503) rather
+# than open the keyed driver on a plaintext file (which raises a driver DatabaseError -> a 500).
+_migrating: bool = False
 
 
 class DatabaseLocked(RuntimeError):
@@ -345,7 +355,12 @@ def init_db(path: str = "./hannibal.db") -> None:
         if _cipher is None:
             raise RuntimeError("DB encryption is enabled but the sqlcipher3 driver is not installed")
         key_hex = secrets.db_key_hex()
-        _migrate_plaintext_if_needed(_db_path, key_hex)   # one-time encrypt of a legacy plaintext DB
+        global _migrating
+        _migrating = True                                 # fail get_conn closed during the file rewrite
+        try:
+            _migrate_plaintext_if_needed(_db_path, key_hex)   # one-time encrypt of a legacy plaintext DB
+        finally:
+            _migrating = False
 
     driver = _cipher if keyed else _std
     conn = driver.connect(_db_path)
@@ -412,8 +427,18 @@ def _migrate_plaintext_if_needed(path: str, key_hex: str) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-    os.replace(path, path + ".pre-encrypt.bak")            # keep the plaintext aside (shred after verify)
+    bak = path + ".pre-encrypt.bak"
+    os.replace(path, bak)                                  # keep the plaintext aside (shred after verify)
     os.replace(tmp, path)                                   # atomic swap into place (same filesystem)
+    # The .bak is a COMPLETE plaintext copy of the store — it defeats at-rest encryption until it is
+    # shredded. Tighten it to 0600 (os.replace preserved the original's mode, often 0644) and warn
+    # loudly so the operator removes it once the encrypted DB is verified.
+    try:
+        os.chmod(bak, stat.S_IRUSR | stat.S_IWUSR)         # 0600; best-effort on non-POSIX
+    except OSError:
+        pass
+    log.warning("DB encrypted in place; a PLAINTEXT backup remains at %s — verify the encrypted "
+                "store, then SHRED the backup (it defeats at-rest encryption until removed).", bak)
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
@@ -496,8 +521,9 @@ def get_conn() -> Generator["_std.Connection", None, None]:
     from src.safeguards import secrets
 
     keyed = secrets.db_encryption_enabled()
-    if keyed and not secrets.secret_available():
-        # Fail closed BEFORE opening a handle — never touch the ciphertext without the key.
+    if keyed and (_migrating or not secrets.secret_available()):
+        # Fail closed BEFORE opening a handle — never touch the ciphertext without the key, and
+        # never open the keyed driver on the still-plaintext file mid-migration (that would 500).
         raise DatabaseLocked("vault is locked — unlock to access the database")
     if keyed and _cipher is None:
         raise RuntimeError("DB encryption is enabled but the sqlcipher3 driver is not installed")

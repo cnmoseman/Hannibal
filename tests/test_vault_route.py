@@ -3,10 +3,13 @@
 First unlock CREATES the passphrase; later unlocks validate it. The passphrase is
 held in memory only. Covers create → lock → wrong-passphrase → correct unlock.
 """
+import types
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from src import bootstrap, database
 from src.api.routes.settings import router
 from src.safeguards import secrets
 
@@ -17,6 +20,14 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.delenv("HANNIBAL_SECRET", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)          # verifier writes under tmp/data
+    # The unlock route now runs the DB bootstrap on first unlock. Keep these vault-semantics tests
+    # hermetic: point the DB at tmp and keep encryption OFF, so a create-unlock never touches the
+    # real store nor arms SQLCipher (encryption boot-wiring has its own tests in test_boot_wiring).
+    monkeypatch.setenv("HANNIBAL_DISABLE_DB_ENCRYPTION", "1")
+    db = tmp_path / "hannibal.db"
+    monkeypatch.setattr(database, "_db_path", str(db))
+    monkeypatch.setattr(bootstrap, "load_config",
+                        lambda: types.SimpleNamespace(database=types.SimpleNamespace(path=str(db))))
     secrets.clear_session_passphrase()
     llm_secret._applied_envs.clear()
     yield

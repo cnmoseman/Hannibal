@@ -111,6 +111,13 @@ def db_encryption_enabled() -> bool:
     return _DB_SALT.exists()
 
 
+def db_locked() -> bool:
+    """True only when the DB is ENCRYPTED (salt present) AND the vault is locked — i.e. the state
+    in which get_conn/init_db fail closed with DatabaseLocked. False for a plaintext install (no
+    salt), which needs no passphrase, so boot/loops keep working exactly as before encryption."""
+    return db_encryption_enabled() and not secret_available()
+
+
 def enable_db_encryption() -> None:
     """Create the stable DB-encryption salt (idempotent, 0600). After this, hannibal.db is keyed
     by db_key_hex() and a passphrase is required to open it. Tied to the one-passphrase invariant:
@@ -126,6 +133,18 @@ def enable_db_encryption() -> None:
         _DB_SALT.chmod(stat.S_IRUSR | stat.S_IWUSR)   # 0600; best-effort on non-POSIX
     except OSError:
         pass
+
+
+def disable_db_encryption() -> None:
+    """Remove the DB-encryption salt so the store reverts to plaintext handling. ONLY for rolling
+    back an arm that failed before the DB was actually encrypted (e.g. the sqlcipher3 driver is
+    missing, or the in-place migration raised) — never call it on an already-migrated encrypted DB,
+    which would then be unreadable. Drops the cached key too."""
+    try:
+        _DB_SALT.unlink()
+    except FileNotFoundError:
+        pass
+    clear_db_key()
 
 
 def db_key_hex() -> str:

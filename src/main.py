@@ -15,13 +15,13 @@ from dotenv import load_dotenv
 # module reads os.environ. The app never loaded .env before this.
 load_dotenv()
 
-from fastapi import FastAPI, HTTPException, WebSocket
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.config import load_config, get_config
-from src.database import init_db
+from src.database import DatabaseLocked
 from src.safeguards import audit_trail
 from src.tools import registry as tool_registry
 from src.skills import registry as skill_registry
@@ -71,24 +71,6 @@ async def lifespan(app: FastAPI):
     from src.api.auth import ensure_api_token
     ensure_api_token()
 
-    # Initialize database
-    init_db(cfg.database.path)
-    log.info("Database ready: %s", cfg.database.path)
-
-    # First-run bootstrap: a fresh install (empty DB — the DB is gitignored, so every clone
-    # starts blank) gets ONE populated, entirely-fictional demo engagement (Cannae) so the app
-    # isn't a blank slate and the guided tour has real data to ride on. No-ops once any
-    # engagement exists, so it never disturbs a real operator's data. Best-effort — a seed
-    # failure must never stop the server from starting.
-    import sys
-    if "pytest" not in sys.modules:   # never inject demo data into a test run
-        try:
-            from scripts.seed_demo_engagements import ensure_first_run_demo
-            if ensure_first_run_demo():
-                log.info("First run — seeded the Cannae demo engagement (fictional sample data).")
-        except Exception:
-            log.warning("first-run demo seed skipped", exc_info=True)
-
     # Configure audit trail
     audit_trail.configure(cfg.audit.log_file)
     log.info("Audit log: %s", cfg.audit.log_file)
@@ -115,9 +97,6 @@ async def lifespan(app: FastAPI):
     p = get_platform()  # raises RuntimeError if not Linux
     log.info("Platform: %s — tools run natively", p)
 
-    # Seed sample engagement if DB is empty
-    _seed_if_empty()
-
     # Warm the egress-IP cache in the background so the first command's audit row
     # already carries the source IP (no first-hit lookup latency). Best-effort;
     # never blocks startup and silently no-ops if offline.
@@ -142,31 +121,23 @@ async def lifespan(app: FastAPI):
         except Exception:
             log.warning("embedder self-test skipped (error)", exc_info=True)
 
-    # Continuous-monitoring rescan scheduler (W6). DEFAULT-DISABLED per engagement and HARD-OFF
-    # via HANNIBAL_DISABLE_SCHEDULER — an unattended timer that runs loud scans is the biggest
-    # hazard in this wave, so it starts only when neither guard is set. Never blocks startup.
-    _scheduler_task = None
-    if os.getenv("HANNIBAL_DISABLE_SCHEDULER") == "1":
-        log.info("Rescan scheduler disabled (HANNIBAL_DISABLE_SCHEDULER=1)")
-    elif "pytest" not in sys.modules:      # never spin the loop inside a test run
-        from src.scheduler import scheduler_loop
-        _scheduler_task = asyncio.create_task(scheduler_loop())
-
-    # Team Server auto-sync (bidirectional): when the CP connection is enabled + auto_sync is on,
-    # a background loop pushes this instance's findings up and pulls teammates' findings down on a
-    # timer, so the team view stays current with no manual button. HARD-OFF via
-    # HANNIBAL_DISABLE_TEAM_SYNC. No LLM calls, so no token cost. Never blocks startup.
-    _team_sync_task = None
-    if os.getenv("HANNIBAL_DISABLE_TEAM_SYNC") == "1":
-        log.info("Team auto-sync disabled (HANNIBAL_DISABLE_TEAM_SYNC=1)")
-    elif "pytest" not in sys.modules:      # never spin the loop inside a test run
-        from src.team_server.autosync import team_autosync_loop
-        _team_sync_task = asyncio.create_task(team_autosync_loop())
+    # ── At-rest DB encryption boot latch ──────────────────────────────────────────────────────
+    # Everything DB-touching (init_db + the one-time plaintext->encrypted migration, the first-run
+    # seeds, and the DB-reading loops) runs through bootstrap.boot_database, gated on the DB being
+    # reachable. A plaintext install (no salt) is always reachable and boots exactly as before. With
+    # a passphrase in effect (HANNIBAL_SECRET, or a later unlock) encryption is armed by default and
+    # the store migrates in place; an encrypted install with no passphrase boots LOCKED and data
+    # routes return 503 {"code":"vault_locked"} until the operator unlocks. allow_headless is off
+    # under pytest so the suite never auto-creates a vault or arms encryption (init_db still runs).
+    import sys
+    from src import bootstrap
+    await bootstrap.boot_database(app, allow_headless="pytest" not in sys.modules)
 
     log.info("Server ready on http://%s:%d", cfg.server.host, cfg.server.port)
     yield
 
-    for _task in (_scheduler_task, _team_sync_task):
+    for _task in (getattr(app.state, "scheduler_task", None),
+                  getattr(app.state, "team_sync_task", None)):
         if _task is not None:
             _task.cancel()
             try:
@@ -176,40 +147,6 @@ async def lifespan(app: FastAPI):
     tool_registry.stop_watcher()
     skill_registry.stop_watcher()
     log.info("Hannibal shut down")
-
-
-def _seed_if_empty() -> None:
-    """Insert the sample engagement if no engagements exist yet."""
-    from src.database import get_conn
-    import json
-    from datetime import datetime, timezone
-
-    with get_conn() as conn:
-        count = conn.execute("SELECT COUNT(*) FROM engagements").fetchone()[0]
-        if count > 0:
-            return
-
-        eid = "sample-engagement-001"
-        ts = datetime.now(timezone.utc).isoformat()
-        scope = {
-            "cidrs": [],
-            "ips": [],
-            "domains": ["scanme.nmap.org"],
-            "time_window": None,
-            "current_phase": "recon",
-        }
-        conn.execute(
-            """INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 'active', ?, ?)""",
-            (
-                eid,
-                "Sample",
-                "Sample engagement against scanme.nmap.org — the host Nmap provides for authorized scan testing.",
-                json.dumps(scope),
-                ts, ts,
-            ),
-        )
-        log.info("Seeded sample engagement: %s", eid)
 
 
 _access_log_redaction_installed = False
@@ -251,6 +188,14 @@ def create_app() -> FastAPI:
         version="0.1.0",
         lifespan=lifespan,
     )
+
+    # Fail closed when the DB is an encrypted SQLCipher store and the vault is locked: every
+    # get_conn/init_db raises DatabaseLocked (Commit 1), and this one handler turns all of them
+    # into a 503 {"code":"vault_locked"} so the ~55 modules and 200+ call sites need no per-site
+    # guard. The frontend's vault gate keys on this code to prompt for the passphrase.
+    @app.exception_handler(DatabaseLocked)
+    async def _vault_locked_handler(request: Request, exc: DatabaseLocked) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": "locked", "code": "vault_locked"})
 
     # The bundled frontend talks to /api on its own origin (relative URLs), so no
     # cross-origin grant is needed for normal use. Restrict CORS to loopback origins

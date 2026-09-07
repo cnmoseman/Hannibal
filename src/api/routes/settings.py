@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Optional
 
 import yaml
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from src.config import get_config
@@ -539,9 +539,11 @@ async def vault_status() -> VaultStatus:
 
 
 @router.post("/vault/unlock", response_model=VaultStatus)
-async def vault_unlock(body: VaultUnlock) -> VaultStatus:
+async def vault_unlock(body: VaultUnlock, request: Request) -> VaultStatus:
     """Unlock (or, on first run, create) the vault with the operator passphrase.
-    On success, load any persisted LLM key into the environment for this session."""
+    On success, load any persisted LLM key into the environment for this session, arm whole-DB
+    encryption (encrypt-by-default, unless opted out), prime the DB key, and run the DB bootstrap
+    or an in-place migration so the store ends up encrypted with its data preserved."""
     pw = (body.passphrase or "").strip()
     if not pw:
         raise HTTPException(status_code=400, detail="Passphrase must not be empty.")
@@ -551,8 +553,10 @@ async def vault_unlock(body: VaultUnlock) -> VaultStatus:
         else:
             # Upgrade/mismatch guard: if encrypted stores already exist but there is no
             # verifier, a fresh passphrase would orphan them (can never decrypt). Refuse
-            # rather than silently lock the operator out of their existing keys.
-            orphan = [p for p in ("data/credentials.json.enc", "data/llm_key.enc")
+            # rather than silently lock the operator out of their existing keys. The DB salt is
+            # included: an encrypted hannibal.db is keyed off the passphrase, so a fresh one
+            # would make the DB permanently unreadable.
+            orphan = [p for p in ("data/credentials.json.enc", "data/llm_key.enc", "data/.db_salt")
                       if Path(p).exists()]
             if orphan:
                 raise HTTPException(
@@ -568,17 +572,50 @@ async def vault_unlock(body: VaultUnlock) -> VaultStatus:
 
     from src.safeguards import llm_secret
     llm_secret.apply_persisted_llm_key(get_config().llm.api_key_env)
+
+    # Encrypt-by-default: arm encryption (unless opted out), prime the derived DB key, then get the
+    # on-disk store to match. If the DB has not bootstrapped yet this process (booted locked), the
+    # bootstrap's init_db does the create/migration. If it already bootstrapped plaintext this
+    # process and we JUST armed, migrate the store in place now so the next get_conn (keyed) works.
+    # A failure here must NOT leave the vault unlocked-in-memory but the DB unwired/half-armed: roll
+    # back the arm (when safe) and relock, then surface a clear error instead of a bare 500.
+    import asyncio
+
+    from src import bootstrap
+    armed = bootstrap.maybe_arm_encryption()
+    try:
+        secrets.set_db_key()
+        if not getattr(request.app.state, "db_ready", False):
+            if bootstrap.can_bootstrap():
+                await bootstrap.post_unlock_bootstrap(request.app)
+        elif armed:
+            await asyncio.to_thread(bootstrap.run_init_db)   # migrate the already-open plaintext store
+    except Exception:
+        if armed:
+            bootstrap.rollback_arm_if_safe()
+        secrets.clear_session_passphrase()
+        log.error("vault unlock: DB encryption arm/migration failed — reverted to locked", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Could not enable database encryption; reverted to locked. See server logs.")
+
     return VaultStatus(initialized=secrets.is_initialized(),
                        unlocked=secrets.secret_available())
 
 
 @router.post("/vault/lock", response_model=VaultStatus)
-async def vault_lock() -> VaultStatus:
+async def vault_lock(request: Request) -> VaultStatus:
     """Lock the vault: drop the in-memory passphrase AND revoke any vault-injected
     API key from the process environment (the encrypted store stays on disk and
-    returns on the next unlock). Keys from the real env / .env are left untouched."""
+    returns on the next unlock). Keys from the real env / .env are left untouched.
+    On an encrypted DB, checkpoint the WAL on a final keyed connection before the key is dropped."""
+    import asyncio
+
+    from src import bootstrap
     from src.safeguards import llm_secret
+
+    await asyncio.to_thread(bootstrap.checkpoint_on_lock)   # while the key is still in effect
     llm_secret.revoke_applied_keys()
-    secrets.clear_session_passphrase()
+    secrets.clear_session_passphrase()   # also drops the cached DB key
     return VaultStatus(initialized=secrets.is_initialized(),
                        unlocked=secrets.secret_available())
