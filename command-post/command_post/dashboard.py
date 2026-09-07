@@ -149,7 +149,7 @@ _PAGE = r"""<!doctype html>
 <title>COMMΔΠD POST</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
 <style>
   :root {
     --bg-black:#161618; --bg-panel:#1c1c1e; --bg-surface:#242427; --bg-elevated:#2c2c2f;
@@ -163,7 +163,7 @@ _PAGE = r"""<!doctype html>
     --shadow-sm:0 1px 2px rgba(0,0,0,0.32); --shadow:0 6px 22px rgba(0,0,0,0.36);
     --ease-out:cubic-bezier(0.23,1,0.32,1);
     --font-sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Inter','Segoe UI','Helvetica Neue',Arial,sans-serif;
-    --font-mono:'JetBrains Mono','SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
+    --font-mono:'IBM Plex Mono','SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
     --font-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif;
   }
   html[data-mode="light"] {

@@ -108,7 +108,7 @@ def _report_root_css(theme: dict | None) -> str:
         # to hard-set it). Defined here so the full report works without that block.
         f"--purple-dim:color-mix(in srgb,{t['purple']} 72%,{t['muted']});"
         f"--green:{t['green']};--red:{t['red']};--orange:{t['orange']};--yellow:{t['yellow']};--blue:{t['blue']};"
-        "--mono:'JetBrains Mono','Fira Code','Cascadia Code',Consolas,monospace;"
+        "--mono:'IBM Plex Mono','Fira Code','Cascadia Code',Consolas,monospace;"
         "--sans:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}"
     )
 

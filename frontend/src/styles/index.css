@@ -55,7 +55,7 @@
   --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --t-fast: 0.15s;
   --t: 0.26s;
-  --font-mono: 'JetBrains Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
   /* Spacing scale (4px base; 2/6/10 half-steps for dense UI). Design-system foundation:
      migrate inline padding/gap/margin literals onto these. Additive — nothing consumes
