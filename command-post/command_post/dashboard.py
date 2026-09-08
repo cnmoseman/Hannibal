@@ -500,6 +500,16 @@ _PAGE = r"""<!doctype html>
   .audit-cmd{font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary);
     white-space:pre-wrap;word-break:break-word;line-height:1.5;}
   .audit-tgt{font-size:11px;color:var(--text-muted);margin-top:3px;}
+  .audit-table .c-egress{color:var(--text-secondary);font-family:var(--font-mono);font-size:11.5px;white-space:nowrap;padding-top:11px;}
+  /* command output: collapsed by default so the trail stays scannable; expands per row. */
+  .audit-out{margin-top:5px;font-size:11px;}
+  .audit-out>summary{cursor:pointer;color:var(--text-muted);font-family:var(--font-sans);
+    font-size:10px;text-transform:uppercase;letter-spacing:0.05em;user-select:none;list-style:revert;}
+  .audit-out>summary:hover{color:var(--text-secondary);}
+  .audit-out-trunc{color:var(--text-muted);text-transform:none;letter-spacing:0;}
+  .audit-out>pre{margin:6px 0 2px;padding:8px 10px;background:var(--bg-surface);border:1px solid var(--border);
+    border-radius:6px;max-height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word;
+    font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);line-height:1.45;}
   .ev{display:inline-block;font-size:10px;text-transform:uppercase;letter-spacing:0.04em;font-weight:600;
     padding:2px 8px;border-radius:99px;border:1px solid var(--border);color:var(--text-muted);white-space:nowrap;}
   .ev.executed{color:var(--green);border-color:rgba(48,209,88,0.32);}
@@ -515,7 +525,9 @@ _PAGE = r"""<!doctype html>
   .deconrow.hot{border-color:rgba(255,159,10,0.5);background:rgba(255,159,10,0.08);}
   .deconval{font-family:var(--font-mono);font-size:12.5px;color:var(--text-primary);margin-right:auto;}
   .deconval .eng{color:var(--text-muted);font-size:11px;margin-left:7px;}
-  .deconops{display:flex;flex-wrap:wrap;gap:5px;}
+  .deconops{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;}
+  /* deconfliction operator = flat colour-coded name (no pill/bubble), status-coloured. */
+  .deconop{font-family:var(--font-mono);font-size:12px;font-weight:600;white-space:nowrap;}
   .decontag{font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.06em;
     color:var(--orange);border:1px solid rgba(255,159,10,0.5);border-radius:4px;padding:2px 6px;white-space:nowrap;}
   /* asset triage grid */
@@ -921,9 +933,11 @@ function bars(items,opts){opts=opts||{};const max=Math.max(1,...items.map(i=>i.c
     const lb=opts.mono?`<span class="lb mono" title="${esc(i.label)}">${esc(i.label)}</span>`:`<span class="lb" title="${esc(i.label)}">${esc(i.label)}</span>`;
     return `<div class="bar">${lb}<span class="v">${n(i.count)}${i.suffix||''}</span><div class="track"><i style="width:${pc}%;background:${bc}"></i></div></div>`;}).join('')+`</div>`;}
 
-// Operator initials badge (data, never ciphered). title carries the full id.
+// Operator initials badge — the initials are shown in the brand cipher (wordmark
+// letterforms) to match the house style; title carries the full plain id and aria-label
+// the plain initials so the badge stays readable on hover and to assistive tech.
 function opBadge(id,sm){const t=String(id==null?'':id);const ini=t.replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?';
-  return `<span class="op${sm?' sm':''}" title="${esc(t)}">${esc(ini)}</span>`;}
+  return `<span class="op${sm?' sm':''}" role="img" title="${esc(t)}" aria-label="${esc(ini)}">${esc(gk(ini))}</span>`;}
 // Top-assets bars with an operator badge stack — the "who's on this asset" annotation.
 function assetBars(items){const max=Math.max(1,...items.map(i=>i.count));
   return `<div class="bars">`+items.map(i=>{const pc=i.count/max*100;const bc=SC[i.worst]||'var(--bronze)';
@@ -1337,7 +1351,7 @@ function renderDecon(decon){
   de.innerHTML='<div class="deconlist">'+decon.map(t=>{
     const chips=(t.operators||[]).map(o=>{
       const rb=o.id!=null?`<button class="decon-reassign" title="Reassign #${o.id}" onclick="reassignAssignment(${o.id})" style="margin-left:4px;font-size:9px;background:none;border:1px solid var(--border);color:var(--text-muted);border-radius:3px;cursor:pointer">&#8646;</button>`:'';
-      return `<span class="covchip" title="${esc(o.status)}" style="border-color:${statusCol(o.status)};color:${statusCol(o.status)}">${esc(o.operator)}${prioPill(o.priority)}</span>${rb}`;
+      return `<span class="deconop" title="${esc(o.status)}" style="color:${statusCol(o.status)}">${esc(o.operator)}${prioPill(o.priority)}</span>${rb}`;
     }).join('');
     const eng=t.engagement_id?`<span class="eng">${esc(t.engagement_id)}</span>`:'';
     const tag=t.collision?`<span class="decontag">COLLISION &middot; ${(t.operators||[]).length}</span>`:'';
@@ -1689,12 +1703,18 @@ function auditRow(e){
   const evCls=_EVSET.includes(et)?et:'';
   const failed=et==='blocked'||(ec!=null&&ec!==0);
   const result=et==='blocked'?'blocked':(ec==null?'&mdash;':(ec===0?'ok':'exit '+n(ec)));
+  const out=e.output||'';
+  const trunc=(e.output_full_len!=null && e.output_full_len>out.length);
+  const outBlock=out
+    ? `<details class="audit-out"><summary>output${trunc?` <span class="audit-out-trunc">(truncated &middot; ${n(e.output_full_len)} chars)</span>`:''}</summary><pre>${esc(out)}</pre></details>`
+    : '';
   return `<tr><td class="c-seq">${n(e.seq)}</td>`
     +`<td class="c-time">${esc(_auditTime(e.ts))}</td>`
     +`<td><span class="ev ${evCls}">${esc(e.event_type||'—')}</span></td>`
     +`<td class="c-agent">${esc(e.agent_name||'—')}</td>`
+    +`<td class="c-egress">${e.source_ip?esc(e.source_ip):'&mdash;'}</td>`
     +`<td><div class="audit-cmd">${esc(e.command||'—')}</div>`
-      +`${e.target?`<div class="audit-tgt">${esc(e.target)}</div>`:''}</td>`
+      +`${e.target?`<div class="audit-tgt">${esc(e.target)}</div>`:''}${outBlock}</td>`
     +`<td class="audit-res ${failed?'bad':''}">${result}</td></tr>`;
 }
 function auditOp(o){
@@ -1726,7 +1746,7 @@ function auditOp(o){
         : ''));
   const blocked=ents.filter(e=>(e.event_type||'').toLowerCase()==='blocked').length;
   const run=ents.filter(e=>(e.event_type||'').toLowerCase()==='executed').length;
-  const rows=ents.map(auditRow).join('')||'<tr><td colspan="6" class="opempty">No entries.</td></tr>';
+  const rows=ents.map(auditRow).join('')||'<tr><td colspan="7" class="opempty">No entries.</td></tr>';
   const chainWarn=tampered
     ? `<div class="audit-op-warn"><b>Chain verification failed.</b> A stored entry was edited, reordered, or dropped &mdash; or the off-box mirror diverged (a wholesale rewrite or truncated tail). Preserve the store and investigate before trusting this operator&rsquo;s log.</div>`
     : (local
@@ -1749,7 +1769,7 @@ function auditOp(o){
         +`${blocked?`<span class="blk"><b>${n(blocked)}</b> blocked</span>`:''}</span>
     </div>${warn}
     <table class="audit-table"><thead><tr><th>#</th><th>Time</th>`
-      +`<th>Event</th><th>Agent</th><th>Command</th><th>Result</th></tr></thead>`
+      +`<th>Event</th><th>Agent</th><th>Egress</th><th>Command</th><th>Result</th></tr></thead>`
       +`<tbody>${rows}</tbody></table></section>`;
 }
 function auditSummary(ops){

@@ -188,15 +188,44 @@ def test_audit_only_engagement_appears_in_picker(monkeypatch):
     assert any(e["id"] == "eng-1" and e["findings"] == 0 for e in d["engagements"])
 
 
-def test_audit_read_omits_output(monkeypatch):
-    # output is stored (for the tamper-evident record) but not shipped in the list view.
+def test_audit_read_ships_output_and_egress(monkeypatch):
+    # The list view now ships command output (capped) + egress IP so the Audit tab can render them.
     c = _client(monkeypatch)
-    e = _e("2026-07-14T10:00:00Z"); e["output"] = "lots and lots of nmap stdout"
+    e = _e("2026-07-14T10:00:00Z")
+    e["output"] = "lots and lots of nmap stdout"
+    e["source_ip"] = "203.0.113.9"
     c.post("/v1/audit", headers=_ALICE, json={"engagement_id": "eng-1", "entries": [e]})
     d = c.get("/v1/audit", params={"engagement_id": "eng-1"}, auth=_VIEWER).json()
     ent = d["operators"][0]["entries"][0]
-    assert "output" not in ent and ent["command"] == e["command"]
+    assert ent["command"] == e["command"]
+    assert ent["output"] == e["output"]
+    assert ent["output_full_len"] == len(e["output"])
+    assert ent["source_ip"] == "203.0.113.9"
     assert d["operators"][0]["verified"] is True  # verify still uses the stored output
+
+
+def test_audit_read_tolerates_non_string_output(monkeypatch):
+    # A non-string output (client-supplied, stored verbatim) must not 500 the immutable,
+    # append-only audit view — it is str()-coerced at the display layer.
+    c = _client(monkeypatch)
+    e = _e("2026-07-14T10:00:00Z"); e["output"] = 12345
+    c.post("/v1/audit", headers=_ALICE, json={"engagement_id": "eng-1", "entries": [e]})
+    r = c.get("/v1/audit", params={"engagement_id": "eng-1"}, auth=_VIEWER)
+    assert r.status_code == 200
+    ent = r.json()["operators"][0]["entries"][0]
+    assert ent["output"] == "12345" and ent["output_full_len"] == 5
+
+
+def test_audit_read_caps_large_output(monkeypatch):
+    # A huge stdout is truncated in the DISPLAY copy (output_full_len records the true size), so the
+    # list response stays bounded while the full output remains in the store + hash chain.
+    from command_post.app import _AUDIT_OUTPUT_DISPLAY_CAP
+    c = _client(monkeypatch)
+    e = _e("2026-07-14T10:00:00Z"); e["output"] = "x" * (_AUDIT_OUTPUT_DISPLAY_CAP + 500)
+    c.post("/v1/audit", headers=_ALICE, json={"engagement_id": "eng-1", "entries": [e]})
+    ent = c.get("/v1/audit", params={"engagement_id": "eng-1"}, auth=_VIEWER).json()["operators"][0]["entries"][0]
+    assert len(ent["output"]) == _AUDIT_OUTPUT_DISPLAY_CAP
+    assert ent["output_full_len"] == _AUDIT_OUTPUT_DISPLAY_CAP + 500
 
 
 def test_audit_ingest_skips_non_dict_entries(monkeypatch):

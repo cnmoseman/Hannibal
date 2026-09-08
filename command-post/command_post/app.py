@@ -87,6 +87,10 @@ _MAX_FIELD_LEN = 4096
 _MAX_BODY_BYTES = 32 * 1024 * 1024      # 32 MiB
 _MAX_FINDINGS_PER_PUSH = 20000
 _MAX_AUDIT_ENTRIES = 50000
+# Per-entry cap on the command OUTPUT shipped to the audit list view. The full output stays in the
+# store and under the hash chain; this only bounds the DISPLAY copy so one huge stdout (e.g. nmap
+# -p-) can't bloat the /v1/audit response. The dashboard notes when an entry was truncated.
+_AUDIT_OUTPUT_DISPLAY_CAP = 8000
 
 
 def _bounded_field(value: Any, field: str, max_len: int = _MAX_FIELD_LEN) -> str:
@@ -2678,9 +2682,10 @@ def create_app() -> FastAPI:
                 "state": state,
                 "signed": signed_state,
                 "signed_seq": signed_seq,
-                # `output` is stored (part of the full tamper-evident record) but NOT
-                # shipped in this list view — it can be large (full tool stdout) and the
-                # dashboard does not render it. A future per-entry detail view can fetch it.
+                # `output` is part of the full tamper-evident record and the dashboard now
+                # renders it (collapsed, per operator request). It can be large (full tool
+                # stdout), so cap the DISPLAY copy to keep this list response bounded; the
+                # untruncated output stays in the store and under the hash chain.
                 "entries": [{
                     "seq": r["seq"], "ts": r.get("ts") or "",
                     "event_type": r.get("event_type") or "",
@@ -2688,6 +2693,11 @@ def create_app() -> FastAPI:
                     "command": r.get("command") or "",
                     "target": r.get("target") or "",
                     "source_ip": r.get("source_ip") or "",
+                    # str()-coerce: `output` is stored verbatim from the operator-pushed entry
+                    # (normalize_row does not coerce), so a non-string output must not crash the
+                    # slice/len — else that append-only, immutable row would 500 the whole view.
+                    "output": str(r.get("output") or "")[:_AUDIT_OUTPUT_DISPLAY_CAP],
+                    "output_full_len": len(str(r.get("output") or "")),
                     "exit_code": r.get("exit_code"),
                     "entry_hash": r.get("entry_hash") or "",
                 } for r in grp],
