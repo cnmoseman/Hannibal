@@ -583,13 +583,18 @@ async def vault_unlock(body: VaultUnlock, request: Request) -> VaultStatus:
 
     from src import bootstrap
     armed = bootstrap.maybe_arm_encryption()
+    bootstrap.maybe_arm_file_encryption()   # co-arm artifact/audit encryption (shares the opt-out env)
     try:
         secrets.set_db_key()
+        secrets.set_file_key()
         if not getattr(request.app.state, "db_ready", False):
             if bootstrap.can_bootstrap():
-                await bootstrap.post_unlock_bootstrap(request.app)
-        elif armed:
-            await asyncio.to_thread(bootstrap.run_init_db)   # migrate the already-open plaintext store
+                await bootstrap.post_unlock_bootstrap(request.app)   # runs the artifact sweep inside
+        else:
+            if armed:
+                await asyncio.to_thread(bootstrap.run_init_db)   # migrate the already-open plaintext store
+            # DB already bootstrapped this process: still migrate on-disk artifacts now.
+            await asyncio.to_thread(bootstrap.sweep_artifacts_if_needed)
     except Exception:
         if armed:
             bootstrap.rollback_arm_if_safe()

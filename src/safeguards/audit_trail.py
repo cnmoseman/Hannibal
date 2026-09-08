@@ -1,13 +1,21 @@
-"""Audit trail: write every command event to SQLite + append-only log file."""
+"""Audit trail: write every command event to SQLite + append-only log file.
+
+The append-only file is encrypted at rest PER LINE when the operator vault is armed: each JSON
+record is Fernet-sealed into a single newline-free token (src.safeguards.secrets.encrypt_line), so
+the one-record-per-line framing is preserved and the reader can decrypt each line independently. A
+line that isn't a valid token is treated as legacy plaintext, so a log that predates encryption (or
+a half-migrated one) still reads back — which is what makes the migration sweep resumable."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
 from src.database import get_conn
+from src.safeguards import secrets
 
 _log_path: str = "./audit.log"
 _lock = threading.Lock()
@@ -27,10 +35,97 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _line_encryption_active() -> bool:
+    return secrets.file_encryption_enabled() and secrets.secret_available()
+
+
 def _append_log(record: dict) -> None:
+    line = json.dumps(record)
+    if _line_encryption_active():
+        # Seal the record into a single newline-free Fernet token so '\n' stays a line delimiter.
+        line = secrets.encrypt_line(line)
     with _lock:
         with open(_log_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record) + "\n")
+            f.write(line + "\n")
+
+
+def _decode_log_line(line: str) -> Optional[dict]:
+    """One stored line -> record. Tries Fernet-decrypt first (encrypted lines), then falls back to
+    plaintext JSON (legacy / pre-encryption lines). Returns None for a blank or unparseable line."""
+    line = line.strip()
+    if not line:
+        return None
+    if secrets.secret_available():
+        try:
+            return json.loads(secrets.decrypt_line(line))
+        except Exception:
+            # Not an encrypted token: SecretsError (plaintext / wrong key) OR a non-ASCII legacy
+            # plaintext line (decrypt_line's ascii-encode raises). Fall through to plaintext parse
+            # rather than dropping a valid legacy record.
+            pass
+    try:
+        return json.loads(line)
+    except Exception:
+        return None
+
+
+def read_log_records() -> list[dict]:
+    """All records from the append-only file (decrypting encrypted lines), oldest first. The audit
+    UI reads from SQLite via get_audit_log; this file reader exists for tamper-evidence checks and
+    the migration sweep. Best-effort: skips lines it can't decode."""
+    with _lock:
+        try:
+            with open(_log_path, "r", encoding="utf-8") as f:
+                raw_lines = f.readlines()
+        except FileNotFoundError:
+            return []
+    out: list[dict] = []
+    for line in raw_lines:
+        rec = _decode_log_line(line)
+        if rec is not None:
+            out.append(rec)
+    return out
+
+
+def encrypt_existing_log() -> bool:
+    """Migrate a plaintext audit.log to per-line encryption in place (used by the boot sweep).
+
+    Returns True if it rewrote the file, False if there was nothing to do (no file, empty, already
+    fully encrypted, or encryption not active). Atomic: writes a temp sibling then os.replace, so a
+    crash never truncates the trail. Idempotent: a line already sealed is left as-is, so re-running
+    is safe (resumable)."""
+    if not _line_encryption_active():
+        return False
+    with _lock:
+        try:
+            with open(_log_path, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+        except FileNotFoundError:
+            return False
+        rewritten: list[str] = []
+        changed = False
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            # Already an encrypted token? keep it. Else it's plaintext -> seal it. Any failure to
+            # decrypt (SecretsError, or a non-ASCII legacy line that fails decrypt_line's
+            # ascii-encode) means "not our token" -> seal via encrypt_line (utf-8 safe).
+            try:
+                secrets.decrypt_line(stripped)
+                rewritten.append(stripped)
+            except Exception:
+                rewritten.append(secrets.encrypt_line(stripped))
+                changed = True
+        if not changed:
+            return False
+        tmp = _log_path + ".enc.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("".join(ln + "\n" for ln in rewritten))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, _log_path)
+    return True
 
 
 def record_proposed(

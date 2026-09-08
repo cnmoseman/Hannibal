@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from src.common import engagement_data_dir
 from src.database import get_conn
+from src.safeguards import artifact_store
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/memory", tags=["memory"])
@@ -317,7 +318,7 @@ async def generate_memory(engagement_id: str):
 
     path = _memory_path(engagement_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
+    artifact_store.write_text(path, content)
     log.info("Memory file written: %s (%d bytes)", path, len(content))
 
     return {"status": "ok", "path": str(path), "size": len(content)}
@@ -328,9 +329,10 @@ def get_memory(engagement_id: str):
     """Read the engagement memory file."""
     _get_engagement(engagement_id)  # 404 if not found
     path = _memory_path(engagement_id)
-    if not path.exists():
+    content = artifact_store.read_text(path)
+    if content is None:
         return {"content": None, "exists": False}
-    return {"content": path.read_text(encoding="utf-8"), "exists": True}
+    return {"content": content, "exists": True}
 
 
 class MemoryUpdateRequest(BaseModel):
@@ -343,7 +345,7 @@ def update_memory(engagement_id: str, req: MemoryUpdateRequest):
     _get_engagement(engagement_id)
     path = _memory_path(engagement_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(req.content, encoding="utf-8")
+    artifact_store.write_text(path, req.content)
     return {"status": "ok", "size": len(req.content)}
 
 
@@ -361,7 +363,7 @@ def append_memory(engagement_id: str, req: MemoryAppendRequest):
         raise HTTPException(status_code=404, detail="Memory file not generated yet")
     ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     note_block = f"\n### {ts}\n{req.note}\n"
-    existing = path.read_text(encoding="utf-8")
+    existing = artifact_store.read_text(path) or ""
     # Append after the matching section header if it exists
     if f"## {req.section}" in existing:
         existing = existing.replace(
@@ -371,7 +373,7 @@ def append_memory(engagement_id: str, req: MemoryAppendRequest):
         )
     else:
         existing += f"\n## {req.section}{note_block}"
-    path.write_text(existing, encoding="utf-8")
+    artifact_store.write_text(path, existing)
     return {"status": "ok"}
 
 

@@ -130,8 +130,16 @@ async def capture_screenshots(engagement_id: str, urls: list[str], *, threads: i
     except Exception as exc:
         return {"installed": True, "shots": [], "count": 0, "error": str(exc)[:160]}
 
+    from src.safeguards import artifact_store
     shots: list[dict] = []
     for png in sorted(eng_dir.glob("*.png")):
+        # gowitness wrote PNGs as a subprocess (Python never saw the bytes), so encrypt in place
+        # now. Encrypt EVERY shot on disk, not just new ones: gowitness slugifies filenames
+        # deterministically, so a re-capture OVERWRITES an existing <slug>.png with fresh PLAINTEXT
+        # — a name already in `before` can be plaintext again. encrypt_file_in_place is idempotent
+        # (no-ops on an already-encrypted file). Filename + .png extension are preserved so the
+        # serve/glob paths keep working. No-op when encryption isn't armed.
+        artifact_store.encrypt_file_in_place(png)
         if png.name in before:
             continue
         shots.append({"url": _url_from_name(png.name), "file": png.name})
@@ -315,7 +323,8 @@ def ingest_gowitness_zip(engagement_id: str, zip_bytes: bytes) -> dict:
         if not safe or safe.startswith("."):
             continue
         try:
-            (eng_dir / safe).write_bytes(zf.read(n))
+            from src.safeguards import artifact_store
+            artifact_store.write_bytes(eng_dir / safe, zf.read(n))
             png_names.append(safe)
         except Exception:
             continue
@@ -416,6 +425,14 @@ async def capture_web_intel(engagement_id: str, urls: list[str], *, cap: int = 5
         return {"installed": True, "results": [], "count": 0, "error": "gowitness timed out"}
     except Exception as exc:
         return {"installed": True, "results": [], "count": 0, "error": str(exc)[:160]}
+
+    # gowitness wrote PNGs as a subprocess; encrypt every shot on disk in place before it is
+    # resolved/served. Encrypt ALL of them, not just new names: a re-capture overwrites an existing
+    # <slug>.png with fresh PLAINTEXT, so a name in `before` can be plaintext again.
+    # encrypt_file_in_place is idempotent (no-ops on already-encrypted). No-op when not armed.
+    from src.safeguards import artifact_store
+    for png in sorted(eng_dir.glob("*.png")):
+        artifact_store.encrypt_file_in_place(png)
 
     meta = _parse_gowitness_jsonl(jsonl)
     results: list[dict] = []

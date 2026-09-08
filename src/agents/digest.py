@@ -169,12 +169,14 @@ def _parser_section(engagement_id: str, base_dir: str) -> list[str]:
     """Name the Parser import and its shape (first heading + a size hint) from
     parser_context.md. The full content is retrieval-served (demoted from always-on, ADR 0008);
     this line keeps the model AWARE the import exists so it can ask for detail."""
+    from src.safeguards import artifact_store
     path = Path(base_dir) / engagement_id / "parser_context.md"
     if not path.is_file():
         return []
     try:
-        content = path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
+        # Decrypt first, then decode with errors="replace" — never runs over ciphertext.
+        content = (artifact_store.read_text(path, errors="replace") or "").strip()
+    except Exception:   # OSError, or SecretsError when the vault is locked
         return []
     if not content:
         return []

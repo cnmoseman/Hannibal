@@ -231,13 +231,15 @@ def _load_engagement_context(engagement_id: str, scope_json: dict) -> str:
     brief = (scope_json.get("engagement_brief") or "").strip()
     if brief:
         parts.append(f"ENGAGEMENT BRIEF:\n{brief}")
+    from src.safeguards import artifact_store
     base = Path(f"./data/engagements/{engagement_id}")
     for fname, label in (("memory.md", "ENGAGEMENT MEMORY"),
                          ("parser_context.md", "PARSER INTELLIGENCE")):
         p = base / fname
         if p.exists():
             try:
-                txt = p.read_text(encoding="utf-8")[:8000].strip()
+                # Decrypt then cap: the [:8000] slice must run on plaintext, not ciphertext.
+                txt = (artifact_store.read_text(p) or "")[:8000].strip()
                 if txt:
                     # memory.md/parser_context.md derive from target output — envelope as
                     # untrusted so they can't inject a command choice (audit S2).

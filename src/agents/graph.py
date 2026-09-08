@@ -74,11 +74,11 @@ def _envelope_untrusted(label: str, text: str) -> str:
 def _load_engagement_memory(engagement_id: str) -> str:
     """Load the engagement memory file if it exists."""
     from pathlib import Path
+    from src.safeguards import artifact_store
     path = Path(f"./data/engagements/{engagement_id}/memory.md")
-    if not path.exists():
-        return ""
     try:
-        return path.read_text(encoding="utf-8")[:6000]  # cap to avoid token overflow
+        # Decrypt-then-slice: cap chars only after the full plaintext is recovered.
+        return (artifact_store.read_text(path) or "")[:6000]  # cap to avoid token overflow
     except Exception:
         return ""
 
@@ -86,11 +86,10 @@ def _load_engagement_memory(engagement_id: str) -> str:
 def _load_parser_context(engagement_id: str) -> str:
     """Load the parser intelligence block linked from the Parser tab."""
     from pathlib import Path
+    from src.safeguards import artifact_store
     path = Path(f"./data/engagements/{engagement_id}/parser_context.md")
-    if not path.exists():
-        return ""
     try:
-        return path.read_text(encoding="utf-8")[:64000]
+        return (artifact_store.read_text(path) or "")[:64000]
     except Exception:
         return ""
 

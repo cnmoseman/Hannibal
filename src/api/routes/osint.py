@@ -261,7 +261,18 @@ async def osint_screenshot_file(engagement_id: str, filename: str):
     if not p:
         raise HTTPException(status_code=404, detail="screenshot not found")
     mime = "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-    return FileResponse(str(p), media_type=mime)
+    # Screenshots may be encrypted at rest — decrypt into memory and serve the plaintext bytes.
+    # A plaintext (legacy) file passes through unchanged; when the file is encrypted but the vault
+    # is locked, decryption fails closed and we 503 (never serve ciphertext).
+    from fastapi import Response
+    from src.safeguards import artifact_store, secrets
+    try:
+        data = artifact_store.read_bytes(p)
+    except secrets.SecretsError:
+        raise HTTPException(status_code=503, detail="vault locked")
+    if data is None:
+        raise HTTPException(status_code=404, detail="screenshot not found")
+    return Response(content=data, media_type=mime)
 
 
 class InitialAccessRequest(BaseModel):

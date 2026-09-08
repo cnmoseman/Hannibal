@@ -313,10 +313,17 @@ def _screenshot_thumb(engagement_id: str, filename: str) -> str | None:
         import io
         from pathlib import Path
         from PIL import Image
+        from src.safeguards import artifact_store
         p = Path("data/screenshots") / engagement_id / str(filename)
         if not p.is_file():
             return None
-        img = Image.open(p)
+        # Screenshots may be encrypted at rest — decrypt in memory before PIL. Legacy plaintext
+        # passes through; a locked vault (SecretsError) is caught below -> None (CP shows the
+        # 'captured' flag without a thumbnail), so sync never raises.
+        raw = artifact_store.read_bytes(p)
+        if raw is None:
+            return None
+        img = Image.open(io.BytesIO(raw))
         img = img.convert("RGB")
         img.thumbnail((_SHOT_MAX_PX, _SHOT_MAX_PX * 4))   # long-edge cap; tall pages allowed
         buf = io.BytesIO()

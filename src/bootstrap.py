@@ -32,6 +32,7 @@ import asyncio
 import logging
 import os
 import sys
+from pathlib import Path
 
 from src.config import load_config
 from src.safeguards import secrets
@@ -151,6 +152,40 @@ def _bootstrap_db_sync() -> None:
             log.warning("first-run demo seed skipped", exc_info=True)
 
     _seed_if_empty()
+    sweep_artifacts_if_needed()
+
+
+# Marker recording that a full artifact-encryption sweep has completed, so the walk is skipped on
+# subsequent boots. Missing marker => a partial/never-run sweep; the sweep itself is idempotent and
+# resumable (per-file header peek), so re-running after a crash is safe.
+_SWEEP_MARKER = Path("./data/.artifacts_encrypted")
+
+
+def sweep_artifacts_if_needed() -> None:
+    """Encrypt pre-existing plaintext artifacts (engagement markdown, screenshots, audit.log) once
+    the vault is unlocked and encryption is armed. Guarded by a completion marker so the directory
+    walk runs only until it has migrated a tree; new files are already written encrypted. Best-effort
+    — a failure here must not break boot (data routes keep working)."""
+    # Never sweep under pytest: the walk uses relative real-repo paths (data/engagements,
+    # data/screenshots, audit.log), so running it in the suite would encrypt a developer's real
+    # artifacts. The sweep engine (artifact_store.sweep_encrypt_artifacts / audit_trail.
+    # encrypt_existing_log) is covered directly with isolated tmp paths in test_artifact_encryption.
+    if "pytest" in sys.modules:
+        return
+    if _SWEEP_MARKER.exists():
+        return
+    if not (secrets.file_encryption_enabled() and secrets.secret_available()):
+        return
+    try:
+        from src.safeguards import artifact_store, audit_trail
+        n = artifact_store.sweep_encrypt_artifacts()
+        audit_trail.encrypt_existing_log()
+        _SWEEP_MARKER.parent.mkdir(parents=True, exist_ok=True)
+        _SWEEP_MARKER.write_text("done\n", encoding="utf-8")
+        if n:
+            log.info("Artifact encryption sweep: migrated %d file(s) to at-rest encryption.", n)
+    except Exception:
+        log.warning("artifact encryption sweep skipped (will retry next boot)", exc_info=True)
 
 
 def _start_background_loops(app) -> None:
@@ -228,13 +263,40 @@ def establish_headless_vault() -> None:
         secrets.clear_session_passphrase()
 
 
+def maybe_arm_file_encryption() -> bool:
+    """Arm artifact/audit at-rest encryption (encrypt-by-default), sharing the DB opt-out env so a
+    single HANNIBAL_DISABLE_DB_ENCRYPTION=1 keeps the whole install plaintext. Returns True only when
+    it just armed.
+
+    Gated on the SAME SQLCipher-driver check as the DB (see maybe_arm_encryption): at-rest
+    encryption is ONE feature that arms together. Arming files while the DB stays plaintext (driver
+    missing) would create a split state where the vault can be LOCKED while the plaintext DB keeps
+    serving — and then artifact writes would silently downgrade to plaintext (no DatabaseLocked to
+    503-gate them). Keeping the two in lockstep means a locked vault always fails closed via the DB
+    path before any artifact write/read is reached."""
+    if os.getenv(_DISABLE_ENV) == "1":
+        return False
+    if secrets.file_encryption_enabled():
+        return False
+    import src.database as _db
+    if _db._cipher is None:
+        log.warning("sqlcipher3 driver not installed — NOT arming artifact encryption; files stay plaintext")
+        return False
+    secrets.enable_file_encryption()   # writes the stable file salt; requires the verifier
+    log.info("Artifact/audit at-rest encryption armed (Fernet) — existing files migrate on the sweep.")
+    return True
+
+
 def arm_and_prime() -> None:
     """Encrypt-by-default: once a VALIDATED passphrase is in effect, arm encryption (unless opted
-    out / driver missing) and prime the DB key so the bootstrap's init_db migrates the store."""
+    out / driver missing) and prime the DB + file keys so the bootstrap's init_db migrates the store
+    and the artifact sweep can run."""
     if not secrets.secret_available():
         return
     maybe_arm_encryption()
     secrets.set_db_key()
+    maybe_arm_file_encryption()
+    secrets.set_file_key()
 
 
 async def boot_database(app, *, allow_headless: bool = True) -> None:

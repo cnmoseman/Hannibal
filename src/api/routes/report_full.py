@@ -2016,8 +2016,17 @@ def build_report_bundle(eng: dict, runs: list[dict], findings: list[dict],
         z.writestr("index.html", page)
         shot_dir = screenshot_svc.SHOT_ROOT / eng_id if eng_id else None
         if shot_dir and shot_dir.is_dir():
+            from src.safeguards import artifact_store, secrets
             for p in sorted(shot_dir.glob("*.png")):
-                z.write(str(p), f"screenshots/{p.name}")
+                # Ship plaintext PNGs in the offline bundle: decrypt an at-rest-encrypted file,
+                # pass a legacy plaintext one through. Skip (don't abort the whole report) if the
+                # vault is locked so an encrypted shot can't be decrypted.
+                try:
+                    data = artifact_store.read_bytes(p)
+                except secrets.SecretsError:
+                    continue
+                if data is not None:
+                    z.writestr(f"screenshots/{p.name}", data)
     return buf.getvalue()
 
 

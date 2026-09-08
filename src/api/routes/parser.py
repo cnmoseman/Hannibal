@@ -737,7 +737,8 @@ async def link_to_engagement(req: LinkRequest) -> None:
         raise HTTPException(status_code=400, detail="Invalid engagement id")
     eng_dir.mkdir(parents=True, exist_ok=True)
     context = _format_parser_context(req.result)
-    (eng_dir / "parser_context.md").write_text(context, encoding="utf-8")
+    from src.safeguards import artifact_store
+    artifact_store.write_text(eng_dir / "parser_context.md", context)
     log.info("Parser intelligence linked to engagement %s (%d targets, sources=%s)",
              req.engagement_id, req.result.target_count, req.result.sources)
     # Fold the parsed intel into the RAG index (background, best-effort).

@@ -296,8 +296,12 @@ def _load_image_block(screenshot_dir: Optional[Path], fname: str) -> Optional[di
         return None
     p = (Path(screenshot_dir) / fname)
     try:
-        b64 = base64.b64encode(p.read_bytes()).decode("ascii")
-    except OSError:
+        from src.safeguards import artifact_store
+        raw = artifact_store.read_bytes(p)   # decrypts an at-rest-encrypted shot; plaintext passes through
+        if raw is None:
+            return None
+        b64 = base64.b64encode(raw).decode("ascii")
+    except Exception:   # OSError, or SecretsError when the vault is locked
         return None
     mime = "image/jpeg" if p.suffix.lower() in (".jpg", ".jpeg") else "image/png"
     return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}

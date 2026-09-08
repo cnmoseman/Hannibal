@@ -34,6 +34,9 @@ def enc_env(tmp_path, monkeypatch):
     armed, the plaintext->encrypted migration) against the REAL configured hannibal.db."""
     monkeypatch.setattr(secrets, "_DB_SALT", tmp_path / ".db_salt")
     monkeypatch.setattr(secrets, "_VERIFIER", tmp_path / ".vault_check")
+    # Isolate the artifact/audit salt too: arm_and_prime + the unlock route now co-arm file
+    # encryption, which would otherwise write the REAL ./data/.file_salt and arm it process-wide.
+    monkeypatch.setattr(secrets, "_FILE_SALT", tmp_path / ".file_salt")
     monkeypatch.delenv("HANNIBAL_SECRET", raising=False)
     monkeypatch.delenv("HANNIBAL_DISABLE_DB_ENCRYPTION", raising=False)
     secrets.clear_session_passphrase()

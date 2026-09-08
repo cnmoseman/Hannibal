@@ -61,6 +61,16 @@ _session_passphrase: Optional[str] = None
 _DB_SALT = Path("./data/.db_salt")
 _db_key_hex_cache: Optional[str] = None
 
+# ── Artifact / audit-line encryption (Fernet) ─────────────────────────────────
+# The files that live OUTSIDE the DB — engagement markdown (parser_context.md, memory.md),
+# gowitness screenshots, and the append-only audit.log — are encrypted with Fernet under a key
+# derived from the SAME operator passphrase via a STABLE salt (`data/.file_salt`), cached like the
+# DB key (scrypt is deliberately slow, so we never re-derive per file/line). A stable key is safe
+# here because Fernet embeds a fresh random IV in every token, so many messages under one key never
+# reuse an IV. The key never touches disk; only the salt does.
+_FILE_SALT = Path("./data/.file_salt")
+_file_key_cache: Optional[bytes] = None
+
 
 class SecretsError(RuntimeError):
     """Raised when encryption/decryption can't proceed (locked/missing/incorrect passphrase)."""
@@ -71,14 +81,16 @@ def set_session_passphrase(passphrase: str) -> None:
     """Hold `passphrase` in memory for this process. Empty clears it."""
     global _session_passphrase
     _session_passphrase = (passphrase or "").strip() or None
-    clear_db_key()   # a new passphrase invalidates any cached DB key; re-derived on next use
+    clear_db_key()     # a new passphrase invalidates any cached DB key; re-derived on next use
+    clear_file_key()   # and the cached artifact/audit file key
 
 
 def clear_session_passphrase() -> None:
-    """Lock the vault: drop the in-memory passphrase (and the cached DB key)."""
+    """Lock the vault: drop the in-memory passphrase (and the cached DB + file keys)."""
     global _session_passphrase
     _session_passphrase = None
     clear_db_key()
+    clear_file_key()
 
 
 def _current_passphrase() -> Optional[str]:
@@ -175,6 +187,97 @@ def clear_db_key() -> None:
     """Drop the cached DB key (on lock or passphrase change). The next get_conn re-derives it."""
     global _db_key_hex_cache
     _db_key_hex_cache = None
+
+
+# ── Artifact / audit file key (Fernet key derived from the passphrase) ─────────
+def file_encryption_enabled() -> bool:
+    """True once artifact/audit at-rest encryption is armed (the file salt exists). When False,
+    artifacts are written plaintext and read back verbatim, exactly as before encryption."""
+    return _FILE_SALT.exists()
+
+
+def enable_file_encryption() -> None:
+    """Create the stable artifact/audit salt (idempotent, 0600). After this, artifacts and audit
+    lines are keyed by file_key() and a passphrase is required to read them. Like the DB arm, it
+    refuses unless the vault verifier exists, so a stray salt can't arm encryption without an
+    established passphrase."""
+    if _FILE_SALT.exists():
+        return
+    if not is_initialized():
+        raise SecretsError("cannot enable file encryption before a vault passphrase is established")
+    _FILE_SALT.parent.mkdir(parents=True, exist_ok=True)
+    _FILE_SALT.write_bytes(os.urandom(_SALT_BYTES))
+    try:
+        _FILE_SALT.chmod(stat.S_IRUSR | stat.S_IWUSR)   # 0600; best-effort on non-POSIX
+    except OSError:
+        pass
+
+
+def disable_file_encryption() -> None:
+    """Remove the file-encryption salt (rollback only — for an arm that failed before any artifact
+    was actually encrypted). Never call it once artifacts are encrypted: they would be unreadable.
+    Drops the cached key too."""
+    try:
+        _FILE_SALT.unlink()
+    except FileNotFoundError:
+        pass
+    clear_file_key()
+
+
+def file_key() -> bytes:
+    """The urlsafe-b64 Fernet key = scrypt(passphrase, stable file-salt), cached in memory after the
+    first derive (scrypt is slow); fail-closed when the vault is locked or encryption isn't armed."""
+    global _file_key_cache
+    if _file_key_cache:
+        return _file_key_cache
+    if not _FILE_SALT.exists():
+        raise SecretsError("file encryption is not enabled (no salt) — call enable_file_encryption first")
+    pw = _passphrase()   # raises SecretsError when locked
+    _file_key_cache = _derive_key(pw, _FILE_SALT.read_bytes())
+    return _file_key_cache
+
+
+def set_file_key() -> None:
+    """Prime the file-key cache at unlock time so the ~tens-of-ms scrypt runs once here, not on the
+    first artifact read/write. No-op when encryption is off or the vault is locked."""
+    clear_file_key()
+    if file_encryption_enabled() and secret_available():
+        file_key()
+
+
+def clear_file_key() -> None:
+    """Drop the cached file key (on lock or passphrase change). Next use re-derives it."""
+    global _file_key_cache
+    _file_key_cache = None
+
+
+def encrypt_bytes(raw: bytes) -> bytes:
+    """Encrypt raw bytes to a Fernet token under the file key (fail-closed when locked). The token
+    carries its own random IV + version + HMAC, so no external salt/envelope is needed."""
+    from cryptography.fernet import Fernet
+
+    return Fernet(file_key()).encrypt(raw)
+
+
+def decrypt_bytes(blob: bytes) -> bytes:
+    """Decrypt a Fernet token produced by encrypt_bytes (fail-closed; wrong key / tamper → SecretsError)."""
+    from cryptography.fernet import Fernet, InvalidToken
+
+    try:
+        return Fernet(file_key()).decrypt(blob)
+    except InvalidToken as exc:
+        raise SecretsError("could not decrypt artifact — wrong passphrase or tampered?") from exc
+
+
+def encrypt_line(text: str) -> str:
+    """Encrypt one audit line. Returns a urlsafe-b64 ASCII token (newline-free), so one-token-per-line
+    framing in the append-only log is preserved."""
+    return encrypt_bytes(text.encode("utf-8")).decode("ascii")
+
+
+def decrypt_line(token: str) -> str:
+    """Decrypt one audit line produced by encrypt_line."""
+    return decrypt_bytes(token.encode("ascii")).decode("utf-8")
 
 
 # ── Vault init / unlock (verifier-backed) ─────────────────────────────────────

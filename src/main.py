@@ -197,6 +197,17 @@ def create_app() -> FastAPI:
     async def _vault_locked_handler(request: Request, exc: DatabaseLocked) -> JSONResponse:
         return JSONResponse(status_code=503, content={"detail": "locked", "code": "vault_locked"})
 
+    # Same fail-closed posture for at-rest ARTIFACT encryption: reading/writing an encrypted
+    # artifact (engagement markdown, screenshots, audit) while the vault is locked raises
+    # secrets.SecretsError. Map any that reaches the response layer to the same 503 {vault_locked}
+    # so a locked vault degrades gracefully instead of 500-ing (the DB path already 503s first in
+    # the normal encrypted-DB config; this covers non-DB-gated reads like the screenshot route).
+    from src.safeguards.secrets import SecretsError
+
+    @app.exception_handler(SecretsError)
+    async def _secrets_locked_handler(request: Request, exc: SecretsError) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": "locked", "code": "vault_locked"})
+
     # The bundled frontend talks to /api on its own origin (relative URLs), so no
     # cross-origin grant is needed for normal use. Restrict CORS to loopback origins
     # on the configured port (plus any explicit config allowlist) instead of the old

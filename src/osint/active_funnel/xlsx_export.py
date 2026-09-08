@@ -141,7 +141,14 @@ def _thumbnail(path: Path, max_w: int = _THUMB_W, max_h: int = _THUMB_H):
     small email-friendly default; the HTML export passes a larger box for a usable lightbox."""
     try:
         from PIL import Image
-        with Image.open(path) as im:
+        from src.safeguards import artifact_store
+        # Screenshots may be encrypted at rest — decrypt in memory before PIL. A plaintext (legacy)
+        # file passes through; a missing file / locked vault (SecretsError) is swallowed below, so
+        # the export degrades to no-thumbnail rather than erroring.
+        raw = artifact_store.read_bytes(path)
+        if raw is None:
+            return None
+        with Image.open(io.BytesIO(raw)) as im:
             im = im.convert("RGB")
             im.thumbnail((max_w, max_h))
             w, h = im.size

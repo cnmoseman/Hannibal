@@ -316,8 +316,13 @@ def chunks_from_engagement_files(engagement_id: str,
         if path.suffix.lower() not in _TEXT_SUFFIXES:
             continue
         try:
-            content = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
+            # Decrypt-on-read for encrypted artifacts (e.g. parser_context.md); plaintext files
+            # pass through. Decode with errors="replace" only AFTER decryption.
+            from src.safeguards import artifact_store
+            content = artifact_store.read_text(path, errors="replace")
+            if content is None:
+                continue
+        except Exception as exc:   # OSError, or SecretsError when the vault is locked
             log.info("intel ingest: unreadable file %s: %s", path, exc)
             continue
         is_parser = path.name == "parser_context.md"
