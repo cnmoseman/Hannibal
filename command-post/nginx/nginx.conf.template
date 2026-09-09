@@ -45,12 +45,20 @@ http {
         ssl_certificate     /certs/command-post.crt;
         ssl_certificate_key /certs/command-post.key;
 
-        # Mutual TLS: a client cert signed by the team root CA is VERIFIED when
-        # presented, but not mandatory at the TLS layer — `optional` (not `on`) so
-        # the pre-cert /v1/enroll endpoint is reachable by an operator who has no
-        # cert yet. Every OTHER location still hard-requires $ssl_client_verify =
-        # SUCCESS below, so push/pull remain mTLS-only.
-        ssl_client_certificate /certs/root_ca.crt;
+        # Mutual TLS: a client cert issued by the team CA is VERIFIED when presented,
+        # but not mandatory at the TLS layer — `optional` (not `on`) so the pre-cert
+        # /v1/enroll endpoint is reachable by an operator who has no cert yet. Every
+        # OTHER location still hard-requires $ssl_client_verify = SUCCESS below, so
+        # push/pull remain mTLS-only.
+        #
+        # step-ca is a TWO-TIER CA (root -> intermediate -> leaf); operator client certs
+        # are signed by the INTERMEDIATE. This directive is BOTH nginx's client-cert trust
+        # store AND the acceptable-CA list it advertises in the CertificateRequest, so it
+        # MUST carry root + intermediate. With root only, nginx advertises just the Root CA:
+        # the agent's intermediate-issued cert is never sent (no cert -> 403) and a force-sent
+        # leaf fails to verify (-> 400). cert-init writes this root+intermediate bundle.
+        # Confirmed against the live door with openssl s_client.
+        ssl_client_certificate /certs/operator_ca_bundle.crt;
         ssl_verify_client optional;
         ssl_verify_depth 2;
 

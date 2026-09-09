@@ -102,6 +102,41 @@ _sync_claims() {
   return "${_sc_rc}"
 }
 
+# Operator mTLS trust bundle for nginx's ssl_client_certificate. step-ca is a TWO-TIER CA
+# (root -> intermediate -> leaf): operator client certs are signed by the INTERMEDIATE, and
+# nginx's ssl_client_certificate is BOTH its trust store AND the acceptable-CA list it
+# advertises in the CertificateRequest. With root only, nginx advertises just the Root CA, so
+# the agent's intermediate-issued cert is never sent (nginx sees no cert -> 403) and a
+# force-sent leaf fails to verify (-> 400). Write /certs/operator_ca_bundle.crt = root +
+# intermediate so nginx both advertises and trusts the intermediate. cert-init runs as root, so
+# it can read step-ca's 0600 intermediate. Confirmed against the live door with openssl s_client.
+#
+# Robustness (idempotent path runs this on EVERY restart):
+#   - If a COMPLETE bundle (>=2 certs) already exists, leave it and return. This (a) keeps the
+#     restart CA-INDEPENDENT — no stepca-volume read on the common case — and (b) never
+#     DOWNGRADES a known-good bundle to root-only when the intermediate is transiently
+#     unreadable (volume remount race / partial CA re-init), which would silently break mTLS.
+#   - Otherwise build root+intermediate when the intermediate is available.
+#   - Only when NO usable bundle exists yet AND the intermediate is unavailable, write root-only
+#     so nginx (whose ssl_client_certificate points here) can still START — the door stays up,
+#     mTLS repairs itself on the next boot that can read the intermediate. Never overwrites.
+# All writes are non-fatal (the function always returns 0) so a hiccup never aborts cert-init.
+_write_operator_ca_bundle() {
+  _inter="${CA_HOME}/certs/intermediate_ca.crt"
+  _bundle="${OUT_DIR}/operator_ca_bundle.crt"
+  if [ -f "${_bundle}" ] && [ "$(grep -c "BEGIN CERT" "${_bundle}" 2>/dev/null || echo 0)" -ge 2 ]; then
+    chmod 0644 "${_bundle}" 2>/dev/null || true
+    return 0
+  fi
+  if [ -f "${ROOT}" ] && [ -f "${_inter}" ]; then
+    cat "${ROOT}" "${_inter}" > "${_bundle}" 2>/dev/null || true
+  elif [ ! -f "${_bundle}" ] && [ -f "${ROOT}" ]; then
+    cp "${ROOT}" "${_bundle}" 2>/dev/null || true
+  fi
+  [ -f "${_bundle}" ] && chmod 0644 "${_bundle}" 2>/dev/null || true
+  return 0
+}
+
 # Idempotent short-circuit: full cert set already minted.
 if [ -f "${OUT_DIR}/trust.json" ] && [ -f "${OUT_DIR}/command-post.crt" ] \
    && [ -f "${OUT_DIR}/alice.crt" ] && [ -f "${OUT_DIR}/bob.crt" ]; then
@@ -111,6 +146,9 @@ if [ -f "${OUT_DIR}/trust.json" ] && [ -f "${OUT_DIR}/command-post.crt" ] \
   # cert only; private keys stay 0600. Without this the skip-path (below) would exit before the
   # fresh-mint chmod ever runs, so an already-provisioned box never self-heals.
   [ -f "${ROOT}" ] && chmod 0644 "${ROOT}"
+  _write_operator_ca_bundle   # (re)build the root+intermediate mTLS bundle so an already-
+                              # provisioned box gains it without a full re-mint (fixes the
+                              # operator-door 403/400: intermediate-issued client certs).
   # Fast path: the provisioner caps were already synced at THIS CERT_TTL. Skip with ZERO
   # CA I/O — a restart that changes nothing stays CA-INDEPENDENT (no fingerprint/bootstrap
   # round-trip), preserving startup latency + availability (downstream services gate on
@@ -242,6 +280,10 @@ BOB_FP="$(step certificate fingerprint "${OUT_DIR}/bob.crt")"
 cat > "${OUT_DIR}/trust.json" <<JSON
 {"operators":{"alice":{"fp":"${ALICE_FP}","engagements":["${ENGAGEMENT}"]},"bob":{"fp":"${BOB_FP}","engagements":["${ENGAGEMENT}"]}}}
 JSON
+
+# Publish the operator mTLS trust bundle now that root + intermediate are settled (see the
+# _write_operator_ca_bundle definition above): nginx's ssl_client_certificate points at it.
+_write_operator_ca_bundle
 
 echo "[cert-init] done -> ${OUT_DIR}"
 echo "[cert-init]   alice fp=${ALICE_FP} eng=${ENGAGEMENT}"
