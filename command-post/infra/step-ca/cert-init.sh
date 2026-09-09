@@ -105,6 +105,12 @@ _sync_claims() {
 # Idempotent short-circuit: full cert set already minted.
 if [ -f "${OUT_DIR}/trust.json" ] && [ -f "${OUT_DIR}/command-post.crt" ] \
    && [ -f "${OUT_DIR}/alice.crt" ] && [ -f "${OUT_DIR}/bob.crt" ]; then
+  # Repair perms on the idempotent path too: an install minted by an older cert-init left the
+  # PUBLIC root cert 0600 root-only, which crash-loops the non-root signer (USER app) with
+  # "open /certs/root_ca.crt failed: permission denied". Safe to re-apply every boot — public
+  # cert only; private keys stay 0600. Without this the skip-path (below) would exit before the
+  # fresh-mint chmod ever runs, so an already-provisioned box never self-heals.
+  [ -f "${ROOT}" ] && chmod 0644 "${ROOT}"
   # Fast path: the provisioner caps were already synced at THIS CERT_TTL. Skip with ZERO
   # CA I/O — a restart that changes nothing stays CA-INDEPENDENT (no fingerprint/bootstrap
   # round-trip), preserving startup latency + availability (downstream services gate on
@@ -150,6 +156,12 @@ while [ ! -f "${CA_HOME}/certs/root_ca.crt" ]; do
   sleep 1
 done
 cp "${CA_HOME}/certs/root_ca.crt" "${ROOT}"
+# The root cert is PUBLIC, and a non-root consumer reads it: the signer container runs
+# as USER app (uid 10001, signer/Dockerfile) and reads root_ca.crt to bootstrap CA trust.
+# The cp above inherits step-ca's 0600 root-only perms, which crash-loops the signer with
+# "open /certs/root_ca.crt failed: permission denied". Make the public cert world-readable
+# so any non-root reader can load it; private keys (*.key, *.p12) stay 0600 untouched.
+chmod 0644 "${ROOT}"
 
 # 2. Bootstrap trust from the root's sha256 fingerprint (retry until CA answers).
 ROOT_FP="$(step certificate fingerprint "${ROOT}")"
