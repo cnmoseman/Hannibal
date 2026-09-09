@@ -111,29 +111,46 @@ _sync_claims() {
 # intermediate so nginx both advertises and trusts the intermediate. cert-init runs as root, so
 # it can read step-ca's 0600 intermediate. Confirmed against the live door with openssl s_client.
 #
-# Robustness (idempotent path runs this on EVERY restart):
-#   - If a COMPLETE bundle (>=2 certs) already exists, leave it and return. This (a) keeps the
-#     restart CA-INDEPENDENT — no stepca-volume read on the common case — and (b) never
-#     DOWNGRADES a known-good bundle to root-only when the intermediate is transiently
-#     unreadable (volume remount race / partial CA re-init), which would silently break mTLS.
-#   - Otherwise build root+intermediate when the intermediate is available.
-#   - Only when NO usable bundle exists yet AND the intermediate is unavailable, write root-only
-#     so nginx (whose ssl_client_certificate points here) can still START — the door stays up,
-#     mTLS repairs itself on the next boot that can read the intermediate. Never overwrites.
-# All writes are non-fatal (the function always returns 0) so a hiccup never aborts cert-init.
+# nginx HARD-depends on this bundle existing + parsing, so a bad write takes the operator door
+# DOWN (worse than the 403 this fixes). Rules:
+#   - LEAVE A COMPLETE BUNDLE ALONE: if a >=2-cert bundle already exists, only repair its perms
+#     and return. We deliberately do NOT rebuild it. A rebuild on the idempotent restart path
+#     would pair the fresh intermediate with the STALE ${ROOT} (root_ca.crt is not re-copied
+#     here) and would also swap the intermediate out from under already-issued operator leaves.
+#     A genuine step-ca re-init invalidates every operator cert and needs a full re-mint (delete
+#     /certs), which is out of scope for this best-effort bundle write. This also keeps the
+#     common restart fast + write-free.
+#   - ATOMIC BUILD when the bundle is missing/incomplete: assemble root+intermediate in a temp,
+#     verify it has >=2 certs, then `mv` into place, so nginx never sees an empty/truncated PEM.
+#   - ROOT-ONLY FALLBACK (also atomic) only when the intermediate is unreadable AND no usable
+#     bundle exists, so nginx can still START (mTLS 403s until a boot that can read the
+#     intermediate), logging a WARN. Existing bundles are never downgraded.
+# Orphaned temps from an interrupted prior run are swept first. All writes are non-fatal.
 _write_operator_ca_bundle() {
   _inter="${CA_HOME}/certs/intermediate_ca.crt"
   _bundle="${OUT_DIR}/operator_ca_bundle.crt"
-  if [ -f "${_bundle}" ] && [ "$(grep -c "BEGIN CERT" "${_bundle}" 2>/dev/null || echo 0)" -ge 2 ]; then
+  rm -f "${_bundle}".tmp.* 2>/dev/null || true
+  if [ -s "${_bundle}" ] && [ "$(grep -c "BEGIN CERT" "${_bundle}" 2>/dev/null)" -ge 2 ]; then
     chmod 0644 "${_bundle}" 2>/dev/null || true
     return 0
   fi
-  if [ -f "${ROOT}" ] && [ -f "${_inter}" ]; then
-    cat "${ROOT}" "${_inter}" > "${_bundle}" 2>/dev/null || true
-  elif [ ! -f "${_bundle}" ] && [ -f "${ROOT}" ]; then
-    cp "${ROOT}" "${_bundle}" 2>/dev/null || true
+  _tmp="${_bundle}.tmp.$$"
+  if [ -f "${ROOT}" ] && [ -f "${_inter}" ] \
+     && cat "${ROOT}" "${_inter}" > "${_tmp}" 2>/dev/null \
+     && [ "$(grep -c "BEGIN CERT" "${_tmp}" 2>/dev/null)" -ge 2 ]; then
+    chmod 0644 "${_tmp}" 2>/dev/null || true
+    mv -f "${_tmp}" "${_bundle}" 2>/dev/null || rm -f "${_tmp}" 2>/dev/null || true
+  elif [ ! -s "${_bundle}" ] && [ -f "${ROOT}" ]; then
+    rm -f "${_tmp}" 2>/dev/null || true
+    echo "[cert-init]   WARN: intermediate_ca.crt unreadable; seeding ROOT-ONLY operator_ca_bundle.crt" \
+         "(operator mTLS will 403 until the intermediate is readable)" >&2
+    if cp "${ROOT}" "${_tmp}" 2>/dev/null; then
+      chmod 0644 "${_tmp}" 2>/dev/null || true
+      mv -f "${_tmp}" "${_bundle}" 2>/dev/null || rm -f "${_tmp}" 2>/dev/null || true
+    fi
+  else
+    rm -f "${_tmp}" 2>/dev/null || true
   fi
-  [ -f "${_bundle}" ] && chmod 0644 "${_bundle}" 2>/dev/null || true
   return 0
 }
 
