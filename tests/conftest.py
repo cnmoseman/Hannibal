@@ -30,3 +30,31 @@ from src.safeguards import secrets as _secrets
 _NOENC_DIR = _Path(_tempfile.mkdtemp(prefix="hannibal-test-noenc-"))
 _secrets._DB_SALT = _NOENC_DIR / ".db_salt"
 _secrets._FILE_SALT = _NOENC_DIR / ".file_salt"
+
+# The mkdtemp dir would otherwise leak one directory per test-suite run; drop it at exit.
+import atexit as _atexit
+import shutil as _shutil
+
+_atexit.register(lambda: _shutil.rmtree(_NOENC_DIR, ignore_errors=True))
+
+import pytest as _pytest
+
+
+@_pytest.fixture(autouse=True)
+def _no_stray_encryption_salts():
+    """Belt-and-suspenders for the suite-wide "encryption OFF" default above.
+
+    The arming tests (test_db_encryption / test_artifact_encryption / test_boot_wiring)
+    monkeypatch _DB_SALT/_FILE_SALT to their own tmp_path and restore afterwards, so they
+    never touch _NOENC_DIR. But a FUTURE test that arms encryption through the module-level
+    salts WITHOUT monkeypatching would drop a real salt into the shared _NOENC_DIR, and
+    because detection is pure file-existence that "armed" state would leak into every later
+    test (DatabaseLocked / ciphertext readbacks). Clearing any stray salt around each test
+    keeps the shared default genuinely OFF regardless of what a test does to it.
+    """
+    _db, _file = _NOENC_DIR / ".db_salt", _NOENC_DIR / ".file_salt"
+    for _s in (_db, _file):
+        _s.unlink(missing_ok=True)
+    yield
+    for _s in (_db, _file):
+        _s.unlink(missing_ok=True)
