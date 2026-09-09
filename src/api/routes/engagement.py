@@ -117,6 +117,13 @@ def get_engagement(engagement_id: str):
 @router.patch("/{engagement_id}", response_model=EngagementResponse)
 def update_engagement(engagement_id: str, req: UpdateEngagementRequest):
     with get_conn() as conn:
+        # BEGIN IMMEDIATE grabs the RESERVED lock up front so this read-modify-write is ONE
+        # atomic transaction serialized against active_funnel.apply_scope_candidates (which
+        # also BEGIN IMMEDIATEs). A concurrent ASN writer waits on the lock (busy_timeout=30s,
+        # set in database.py) instead of racing; the SELECT below then re-reads scope_json in
+        # the freshly-committed state, so we merge onto the ASN writer's result, never a stale
+        # snapshot. get_conn commits on context exit.
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM engagements WHERE id=?", (engagement_id,)
         ).fetchone()
@@ -124,6 +131,17 @@ def update_engagement(engagement_id: str, req: UpdateEngagementRequest):
             raise HTTPException(status_code=404, detail="Engagement not found")
 
         row_dict = dict(row)
+        # Optimistic concurrency: if the client sent the updated_at it last read and the row has
+        # since moved (a concurrent ASN scope-write, or another editor), reject rather than
+        # overwrite — so a concurrently-added CIDR is never silently dropped by a stale full-array
+        # save. The client reloads (seeing the new state) and reapplies. BEGIN IMMEDIATE above
+        # guarantees this comparison sees the freshly-committed updated_at. Omitted token =>
+        # last-writer-wins (back-compat for append-only callers like the quick add-to-scope).
+        if req.expected_updated_at is not None and req.expected_updated_at != row_dict["updated_at"]:
+            raise HTTPException(
+                status_code=409,
+                detail="This engagement changed since you opened it — reload and reapply your edit.",
+            )
         scope_data = json.loads(row_dict["scope_json"])
 
         if req.name is not None:
@@ -133,6 +151,11 @@ def update_engagement(engagement_id: str, req: UpdateEngagementRequest):
         if req.status is not None:
             row_dict["status"] = req.status
         if req.scope is not None:
+            # Replace the scope keys the client sent (exclude_none drops untouched Optional fields),
+            # so an entry the client omitted is genuinely removed — the edit UI relies on this to
+            # delete a CIDR/IP/domain. The optimistic-concurrency guard above is what stops this
+            # replace from clobbering a concurrent ASN-writer addition: a stale save is rejected
+            # (409), not silently merged, so the ASN CIDR survives and the operator reapplies.
             scope_data.update(req.scope.model_dump(exclude_none=True))
         if req.current_phase is not None:
             scope_data["current_phase"] = req.current_phase

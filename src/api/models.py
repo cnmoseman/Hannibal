@@ -32,6 +32,11 @@ class UpdateEngagementRequest(BaseModel):
     scope: Optional[ScopeModel] = None
     current_phase: Optional[str] = None
     status: Optional[str] = None
+    # Optimistic-concurrency token: the `updated_at` the client last read. When supplied and it no
+    # longer matches the stored row (a concurrent writer — e.g. the ASN scope-expander — advanced
+    # it), the PATCH is rejected with 409 so the client reloads and reapplies onto current state
+    # instead of silently clobbering that change. Omitted => last-writer-wins (back-compat).
+    expected_updated_at: Optional[str] = None
 
 
 class EngagementResponse(BaseModel):

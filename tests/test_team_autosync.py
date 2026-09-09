@@ -23,6 +23,11 @@ def _reset_module_state(monkeypatch):
     autosync._skip.clear()
     autosync._audit_hwm.clear()
     monkeypatch.setattr(sync, "push_all_meta", lambda cp: 0)
+    # Per-eid policy fetch defaults to the UNSET engagement-wide 'auto' (empty set_by) so the
+    # effective mode falls back to the operator's local default — no real mTLS client is opened.
+    # LEAD-WINS-specific behavior is exercised in tests/test_team_sync_policy.py.
+    monkeypatch.setattr(sync, "fetch_engagement_policy",
+                        lambda cp, eid: {"mode": "auto", "set_by": "", "updated_at": None})
     yield
     autosync._running = False
     autosync._skip.clear()
@@ -195,11 +200,21 @@ def test_loop_runs_sweep_when_all_conditions_hold(db, monkeypatch):
 
 
 @pytest.mark.parametrize("bad", [
-    {"enabled": False}, {"auto_sync": False}, {"base_url": ""}, {"client_cert": ""}])
+    {"enabled": False}, {"base_url": ""}, {"client_cert": ""}])
 def test_loop_skips_sweep_when_a_gate_is_falsy(db, monkeypatch, bad):
-    # Dropping any of enabled / auto_sync / base_url / client_cert must stop the sweep — notably
-    # 'enabled' (disabled connection must NOT keep pushing findings up: exfil/privacy gate).
+    # Dropping any of enabled / base_url / client_cert must stop the sweep — notably 'enabled'
+    # (disabled connection must NOT keep pushing findings up: exfil/privacy gate). NOTE: auto_sync
+    # is NO LONGER a loop gate (LEAD WINS — the loop must run so lead policies apply even when the
+    # operator's local auto_sync default is off); its per-engagement effect is tested in
+    # tests/test_team_sync_policy.py.
     assert _drive_one_tick(monkeypatch, _cp(**bad)) == []
+
+
+def test_loop_runs_sweep_even_when_local_auto_sync_off(db, monkeypatch):
+    # LEAD WINS: with the operator's local auto_sync default off (but the connection enabled), the
+    # loop STILL runs a sweep — the per-engagement effective mode is decided inside sweep_once, so
+    # a lead 'auto' policy can take effect without a restart.
+    assert len(_drive_one_tick(monkeypatch, _cp(auto_sync=False))) == 1
 
 
 def test_loop_honors_per_tick_killswitch(db, monkeypatch):

@@ -105,10 +105,32 @@ async def sweep_once(cp) -> int:
         # push), so it is O(N) meta round-trips per sweep, never O(N^2).
         if eids:
             await asyncio.to_thread(sync.push_all_meta, cp)
+        # LEAD WINS, per engagement. The operator's local auto_sync flag is only the DEFAULT used
+        # when the lead has set NO policy for an engagement; a lead-set CP policy is authoritative.
+        local_default = "auto" if getattr(cp, "auto_sync", True) else "manual"
         for eid in eids:
             # Both drivers already never raise; the per-engagement guard is defence-in-depth so
             # one unexpectedly-raising engagement can't abort the sweep for the others.
             try:
+                # Effective mode: use the lead's CP policy only when it is actually SET (non-empty
+                # set_by); otherwise fall back to the operator's local default. fetch_engagement_policy
+                # never raises and fails open to an unset 'auto' default, which we treat as "no policy".
+                pol = await asyncio.to_thread(sync.fetch_engagement_policy, cp, eid)
+                if isinstance(pol, dict) and pol.get("not_enrolled"):
+                    # The policy fetch itself 403'd not-enrolled — this operator isn't enrolled in
+                    # this engagement on the CP, so push/pull would 403 too. Stop re-probing it
+                    # every sweep (the manual short-circuit below never reaches the _skip add).
+                    _skip.add(eid)
+                    continue
+                set_by = (pol.get("set_by") or "") if isinstance(pol, dict) else ""
+                lead_mode = pol.get("mode") if isinstance(pol, dict) else None
+                effective = lead_mode if (set_by and lead_mode in ("auto", "manual")) \
+                    else local_default
+                if effective == "manual":
+                    # Manual: neither auto-push nor auto-pull this eid. This is a policy choice, NOT
+                    # a trust failure, so it is NOT added to _skip — flipping back to auto (locally
+                    # or by the lead) resumes syncing on the next sweep with no restart.
+                    continue
                 audit_id = _audit_max_id(eid)
                 audit_changed = audit_id != _audit_hwm.get(eid)   # push audit only when it grew
                 res = await asyncio.to_thread(
@@ -149,7 +171,12 @@ async def team_autosync_loop() -> None:
                 # resume automatically once the operator unlocks. No-op for a plaintext install.
                 await asyncio.sleep(interval)
                 continue
-            if not autosync_disabled() and cp.enabled and getattr(cp, "auto_sync", True) \
+            # LEAD WINS: the loop must run even when the operator's LOCAL auto_sync default is
+            # off, so a lead 'auto' policy for an engagement still takes effect with no restart.
+            # cp.auto_sync is therefore NO LONGER a gate here — it survives only as the local
+            # default consulted per-engagement inside sweep_once. The operator's hard opt-out is
+            # cp.enabled=false or the env kill-switch (both still gate here), unchanged.
+            if not autosync_disabled() and cp.enabled \
                     and cp.base_url and cp.client_cert:
                 await sweep_once(cp)
         except asyncio.CancelledError:

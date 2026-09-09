@@ -412,6 +412,10 @@ export async function updateEngagement(
     name: string;
     description: string;
     current_phase: string;
+    // Optimistic-concurrency token: the updated_at the caller last read. If the row moved since
+    // (e.g. a concurrent ASN scope-expand), the backend replies 409 so the caller reloads instead
+    // of clobbering that change. Omit for append-only quick edits (last-writer-wins).
+    expected_updated_at: string;
     scope: {
       cidrs?: string[]; ips?: string[]; domains?: string[];
       tools?: string[]; engagement_type?: string; engagement_brief?: string;
@@ -2235,9 +2239,22 @@ export interface CpSyncResult {
 export interface CpSyncStatus {
   engagement_id: string; last_push_at: string | null; read: number; pushed: number;
   replayed: number; delta: Record<string, number>; ok: boolean; message: string;
+  // Effective per-engagement sync mode (read-only, from /status). sync_mode_source
+  // 'lead' => the lead set it for this engagement (lead wins); 'local' => the
+  // operator's own auto_sync default applies. Undefined on an older backend =>
+  // today's behaviour (fall back to the connection-wide auto_sync toggle).
+  sync_mode?: 'auto' | 'manual';
+  sync_mode_source?: 'lead' | 'local';
 }
 export interface CpTestResult {
-  reachable: boolean; healthz?: Record<string, unknown>; error?: string;
+  reachable: boolean;
+  // /v1/whoami now backs the probe: on success it resolves this operator's id + the
+  // engagements their cert is enrolled in; on failure it carries the rejection detail
+  // (e.g. untrusted certificate / not reachable). healthz kept for back-compat.
+  operator_id?: string;
+  enrollments?: string[];
+  healthz?: Record<string, unknown>;
+  error?: string;
 }
 
 export async function tsGetConfig(): Promise<CpConfig> {
@@ -2318,7 +2335,16 @@ export async function tsGetSyncStatus(engagementId: string): Promise<CpSyncStatu
   const r = await fetch(`${BASE}/team-server/status?engagement_id=${encodeURIComponent(engagementId)}`);
   if (!r.ok) throw new Error(`Status fetch failed: ${r.status}`);
   const d = await r.json();
-  return d.sync ?? null;
+  // sync_mode/sync_mode_source are TOP-LEVEL siblings of `sync` (which is the per-engagement
+  // push-status object, or null when this engagement has never synced). Merge them onto the
+  // returned object so the lead-wins UI (mode badge + manual-button gating) actually sees them —
+  // including in the never-synced case, where the backend still reports the effective mode.
+  if (d.sync) return { ...d.sync, sync_mode: d.sync_mode, sync_mode_source: d.sync_mode_source };
+  if (d.sync_mode) return {
+    engagement_id: d.engagement_id, last_push_at: null, read: 0, pushed: 0, replayed: 0,
+    delta: {}, ok: false, message: '', sync_mode: d.sync_mode, sync_mode_source: d.sync_mode_source,
+  };
+  return null;
 }
 
 export interface CpAssignment {

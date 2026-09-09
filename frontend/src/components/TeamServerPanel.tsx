@@ -156,12 +156,15 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     try {
       const r = await tsTestConnection();
       if (r.reachable) {
-        const h = r.healthz || {};
-        const parts = ['findings', 'events', 'audit_len']
-          .filter(k => k in h).map(k => `${k}: ${h[k]}`);
-        setReach({ ok: true, text: parts.length ? `Reachable — ${parts.join(' · ')}` : 'Reachable' });
+        // whoami-backed: the CP trusts this cert. Surface the resolved operator id and
+        // the engagements it's enrolled in (the whole point of the trust-exercising probe).
+        const who = r.operator_id ? ` as ${r.operator_id}` : '';
+        const enr = r.enrollments?.length
+          ? ` — enrolled in ${r.enrollments.length} engagement${r.enrollments.length === 1 ? '' : 's'}`
+          : ' — no engagement enrollments';
+        setReach({ ok: true, text: `Trusted${who}${enr}` });
       } else {
-        setReach({ ok: false, text: r.error || 'Unreachable' });
+        setReach({ ok: false, text: r.error || 'Untrusted or unreachable' });
       }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setTesting(false); }
@@ -233,6 +236,16 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   // and the "auto-syncing" indicator never lies. syncInterval mirrors the backend 30s floor.
   const autoSync = active && cfg.auto_sync_active !== false && cfg.auto_sync !== false;
   const syncInterval = Math.max(30, cfg.auto_sync_interval_seconds || 60);
+  // Effective per-engagement sync mode from /status (LEAD WINS). All optional: undefined
+  // => today's connection-wide behaviour. leadSetsMode = the lead pinned a policy for THIS
+  // engagement, so the operator's own Auto-sync toggle goes read-only. leadManual = lead
+  // pinned MANUAL, so the manual Push/Pull buttons must stay reachable even when the local
+  // default is auto. showManual keeps those buttons visible under !autoSync OR lead-manual.
+  const syncMode = syncStatus?.sync_mode;                      // 'auto' | 'manual' | undefined
+  const leadSetsMode = !!syncStatus && syncStatus.sync_mode_source === 'lead';
+  const leadManual = syncMode === 'manual';
+  const showManual = !autoSync || leadManual;
+  const modeTone = syncMode === 'manual' ? 'var(--orange)' : 'var(--green)';
   // Connection status pill — one signal that folds in the auto-sync interval, replacing the
   // old separate "configured · test" line and the "auto-syncing every Ns" indicator.
   const pillTone = reach ? (reach.ok ? 'var(--green)' : 'var(--red)')
@@ -269,17 +282,30 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: pillTone }} />
             <span data-nogreek>{pillText}</span>
           </span>
+          {/* Read-only sync-mode badge — sibling of the connection pill. Green=auto,
+              orange=manual. When the lead pinned the mode for this engagement it says so
+              (lead wins). Hidden when no engagement is selected (syncStatus null). */}
+          {syncStatus && syncMode && (
+            <span title={leadSetsMode ? 'Sync mode is set by your lead for this engagement' : 'Sync mode for this engagement'}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',
+                color: modeTone, background: `color-mix(in srgb, ${modeTone} 12%, transparent)`,
+                border: `1px solid color-mix(in srgb, ${modeTone} 30%, transparent)`, borderRadius: '999px', padding: 'var(--space-0-5) var(--space-2)' }}>
+              <span data-nogreek>Sync mode: {syncMode === 'manual' ? 'Manual' : 'Auto'}{leadSetsMode ? ' · set by lead' : ''}</span>
+            </span>
+          )}
           <span style={{ flex: 1 }} />
           {/* Grouped toolbar: primary actions inline, secondary + destructive in the ⋯ menu. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-            {configured && !autoSync && (
+            {configured && showManual && (
               <Button variant="primary" size="sm" onClick={push} disabled={pushing || !engagement || !active}>
                 {pushing ? 'Pushing…' : 'Push findings'}
               </Button>
             )}
             <Button variant="secondary" size="sm" onClick={test} disabled={testing || !configured}>{testing ? 'Testing…' : 'Test connection'}</Button>
             {configured && cfg.enabled && (
-              <Toggle checked={cfg.auto_sync !== false} onChange={setAutoSyncOn} disabled={busy} label="Auto-sync" />
+              // When the lead pins the mode for this engagement, the lead wins: the operator's
+              // own default toggle goes read-only (a caption explains why, below the header).
+              <Toggle checked={cfg.auto_sync !== false} onChange={setAutoSyncOn} disabled={busy || leadSetsMode} label="Auto-sync" />
             )}
             {configured && !cfg.enabled && (
               <Button variant="primary" size="sm" onClick={() => setEnabled(true)} disabled={busy}>{busy ? 'Working…' : 'Reconnect'}</Button>
@@ -291,6 +317,13 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             ]} />
           </div>
         </div>
+
+        {/* Lead wins: explain why the operator's Auto-sync toggle is read-only here. */}
+        {leadSetsMode && configured && cfg.enabled && (
+          <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 'var(--space-2)', lineHeight: 1.5 }}>
+            Sync mode is set by your lead for this engagement.
+          </div>
+        )}
 
         {configured && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
@@ -481,7 +514,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
               Show withdrawn
             </label>
           )}
-          {!autoSync && (
+          {showManual && (
             <Button variant="secondary" size="sm" onClick={pullTeamFindings} disabled={pullingFindings || !engagement || !active}>
               {pullingFindings ? 'Pulling…' : 'Pull team findings'}
             </Button>
@@ -500,7 +533,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                 ? 'All teammate findings for this engagement are withdrawn — toggle “Show withdrawn” to view them.'
                 : pullStatus?.last_pull_at
                   ? 'No teammate findings for this engagement yet.'
-                  : autoSync ? `Auto-syncing every ${syncInterval}s — teammates’ findings will appear here.`
+                  : autoSync && !leadManual ? `Auto-syncing every ${syncInterval}s — teammates’ findings will appear here.`
                     : active ? 'Click “Pull team findings” to fetch what teammates found.'
                       : configured ? 'Reconnect, then pull team findings.'
                         : 'Configure the connection first.'}

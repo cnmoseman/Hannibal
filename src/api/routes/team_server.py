@@ -255,12 +255,33 @@ def join(req: JoinRequest) -> CommandPostSettings:
 
 @router.post("/test", dependencies=[LocalOnly])
 def test_connection() -> dict:
-    """Probe the Command Post's /healthz over mTLS with the saved config."""
+    """Exercise the Command Post's trust of this operator's cert via GET /v1/whoami over mTLS.
+    Unlike a bare /healthz probe this FAILS for a CA-signed-but-untrusted or unenrolled cert —
+    surfacing the resolved operator_id + enrollments on success, or the rejection detail on
+    failure. sync.test_connection never raises (returns a status dict)."""
+    res = sync.test_connection(get_config().command_post)
+    if res.get("status") == "ok":
+        return {"reachable": True, "operator_id": res.get("operator_id", ""),
+                "enrollments": res.get("enrollments", [])}
+    return {"reachable": False, "error": res.get("detail", "")}
+
+
+def _effective_sync_mode(cp, engagement_id: str) -> tuple[str, str]:
+    """The engagement's effective sync mode + its source for the /status payload. LEAD WINS: a
+    lead-SET CP policy (non-empty set_by) is authoritative -> ('<mode>', 'lead'); otherwise the
+    operator's local auto_sync default applies -> ('auto'|'manual', 'local'). Best-effort:
+    sync.fetch_engagement_policy never raises, and any surprise falls back to the local default
+    so /status never 500s on an unreachable/older CP."""
+    local = "auto" if getattr(cp, "auto_sync", True) else "manual"
     try:
-        health = sync.test_connection(get_config().command_post)
-        return {"reachable": True, "healthz": health}
-    except PushError as e:
-        return {"reachable": False, "error": str(e)}
+        pol = sync.fetch_engagement_policy(cp, engagement_id)
+        set_by = (pol.get("set_by") or "") if isinstance(pol, dict) else ""
+        mode = pol.get("mode") if isinstance(pol, dict) else None
+        if set_by and mode in ("auto", "manual"):
+            return mode, "lead"
+    except Exception:
+        pass
+    return local, "local"
 
 
 class PushRequest(BaseModel):
@@ -278,8 +299,11 @@ def push(req: PushRequest) -> dict:
 
 @router.get("/status", dependencies=[LocalOnly])
 def status(engagement_id: str) -> dict:
-    """Last persisted sync result for an engagement (null if never synced)."""
-    return {"engagement_id": engagement_id, "sync": sync.get_status(engagement_id)}
+    """Last persisted sync result for an engagement (null if never synced), plus the effective
+    per-engagement sync mode so the UI can show whether auto-sync applies here and why."""
+    mode, source = _effective_sync_mode(get_config().command_post, engagement_id)
+    return {"engagement_id": engagement_id, "sync": sync.get_status(engagement_id),
+            "sync_mode": mode, "sync_mode_source": source}
 
 
 # ── assignments (lead directs -> this operator pulls) ─────────────────────────

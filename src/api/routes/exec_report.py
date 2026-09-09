@@ -1023,18 +1023,23 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
             ems = ", ".join(p.get("emails") or [])
             if not ems:
                 return "—"
-            tag = " (candidate)" if p.get("email_status") == "candidate" else ""
+            st = p.get("email_status")
+            tag = " (candidate)" if st == "candidate" else (" (verified)" if st == "verified" else "")
             return f"<span class='em'>{_esc(ems)}</span>{_esc(tag)}"
         prows = "".join(
             f"<tr><td>{_esc(p.get('name', ''))}</td><td>{_esc(p.get('title', '') or '—')}</td>"
             f"<td>{_pe(p)}</td><td>{_esc(p.get('source', ''))}</td></tr>"
             for p in sorted(a["people"], key=lambda p: (p.get("name") or "").lower()))
         cand = sum(1 for p in a["people"] if p.get("email_status") == "candidate")
+        veri = sum(1 for p in a["people"] if p.get("email_status") == "verified")
         body = xtbl("Named Individuals (Social-Engineering Surface)",
                          ["Name", "Title / Role", "Email", "Source"], prows)
         if cand:
             body += (f"<p class='meta'>{cand} email(s) are <b>candidates</b> permuted from the org's naming "
                      "convention — verify before use.</p>")
+        if veri:
+            body += (f"<p class='meta'>{veri} email(s) are <b>verified</b> — the domain has MX records "
+                     "(candidate addresses whose mail domain accepts mail).</p>")
         sections.append(("People and Contacts", body))
 
     # 8. Lookalike / Typosquat Domains

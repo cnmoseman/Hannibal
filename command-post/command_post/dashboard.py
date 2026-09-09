@@ -419,6 +419,9 @@ _PAGE = r"""<!doctype html>
   .opcard button.ghost{background:transparent;color:var(--text-secondary);border:1px solid var(--border);}
   .opcard button.danger{background:transparent;color:var(--red);border:1px solid rgba(255,69,58,0.4);}
   .opcard button:disabled{opacity:0.5;cursor:default;}
+  .sync-eng{color:var(--text-secondary);font-size:13px;align-self:center;margin-right:4px;}
+  #sync_auto,#sync_manual{background:transparent;color:var(--text-secondary);border:1px solid var(--border);}
+  #sync_auto.active,#sync_manual.active{background:var(--bronze);color:#161618;border:0;}
   .optable{width:100%;border-collapse:collapse;}
   .optable th,.optable td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--border);vertical-align:middle;}
   .optable th{font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;}
@@ -875,6 +878,16 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <tbody id="as_list"><tr><td colspan="4" class="opempty">No assignments yet.</td></tr></tbody></table>
     </section>
     <section class="opcard">
+      <h2>Sync mode</h2>
+      <div class="decon-sub">Per-engagement, LEAD WINS: sets how every enrolled operator&rsquo;s Hannibal syncs this engagement. <b>Auto</b> pushes findings and pulls team data automatically; <b>Manual</b> leaves it to each operator&rsquo;s push/pull buttons. An operator can still hard-disable sync locally.</div>
+      <div class="oprow">
+        <span id="sync_eng_label" class="sync-eng"></span>
+        <button id="sync_auto" onclick="setSyncMode('auto')">Auto</button>
+        <button id="sync_manual" onclick="setSyncMode('manual')">Manual</button>
+      </div>
+      <div id="sync_msg" class="opmsg"></div>
+    </section>
+    <section class="opcard">
       <h2>Deconfliction<button id="decon_dl" class="ghost" style="float:right" onclick="exportDecon()" title="Download the deconfliction map as CSV for the engagement report">Download CSV</button></h2>
       <div class="decon-sub">Who&rsquo;s on what, per target &middot; collisions first &mdash; so nobody double-works a host.</div>
       <div id="decon_list"><div class="opempty">Loading&hellip;</div></div>
@@ -1248,7 +1261,7 @@ function showTab(name){
   // Instant switch: skip the reload while this tab's data is still fresh for this engagement.
   const t=_tabLoaded[name];
   if(t && t.eng===ENG && (Date.now()-t.ts)<_TAB_TTL) return;
-  if(name==='operators'){ loadOperators(); loadAssignments(); }
+  if(name==='operators'){ loadOperators(); loadAssignments(); loadSyncMode(); }
   else if(name==='assets'){ loadAssets(); }
   else if(name==='coverage'){ loadCoverage(); }
   else if(name==='audit'){ loadAudit(); }
@@ -1266,7 +1279,7 @@ async function refreshActive(){
     if(!ENG) await loadEngagements();
     if(TAB==='overview'){ await refresh(); }
     else if(TAB==='assets'){ await loadAssets(); }
-    else if(TAB==='operators'){ await loadOperators(); await loadAssignments(); }
+    else if(TAB==='operators'){ await loadOperators(); await loadAssignments(); await loadSyncMode(); }
     else if(TAB==='coverage'){ await loadCoverage(); }
     else if(TAB==='audit'){ await loadAudit(); }
     if(ENG) _tabLoaded[TAB]={eng:ENG,ts:Date.now()};   // mark the just-loaded tab fresh so a quick switch-away-and-back skips a redundant refetch
@@ -1635,6 +1648,37 @@ async function loadAssignments(){
       :'<tr><td colspan="4" class="opempty">No assignments yet.</td></tr>';
     renderDecon(resp.deconfliction);
   }catch(e){/* roster msg already surfaces auth errors */}
+}
+// ── per-engagement sync mode (LEAD WINS) ─────────────────────────────────────
+// Reflects/updates the engagement-wide policy for the currently selected engagement (ENG).
+// Highlights the active mode button and shows who set it. Unset engagements default to 'auto'.
+function _paintSyncMode(mode){
+  const a=document.getElementById('sync_auto'), man=document.getElementById('sync_manual');
+  if(a) a.classList.toggle('active',mode==='auto');
+  if(man) man.classList.toggle('active',mode==='manual');
+}
+async function loadSyncMode(){
+  const lbl=document.getElementById('sync_eng_label'), msg=document.getElementById('sync_msg');
+  if(!lbl) return;
+  if(!ENG){lbl.textContent='Select an engagement on the Overview tab first.';_paintSyncMode('');if(msg)msg.textContent='';return;}
+  lbl.innerHTML='Engagement <span class="id">'+esc(ENG)+'</span>:';
+  try{
+    const p=await opApi('GET','/admin/engagements/'+encodeURIComponent(ENG)+'/sync-policy');
+    _paintSyncMode(p.mode);
+    if(msg){msg.className='opmsg';msg.textContent=p.set_by?('Set '+esc(p.mode)+' by '+esc(p.set_by)):('Default: '+esc(p.mode)+' (unset)');}
+  }catch(e){if(msg){msg.className='opmsg err';msg.textContent=e.message;}}
+}
+async function setSyncMode(mode){
+  const msg=document.getElementById('sync_msg');
+  if(!ENG){if(msg){msg.className='opmsg err';msg.textContent='Select an engagement on the Overview tab first.';}return;}
+  const a=document.getElementById('sync_auto'), man=document.getElementById('sync_manual');
+  if(a)a.disabled=true; if(man)man.disabled=true;
+  try{
+    const p=await opApi('POST','/admin/engagements/'+encodeURIComponent(ENG)+'/sync-policy',{mode:mode});
+    _paintSyncMode(p.mode);
+    if(msg){msg.className='opmsg ok';msg.textContent='Sync mode set to '+esc(p.mode)+'.';}
+  }catch(e){if(msg){msg.className='opmsg err';msg.textContent=e.message;}}
+  finally{if(a)a.disabled=false; if(man)man.disabled=false;}
 }
 async function opAssign(){
   const op=document.getElementById('as_op').value.trim(), eng=document.getElementById('as_eng').value.trim();

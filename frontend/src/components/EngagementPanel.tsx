@@ -425,12 +425,16 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
 
   async function handleUpdate() {
     if (!editingId || !name.trim()) return;
+    // Send the updated_at we loaded so the backend can reject a stale save (409) rather than
+    // silently clobbering a scope change made since we opened the modal (e.g. an ASN expand).
+    const current = engagements.find(x => x.id === editingId);
     setLoading(true);
     try {
       const updated = await updateEngagement(editingId, {
         name: name.trim(),
         description: description.trim() || undefined,
         current_phase: phase,
+        expected_updated_at: current?.updated_at,
         scope: {
           cidrs, ips, domains,
           tools: Array.from(selectedTools),
@@ -445,7 +449,18 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
       setShowModal(false);
       setEditingId(null);
     } catch (err) {
-      toast.error(String(err));
+      const msg = String(err);
+      if (msg.includes('changed since you opened it')) {
+        // Optimistic-concurrency conflict: the engagement moved under us (likely an ASN scope
+        // expand). Reload the list so a reopened edit starts from current state, and tell the
+        // operator to reapply — never silently drop the concurrent change.
+        try { setEngagements(await fetchEngagements()); } catch { /* keep stale list on refresh failure */ }
+        toast.error('This engagement changed while you were editing (its scope may have expanded). Reloaded — reopen it and reapply your change.');
+        setShowModal(false);
+        setEditingId(null);
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setLoading(false);
     }

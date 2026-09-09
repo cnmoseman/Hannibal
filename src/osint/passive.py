@@ -2155,7 +2155,10 @@ async def run_passive(target: str, darkweb: bool = False,
             company = (ppl_prior.get("company") or _company_guess(target)).strip()
             harvested = _emails_from_collected(collected)
             li, hu = await asyncio.gather(
-                linkedin_people(company, host, harvested),
+                # verify_emails=True runs the keyless MX check (passive DNS) so permuted
+                # candidate emails get upgraded to 'verified' where the domain has MX; the
+                # active SMTP RCPT probe stays off (smtp_probe defaults False).
+                linkedin_people(company, host, harvested, verify_emails=True),
                 hunter_people(host),
             )
             merged = (li.get("people") or []) + (hu.get("people") or [])

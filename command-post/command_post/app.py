@@ -64,6 +64,9 @@ _ASSIGN_STATUSES = {"assigned", "in_progress", "done", "declined"}
 _OPERATOR_STATUSES = {"in_progress", "done", "declined"}
 # Assignment priority a lead sets (default 'normal'); lead-only, an operator can never change it.
 _PRIORITIES = {"low", "normal", "high", "urgent"}
+# Engagement sync mode a lead sets per engagement (LEAD WINS). 'manual' = neither auto-push nor
+# auto-pull; the operator uses the manual push/pull buttons. Default when unset is 'auto'.
+_SYNC_MODES = {"auto", "manual"}
 
 # Upper bound on a Phase-2 tip-signature's base64 length. A P-256 ECDSA signature is
 # ~72 bytes (~100 b64 chars) and an RSA-4096 one ~512 bytes (~684 b64 chars); this cap
@@ -275,6 +278,10 @@ class MemoryStore:
         # engagement_id, last_seen, last_activity, source_ip}. Server-stamped last_seen.
         # PgStore twins this over the operator_presence table (migration 013).
         self._presence: dict[tuple, dict] = {}
+        # Engagement sync policy (LEAD WINS): (engagement_id, operator_id) -> {engagement_id,
+        # operator_id, mode, set_by, updated_at}. operator_id='' is the engagement-wide row.
+        # PgStore twins this over the engagement_sync_policy table (migration 014).
+        self._sync_policies: dict[tuple, dict] = {}
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -687,6 +694,34 @@ class MemoryStore:
         m["archived_by"] = by if on else ""
         m["archived_at"] = _now() if on else ""
         return True
+
+    # -- engagement sync policy (LEAD WINS; PgStore twins over engagement_sync_policy) --
+    def set_engagement_sync_policy(self, engagement_id: str, mode: str, *,
+                                   operator_id: str = "", set_by: str = "") -> dict:
+        """Lead sets the authoritative sync mode for an engagement. operator_id='' is the
+        engagement-wide row (the only one written today). Idempotent upsert keyed on
+        (engagement_id, operator_id) — a re-set of the same values just refreshes set_by/updated_at."""
+        row = {"engagement_id": engagement_id, "operator_id": operator_id or "",
+               "mode": mode, "set_by": set_by or "", "updated_at": _now()}
+        self._sync_policies[(engagement_id, operator_id or "")] = row
+        return dict(row)
+
+    def get_engagement_sync_policy(self, engagement_id: str,
+                                   operator_id: str = "") -> dict | None:
+        """Resolve the effective policy: a (engagement_id, operator_id) row if operator_id is
+        given and one exists, else the engagement-wide (engagement_id, '') row, else None."""
+        if operator_id:
+            row = self._sync_policies.get((engagement_id, operator_id))
+            if row is not None:
+                return dict(row)
+        row = self._sync_policies.get((engagement_id, ""))
+        return dict(row) if row is not None else None
+
+    def list_engagement_sync_policies(self) -> list[dict]:
+        """All stored sync policies (dashboard roster)."""
+        out = [dict(v) for v in self._sync_policies.values()]
+        out.sort(key=lambda r: (r["engagement_id"], r["operator_id"]))
+        return out
 
     # -- Phase-2 batch-tip signatures (append/upsert; PgStore twins over the table) --
     def save_tip_signature(self, engagement_id: str, operator_id: str, seq: int,
@@ -2093,6 +2128,44 @@ def create_app() -> FastAPI:
                      {"engagement_id": engagement_id})
         return JSONResponse({"engagement_id": engagement_id, "archived": False})
 
+    # -- admin: engagement sync policy (LEAD WINS) --------------------------
+    @app.post("/admin/engagements/{engagement_id}/sync-policy")
+    async def lead_set_sync_policy(engagement_id: str, request: Request,
+                                   lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead sets the authoritative per-engagement sync mode ('auto'|'manual') that applies to
+        every enrolled operator (engagement-wide, operator_id=''). LEAD WINS: this overrides an
+        operator's local auto_sync default; the operator keeps a hard local kill-switch
+        (command_post.enabled=false / env). Body {"mode": "auto"|"manual"}. Recorded as an
+        appended management-audit FACT + notifier fan-out, exactly like POST /admin/assignments."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        mode = body.get("mode")
+        if mode not in _SYNC_MODES:
+            return JSONResponse(
+                {"error": f"mode must be one of {sorted(_SYNC_MODES)}"}, 400)
+        policy = store.set_engagement_sync_policy(engagement_id, mode, set_by=lead)
+        _append_management_audit(_now(), lead, "set_sync_policy", {
+            "engagement_id": engagement_id, "mode": mode,
+        })
+        _emit_notify("sync_policy", {"engagement_id": engagement_id, "mode": mode,
+                                     "set_by": lead})
+        return JSONResponse(policy)
+
+    @app.get("/admin/engagements/{engagement_id}/sync-policy")
+    async def lead_get_sync_policy(engagement_id: str,
+                                   lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead reads the engagement-wide sync policy for the dashboard control. Defaults to
+        'auto' (unset) so a never-configured engagement renders a sane current value."""
+        policy = store.get_engagement_sync_policy(engagement_id)
+        if policy is None:
+            return JSONResponse({"engagement_id": engagement_id, "mode": "auto",
+                                 "set_by": "", "updated_at": None})
+        return JSONResponse(policy)
+
     # -- admin: assignments (lead directs an operator to a target) ----------
     @app.post("/admin/assignments")
     async def create_assignment(request: Request,
@@ -2359,6 +2432,24 @@ def create_app() -> FastAPI:
         return JSONResponse({"engagement_id": engagement_id,
                              "findings": [_agg_to_dict(a) for a in rows],
                              "count": len(rows)})
+
+    @app.get("/v1/sync-policy")
+    async def sync_policy(request: Request,
+                          engagement_id: str | None = None) -> JSONResponse:
+        """The effective sync mode ('auto'|'manual') for an engagement the caller is enrolled in
+        (LEAD WINS). Enrollment-gated exactly like /v1/team-findings (the shared _operator ladder:
+        trusted cert -> operator id -> is_enrolled); the operator_id is resolved from the CERT, never
+        a query/body param. Defaults to 'auto' (set_by='', updated_at=null) when the lead has set no
+        policy, so an unset engagement behaves like today's local default until the lead overrides."""
+        operator_id, err = _operator(request, engagement_id)
+        if err is not None:
+            return err
+        policy = store.get_engagement_sync_policy(engagement_id, operator_id=operator_id)
+        if policy is None:
+            return JSONResponse({"engagement_id": engagement_id, "mode": "auto",
+                                 "set_by": "", "updated_at": None})
+        return JSONResponse({"engagement_id": engagement_id, "mode": policy["mode"],
+                             "set_by": policy["set_by"], "updated_at": policy["updated_at"]})
 
     @app.patch("/v1/assignments/{assignment_id}")
     async def update_my_assignment(assignment_id: str, request: Request) -> JSONResponse:
@@ -2834,6 +2925,27 @@ def create_app() -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     async def index(_viewer: str = Depends(require_viewer)) -> HTMLResponse:
         return HTMLResponse(dashboard.render())
+
+    @app.get("/v1/whoami")
+    async def whoami(request: Request) -> JSONResponse:
+        """Trust-exercising identity probe for the HC's test_connection. Runs the same ladder
+        _operator uses MINUS the engagement gate: verify the presented client cert is a TRUSTED
+        fingerprint, derive the operator id from its subject, and report the engagements this
+        operator is enrolled in. A CA-signed-but-untrusted / unenrolled cert therefore FAILS here
+        (403), which is the whole point of the fix. Sits behind nginx `location /`
+        (ssl_client_verify=SUCCESS) — NOT the certless /v1/enroll block."""
+        subject, fingerprint = _client_identity(request)
+        if not store.is_trusted_fingerprint(fingerprint or ""):
+            return JSONResponse({"detail": "untrusted client certificate"}, 403)
+        operator_id = certs.operator_id_from_subject(subject)
+        if not operator_id:
+            return JSONResponse(
+                {"detail": "client certificate carries no operator identity"}, 403)
+        enrollments = next((sorted(o.get("engagements") or [])
+                            for o in store.list_operators()
+                            if o.get("id") == operator_id), [])
+        return JSONResponse({"operator_id": operator_id, "fingerprint": fingerprint or "",
+                             "enrollments": enrollments})
 
     @app.get("/healthz")
     async def healthz() -> JSONResponse:

@@ -1741,8 +1741,62 @@ function FindingBlock({ f }: { f: FindingEvent }) {
   if (f.check === 'dns_graph') return <DnsMap data={d as DnsGraph} />;
   if (f.check === 'github') return <GithubBlock d={d as Record<string, unknown>} />;
   if (f.check === 'msft') return <MsftBlock d={d as Record<string, unknown>} />;
+  if (f.check === 'people') return <PeopleBlock d={d as Record<string, unknown>} />;
   const s = buildFindingSummary(f);
   return s ? <pre style={DETAIL_PRE}>{s}</pre> : null;
+}
+
+// email_status → a small confidence badge. 'confirmed' (Hunter.io) is authoritative and
+// reads as a solid green chip; 'verified' (MX/SMTP-checked) a green outline; 'candidate'
+// (name-permuted, unverified) a muted orange outline. Rows with no status (SEC/ARIN POCs)
+// get no badge. Label blends toward --text-primary (badge-contrast idiom) so it stays
+// legible in both themes. The state word is a fixed vocabulary, not operator data.
+function EmailStatusBadge({ status }: { status?: string }) {
+  const s = (status || '').toLowerCase();
+  if (s !== 'confirmed' && s !== 'verified' && s !== 'candidate') return null;
+  const base = s === 'candidate' ? 'var(--orange)' : 'var(--green)';
+  const solid = s === 'confirmed';
+  const title = s === 'confirmed' ? 'Confirmed by the source (e.g. Hunter.io)'
+    : s === 'verified' ? 'Verified: the email domain has valid MX (and SMTP, if probed)'
+      : 'Candidate: name-permuted from the org email pattern, not yet verified';
+  return (
+    <span title={title} style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
+      letterSpacing: '0.06em', whiteSpace: 'nowrap', borderRadius: 'var(--radius-xs)', padding: '0 var(--space-1)',
+      color: solid ? 'var(--bg-black)' : `color-mix(in srgb, ${base} 45%, var(--text-primary))`,
+      background: solid ? base : `color-mix(in srgb, ${base} 12%, transparent)`,
+      border: `1px solid color-mix(in srgb, ${base} ${solid ? 70 : 35}%, transparent)` }}>
+      {s}
+    </span>
+  );
+}
+
+// Named-people OSINT results (SEC/ARIN/Hunter/LinkedIn), rendered as structured rows so each
+// discovered email can carry an email_status confidence badge — the text fallback flattened
+// this and dropped the status. Mirrors GithubBlock's summary-line + rows shape.
+function PeopleBlock({ d }: { d: Record<string, unknown> }) {
+  const ppl = (d.people ?? []) as Array<{ name: string; title?: string; source?: string; emails?: string[]; phones?: string[]; email_status?: string }>;
+  const srcs = (d.sources ?? {}) as Record<string, string>;
+  if (!ppl.length) return <pre style={DETAIL_PRE}>{`no named people found (SEC: ${srcs.sec ?? '?'}, ARIN: ${srcs.arin ?? '?'})`}</pre>;
+  const org = String(d.company || d.org || 'org');
+  return (
+    <div style={BLOCK}>
+      <div style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>
+        <span data-nogreek>{ppl.length}</span> named people (<span data-nogreek>{org}</span>)
+      </div>
+      {ppl.slice(0, 30).map((p, i) => (
+        <div key={`${p.name}-${i}`} style={{ display: 'flex', alignItems: 'baseline', gap: 'var(--space-1-5)', flexWrap: 'wrap',
+          fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
+          <span data-nogreek style={{ color: 'var(--text-primary)' }}>{p.name}</span>
+          {p.title && <span data-nogreek style={{ color: 'var(--text-secondary)' }}>— {p.title}</span>}
+          {p.source && <span data-nogreek style={{ color: 'var(--text-muted)', fontSize: 'var(--text-2xs)' }}>[{p.source}]</span>}
+          {(p.emails ?? []).map(e => <span key={e} data-nogreek style={{ color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{e}</span>)}
+          <EmailStatusBadge status={p.email_status} />
+          {(p.phones ?? []).map(ph => <span key={ph} data-nogreek style={{ color: 'var(--text-secondary)' }}>{ph}</span>)}
+        </div>
+      ))}
+      {ppl.length > 30 && <span style={{ color: 'var(--text-muted)' }}>+{ppl.length - 30} more</span>}
+    </div>
+  );
 }
 
 function GithubBlock({ d }: { d: Record<string, unknown> }) {

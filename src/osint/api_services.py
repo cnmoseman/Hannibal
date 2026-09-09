@@ -251,10 +251,10 @@ KEYLESS_SOURCES: list[dict] = [
     # that left us harvesting almost no emails (discover enables these; we didn't).
     # All verified present in the installed theHarvester -b list; the runner's
     # _supported_th_sources filter drops any that a future version renames.
-    {"id": "baidu", "label": "Baidu", "category": "People & Email"},
-    {"id": "yahoo", "label": "Yahoo", "category": "People & Email"},
-    {"id": "brave", "label": "Brave Search", "category": "People & Email"},
-    {"id": "thc", "label": "THC", "category": "People & Email"},
+    {"id": "baidu", "label": "Baidu", "category": "Email & People"},
+    {"id": "yahoo", "label": "Yahoo", "category": "Email & People"},
+    {"id": "brave", "label": "Brave Search", "category": "Email & People"},
+    {"id": "thc", "label": "THC", "category": "Email & People"},
 ]
 
 # Set of every valid `-b` source id we may emit (keyless + every keyed source,

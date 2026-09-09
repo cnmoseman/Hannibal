@@ -343,10 +343,15 @@ _parse_bing_linkedin = _parse_serp_linkedin
 
 
 async def linkedin_people(company: str, domain: str, harvested: list[str] | None = None,
-                          max_pages: int = 5) -> dict:
+                          max_pages: int = 5, *, verify_emails: bool = False,
+                          smtp_probe: bool = False) -> dict:
     """Scrape LinkedIn profile titles across search engines (Bing + DuckDuckGo) for
     `company`, then permute candidate work emails from the inferred format. Search-
-    engine scraping only (no LinkedIn login). Best-effort — brittle by nature."""
+    engine scraping only (no LinkedIn login). Best-effort — brittle by nature.
+
+    When *verify_emails* is set, the permuted ``candidate`` rows are run through
+    ``verify_people_emails`` (opt-in *smtp_probe*) before returning, upgrading the
+    ones whose domain has MX (and, in SMTP mode, a live RCPT) to ``verified``."""
     from src.osint.http_client import async_client, jitter
     query = f'site:linkedin.com/in "{company}"'
     people: list[dict] = []
@@ -393,6 +398,8 @@ async def linkedin_people(company: str, domain: str, harvested: list[str] | None
             p["email"] = f"{fmt_fn(f, l)}@{domain}".lower()
             p["emails"] = [p["email"]]
             p["email_status"] = "candidate"
+    if verify_emails:
+        await verify_people_emails(people, smtp_probe=smtp_probe)
     return {"source": "LinkedIn", "people": people, "count": len(people),
             "email_format": fmt_label, "error": error}
 
@@ -428,8 +435,122 @@ async def hunter_people(domain: str) -> dict:
         return {"source": "Hunter.io", "configured": True, "people": [], "error": str(exc)[:100]}
 
 
-async def people_osint(target: str) -> dict:
-    """Aggregate named people tied to a domain from SEC EDGAR + ARIN. Passive."""
+async def _resolve_mx(domain: str) -> list[str]:
+    """Best-effort MX host list for *domain* (preference order) via dnspython.
+    Returns [] on any failure — mirrors takeover._default_resolve_cname."""
+    try:
+        import dns.resolver  # type: ignore
+
+        def _q() -> list[str]:
+            try:
+                ans = dns.resolver.resolve(domain, "MX")
+                recs = sorted(ans, key=lambda r: getattr(r, "preference", 0))
+                return [str(r.exchange).rstrip(".") for r in recs if str(r.exchange).strip()]
+            except Exception:
+                return []
+
+        return await asyncio.to_thread(_q)
+    except Exception:
+        return []
+
+
+def _smtp_rcpt_probe(mx_hosts: list[str], email: str) -> bool:
+    """Best-effort SMTP RCPT-TO probe against the first reachable MX. Active-ish:
+    it opens TCP/25 and issues MAIL/RCPT but never DATA, so it is opt-in only.
+    True only on a 2xx RCPT reply; False on any failure/rejection."""
+    import smtplib
+    for host in mx_hosts[:2]:
+        try:
+            srv = smtplib.SMTP(host, 25, timeout=8)
+            try:
+                srv.ehlo_or_helo_if_needed()
+                srv.mail("verify@example.com")
+                code, _ = srv.rcpt(email)
+                return 200 <= int(code) < 300
+            finally:
+                try:
+                    srv.quit()
+                except Exception:
+                    pass
+        except Exception:
+            continue
+    return False
+
+
+async def verify_people_emails(people: list[dict], *, smtp_probe: bool = False,
+                               resolve_mx=None, smtp_rcpt=None) -> dict:
+    """Passive-by-default MX (opt-in SMTP RCPT) verifier for candidate emails.
+
+    For each row whose ``email_status == 'candidate'`` (permuted by
+    ``linkedin_people``) this resolves the email domain's MX records; on success it
+    attaches ``mx_ok`` and UPGRADES the status to the new ``'verified'`` state. When
+    *smtp_probe* is set it additionally attempts a best-effort SMTP RCPT-TO against
+    the domain's MX and attaches ``smtp_ok`` — and then requires that probe to pass
+    before upgrading (a stricter, active-ish check).
+
+    Authoritative ``'confirmed'`` rows (Hunter.io) and rows with no ``email_status``
+    (SEC/ARIN POCs) are left untouched. Passive by default because MX is a plain DNS
+    lookup that never contacts the target; the SMTP RCPT probe makes real TCP/25
+    contact, hence it is opt-in. Audited like the other network calls and, like the
+    rest of this module, never raises. *resolve_mx*/*smtp_rcpt* are injectable for
+    testing (default to dnspython / smtplib)."""
+    resolve_mx = resolve_mx or _resolve_mx
+    upgraded = 0
+    checked = 0
+    mx_cache: dict[str, list[str]] = {}
+    try:
+        for p in people or []:
+            try:
+                if (p.get("email_status") or "") != "candidate":
+                    continue  # 'confirmed' (Hunter) + no-status (SEC/ARIN): untouched
+                email = (p.get("email") or (p.get("emails") or [""])[0] or "").strip().lower()
+                domain = email.split("@", 1)[1] if "@" in email else ""
+                if not domain:
+                    continue
+                checked += 1
+                if domain not in mx_cache:
+                    try:
+                        await audit_exec.record_api_call("mxverify", f"dns:MX/{domain}", target=domain)
+                        mx_cache[domain] = list(await resolve_mx(domain) or [])
+                    except Exception:
+                        mx_cache[domain] = []
+                mx = mx_cache[domain]
+                mx_ok = bool(mx)
+                p["mx_ok"] = mx_ok
+
+                smtp_ok = None
+                if smtp_probe and mx_ok:
+                    try:
+                        await audit_exec.record_api_call("smtpverify", f"smtp:RCPT/{domain}", target=domain)
+                        if smtp_rcpt is not None:
+                            smtp_ok = bool(smtp_rcpt(mx, email))
+                        else:
+                            smtp_ok = bool(await asyncio.to_thread(_smtp_rcpt_probe, mx, email))
+                    except Exception:
+                        smtp_ok = None
+                    p["smtp_ok"] = smtp_ok
+
+                # Upgrade rule: MX must resolve; when the SMTP probe ran it must also
+                # pass. Anything short of that leaves the row a 'candidate'.
+                verified = mx_ok and (smtp_ok is True if smtp_probe else True)
+                if verified:
+                    p["email_status"] = "verified"
+                    upgraded += 1
+            except Exception:
+                log.debug("email verify failed for a row", exc_info=True)
+                continue
+    except Exception:
+        log.debug("verify_people_emails aborted", exc_info=True)
+    return {"checked": checked, "verified": upgraded}
+
+
+async def people_osint(target: str, *, verify_emails: bool = False,
+                       smtp_probe: bool = False) -> dict:
+    """Aggregate named people tied to a domain from SEC EDGAR + ARIN. Passive.
+
+    When *verify_emails* is set, run ``verify_people_emails`` over the aggregated
+    rows before returning (SEC/ARIN rows carry no ``email_status`` so they are left
+    untouched; the flag exists so a caller merging candidate rows in can opt in)."""
     company = _company_guess(target)
     people: list[dict] = []
     sources: dict[str, str] = {}
@@ -478,6 +599,9 @@ async def people_osint(target: str) -> dict:
             continue
         seen.add(key)
         deduped.append(p)
+
+    if verify_emails:
+        await verify_people_emails(deduped, smtp_probe=smtp_probe)
 
     return {
         "company": matched_company, "cik": cik, "org": org_name,

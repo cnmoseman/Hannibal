@@ -1146,6 +1146,51 @@ class PgStore:
             (engagement_id, bool(on), bool(on), by if on else ""))
         return True
 
+    # -- engagement sync policy (LEAD WINS; twins MemoryStore; migration 014) --------
+    @staticmethod
+    def _sync_policy_row(r: dict) -> dict:
+        return {"engagement_id": r["engagement_id"], "operator_id": r["operator_id"],
+                "mode": r["mode"], "set_by": r["set_by"] or "",
+                "updated_at": _iso(r["updated_at"])}
+
+    def set_engagement_sync_policy(self, engagement_id: str, mode: str, *,
+                                   operator_id: str = "", set_by: str = "") -> dict:
+        """Lead sets the authoritative sync mode for an engagement. operator_id='' is the
+        engagement-wide row (the only one written today). Idempotent upsert keyed on the
+        composite PK — a re-set of the same values just refreshes set_by/updated_at."""
+        rows = self._all(
+            "INSERT INTO engagement_sync_policy (engagement_id, operator_id, mode, set_by) "
+            "VALUES (%s,%s,%s,%s) "
+            "ON CONFLICT (engagement_id, operator_id) DO UPDATE SET "
+            "  mode = EXCLUDED.mode, set_by = EXCLUDED.set_by, updated_at = now() "
+            "RETURNING engagement_id, operator_id, mode, set_by, updated_at",
+            (engagement_id, operator_id or "", mode, set_by or ""))
+        return self._sync_policy_row(rows[0])
+
+    def get_engagement_sync_policy(self, engagement_id: str,
+                                   operator_id: str = "") -> dict | None:
+        """Resolve the effective policy: a (engagement_id, operator_id) row if operator_id is
+        given and one exists, else the engagement-wide (engagement_id, '') row, else None."""
+        if operator_id:
+            rows = self._all(
+                "SELECT engagement_id, operator_id, mode, set_by, updated_at "
+                "FROM engagement_sync_policy WHERE engagement_id = %s AND operator_id = %s",
+                (engagement_id, operator_id))
+            if rows:
+                return self._sync_policy_row(rows[0])
+        rows = self._all(
+            "SELECT engagement_id, operator_id, mode, set_by, updated_at "
+            "FROM engagement_sync_policy WHERE engagement_id = %s AND operator_id = ''",
+            (engagement_id,))
+        return self._sync_policy_row(rows[0]) if rows else None
+
+    def list_engagement_sync_policies(self) -> list[dict]:
+        """All stored sync policies (dashboard roster)."""
+        rows = self._all(
+            "SELECT engagement_id, operator_id, mode, set_by, updated_at "
+            "FROM engagement_sync_policy ORDER BY engagement_id, operator_id")
+        return [self._sync_policy_row(r) for r in rows]
+
     # -- Phase-2 batch-tip signatures (operator_tip_sig; twins MemoryStore) --------
     _TS_COLS = ("engagement_id, operator_id, seq, entry_hash, alg, sig_b64, "
                 "signer_spki_b64")

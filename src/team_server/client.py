@@ -187,6 +187,34 @@ class PushClient:
             raise PushError(_friendly(e)) from e
         return resp.json() if resp.content else {}
 
+    def whoami(self) -> dict:
+        """GET /v1/whoami — the trust-exercising identity probe behind nginx's mTLS door.
+        The CP runs the operator ladder (client identity -> trusted fingerprint -> operator_id)
+        and returns {operator_id, fingerprint, enrollments}. Raises PushError on non-2xx, so a
+        CA-signed-but-untrusted / unenrolled cert (403) is reported — unlike /healthz, this
+        actually exercises the CP's trust of THIS operator's cert."""
+        try:
+            resp = self._ensure().get("/v1/whoami")
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        return resp.json() if resp.content else {}
+
+    def fetch_engagement_policy(self, engagement_id: str) -> dict:
+        """GET /v1/sync-policy?engagement_id= — the lead's effective sync mode for an engagement
+        (the CP resolves operator_id from the cert). Returns the policy dict {engagement_id, mode,
+        set_by, updated_at}. A 404 (an older CP without this route) yields {"mode": "auto"} rather
+        than raising, so an older CP behaves like today (fail-open)."""
+        try:
+            resp = self._ensure().get("/v1/sync-policy",
+                                      params={"engagement_id": engagement_id})
+            if resp.status_code == 404:
+                return {"mode": "auto"}
+            resp.raise_for_status()
+        except Exception as e:
+            raise PushError(_friendly(e)) from e
+        return resp.json() if resp.content else {"mode": "auto"}
+
     def pull_assignments(self, engagement_id: str | None = None) -> list[dict]:
         """GET this operator's OWN assignments (the CP scopes to the client cert, so
         no operator param is sent). Optional engagement filter."""

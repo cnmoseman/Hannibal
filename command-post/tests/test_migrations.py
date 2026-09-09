@@ -60,4 +60,19 @@ def test_migration_013_presence_and_assignment_depth_discovered(monkeypatch):
     names = M.discover_migrations(M.migrations_dir())
     assert "013_presence_and_assignment_depth.sql" in names
     assert names == sorted(names)
-    assert M.pending_migrations(names, set(names[:-1])) == ["013_presence_and_assignment_depth.sql"]
+    # 013 is pending exactly when everything else is already applied. Order-independent so a
+    # newer tail migration (e.g. 014) does not break this — set-difference, not names[:-1].
+    applied_except_013 = set(names) - {"013_presence_and_assignment_depth.sql"}
+    assert M.pending_migrations(names, applied_except_013) == ["013_presence_and_assignment_depth.sql"]
+
+
+def test_migration_014_engagement_sync_policy_discovered(monkeypatch):
+    # 014 (engagement_sync_policy, the lead-controlled per-engagement sync mode) is picked up by
+    # the runner and pending exactly when everything else is applied. Idempotent (CREATE TABLE IF
+    # NOT EXISTS), single-transaction, so a re-apply on a legacy volume is a no-op.
+    monkeypatch.delenv("COMMAND_POST_MIGRATIONS_DIR", raising=False)
+    names = M.discover_migrations(M.migrations_dir())
+    assert "014_engagement_sync_policy.sql" in names
+    assert names == sorted(names)
+    applied_except_014 = set(names) - {"014_engagement_sync_policy.sql"}
+    assert M.pending_migrations(names, applied_except_014) == ["014_engagement_sync_policy.sql"]

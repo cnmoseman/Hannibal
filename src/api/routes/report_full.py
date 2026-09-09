@@ -2089,7 +2089,13 @@ def _people_table_html(people: list[dict]) -> str:
         ems = ", ".join(p.get("emails") or [])
         if not ems:
             return "—"
-        tag = " <span class='dim'>(candidate)</span>" if p.get("email_status") == "candidate" else ""
+        st = p.get("email_status")
+        if st == "candidate":
+            tag = " <span class='dim'>(candidate)</span>"
+        elif st == "verified":
+            tag = " <span class='dim'>(verified)</span>"
+        else:
+            tag = ""
         return _esc(ems) + tag
     rows = "".join(
         f"<tr class='srow'><td>{_esc(p.get('name', ''))}</td>"
@@ -2099,11 +2105,13 @@ def _people_table_html(people: list[dict]) -> str:
         f"<td>{_esc(p.get('source', ''))}</td></tr>"
         for p in people)
     cand = sum(1 for p in people if p.get("email_status") == "candidate")
+    veri = sum(1 for p in people if p.get("email_status") == "verified")
     note = ("<div class='dim' style='margin-bottom:6px'>Named individuals tied to the "
             "organization — execs/directors (SEC), network POCs (ARIN), and employees "
             "scraped from LinkedIn profile titles (Bing) / Hunter.io. "
             + (f"<b>{cand}</b> email(s) are <b>candidates</b> permuted from the org's format "
                "(verify before use). " if cand else "")
+            + (f"<b>{veri}</b> email(s) are <b>verified</b> (domain MX confirmed). " if veri else "")
             + "Social-engineering surface.</div>")
     return (_people_breakdown_html(people) + note
             + _table(["name", "title / role", "email", "phone", "source"], rows))

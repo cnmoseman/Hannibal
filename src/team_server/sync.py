@@ -549,13 +549,57 @@ def _client_for(cfg: CommandPostConfig) -> PushClient:
 
 
 def test_connection(cfg: CommandPostConfig) -> dict:
-    """Probe the CP's /healthz over mTLS. Returns the healthz payload. Raises
-    PushError (friendly message) if the config is incomplete or the probe fails."""
+    """Exercise the CP's trust of THIS operator's cert via GET /v1/whoami over mTLS. Returns
+    {"status":"ok","operator_id":..., "enrollments":[...]} when the CP accepts the cert;
+    {"status":"error","detail":...} on an incomplete config or a CP rejection (untrusted /
+    not enrolled). Never raises. Unlike the old /healthz probe this FAILS for a CA-signed-but-
+    untrusted or unenrolled cert — the point of the trust check."""
     problem = _config_problem(cfg)
     if problem:
-        raise PushError(problem)
-    with _client_for(cfg) as client:
-        return client.healthz()
+        return {"status": "error", "detail": problem}
+    try:
+        with _client_for(cfg) as client:
+            ident = client.whoami()
+    except PushError as e:
+        return {"status": "error", "detail": str(e)}
+    return {"status": "ok",
+            "operator_id": ident.get("operator_id", "") if isinstance(ident, dict) else "",
+            "enrollments": ident.get("enrollments", []) if isinstance(ident, dict) else []}
+
+
+def fetch_engagement_policy(cfg: CommandPostConfig, engagement_id: str) -> dict:
+    """The lead's effective sync policy for an engagement, pulled from the CP over mTLS. Modeled
+    on fetch_assignments but NEVER raises (the auto-sync loop + /status route depend on this): a
+    config problem, transport/PushError, a 404 (older CP without the route), or a malformed body
+    all fail OPEN to the engagement-wide default {'mode':'auto','set_by':''} so an unreachable or
+    older CP behaves exactly like today. The caller reads set_by to tell a lead-SET policy from
+    the unset default (LEAD WINS only when a policy is actually set)."""
+    default = {"engagement_id": engagement_id, "mode": "auto",
+               "set_by": "", "updated_at": None}
+    if _config_problem(cfg):
+        return default
+    try:
+        with _client_for(cfg) as client:
+            pol = client.fetch_engagement_policy(engagement_id)
+    except PushError as e:
+        # Fail open like any other error, but flag a not-enrolled 403 so the auto-sync loop can
+        # stop re-probing this engagement every sweep. The manual-mode short-circuit otherwise
+        # never reaches the run_once/pull path that populates the loop's _skip set, so a
+        # not-enrolled engagement under a manual local default would 403 here forever.
+        d = dict(default)
+        if "not enrolled" in str(e).lower():
+            d["not_enrolled"] = True
+        return d
+    except Exception:
+        return default
+    if not isinstance(pol, dict):
+        return default
+    merged = dict(default)
+    if pol.get("mode") in ("auto", "manual"):
+        merged["mode"] = pol["mode"]
+    merged["set_by"] = pol.get("set_by") or ""
+    merged["updated_at"] = pol.get("updated_at")
+    return merged
 
 
 def fetch_assignments(cfg: CommandPostConfig,
