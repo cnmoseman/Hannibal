@@ -1583,7 +1583,14 @@ def create_app() -> FastAPI:
         # another party's key returned that party's cached result — a cross-engagement info leak.
         # Namespacing makes a colliding header key resolve to THIS caller's own slot only. The
         # audit payload below keeps the raw client `key` (what the client actually sent).
-        ledger_key = f"{operator_id}\x00{engagement_id}\x00{key}"
+        # HASH the composed key: the \x00 namespace separators (and any NUL a client slips into
+        # the Idempotency-Key header) cannot be stored in a Postgres text column — an unhashed
+        # ledger_key raises `DataError: text fields cannot contain NUL` and 500s EVERY push on the
+        # PgStore. sha256 preserves the collision-resistant (operator, engagement) namespacing while
+        # yielding a NUL-free hex key that is identical across MemoryStore and PgStore.
+        ledger_key = hashlib.sha256(
+            f"{operator_id}\x00{engagement_id}\x00{key}".encode()
+        ).hexdigest()
 
         # 4. Merge/dedupe across operators (freshest-wins + reported_by union). Computed
         # BEFORE the replay decision so that decision can consult CURRENT state: `merge`
