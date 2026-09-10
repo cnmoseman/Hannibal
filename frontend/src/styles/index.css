@@ -1774,8 +1774,9 @@ body.af-codex-open .center-watermark { display: none; }
   position: relative;
   z-index: 1;
   background: var(--bg-panel);
-  border-left: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: -22px 0 55px -16px rgba(0, 0, 0, 0.6);
+  border-left: 1px solid rgba(255, 255, 255, 0.07);
+  /* Layered shadow (a tighter contact edge + a wide soft cast) reads as a more lifted panel. */
+  box-shadow: -12px 0 26px -10px rgba(0, 0, 0, 0.75), -42px 0 90px -24px rgba(0, 0, 0, 0.7);
 }
 /* Keep the form itself readable when the column spans part of a wide monitor. */
 .vault-gate__auth > * { width: 100%; max-width: 420px; }
