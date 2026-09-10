@@ -22,7 +22,7 @@ def _reset_module_state(monkeypatch):
     autosync._running = False
     autosync._skip.clear()
     autosync._audit_hwm.clear()
-    monkeypatch.setattr(sync, "push_all_meta", lambda cp: 0)
+    monkeypatch.setattr(sync, "push_all_meta", lambda cp, only_ids=None: 0)
     # Per-eid policy fetch defaults to the UNSET engagement-wide 'auto' (empty set_by) so the
     # effective mode falls back to the operator's local default — no real mTLS client is opened.
     # LEAD-WINS-specific behavior is exercised in tests/test_team_sync_policy.py.
@@ -89,12 +89,13 @@ def test_sweep_pushes_meta_once_per_sweep_not_per_engagement(db, monkeypatch):
     # The meta fan-out is a single push_all_meta call per sweep (O(N)), and run_once is NEVER
     # asked to re-push meta (which would redo the whole fan-out per engagement → O(N^2)).
     meta_calls, run_meta_flags = [], []
-    monkeypatch.setattr(sync, "push_all_meta", lambda cp: (meta_calls.append(1), 0)[1])
+    monkeypatch.setattr(sync, "push_all_meta", lambda cp, only_ids=None: (meta_calls.append(only_ids), 0)[1])
     monkeypatch.setattr(sync, "run_once",
                         lambda cp, eid, *, push_meta=True, push_audit=True: (run_meta_flags.append(push_meta), _ok())[1])
     monkeypatch.setattr(sync, "pull_team_findings", lambda cp, eid: _ok_pull())
     asyncio.run(autosync.sweep_once(_cp()))
-    assert meta_calls == [1]                              # exactly one meta fan-out per sweep
+    assert len(meta_calls) == 1                           # exactly one meta fan-out per sweep
+    assert sorted(meta_calls[0]) == ["e1", "e2"]          # gated to the swept (auto) engagements
     assert run_meta_flags and all(f is False for f in run_meta_flags)   # never per-engagement
 
 

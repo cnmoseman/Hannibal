@@ -244,6 +244,11 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const [engagements, setEngagements] = useState<Engagement[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The engagement's updated_at captured when the edit modal was OPENED — the optimistic-
+  // concurrency token sent on save. Snapshotting at open (not at save) is what makes the 409
+  // guard work: the engagements list auto-refreshes every 10s, so reading updated_at at save
+  // time would pick up a concurrent change and mask exactly the conflict we want to catch.
+  const [editBaseUpdatedAt, setEditBaseUpdatedAt] = useState<string | undefined>(undefined);
   const [purgeConfirm, setPurgeConfirm] = useState(false);   // gate the irreversible data purge
 
   // Modal form state
@@ -338,6 +343,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
 
   function openEditModal(eng: Engagement) {
     setEditingId(eng.id);
+    setEditBaseUpdatedAt(eng.updated_at);   // snapshot the concurrency token at open, not at save
     const sc = eng.scope;
     setEngType((sc.engagement_type as EngagementType) ?? 'pentest');
     setName(eng.name);
@@ -424,16 +430,17 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
 
   async function handleUpdate() {
     if (!editingId || !name.trim()) return;
-    // Send the updated_at we loaded so the backend can reject a stale save (409) rather than
-    // silently clobbering a scope change made since we opened the modal (e.g. an ASN expand).
-    const current = engagements.find(x => x.id === editingId);
+    // Send the updated_at snapshotted when the modal OPENED (not the live list value) so the
+    // backend can reject a stale save (409) rather than silently clobbering a scope change made
+    // since we opened the modal (e.g. an ASN expand). The list auto-refreshes every 10s, so
+    // reading it here would adopt the concurrent change and defeat the guard.
     setLoading(true);
     try {
       const updated = await updateEngagement(editingId, {
         name: name.trim(),
         description: description.trim() || undefined,
         current_phase: phase,
-        expected_updated_at: current?.updated_at,
+        expected_updated_at: editBaseUpdatedAt,
         scope: {
           cidrs, ips, domains,
           tools: Array.from(selectedTools),

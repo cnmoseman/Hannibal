@@ -101,36 +101,40 @@ async def sweep_once(cp) -> int:
     _running = True
     try:
         eids = [e for e in _local_engagement_ids() if e not in _skip]
-        # Engagement metadata fan-out ONCE per sweep (decoupled from any engagement's findings
-        # push), so it is O(N) meta round-trips per sweep, never O(N^2).
-        if eids:
-            await asyncio.to_thread(sync.push_all_meta, cp)
         # LEAD WINS, per engagement. The operator's local auto_sync flag is only the DEFAULT used
         # when the lead has set NO policy for an engagement; a lead-set CP policy is authoritative.
         local_default = "auto" if getattr(cp, "auto_sync", True) else "manual"
+        # Pass 1 — resolve each engagement's EFFECTIVE sync mode before doing any I/O for it. Only
+        # 'auto' engagements are swept, and (the fix) only their metadata is pushed: a lead-'manual'
+        # or locally-manual engagement must not auto-push name/type/phase either.
+        auto_eids: list[str] = []
         for eid in eids:
-            # Both drivers already never raise; the per-engagement guard is defence-in-depth so
-            # one unexpectedly-raising engagement can't abort the sweep for the others.
+            # fetch_engagement_policy never raises and fails open to an unset 'auto' default, which
+            # we treat as "no policy" (→ local default). Use the lead's mode only when actually SET.
+            pol = await asyncio.to_thread(sync.fetch_engagement_policy, cp, eid)
+            if isinstance(pol, dict) and pol.get("not_enrolled"):
+                # The policy fetch 403'd not-enrolled — push/pull would 403 too. Stop re-probing it
+                # every sweep. (A trust failure is NOT flagged not_enrolled, so it isn't skipped.)
+                _skip.add(eid)
+                continue
+            set_by = (pol.get("set_by") or "") if isinstance(pol, dict) else ""
+            lead_mode = pol.get("mode") if isinstance(pol, dict) else None
+            effective = lead_mode if (set_by and lead_mode in ("auto", "manual")) \
+                else local_default
+            # Manual is a policy choice, NOT a trust failure: it is NOT added to _skip, so flipping
+            # back to auto (locally or by the lead) resumes on the next sweep with no restart.
+            if effective == "auto":
+                auto_eids.append(eid)
+        if not auto_eids:
+            return len(eids)
+        # Metadata fan-out ONCE per sweep, gated to the AUTO engagements only (still O(1) client /
+        # O(N) meta calls, never O(N^2)), so manual/off engagements auto-push nothing.
+        await asyncio.to_thread(sync.push_all_meta, cp, auto_eids)
+        # Pass 2 — findings + audit push and team-findings pull for the auto engagements. Both
+        # drivers never raise; the per-engagement guard is defence-in-depth so one unexpectedly-
+        # raising engagement can't abort the sweep for the others.
+        for eid in auto_eids:
             try:
-                # Effective mode: use the lead's CP policy only when it is actually SET (non-empty
-                # set_by); otherwise fall back to the operator's local default. fetch_engagement_policy
-                # never raises and fails open to an unset 'auto' default, which we treat as "no policy".
-                pol = await asyncio.to_thread(sync.fetch_engagement_policy, cp, eid)
-                if isinstance(pol, dict) and pol.get("not_enrolled"):
-                    # The policy fetch itself 403'd not-enrolled — this operator isn't enrolled in
-                    # this engagement on the CP, so push/pull would 403 too. Stop re-probing it
-                    # every sweep (the manual short-circuit below never reaches the _skip add).
-                    _skip.add(eid)
-                    continue
-                set_by = (pol.get("set_by") or "") if isinstance(pol, dict) else ""
-                lead_mode = pol.get("mode") if isinstance(pol, dict) else None
-                effective = lead_mode if (set_by and lead_mode in ("auto", "manual")) \
-                    else local_default
-                if effective == "manual":
-                    # Manual: neither auto-push nor auto-pull this eid. This is a policy choice, NOT
-                    # a trust failure, so it is NOT added to _skip — flipping back to auto (locally
-                    # or by the lead) resumes syncing on the next sweep with no restart.
-                    continue
                 audit_id = _audit_max_id(eid)
                 audit_changed = audit_id != _audit_hwm.get(eid)   # push audit only when it grew
                 res = await asyncio.to_thread(

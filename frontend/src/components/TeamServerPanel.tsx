@@ -238,13 +238,16 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const syncInterval = Math.max(30, cfg.auto_sync_interval_seconds || 60);
   // Effective per-engagement sync mode from /status (LEAD WINS). All optional: undefined
   // => today's connection-wide behaviour. leadSetsMode = the lead pinned a policy for THIS
-  // engagement, so the operator's own Auto-sync toggle goes read-only. leadManual = lead
-  // pinned MANUAL, so the manual Push/Pull buttons must stay reachable even when the local
-  // default is auto. showManual keeps those buttons visible under !autoSync OR lead-manual.
+  // engagement, so the operator's own Auto-sync toggle goes read-only. `effectiveAuto` is what
+  // the BACKEND actually does for this engagement (lead policy when set, else the local default),
+  // NOT the local flag — a lead pinning 'auto' while the operator's local auto_sync is off is
+  // still auto-syncing, so the manual buttons and the empty-state text must follow the effective
+  // mode, not `autoSync`, or the UI contradicts the "set by lead" badge.
   const syncMode = syncStatus?.sync_mode;                      // 'auto' | 'manual' | undefined
   const leadSetsMode = !!syncStatus && syncStatus.sync_mode_source === 'lead';
   const leadManual = syncMode === 'manual';
-  const showManual = !autoSync || leadManual;
+  const effectiveAuto = syncStatus ? syncMode === 'auto' : autoSync;
+  const showManual = !effectiveAuto;
   const modeTone = syncMode === 'manual' ? 'var(--orange)' : 'var(--green)';
   // Connection status pill — one signal that folds in the auto-sync interval, replacing the
   // old separate "configured · test" line and the "auto-syncing every Ns" indicator.
@@ -533,7 +536,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                 ? 'All teammate findings for this engagement are withdrawn — toggle “Show withdrawn” to view them.'
                 : pullStatus?.last_pull_at
                   ? 'No teammate findings for this engagement yet.'
-                  : autoSync && !leadManual ? `Auto-syncing every ${syncInterval}s — teammates’ findings will appear here.`
+                  : effectiveAuto ? `Auto-syncing every ${syncInterval}s — teammates’ findings will appear here.`
                     : active ? 'Click “Pull team findings” to fetch what teammates found.'
                       : configured ? 'Reconnect, then pull team findings.'
                         : 'Configure the connection first.'}

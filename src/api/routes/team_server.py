@@ -18,6 +18,7 @@ import hashlib
 import ipaddress
 import os
 import re
+import time
 from pathlib import Path
 
 import yaml
@@ -266,21 +267,43 @@ def test_connection() -> dict:
     return {"reachable": False, "error": res.get("detail", "")}
 
 
+# Short-TTL cache for the lead's per-engagement policy. /status is polled by the Team panel, and
+# each miss is a blocking mTLS round-trip to the CP — so cache the policy (the expensive part) for
+# a few seconds; an unreachable/slow CP then stalls at most one poll per window, not every poll. A
+# lead policy change reflects within the TTL; the LOCAL default is recomputed fresh every call so a
+# local auto_sync toggle is immediate. The auto-sync loop fetches its own fresh policy each sweep,
+# so behaviour (not just the status display) is never driven by this cache.
+_POLICY_TTL_SECS = 15.0
+_policy_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _cached_policy(cp, engagement_id: str) -> dict:
+    now = time.monotonic()
+    hit = _policy_cache.get(engagement_id)
+    if hit and now - hit[0] < _POLICY_TTL_SECS:
+        return hit[1]
+    try:
+        pol = sync.fetch_engagement_policy(cp, engagement_id)
+    except Exception:
+        pol = {}
+    if not isinstance(pol, dict):
+        pol = {}
+    _policy_cache[engagement_id] = (now, pol)
+    return pol
+
+
 def _effective_sync_mode(cp, engagement_id: str) -> tuple[str, str]:
     """The engagement's effective sync mode + its source for the /status payload. LEAD WINS: a
     lead-SET CP policy (non-empty set_by) is authoritative -> ('<mode>', 'lead'); otherwise the
-    operator's local auto_sync default applies -> ('auto'|'manual', 'local'). Best-effort:
-    sync.fetch_engagement_policy never raises, and any surprise falls back to the local default
-    so /status never 500s on an unreachable/older CP."""
+    operator's local auto_sync default applies -> ('auto'|'manual', 'local'). Best-effort: the
+    policy fetch is cached (never raises), and any surprise falls back to the local default so
+    /status never 500s on an unreachable/older CP."""
     local = "auto" if getattr(cp, "auto_sync", True) else "manual"
-    try:
-        pol = sync.fetch_engagement_policy(cp, engagement_id)
-        set_by = (pol.get("set_by") or "") if isinstance(pol, dict) else ""
-        mode = pol.get("mode") if isinstance(pol, dict) else None
-        if set_by and mode in ("auto", "manual"):
-            return mode, "lead"
-    except Exception:
-        pass
+    pol = _cached_policy(cp, engagement_id)
+    set_by = pol.get("set_by") or ""
+    mode = pol.get("mode")
+    if set_by and mode in ("auto", "manual"):
+        return mode, "lead"
     return local, "local"
 
 

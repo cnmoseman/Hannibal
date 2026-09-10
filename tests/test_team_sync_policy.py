@@ -27,7 +27,7 @@ def _reset_module_state(monkeypatch):
     autosync._skip.clear()
     autosync._audit_hwm.clear()
     # Stub the once-per-sweep meta fan-out so a sweep never opens a real mTLS client.
-    monkeypatch.setattr(sync, "push_all_meta", lambda cp: 0)
+    monkeypatch.setattr(sync, "push_all_meta", lambda cp, only_ids=None: 0)
     yield
     autosync._running = False
     autosync._skip.clear()
@@ -221,3 +221,41 @@ def test_manual_drivers_are_not_policy_gated(db, monkeypatch):
     monkeypatch.setattr(sync, "_client_for", lambda cfg: _FullFakeClient())
     assert sync.run_once(_cfg(), "auto-eng").ok is True
     assert sync.pull_team_findings(_cfg(), "auto-eng").ok is True
+
+
+# ── metadata fan-out is gated by effective mode ─────────────────────────────────
+
+def test_sweep_pushes_meta_only_for_auto_engagements(db, monkeypatch):
+    # A lead-'manual' (or locally-manual) engagement must not auto-PUSH its metadata either — the
+    # once-per-sweep push_all_meta fan-out is gated to the effectively-auto engagements only.
+    policy = {"auto-eng": {"mode": "auto", "set_by": ""},
+              "manual-eng": {"mode": "manual", "set_by": "lead"}}
+    monkeypatch.setattr(sync, "fetch_engagement_policy", lambda cp, eid: policy[eid])
+    meta_ids = []
+    monkeypatch.setattr(sync, "push_all_meta",
+                        lambda cp, only_ids=None: (meta_ids.append(sorted(only_ids) if only_ids is not None else None), 0)[1])
+    monkeypatch.setattr(sync, "run_once",
+                        lambda cp, eid, *, push_meta=True, push_audit=True: sync.SyncResult(ok=True))
+    monkeypatch.setattr(sync, "pull_team_findings", lambda cp, eid: sync.PullResult(ok=True))
+    asyncio.run(autosync.sweep_once(_cfg()))
+    assert meta_ids == [["auto-eng"]]                    # manual engagement's metadata never pushed
+
+
+# ── a trust failure is NOT an enrollment gap ────────────────────────────────────
+
+def test_untrusted_403_not_classified_as_not_enrolled(monkeypatch):
+    # The CP's untrusted-cert 403 reads "...not trusted or the operator is not enrolled..." and so
+    # contains "not enrolled"; it must NOT be flagged not_enrolled (which permanently skips the
+    # engagement). Only a genuine enrollment 403 is.
+    class _Raiser:
+        def __init__(self, msg): self.msg = msg
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def fetch_engagement_policy(self, eid): raise PushError(self.msg)
+    untrusted = ("Command Post rejected the client cert (403): it is not trusted or the "
+                 "operator is not enrolled for this engagement.")
+    monkeypatch.setattr(sync, "_client_for", lambda cfg: _Raiser(untrusted))
+    assert not sync.fetch_engagement_policy(_cfg(), "auto-eng").get("not_enrolled")
+    enrolled = "403: operator is not enrolled for this engagement"
+    monkeypatch.setattr(sync, "_client_for", lambda cfg: _Raiser(enrolled))
+    assert sync.fetch_engagement_policy(_cfg(), "auto-eng").get("not_enrolled") is True

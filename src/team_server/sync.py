@@ -587,7 +587,12 @@ def fetch_engagement_policy(cfg: CommandPostConfig, engagement_id: str) -> dict:
         # never reaches the run_once/pull path that populates the loop's _skip set, so a
         # not-enrolled engagement under a manual local default would 403 here forever.
         d = dict(default)
-        if "not enrolled" in str(e).lower():
+        # ONLY a genuine enrollment 403 flags not_enrolled (→ permanently skipped). The CP's
+        # nginx untrusted-cert rejection reads "...not trusted or the operator is not enrolled..."
+        # and also contains "not enrolled"; excluding "not trusted" keeps a trust failure (e.g. a
+        # dropped/re-minted cert) from being masked as an enrollment gap and skipped until restart.
+        m = str(e).lower()
+        if "not enrolled" in m and "not trusted" not in m:
             d["not_enrolled"] = True
         return d
     except Exception:
@@ -633,18 +638,23 @@ def fetch_deconfliction(cfg: CommandPostConfig,
         return client.pull_deconfliction(engagement_id)
 
 
-def push_all_meta(cfg: CommandPostConfig) -> int:
-    """Push engagement metadata (name/type/phase) for ALL local engagements to the CP in ONE
-    client, best-effort per engagement. The auto-sync sweep calls this ONCE per sweep so the
-    meta fan-out is decoupled from any single engagement's findings push (a per-engagement
-    run_once with push_meta=True would otherwise redo the whole fan-out N times → O(N^2)).
-    Never raises — a config problem or a transport failure yields a count and no exception."""
+def push_all_meta(cfg: CommandPostConfig, only_ids: "Iterable[str] | None" = None) -> int:
+    """Push engagement metadata (name/type/phase) to the CP in ONE client, best-effort per
+    engagement. The auto-sync sweep calls this ONCE per sweep so the meta fan-out is decoupled
+    from any single engagement's findings push (a per-engagement run_once with push_meta=True
+    would otherwise redo the whole fan-out N times → O(N^2)). When `only_ids` is given, only those
+    engagements' metadata is pushed — the sweep passes the AUTO engagements so a lead-'manual' or
+    locally-manual engagement never auto-pushes its metadata. None (default) pushes all local
+    engagements. Never raises — a config problem or transport failure yields a count, no exception."""
     if _config_problem(cfg):
         return 0
+    allow = set(only_ids) if only_ids is not None else None
     n = 0
     try:
         with _client_for(cfg) as client:
             for _meid, _meta in _read_all_engagement_meta():
+                if allow is not None and _meid not in allow:
+                    continue
                 try:
                     client.push_meta(cfg.operator_id, _meid, _meta)
                     n += 1
