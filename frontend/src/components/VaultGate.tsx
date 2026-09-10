@@ -18,13 +18,13 @@ import { toast } from '../toast';
  * caller to play the intro splash. Later reopens (from Settings) never re-fire it.
  */
 const inputStyle: CSSProperties = {
-  width: '100%', padding: '9px 11px', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)',
+  width: '100%', padding: '12px 14px', fontSize: 'var(--text-lg)', fontFamily: 'var(--font-mono)',
   background: 'var(--bg-black)', color: 'var(--text-primary)',
-  border: '1px solid var(--border)', borderRadius: 4, boxSizing: 'border-box', marginTop: 6,
+  border: '1px solid var(--border)', borderRadius: 6, boxSizing: 'border-box', marginTop: 8,
 };
 
 const labelStyle: CSSProperties = {
-  fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
+  fontSize: 'var(--text-sm)', color: 'var(--text-muted)',
   textTransform: 'uppercase', letterSpacing: '0.05em',
 };
 
@@ -207,7 +207,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
           )}
 
           <Button variant="primary" onClick={() => void submit()} disabled={!canSubmit}
-            style={{ marginTop: 4, width: '100%', justifyContent: 'center' }}>
+            style={{ marginTop: 6, width: '100%', justifyContent: 'center', padding: '13px', fontSize: 'var(--text-base)' }}>
             {busy ? 'Working…' : creating ? 'Create & unlock' : 'Unlock'}
           </Button>
 

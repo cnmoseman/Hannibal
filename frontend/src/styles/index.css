@@ -1766,13 +1766,13 @@ body.af-codex-open .center-watermark { display: none; }
   flex-direction: column;
   justify-content: center;
   align-items: center;
-  gap: 14px;
-  padding: 40px;
+  gap: 18px;
+  padding: 48px;
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
 }
-/* Keep the form itself readable when the column spans half a wide monitor. */
-.vault-gate__auth > * { width: 100%; max-width: 360px; }
+/* Keep the form itself readable when the column spans part of a wide monitor. */
+.vault-gate__auth > * { width: 100%; max-width: 420px; }
 @media (max-width: 720px) {
   .vault-gate__card { grid-template-columns: 1fr; grid-template-rows: auto 1fr; width: 100%; min-height: 100vh; }
   .vault-gate__brand-panel { min-height: 44vh; padding: 40px 24px; gap: 20px; }
@@ -1825,15 +1825,15 @@ body.af-codex-open .center-watermark { display: none; }
   gap: 14px;
 }
 .vault-gate__heading {
-  font-size: var(--text-lg);
+  font-size: 26px;
   font-weight: 600;
   color: var(--text-primary);
 }
 .vault-gate__sub {
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   color: var(--text-muted);
   line-height: 1.5;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 .vault-gate__skip {
   align-self: center;
