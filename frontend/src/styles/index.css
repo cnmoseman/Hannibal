@@ -1718,17 +1718,19 @@ body.af-codex-open .center-watermark { display: none; }
 .vault-gate__frieze-top,
 .vault-gate__frieze-bot {
   position: absolute;
-  left: 0;
-  right: 0;
-  width: 100%;
+  /* The Meander is a fixed 600u-wide design that scale-to-fits (meet); on a full-screen
+     brand panel a 100%-wide frieze would cap at its natural width and sit left-aligned with
+     dead space beside it. Centre it at its natural width so it reads as a proper frieze band. */
+  left: 50%;
+  width: min(100% - 40px, 552px);
   color: var(--purple);
   opacity: 0.55;
   pointer-events: none;
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
   mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
 }
-.vault-gate__frieze-top { top: 14px; }
-.vault-gate__frieze-bot { bottom: 14px; transform: scaleY(-1); }
+.vault-gate__frieze-top { top: 14px; transform: translateX(-50%); }
+.vault-gate__frieze-bot { bottom: 14px; transform: translateX(-50%) scaleY(-1); }
 /* The engraved crest, tinted to the theme accent (recolours with --purple) while
    keeping its shading via a multiply blend, then clipped to the crest silhouette. */
 .vault-gate__crest {
