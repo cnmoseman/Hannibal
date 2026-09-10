@@ -8,14 +8,14 @@ import { toast } from '../toast';
  * Vault entry gate. Credentials (LLM key + OSINT keys) are encrypted at rest under
  * an operator passphrase held in memory only. Presented as Hannibal's full-screen
  * unlock surface: on launch, if the vault is locked we prompt to CREATE a passphrase
- * (first run) or UNLOCK it. It is NOT a hard wall — an operator on a keyless provider
- * (e.g. claude_code) can continue without a vault — but it returns next launch and is
- * reopenable via the `vault:open` window event (e.g. from Settings).
+ * (first run) or UNLOCK it. The passphrase is MANDATORY — there is no "continue without
+ * a vault" escape hatch and Escape can't dismiss it — so the app is unreachable until
+ * the vault is unlocked. It is reopenable via the `vault:open` window event (Settings).
  *
- * The gate now comes FIRST on launch. `onSettled` fires exactly once, when the
- * initial gate resolves — the operator unlocks, continues without a passphrase, the
- * vault is already unlocked, or the backend is unreachable — which is the cue for the
- * caller to play the intro splash. Later reopens (from Settings) never re-fire it.
+ * The gate comes FIRST on launch. `onSettled` fires exactly once, when the initial gate
+ * resolves — the operator unlocks, the vault is already unlocked, or the backend is
+ * unreachable (fail-open so a status-probe hiccup can't hard-lock the app) — which is the
+ * cue for the caller to play the intro splash. Later reopens (from Settings) never re-fire it.
  */
 const inputStyle: CSSProperties = {
   width: '100%', padding: '12px 14px', fontSize: 'var(--text-lg)', fontFamily: 'var(--font-mono)',
@@ -79,28 +79,20 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
     return () => window.removeEventListener('vault:open', onOpen);
   }, [refresh]);
 
-  // Continue without unlocking — clear the typed secret from component state.
-  const skip = useCallback(() => {
-    setOpen(false);
-    setPassphrase('');
-    setConfirm('');
-    setError(null);
-    settle();   // continued without a passphrase → release the intro
-  }, [settle]);
-
   const gateRef = useRef<HTMLDivElement>(null);
 
-  // While the gate is up it is a modal surface. aria-modal alone is a false
-  // promise without a focus trap — Tab would still reach the app mounted behind
-  // it — so we contain focus inside the gate and let Escape dismiss to "continue
-  // without unlocking" (which clears the typed secret), restoring the prior modal.
+  // While the gate is up it is a modal surface. aria-modal alone is a false promise without a
+  // focus trap — Tab would still reach the app mounted behind it — so we contain focus inside the
+  // gate. The passphrase is mandatory: there is no "continue without unlocking", and Escape is
+  // swallowed (never dismisses) so the operator cannot bypass the vault.
   const visible = !(!status || status.unlocked || !open);
   useEffect(() => {
     if (!visible) return;
     function onKey(e: KeyboardEvent) {
       // Consume Escape so it can't leak to a layer behind the gate (e.g. the
       // first-run tour); only dismiss when we're not mid-request.
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!busy) skip(); return; }
+      // Mandatory gate: swallow Escape so it can't leak to a layer behind, but never dismiss.
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return; }
       if (e.key !== 'Tab') return;
       const root = gateRef.current;
       if (!root) return;
@@ -113,7 +105,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
     }
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
-  }, [visible, busy, skip]);
+  }, [visible, busy]);
 
   if (!visible || !status) return null;
 
@@ -210,10 +202,6 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
             style={{ marginTop: 6, width: '100%', justifyContent: 'center', padding: '13px', fontSize: 'var(--text-base)' }}>
             {busy ? 'Working…' : creating ? 'Create & unlock' : 'Unlock'}
           </Button>
-
-          <button type="button" className="vault-gate__skip" onClick={skip} disabled={busy}>
-            {creating ? 'Continue without a vault →' : 'Continue without unlocking →'}
-          </button>
         </div>
       </div>
     </div>
