@@ -724,6 +724,12 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
   border: 1px solid color-mix(in srgb, var(--badge-hue, var(--blue)) 42%, transparent);
 }
 
+/* Engagement lifecycle phases (operator-set on the engagement). */
+.phase-osint             { --badge-hue: #3b82f6; }
+.phase-scanning          { --badge-hue: #2693bd; }
+.phase-exploiting        { --badge-hue: #22c55e; }
+.phase-report            { --badge-hue: #eab308; }
+/* Legacy phase values kept so older engagements still render a coloured badge. */
 .phase-recon             { --badge-hue: #3b82f6; }
 .phase-exploration       { --badge-hue: #22c55e; }
 .phase-exploitation      { --badge-hue: #22c55e; }
@@ -731,7 +737,6 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
 .phase-lateral-movement  { --badge-hue: #f97316; }
 .phase-scripting         { --badge-hue: #ef4444; }
 .phase-reporting         { --badge-hue: #eab308; }
-.phase-report            { --badge-hue: #eab308; }
 
 .scope-section {
   margin-top: 8px;

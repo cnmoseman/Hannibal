@@ -21,7 +21,7 @@ class CreateEngagementRequest(BaseModel):
     name: str
     description: Optional[str] = None
     scope: ScopeModel
-    current_phase: str = "recon"
+    current_phase: str = "osint"              # osint | scanning | exploiting | report
     engagement_type: str = "pentest"          # red_team | pentest | vuln_assessment
     engagement_brief: Optional[str] = None    # operator-provided context/objectives
 

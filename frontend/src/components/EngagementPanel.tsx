@@ -31,10 +31,9 @@ interface Props {
 }
 
 const PHASES: { value: string; label: string }[] = [
-  { value: 'recon', label: 'Recon' },
-  { value: 'exploitation', label: 'Exploitation' },
-  { value: 'post-exploitation', label: 'Post-Exploitation' },
-  { value: 'lateral-movement', label: 'Lateral Movement' },
+  { value: 'osint', label: 'OSINT' },
+  { value: 'scanning', label: 'Scanning' },
+  { value: 'exploiting', label: 'Exploiting' },
   { value: 'report', label: 'Report' },
 ];
 
@@ -255,7 +254,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const [ips, setIps] = useState<string[]>([]);
   const [domains, setDomains] = useState<string[]>([]);
   const [cidrs, setCidrs] = useState<string[]>([]);
-  const [phase, setPhase] = useState('recon');
+  const [phase, setPhase] = useState('osint');
   const [phishing, setPhishing] = useState<PhishingConfig>({});
   const [loading, setLoading] = useState(false);
   const [generatingMemory, setGeneratingMemory] = useState(false);
@@ -331,7 +330,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
     setEngType('web_app');
     setName(''); setDescription(''); setBrief('');
     setIps([]); setDomains([]); setCidrs([]);
-    setPhase('recon'); setMemoryStatus(null);
+    setPhase('osint'); setMemoryStatus(null);
     setAuto(emptyAuto()); setPhishing({});
     setSelectedTools(new Set(availableTools.filter(t => t.enabled).map(t => t.name)));
     setShowModal(true);
@@ -347,7 +346,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
     setIps(sc.ips ?? []);
     setDomains(sc.domains ?? []);
     setCidrs(sc.cidrs ?? []);
-    setPhase(eng.current_phase ?? 'recon');
+    setPhase(eng.current_phase ?? 'osint');
     setAuto(autoFromConfig(sc.auto_config));
     setPhishing(sc.phishing ?? {});
     setMemoryStatus(null);
@@ -588,7 +587,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
     setEngType((t.engagement_type as EngagementType) ?? 'pentest');
     setName(''); setDescription(''); setBrief(t.brief ?? '');
     setIps(t.ips ?? []); setDomains(t.domains ?? []); setCidrs(t.cidrs ?? []);
-    setPhase(t.phase ?? 'recon'); setMemoryStatus(null);
+    setPhase(t.phase ?? 'osint'); setMemoryStatus(null);
     setAuto(autoFromConfig(t.auto_config));
     setSelectedTools(new Set(t.tools && t.tools.length ? t.tools : availableTools.filter(x => x.enabled).map(x => x.name)));
     setShowModal(true);
@@ -911,6 +910,12 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               <div className="form-group" style={{ margin: 0 }}>
                 <label>Starting Phase</label>
                 <select value={phase} onChange={e => setPhase(e.target.value)}>
+                  {/* Keep a matching option for an engagement stored under the retired phase
+                      vocabulary, so editing it shows its real phase instead of silently
+                      snapping to the first option. */}
+                  {phase && !PHASES.some(p => p.value === phase) && (
+                    <option value={phase}>{phase} (legacy)</option>
+                  )}
                   {PHASES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
                 </select>
               </div>

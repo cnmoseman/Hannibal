@@ -34,7 +34,7 @@ class EngTemplate(BaseModel):
     ips: list[str] = Field(default_factory=list)
     domains: list[str] = Field(default_factory=list)
     cidrs: list[str] = Field(default_factory=list)
-    phase: str = Field(default="recon", max_length=64)
+    phase: str = Field(default="osint", max_length=64)
     tools: list[str] = Field(default_factory=list)
     auto_config: Optional[dict] = None
 

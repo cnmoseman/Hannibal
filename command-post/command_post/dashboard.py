@@ -1078,9 +1078,10 @@ let ENG=null, ENGS=[], LAST='', SEQ=0, _pickerOpen=false;
 // Each card = friendly name + type/phase badges + findings count (name row + tags row only;
 // the id row and its copy button were dropped — id stays on the card's hover title). Hues mirror HC.
 const TYPE_HUE={red_team:'#ef4444',web_app:'#22c55e',pentest:'#a855f7',vuln_assessment:'#3b82f6'};
-const PHASE_HUE={recon:'#3b82f6',exploration:'#22c55e',exploitation:'#22c55e',
+const PHASE_HUE={osint:'#3b82f6',scanning:'#2693bd',exploiting:'#22c55e',report:'#eab308',
+  recon:'#3b82f6',exploration:'#22c55e',exploitation:'#22c55e',
   'post-exploitation':'#a855f7','lateral-movement':'#f97316',scripting:'#ef4444',
-  reporting:'#eab308',report:'#eab308'};
+  reporting:'#eab308'};
 // A hue-tinted badge: fill 14%, border 42%, label blended 64% toward --text-primary.
 const engBadge=(hue,label)=>`<span class="eng-badge" `+
   `style="background:${mix(hue,14)};border-color:${mix(hue,42)};color:${mix(hue,64,'var(--text-primary)')}">`+

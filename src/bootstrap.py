@@ -118,7 +118,7 @@ def _seed_if_empty() -> None:
             "ips": [],
             "domains": ["scanme.nmap.org"],
             "time_window": None,
-            "current_phase": "recon",
+            "current_phase": "osint",
         }
         conn.execute(
             """INSERT INTO engagements (id, name, description, scope_json, status, created_at, updated_at)

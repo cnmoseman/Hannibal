@@ -145,7 +145,7 @@ async def chat_websocket(websocket: WebSocket) -> None:
                 targets = scope.get("ips", []) + scope.get("domains", [])
                 for cidr in scope.get("cidrs", []):
                     targets.append(cidr)
-                phase = scope.get("current_phase", "recon")
+                phase = scope.get("current_phase", "osint")
 
                 # Operator's per-turn target selection from the chat picker. Keep only
                 # values that are actually in scope (preserving scope order); when the

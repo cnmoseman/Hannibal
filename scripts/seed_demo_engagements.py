@@ -2223,7 +2223,7 @@ def _seed_cannae(conn) -> None:
     prior Cannae rows/files first. Reuses the same builders as the full four-engagement seed."""
     scope = {
         "cidrs": ["192.0.2.0/24"], "ips": [], "domains": ["barca-logistics.example"],
-        "time_window": None, "engagement_type": "pentest", "current_phase": "post-exploitation",
+        "time_window": None, "engagement_type": "pentest", "current_phase": "exploiting",
         "engagement_brief": "Fictional demo: external pentest of Barca Logistics, a mid-size "
                             "shipping company with a traditional on-prem web estate.",
         "tools": ["nmap", "httpx", "subfinder", "nuclei", "gowitness", "whois", "theHarvester"]}
@@ -2314,20 +2314,20 @@ def seed() -> None:
     engagements = [
         (CANNAE, "Cannae", "Barca Logistics — external network penetration test (DEMO)", {
             "cidrs": ["192.0.2.0/24"], "ips": [], "domains": ["barca-logistics.example"],
-            "time_window": None, "engagement_type": "pentest", "current_phase": "post-exploitation",
+            "time_window": None, "engagement_type": "pentest", "current_phase": "exploiting",
             "engagement_brief": "Fictional demo: external pentest of Barca Logistics, a mid-size "
                                 "shipping company with a traditional on-prem web estate.",
             "tools": ["nmap", "httpx", "subfinder", "nuclei", "gowitness", "whois", "theHarvester"]}),
         (ZAMA, "Zama", "Metellus Financial — cloud external assessment (DEMO)", {
             "cidrs": ["198.51.100.0/24", "203.0.113.0/24"], "ips": [],
             "domains": ["metellus-financial.example"], "time_window": None,
-            "engagement_type": "red_team", "current_phase": "lateral-movement",
+            "engagement_type": "red_team", "current_phase": "exploiting",
             "engagement_brief": "Fictional demo: red-team-style external assessment of Metellus "
                                 "Financial, a cloud-native fintech fronted by Cloudflare + AWS.",
             "tools": ["nmap", "httpx", "subfinder", "nuclei", "gowitness", "whois", "theHarvester"]}),
         (TREBIA, "Trebia", "Gisco Health — web application penetration test (DEMO)", {
             "cidrs": [], "ips": [], "domains": ["gisco-health.example"], "time_window": None,
-            "engagement_type": "web_app", "current_phase": "exploitation",
+            "engagement_type": "web_app", "current_phase": "exploiting",
             "engagement_brief": "Fictional demo: web-app pentest of Gisco Health, a healthcare SaaS "
                                 "patient portal (React/Next.js SPA + GraphQL API). OWASP WSTG 4.2.",
             "tools": ["httpx", "subfinder", "nuclei", "gowitness", "whois", "theHarvester"]}),

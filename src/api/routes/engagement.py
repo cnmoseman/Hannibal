@@ -42,7 +42,7 @@ def _row_to_response(row: dict) -> EngagementResponse:
         description=row.get("description"),
         scope=scope,
         status=row["status"],
-        current_phase=scope.get("current_phase", "recon"),
+        current_phase=scope.get("current_phase", "osint"),
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
