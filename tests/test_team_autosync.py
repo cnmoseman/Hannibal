@@ -273,3 +273,15 @@ def test_config_reports_auto_sync_inactive_under_killswitch(monkeypatch):
     # Server-truth: even with the config toggle on (default), the env kill-switch makes it inactive
     # so the UI shows the manual fallback instead of a lying "auto-syncing" indicator.
     assert body["auto_sync_active"] is False
+
+
+def test_not_enrolled_excludes_trust_failures():
+    # A genuine enrollment 403 is flagged (-> permanently skip the eid); the CP untrusted-cert
+    # rejection ("...not trusted or the operator is not enrolled...") must NOT be, so a dropped/
+    # re-minted cert is not masked as an enrollment gap and skipped until restart.
+    assert autosync._not_enrolled("operator is not enrolled for this engagement") is True
+    assert autosync._not_enrolled(
+        "Command Post rejected the client cert (403): it is not trusted or the "
+        "operator is not enrolled for this engagement.") is False
+    assert autosync._not_enrolled("") is False
+    assert autosync._not_enrolled(None) is False

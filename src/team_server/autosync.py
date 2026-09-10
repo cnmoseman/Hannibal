@@ -55,8 +55,13 @@ def autosync_disabled() -> bool:
 
 
 def _not_enrolled(message: str) -> bool:
-    """Whether a driver result message reflects a CP enrollment/trust rejection (403)."""
-    return "not enrolled" in (message or "").lower()
+    """Whether a driver result reflects a genuine ENROLLMENT 403 (→ permanently skip the eid).
+    The CP's untrusted-cert rejection reads '...not trusted or the operator is not enrolled...' and
+    also contains 'not enrolled'; excluding 'not trusted' keeps a trust failure (a dropped/re-minted
+    cert) from being masked as an enrollment gap and skipped until restart — mirrors the same guard
+    in sync.fetch_engagement_policy."""
+    m = (message or "").lower()
+    return "not enrolled" in m and "not trusted" not in m
 
 
 def _audit_max_id(engagement_id: str) -> int:

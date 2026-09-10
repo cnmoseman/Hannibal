@@ -1751,9 +1751,13 @@ body.af-codex-open .center-watermark { display: none; }
   font-family: 'Cinzel', 'Trajan Pro', Georgia, serif;
   font-style: italic;
   font-weight: 600;
-  font-size: 34px;
-  line-height: 1.2;
-  white-space: nowrap;
+  /* Scale with the (now narrower, 3/5) brand panel and wrap rather than clip: a long Latin quote
+     shrinks toward 24px and, if it still doesn't fit, balances onto a second line instead of being
+     cut off by the card's overflow:hidden. */
+  font-size: clamp(24px, 2.6vw, 34px);
+  line-height: 1.25;
+  text-wrap: balance;
+  max-width: 100%;
   background: linear-gradient(150deg, var(--purple-bright), var(--purple) 60%, var(--purple-bright));
   -webkit-background-clip: text;
   background-clip: text;

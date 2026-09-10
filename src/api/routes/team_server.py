@@ -274,12 +274,15 @@ def test_connection() -> dict:
 # local auto_sync toggle is immediate. The auto-sync loop fetches its own fresh policy each sweep,
 # so behaviour (not just the status display) is never driven by this cache.
 _POLICY_TTL_SECS = 15.0
-_policy_cache: dict[str, tuple[float, dict]] = {}
+_policy_cache: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
 def _cached_policy(cp, engagement_id: str) -> dict:
+    # Key by the CP's base_url too, so reconfiguring the Command Post (or re-minting to a different
+    # endpoint) can't serve a stale policy from the previous CP — a new endpoint is a cache miss.
+    key = (getattr(cp, "base_url", "") or "", engagement_id)
     now = time.monotonic()
-    hit = _policy_cache.get(engagement_id)
+    hit = _policy_cache.get(key)
     if hit and now - hit[0] < _POLICY_TTL_SECS:
         return hit[1]
     try:
@@ -288,7 +291,7 @@ def _cached_policy(cp, engagement_id: str) -> dict:
         pol = {}
     if not isinstance(pol, dict):
         pol = {}
-    _policy_cache[engagement_id] = (now, pol)
+    _policy_cache[key] = (now, pol)
     return pol
 
 
