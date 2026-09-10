@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 /**
  * Roman-god tab icons. Each workspace tab is represented by the emblem of the
@@ -177,7 +177,7 @@ export type UtilIconName = 'toolbox' | 'apis' | 'proxy' | 'audit' | 'settings';
 const UTIL_LINE: Record<UtilIconName, ReactNode> = {
   toolbox: <><rect x="3.2" y="9" width="17.6" height="10.4" rx="1.8" /><path d="M3.2 12.6h17.6" /><path d="M8.8 9V7.4A1.6 1.6 0 0 1 10.4 5.8h3.2A1.6 1.6 0 0 1 15.2 7.4V9" /><rect x="10.4" y="10.8" width="3.2" height="3.4" rx="0.6" /></>,
   apis: <><rect x="3.5" y="9.4" width="9.5" height="5.2" rx="2.6" /><path d="M13 11h3.4a2 2 0 0 1 0 4H13" /><path d="M16.4 9.4V7.2M19 9.4V7.2M16.4 16.6v2.2M19 16.6v2.2" /></>,
-  proxy: <><circle cx="12" cy="12" r="2.7" /><path d="M2.5 8.5h4.8M2.5 8.5 4.7 6.6M2.5 8.5 4.7 10.4" /><path d="M21.5 15.5h-4.8M21.5 15.5 19.3 13.6M21.5 15.5 19.3 17.4" /><path d="M9.7 10.6 4 8.5M14.3 13.4 20 15.5" /></>,
+  proxy: <><circle cx="12" cy="12" r="3.1" /><path d="M4.6 8h3.8M4.6 8 6.5 6.3M4.6 8 6.5 9.7" /><path d="M19.4 16h-3.8M19.4 16 17.5 14.3M19.4 16 17.5 17.7" /><path d="M9.6 10.4 5.4 8M14.4 13.6 18.6 16" /></>,
   audit: <><path d="M3.4 12a8.6 8.6 0 1 0 3-6.6L3.4 8" /><path d="M3.4 4.2v4h4" /><path d="M12 8.2v4l3 1.9" /></>,
   settings: <><circle cx="12" cy="12" r="3.1" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" /></>,
 };
@@ -185,17 +185,37 @@ const UTIL_LINE: Record<UtilIconName, ReactNode> = {
 const UTIL_FILL: Record<UtilIconName, ReactNode> = {
   toolbox: <><rect x="3.2" y="12.6" width="17.6" height="6.8" /><path d="M8.8 9V7.4A1.6 1.6 0 0 1 10.4 5.8h3.2A1.6 1.6 0 0 1 15.2 7.4V9Z" /></>,
   apis: <rect x="4.5" y="9.5" width="10" height="5" rx="2.5" />,
-  proxy: <circle cx="12" cy="12" r="2.6" />,
+  proxy: <circle cx="12" cy="12" r="3.1" />,
   audit: <path d="M12 12 12 4A8 8 0 1 0 18.76 16.28Z" />,
   settings: <circle cx="12" cy="12" r="3.2" />,
 };
 
 export function UtilityIcon({ name, size = 15 }: { name: UtilIconName; size?: number }) {
+  // Normalize every utility glyph to one optical footprint (largest content dim ≈ 18u, centred),
+  // matching the sub-tab icons — so a sparse/short drawing (the plug, the relay) isn't rendered
+  // visibly smaller than the toolbox. non-scaling-stroke keeps the 1.7u line weight through the
+  // scale, so only size is normalized, never the stroke.
+  const ref = useRef<SVGGElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.removeAttribute('transform');
+    el.querySelectorAll('*').forEach(s => s.setAttribute('vector-effect', 'non-scaling-stroke'));
+    let bb: DOMRect;
+    try { bb = el.getBBox(); } catch { return; }
+    if (!bb.width || !bb.height) return;
+    const s = 18 / Math.max(bb.width, bb.height);
+    const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
+    el.setAttribute('transform',
+      `translate(12 12) scale(${s.toFixed(4)}) translate(${(-cx).toFixed(3)} ${(-cy).toFixed(3)})`);
+  }, [name]);
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
       strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <g fill="currentColor" fillOpacity={0.22} stroke="none">{UTIL_FILL[name]}</g>
-      {UTIL_LINE[name]}
+      <g ref={ref}>
+        <g fill="currentColor" fillOpacity={0.22} stroke="none">{UTIL_FILL[name]}</g>
+        {UTIL_LINE[name]}
+      </g>
     </svg>
   );
 }
