@@ -3,6 +3,7 @@ import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentia
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
 import { Button, Toggle } from './ui';
+import SubtabIcon, { catIconName } from './SubtabIcon';
 import { safeHref } from '../safeUrl';
 import type { ToolStatus, ToolHealth, ApiService } from '../api';
 
@@ -22,14 +23,6 @@ type InnerTab = 'tools' | 'apis' | 'proxy';
 
 // Category order is derived alphabetically from the tools that are actually present
 // (see `categories` below), so a new backend category surfaces automatically.
-const CAT_ICON: Record<string, string> = {
-  "AI / LLM Testing":"⌬",
-  "Information Gathering":"◎","Vulnerability Analysis":"⚠","Web Application Analysis":"⬡",
-  "Database Assessment":"▣","Password Attacks":"⌘","Wireless Attacks":"⋈",
-  "Reverse Engineering":"⟐","Exploitation Tools":"▸","Sniffing & Spoofing":"⇌",
-  "Post Exploitation":"◈","Forensics":"⊡","Reporting":"≡","Social Engineering":"◉",
-  "Network Utilities":"⊕","Cloud Penetration Testing":"☁","Other":"○",
-};
 function lsKey(engId: string) { return `redteam_tools_${engId}`; }
 
 export function ToolsPanel({ engagement }: Props) {
@@ -309,7 +302,7 @@ export function ToolsPanel({ engagement }: Props) {
                         onMouseEnter={e => { e.currentTarget.style.background = 'rgba(var(--purple-rgb),0.1)'; }}
                         onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; }}
                         style={{ display: 'flex', alignItems: 'baseline', gap: 8, padding: '6px 10px', cursor: 'pointer', fontFamily: 'var(--font-mono)' }}>
-                        <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-sm)', width: 16, textAlign: 'center', flexShrink: 0 }}>{CAT_ICON[t.category] ?? '○'}</span>
+                        <span style={{ color: 'var(--text-muted)', width: 16, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}><SubtabIcon name={catIconName(t.category)} size={15} /></span>
                         <span style={{ fontSize: 'var(--text-base)', color: 'var(--text-primary)' }}>{t.name}</span>
                         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{t.binary}</span>
                         <span style={{ marginLeft: 'auto', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{t.category}</span>
@@ -345,8 +338,8 @@ export function ToolsPanel({ engagement }: Props) {
                       style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: 'pointer',
                                background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
                     >
-                      <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', fontSize: 'var(--text-md)', width: 18, textAlign: 'center', flexShrink: 0 }}>
-                        {CAT_ICON[cat] ?? '○'}
+                      <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', width: 18, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}>
+                        <SubtabIcon name={catIconName(cat)} size={17} />
                       </span>
                       <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
                         {cat}

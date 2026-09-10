@@ -8,6 +8,7 @@ import {
 } from '../api';
 import { FindingsTriage } from './FindingsTriage';
 import { ExecReportEditor } from './ExecReportEditor';
+import SubtabIcon from './SubtabIcon';
 import TabIcon from './TabIcons';
 import { Button, Card } from './ui';
 import { toast } from '../toast';
@@ -108,8 +109,8 @@ export function ReportPanel({ engagement }: Props) {
       {/* Sub-tab bar — identical layout to the OSINT / Tools tabs: a flush tab-bar at the top of
           the panel, then a scrolling content area below. */}
       <div className="tab-bar" role="tablist" aria-label="Report views" style={{ flexShrink:0, position:'relative', zIndex:1, paddingTop:'var(--space-3)', alignItems:'center' }}>
-        <button type="button" role="tab" id="report-tab-findings" aria-controls="report-panel-findings" aria-selected={reportSub === 'findings'} className={`tab ${reportSub === 'findings' ? 'active' : ''}`} onClick={() => setReportSub('findings')}><span className="tab-ico">⚑</span>FINDINGS</button>
-        <button type="button" role="tab" id="report-tab-reports" aria-controls="report-panel-reports" aria-selected={reportSub === 'reports'} className={`tab ${reportSub === 'reports' ? 'active' : ''}`} onClick={() => setReportSub('reports')}><span className="tab-ico">▤</span>REPORTS</button>
+        <button type="button" role="tab" id="report-tab-findings" aria-controls="report-panel-findings" aria-selected={reportSub === 'findings'} className={`tab ${reportSub === 'findings' ? 'active' : ''}`} onClick={() => setReportSub('findings')}><span className="tab-ico"><SubtabIcon name="findings" /></span>FINDINGS</button>
+        <button type="button" role="tab" id="report-tab-reports" aria-controls="report-panel-reports" aria-selected={reportSub === 'reports'} className={`tab ${reportSub === 'reports' ? 'active' : ''}`} onClick={() => setReportSub('reports')}><span className="tab-ico"><SubtabIcon name="reports" /></span>REPORTS</button>
       </div>
       <div style={{ flex:1, overflowY:'auto', padding:'var(--space-4)', display:'flex', flexDirection:'column', gap:'var(--space-3)', minHeight:0, position:'relative', zIndex:1 }}>
 

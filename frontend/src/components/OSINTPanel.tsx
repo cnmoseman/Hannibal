@@ -9,6 +9,7 @@ import {
   type OsintMode, type LogLine, type NextStep, type FindingEvent, type ScanParams,
 } from '../scanManager';
 import DnsMap, { type DnsGraph } from './DnsMap';
+import SubtabIcon, { type SubIconName } from './SubtabIcon';
 import { safeHref } from '../safeUrl';
 import {
   streamOsint, fetchDorks, runDorks, type DorkRun, type DorkEngine, verifyDorks, type DorkVerifyResult,
@@ -534,12 +535,12 @@ export function OSINTPanel({ engagement }: Props) {
     { label: 'ProxyNova COMB', url: `https://www.proxynova.com/tools/comb` },
     { label: 'Snusbase', url: `https://snusbase.com/` },
   ];
-  const TABS: Array<{ key: Tab; icon: string; label: string }> = [
-    { key: 'recon', icon: '◎', label: 'RECON' },
-    { key: 'attrib', icon: '⊚', label: 'ATTRIB' },
-    { key: 'asn', icon: '⌖', label: 'ASN' },
-    { key: 'screens', icon: '◉', label: 'SCREENS' }, { key: 'dorks', icon: '⊙', label: 'DORKS' },
-    { key: 'breach', icon: '⊗', label: 'BREACH' },
+  const TABS: Array<{ key: Tab; name: SubIconName; label: string }> = [
+    { key: 'recon', name: 'recon', label: 'RECON' },
+    { key: 'attrib', name: 'attrib', label: 'ATTRIB' },
+    { key: 'asn', name: 'asn', label: 'ASN' },
+    { key: 'screens', name: 'screens', label: 'SCREENS' }, { key: 'dorks', name: 'dorks', label: 'DORKS' },
+    { key: 'breach', name: 'breach', label: 'BREACH' },
   ];
 
   return (
@@ -552,7 +553,7 @@ export function OSINTPanel({ engagement }: Props) {
         />
       )}
       <div className="tab-bar" role="tablist" aria-label="OSINT tools" style={{ flexShrink: 0, position: 'relative', zIndex: 1, paddingTop: 'var(--space-3)', alignItems: 'center' }}>
-        {TABS.map(t => <button type="button" key={t.key} role="tab" aria-selected={tab === t.key} className={`tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}><span className="tab-ico">{t.icon}</span>{t.label}</button>)}
+        {TABS.map(t => <button type="button" key={t.key} role="tab" aria-selected={tab === t.key} className={`tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}><span className="tab-ico"><SubtabIcon name={t.name} /></span>{t.label}</button>)}
         {/* Codex — a reference, not a config step. Lives as a ghost utility at the right of the strip
             (same place Codex sits on the Active tab), shown for the passive-scan RECON view. */}
         {tab === 'recon' && (
