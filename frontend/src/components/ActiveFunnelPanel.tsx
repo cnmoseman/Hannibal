@@ -948,6 +948,10 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   const [showAdd, setShowAdd] = useState(false);   // manual "add host" modal open
   const stepAnchor = useRef<number | null>(null);  // last-clicked row index, for shift-click range select
   const abortRef = useRef<(() => void) | null>(null);
+  // Monotonic token for the split-Enrich chain: a Halt/switch mid-chain settles the awaited
+  // action and reaches the chain's `finally`; if a NEW run has started since, its token differs,
+  // so the stale chain's finally must NOT clear the run-lock out from under the new run.
+  const enrichRunRef = useRef(0);
   const lightboxRef = useRef<HTMLDivElement>(null);   // screenshot dialog container — focused on open
   const visibleAliveRef = useRef<FunnelNode[]>([]);   // live visible rows — for shift-select from a memo-skipped row
 
@@ -1450,6 +1454,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     const picked = pickedValues();
     const only = picked.length ? picked : undefined;
     setEnrichMenuOpen(false);
+    const myRun = ++enrichRunRef.current;
     setRunning('enrich');
     let failures = 0, aborted = false;
     try {
@@ -1467,7 +1472,11 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         if (failures === 0) toast.success(`Enrich complete — ${ordered.length} actions${scope}.`);
         else toast.info(`Enrich finished — ${ordered.length - failures}/${ordered.length} action(s) succeeded${scope}.`);
       }
-    } finally { setRunning(null); }
+    } finally {
+      // Only clear the lock if this run still owns it — a Halt/switch that started a newer run
+      // (or already reset `running`) must not have its lock cleared by this stale chain.
+      if (enrichRunRef.current === myRun) setRunning(null);
+    }
   }
 
   // Close the Enrich checklist on an outside click.
