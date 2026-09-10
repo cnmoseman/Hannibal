@@ -1692,14 +1692,13 @@ body.af-codex-open .center-watermark { display: none; }
 .vault-gate__card {
   position: relative;
   z-index: 1;
-  width: min(900px, calc(100vw - 40px));
+  /* Full-bleed: the split fills the whole viewport rather than floating as a centred card. */
+  width: 100%;
+  height: 100%;
+  min-height: 100vh;
   display: grid;
   grid-template-columns: 1.05fr 0.95fr;
-  min-height: 560px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
   overflow: hidden;
-  box-shadow: var(--shadow-lg);
   animation: vaultCardIn 0.5s var(--ease-out, ease) 0.06s both;
 }
 /* Left: brand panel — theme-tinted crest between Greek-key friezes, with a Latin epigraph */
@@ -1766,15 +1765,18 @@ body.af-codex-open .center-watermark { display: none; }
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: center;
   gap: 14px;
   padding: 40px;
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
 }
+/* Keep the form itself readable when the column spans half a wide monitor. */
+.vault-gate__auth > * { width: 100%; max-width: 360px; }
 @media (max-width: 720px) {
-  .vault-gate__card { grid-template-columns: 1fr; width: min(440px, calc(100vw - 32px)); min-height: 0; }
-  .vault-gate__brand-panel { min-height: 280px; padding: 40px 24px; gap: 20px; }
-  .vault-gate__epigraph blockquote { font-size: 22px; }
+  .vault-gate__card { grid-template-columns: 1fr; grid-template-rows: auto 1fr; width: 100%; min-height: 100vh; }
+  .vault-gate__brand-panel { min-height: 44vh; padding: 40px 24px; gap: 20px; }
+  .vault-gate__epigraph blockquote { font-size: 22px; white-space: normal; }
   .vault-gate__auth { border-left: 0; border-top: 1px solid var(--border); }
 }
 @keyframes vaultCardIn {
