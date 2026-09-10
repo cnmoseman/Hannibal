@@ -2267,3 +2267,85 @@ body.af-codex-open .center-watermark { display: none; }
   @keyframes toastIn  { from { opacity: 0; } to { opacity: 1; } }
   @keyframes toastOut { from { opacity: 1; } to { opacity: 0; } }
 }
+
+/* ── Active-recon split "Enrich" button ───────────────────────────────────────
+   One split control folds the six passive side-actions into a tick-and-run
+   checklist. Bronze face runs the ticked set; the caret opens the menu. */
+.enrich-split { position: relative; display: inline-flex; align-items: stretch; flex: 0 0 auto; }
+.enrich-primary,
+.enrich-caret {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--text-sm); font-weight: 600;
+  color: var(--accent-text, #1a1406);
+  background: var(--purple); border: 1px solid var(--purple);
+  cursor: pointer; transition: background 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
+}
+.enrich-primary {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 6px 12px; border-radius: 6px 0 0 6px; border-right-color: rgba(0,0,0,0.22);
+  letter-spacing: 0.02em;
+}
+.enrich-caret {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; padding: 0; border-radius: 0 6px 6px 0; border-left: none;
+  font-size: 11px; line-height: 1;
+}
+.enrich-primary:hover:not(:disabled),
+.enrich-caret:hover:not(:disabled) { background: var(--purple-bright); border-color: var(--purple-bright); }
+.enrich-caret.open { background: var(--purple-bright); border-color: var(--purple-bright); }
+.enrich-primary:disabled,
+.enrich-caret:disabled { opacity: 0.5; cursor: default; }
+.enrich-split.is-running .enrich-primary { opacity: 0.85; }
+.enrich-count { font-weight: 500; opacity: 0.72; }
+.enrich-ico { display: inline-flex; }
+.enrich-ico svg { width: 15px; height: 15px; }
+
+.enrich-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
+  width: 306px; padding: 5px; box-sizing: border-box;
+  background: var(--bg-elevated); border: 1px solid var(--border);
+  border-radius: 9px; box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+.enrich-grp {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding: 7px 9px 4px; font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--text-muted);
+}
+.enrich-hint { text-transform: none; letter-spacing: 0; color: var(--purple-bright); font-size: 10px; }
+.enrich-mi {
+  display: flex; align-items: flex-start; gap: 9px; width: 100%;
+  padding: 8px 9px; border: none; border-radius: 6px; background: transparent;
+  text-align: left; cursor: pointer; color: var(--text-primary); transition: background 100ms ease;
+}
+.enrich-mi:hover { background: var(--purple-bg); }
+.enrich-mi.on { background: rgba(var(--purple-rgb), 0.10); }
+.enrich-cbx {
+  flex: 0 0 auto; width: 16px; height: 16px; margin-top: 1px; border-radius: 4px;
+  border: 1px solid var(--border-hover); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--accent-text, #1a1406); background: transparent;
+}
+.enrich-mi.on .enrich-cbx { background: var(--purple); border-color: var(--purple); }
+.enrich-g { flex: 0 0 auto; display: inline-flex; margin-top: 1px; color: var(--purple-bright); }
+.enrich-g svg { width: 16px; height: 16px; }
+.enrich-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.enrich-nm { font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
+.enrich-ds { font-size: 11px; line-height: 1.35; color: var(--text-muted); }
+.enrich-sep { height: 1px; margin: 5px 9px; background: var(--border); }
+.enrich-runbar { padding: 6px 5px 4px; }
+.enrich-run {
+  width: 100%; padding: 8px 10px; border-radius: 6px; cursor: pointer;
+  font-family: inherit; font-size: var(--text-sm); font-weight: 600; letter-spacing: 0.02em;
+  color: var(--accent-text, #1a1406); background: var(--purple); border: 1px solid var(--purple);
+  transition: background 120ms ease, opacity 120ms ease;
+}
+.enrich-run:hover:not(:disabled) { background: var(--purple-bright); border-color: var(--purple-bright); }
+.enrich-run:disabled { opacity: 0.5; cursor: default; }
+.enrich-action {
+  display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 3px;
+  padding: 8px 9px; border: none; border-top: 1px solid var(--border); border-radius: 0 0 6px 6px;
+  background: transparent; text-align: left; cursor: pointer; color: var(--text-primary);
+  transition: background 100ms ease;
+}
+.enrich-action:hover { background: var(--purple-bg); }
+.enrich-action .enrich-ds { margin-left: auto; }

@@ -103,6 +103,34 @@ function TbDiv() {
   return <span aria-hidden="true" style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 2px', flex: '0 0 auto' }} />;
 }
 
+// Outcome of one awaited Enrich action: completed, failed (chain continues, counted), or
+// cancelled by Halt/engagement-switch (chain stops, no misleading summary).
+type SseResult = 'ok' | 'error' | 'aborted';
+
+// The passive side-actions folded into the split "Enrich" checklist. `enrich` actions add data;
+// `grade` scores what's been surfaced. Order here is display order; execution order is ENRICH_ORDER.
+const ENRICH_ACTIONS: { key: string; name: string; desc: string; group: 'enrich' | 'grade' }[] = [
+  { key: 'shodan',   name: 'Shodan',        desc: 'Passive ports & CVEs by IP — never touches the target', group: 'enrich' },
+  { key: 'vcve',     name: 'Version CVEs',  desc: "Correlate each host's observed versions to known CVEs",  group: 'enrich' },
+  { key: 'takeover', name: 'Takeover sweep',desc: 'Test alive hosts for dangling CNAMEs & claimable services', group: 'enrich' },
+  { key: 'aitypes',  name: 'AI site types', desc: 'Classify what each host is, using the LLM',              group: 'enrich' },
+  { key: 'sev',      name: 'CVE severity',  desc: 'Score the CVEs found — CVSS · KEV · EPSS',                group: 'grade'  },
+];
+
+// Small line-art glyphs for the Enrich menu (drawn, not font, so they render identically everywhere).
+function EnrichIcon({ name }: { name: string }) {
+  const p = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  switch (name) {
+    case 'shodan':   return <svg viewBox="0 0 24 24" {...p}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="2.8" /><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3" /></svg>;
+    case 'vcve':     return <svg viewBox="0 0 24 24" {...p}><path d="M4 4.5h7.2L20 13.3l-6.7 6.7L4 11z" /><circle cx="7.7" cy="8.2" r="1.3" fill="currentColor" stroke="none" /></svg>;
+    case 'takeover': return <svg viewBox="0 0 24 24" {...p}><path d="M18.84 12.25l1.72-1.71a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M5.17 11.75l-1.72 1.71a5 5 0 0 0 7.07 7.07l1.72-1.71" /><path d="M8 2v2M2 8h2M16 22v-2M22 16h-2" /></svg>;
+    case 'aitypes':  return <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 2.6 13.8 10.2 21.4 12 13.8 13.8 12 21.4 10.2 13.8 2.6 12 10.2 10.2z" /></svg>;
+    case 'sev':      return <svg viewBox="0 0 24 24" {...p}><path d="M12 3 21.5 19.5H2.5z" /><path d="M12 9v4.4" /><circle cx="12" cy="16.6" r=".6" fill="currentColor" stroke="none" /></svg>;
+    case 'cvedb':    return <svg viewBox="0 0 24 24" {...p}><ellipse cx="12" cy="5.6" rx="7.5" ry="2.8" /><path d="M4.5 5.6v12.8c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V5.6" /><path d="M4.5 12c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8" /></svg>;
+    default:         return null;
+  }
+}
+
 // HTTP status → colour band (2xx green, 3xx yellow, 4xx/5xx red, none muted). Shared by the
 // primary Status cell and the per-port sub-rows.
 function statusColor(status?: number | null): string {
@@ -879,6 +907,10 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   const [state, setState] = useState<FunnelState | null>(null);
   const [loading, setLoading] = useState(true);   // funnel fetch in flight — distinguishes "loading" from a genuinely empty funnel (stops the seed-CTA flash)
   const [running, setRunning] = useState<string | null>(null);   // stage currently advancing
+  // Split "Enrich" button: a checklist of passive side-actions the operator can tick and fire
+  // together. Default set = the everyday pipeline (Shodan → Version CVEs → CVE severity).
+  const [enrichSel, setEnrichSel] = useState<Set<string>>(() => new Set(['shodan', 'vcve', 'sev']));
+  const [enrichMenuOpen, setEnrichMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [showElim, setShowElim] = useState(false);
   const [hostFilter, setHostFilter] = useState('');   // free-text filter over the alive host table
@@ -1175,60 +1207,72 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     return (state?.nodes ?? []).filter(n => n.alive && n.selected && !n.duplicate_of).map(n => n.value);
   }
 
+  // Wrap one of the abort-returning SSE streamers as a promise the split-Enrich chain can await.
+  // It resolves on the stream's terminal 'done'/'error' event AND when abortRef is fired (Halt,
+  // engagement-switch, unmount) — so a chained run can never leave the `running` lock stuck if a
+  // stream is cancelled or the connection closes early. Resolves 'error' on a failed action and
+  // 'aborted' on cancellation, so the orchestrator stops the chain on Halt but keeps an honest
+  // partial-success summary when an individual action merely errors.
+  function sseRun(
+    start: (onEvent: (ev: Record<string, unknown>) => void) => (() => void),
+    onEvent: (ev: Record<string, unknown>) => void,
+  ): Promise<SseResult> {
+    return new Promise<SseResult>(resolve => {
+      let settled = false, ok = true;
+      const settle = (r: SseResult) => { if (!settled) { settled = true; resolve(r); } };
+      const raw = start(ev => {
+        if (ev.type === 'error') ok = false;
+        try { onEvent(ev); }
+        finally { if (ev.type === 'done' || ev.type === 'error') settle(ok ? 'ok' : 'error'); }
+      });
+      abortRef.current = () => { try { raw(); } finally { settle('aborted'); } };
+    });
+  }
+
   // Opt-in Shodan enrichment. Passive (Shodan's DB by IP, never the target), so it runs outside
   // the stealth stage flow — but shares the `running` lock so the operator can't fire a stage and
   // an enrich at once. Runs on the SELECTED hosts if any are picked, else the current-phase cohort.
-  function runShodan() {
-    if (!engId || running) return;
-    const picked = pickedValues();
-    const only = picked.length ? picked : undefined;
-    setRunning('shodan');
-    abortRef.current = enrichFunnelShodan(engId, ev => {
+  function pShodan(only?: string[]): Promise<SseResult> {
+    if (!engId) return Promise.resolve('error');
+    const eid = engId;
+    return sseRun(cb => enrichFunnelShodan(eid, cb, only), ev => {
       if (ev.type === 'done') {
         setState(ev as unknown as FunnelState);
-        setRunning(null);
-        if (only) toast.success(`Shodan enriched ${only.length} selected host(s).`);
+        toast.success(only ? `Shodan enriched ${only.length} selected host(s).` : 'Shodan enrichment complete.');
       } else if (ev.type === 'error') {
         toast.error(`Shodan enrichment failed: ${ev.error}`);
-        setRunning(null);
       }
-    }, only);
+    });
   }
 
   // Subdomain-takeover sweep — checks each alive host's CNAME/response against the
   // dangling-service fingerprints (unclaimed S3/GitHub Pages/Heroku/… targets). Goes through the
   // funnel's own advance route with stage 'takeover'; enrich-only (never eliminates). Runs on the
   // selected hosts if any are picked, else the current-phase cohort. Shares the `running` lock.
-  function runTakeover() {
-    if (!engId || running) return;
-    const picked = pickedValues();
-    const only = picked.length ? picked : undefined;
-    setRunning('takeover');
-    abortRef.current = advanceFunnelStage(engId, 'takeover', ev => {
+  function pTakeover(only?: string[]): Promise<SseResult> {
+    if (!engId) return Promise.resolve('error');
+    const eid = engId;
+    return sseRun(cb => advanceFunnelStage(eid, 'takeover', cb, false, false, { only }), ev => {
       if (ev.type === 'done') {
         setState(ev as unknown as FunnelState);
-        setRunning(null);
         toast.success(only ? `Takeover sweep ran on ${only.length} selected host(s).` : 'Takeover sweep complete.');
       } else if (ev.type === 'warning') {
         toast.info(String(ev.message));
       } else if (ev.type === 'error') {
         toast.error(`Takeover sweep failed: ${ev.error}`);
-        setRunning(null);
       }
-    }, false, false, { only });
+    });
   }
 
   // Opt-in CVE severity grading over whatever CVEs the funnel has surfaced (typically from
   // Shodan). Passive (NVD by CVE id, never the target); shares the `running` lock. On done,
   // refresh with fresh state so the graded metadata reaches the report export.
   // Grade CVEs from the LOCAL mirror — instant + deterministic, no network. Nothing to retry.
-  function runCveSeverity() {
-    if (!engId || running) return;
-    const picked = pickedValues();
-    const only = picked.length ? picked : undefined;
-    setRunning('cve');
+  function pCveSeverity(only?: string[]): Promise<SseResult> {
+    if (!engId) return Promise.resolve('error');
+    const eid = engId;
     let graded = 0, missing = 0, kev = 0, seen = 0, unique = 0, dbBuilt = false;
-    abortRef.current = enrichFunnelCveSeverity(engId, ev => {
+    return sseRun(cb => enrichFunnelCveSeverity(eid, cb, only), ev => {
       if (ev.type === 'node') {
         seen++;
         if (ev.outcome === 'graded') graded++; else missing++;
@@ -1248,23 +1292,19 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           if (missing) bits.push(`${missing} not in the CVE database`);
           toast.success(bits.join(' · ') + '.');
         }
-        setRunning(null);
       } else if (ev.type === 'error') {
         toast.error(`CVE grading failed: ${ev.error}`);
-        setRunning(null);
       }
-    }, only);
+    });
   }
 
   // Correlate each host's fingerprinted product VERSIONS → real CVEs (covers every fingerprinted
   // host, not just Shodan-indexed IPs). Results fold into the same CVE chips; grade with CVE severity.
-  function runVersionCves() {
-    if (!engId || running) return;
-    const picked = pickedValues();
-    const only = picked.length ? picked : undefined;
-    setRunning('vcve');
+  function pVersionCves(only?: string[]): Promise<SseResult> {
+    if (!engId) return Promise.resolve('error');
+    const eid = engId;
     let hosts = 0, found = 0, trending = 0, exploited = 0;
-    abortRef.current = correlateFunnelVersionCves(engId, ev => {
+    return sseRun(cb => correlateFunnelVersionCves(eid, cb, only), ev => {
       if (ev.type === 'node') {
         hosts++;
         if (typeof ev.found === 'number') found += ev.found as number;
@@ -1287,12 +1327,10 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           bits.push('grade them with ▲ CVE severity');
           toast.success(bits.join(' · ') + '.');
         }
-        setRunning(null);
       } else if (ev.type === 'error') {
         toast.error(`Version→CVE correlation failed: ${ev.error}`);
-        setRunning(null);
       }
-    }, only);
+    });
   }
 
   // Build/refresh the local CVE mirror (one-time-ish; grading then reads it offline).
@@ -1368,18 +1406,79 @@ export function ActiveFunnelPanel({ engagement }: Props) {
 
   // AI auto site-type classification over the alive cohort (one LLM pass, text signals).
   // Confident guesses auto-apply + re-score server-side; the returned state reflects them.
-  async function classifyTypes() {
+  // classifyFunnelTypes has no AbortController, so wire abortRef to a cancel flag: a Halt or
+  // engagement-switch fires abortRef, which settles this promise AND suppresses the late setState
+  // so a classify for the old engagement can't clobber a freshly loaded table.
+  function pClassify(only?: string[]): Promise<SseResult> {
+    return new Promise<SseResult>(resolve => {
+      if (!engId) return resolve('error');
+      let settled = false;
+      const settle = (r: SseResult) => { if (!settled) { settled = true; resolve(r); } };
+      abortRef.current = () => settle('aborted');
+      classifyFunnelTypes(engId, only)
+        .then(s => {
+          if (settled) return;   // cancelled mid-flight — don't clobber the current table
+          setState(s);
+          toast.success(`AI classified ${s.classified}/${s.hosts} host(s)${only ? ' (selected)' : ''}; ${s.applied} applied confidently.`);
+          settle('ok');
+        })
+        .catch(e => {
+          if (settled) return;
+          toast.error(`Classify failed: ${e instanceof Error ? e.message : String(e)}`);
+          settle('error');
+        });
+    });
+  }
+
+  // Everyday-pipeline order for the split Enrich button: gather data first (Shodan, version→CVE,
+  // takeover, AI types), THEN grade (CVE severity) so grading sees everything just surfaced. The
+  // operator's tick order doesn't matter — actions always run in this canonical sequence.
+  const ENRICH_ORDER = ['shodan', 'vcve', 'takeover', 'aitypes', 'sev'] as const;
+
+  function toggleEnrich(k: string) {
+    setEnrichSel(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  }
+
+  // Run every ticked Enrich action in sequence under one `running` lock. Each action reports its
+  // own result toast; a multi-action run adds an honest summary. A Halt/switch mid-chain ('aborted')
+  // stops the run without a misleading "complete" toast; an individual 'error' is counted but the
+  // rest of the pipeline still runs. Scope = selected hosts, else each action's default cohort.
+  async function runEnrichSelected(keys: string[]) {
     if (!engId || running) return;
+    const ordered = ENRICH_ORDER.filter(k => keys.includes(k));
+    if (!ordered.length) return;
     const picked = pickedValues();
     const only = picked.length ? picked : undefined;
-    setRunning('classify');
+    setEnrichMenuOpen(false);
+    setRunning('enrich');
+    let failures = 0, aborted = false;
     try {
-      const s = await classifyFunnelTypes(engId, only);
-      setState(s);
-      toast.success(`AI classified ${s.classified}/${s.hosts} host(s)${only ? ' (selected)' : ''}; ${s.applied} applied confidently.`);
-    } catch (e) { toast.error(`Classify failed: ${e instanceof Error ? e.message : String(e)}`); }
-    finally { setRunning(null); }
+      for (const k of ordered) {
+        const res = k === 'shodan' ? await pShodan(only)
+          : k === 'vcve' ? await pVersionCves(only)
+          : k === 'takeover' ? await pTakeover(only)
+          : k === 'aitypes' ? await pClassify(only)
+          : await pCveSeverity(only);
+        if (res === 'aborted') { aborted = true; break; }
+        if (res === 'error') failures++;
+      }
+      if (!aborted && ordered.length > 1) {
+        const scope = only ? ` on ${only.length} selected host(s)` : '';
+        if (failures === 0) toast.success(`Enrich complete — ${ordered.length} actions${scope}.`);
+        else toast.info(`Enrich finished — ${ordered.length - failures}/${ordered.length} action(s) succeeded${scope}.`);
+      }
+    } finally { setRunning(null); }
   }
+
+  // Close the Enrich checklist on an outside click.
+  useEffect(() => {
+    if (!enrichMenuOpen) return;
+    const onDoc = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.enrich-split')) setEnrichMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, [enrichMenuOpen]);
 
   // Operator sets/clears a host's site type; the backend re-scores it, so reload
   // to pick up the nudged Priority.
@@ -1616,33 +1715,54 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         </Button>
         <TbDiv />
 
-        {/* ENRICH — passive, optional side-actions (ghost weight so they don't compete) */}
-        <Button variant="ghost" size="sm" className={running === 'shodan' ? 'btn-running' : undefined} disabled={!!running} onClick={runShodan}
-          title="Passive Shodan enrichment (by resolved IP, deduped). Free InternetDB adds ports/CVEs/CPEs/tags with no key; a configured Shodan key adds depth (services, versions, tech, TLS/JARM, CVSS). Never contacts the target. Runs on the selected hosts if any are checked, else the current-phase cohort.">
-          {running === 'shodan' ? 'Querying Shodan…' : '⌖ Shodan'}
-        </Button>
-        <Button variant="ghost" size="sm" className={running === 'vcve' ? 'btn-running' : undefined} disabled={!!running} onClick={runVersionCves}
-          title="Correlate fingerprinted VERSIONS → CVEs. Takes each host's detected product versions (server banners, nmap service versions, Shodan CPEs — already gathered, no new contact) and looks up real CVEs for them via the multi-source registry (source=auto: VulnCheck, NVD, OSV, GitHub GHSA, Shodan CVEDB, ENISA EUVD — overlaid with EPSS + CISA-KEV, and an offline searchsploit fallback when every online source is down). Unlike Shodan this covers every fingerprinted host, not just Shodan-indexed IPs. Matches fold into the row's CVE chips; grade them with ▲ CVE severity. Runs on the selected hosts if any are checked, else the whole alive cohort.">
-          {running === 'vcve' ? 'Correlating…' : '⊛ Version CVEs'}
-        </Button>
-        <Button variant="ghost" size="sm" className={running === 'takeover' ? 'btn-running' : undefined} disabled={!!running} onClick={runTakeover}
-          title="Subdomain-takeover sweep — checks each alive host's CNAME / response against the dangling-service fingerprints (unclaimed S3, GitHub Pages, Heroku, Azure, Fastly… endpoints an attacker could register and hijack). Enrich-only: flags takeover-vulnerable hosts as findings, never eliminates. Runs on the selected hosts if any are checked, else the current-phase cohort.">
-          {running === 'takeover' ? 'Sweeping takeovers…' : '⚑ Takeover sweep'}
-        </Button>
-        <Button variant="ghost" size="sm" className={running === 'cve' ? 'btn-running' : undefined} disabled={!!running} onClick={runCveSeverity}
-          title="Grade the funnel's CVEs — CVSS base score, exploit category (RCE, SQLi, info-disclosure…) and the CISA-KEV known-exploited flag — so the report colour-codes them by severity. Offline-first: reads the local CVE database (build it once with the CVE DB button) for an instant, deterministic grade; on a mirror miss it falls back to the multi-source online layer (NVD / VulnCheck / OSV / Shodan CVEDB + EPSS / KEV) so a CVE still grades, and VulnCheck's fresher known-exploited flag can upgrade a lagging mirror row. Runs on the selected hosts if any are checked, else every alive host with CVEs.">
-          {running === 'cve' ? 'Grading CVEs…' : '▲ CVE severity'}
-        </Button>
-        <Button variant="ghost" size="sm" className={running === 'cvedb' ? 'btn-running' : undefined} disabled={!!running} onClick={runBuildCveDb}
-          title={cveDb.built
-            ? `Local CVE database: ${cveDb.count.toLocaleString()} CVEs${cveDb.years ? ` (${cveDb.years})` : ''}. Click to refresh from the NVD mirror on GitHub. CVE grading reads this offline — no live NVD calls.`
-            : 'Build the local CVE database — downloads the NVD mirror from GitHub (~a few minutes, one time). CVE grading then works offline, reliably, on any box. Sidesteps NVD rate limits / IPv6 issues entirely.'}>
-          {running === 'cvedb' ? 'Building CVE DB…' : (cveDb.built ? 'CVE DB ✓' : 'Build CVE DB')}
-        </Button>
-        <Button variant="ghost" size="sm" className={running === 'classify' ? 'btn-running' : undefined} disabled={!!running} onClick={classifyTypes}
-          title="AI auto site-type — Hannibal classifies each host (Login Portal, API, Admin, Dashboard…) from its hostname, title, server & tech in one pass. Confident guesses auto-apply and nudge Priority; your manual type always wins. Runs on the selected hosts if any are checked, else the whole alive cohort.">
-          {running === 'classify' ? 'Classifying…' : '✦ AI site-types'}
-        </Button>
+        {/* ENRICH — one split button folds the six passive side-actions into a tick-and-run
+            checklist: the bronze face runs the ticked set in one click; the caret opens the menu. */}
+        <div className={`enrich-split${running === 'enrich' ? ' is-running' : ''}`}>
+          <button type="button" className="enrich-primary" disabled={!!running || enrichSel.size === 0}
+            onClick={() => runEnrichSelected([...enrichSel])}
+            title="Run the ticked enrichment actions together, in one pass, on the selected hosts (or the whole alive cohort if none are checked). All passive — never contacts the target.">
+            <span className="enrich-ico" aria-hidden="true"><EnrichIcon name="shodan" /></span>
+            {running === 'enrich' ? 'Enriching…' : <>Enrich <span className="enrich-count">({enrichSel.size})</span></>}
+          </button>
+          <button type="button" className={`enrich-caret${enrichMenuOpen ? ' open' : ''}`} disabled={!!running}
+            aria-label="Choose enrichment actions" aria-expanded={enrichMenuOpen} aria-haspopup="menu"
+            onClick={() => setEnrichMenuOpen(o => !o)}>▾</button>
+          {enrichMenuOpen && (
+            <div className="enrich-menu" role="menu">
+              <div className="enrich-grp"><span>Enrich · add data</span><span className="enrich-hint">{enrichSel.size} selected</span></div>
+              {ENRICH_ACTIONS.filter(a => a.group === 'enrich').map(a => (
+                <button type="button" role="menuitemcheckbox" aria-checked={enrichSel.has(a.key)} key={a.key}
+                  className={`enrich-mi${enrichSel.has(a.key) ? ' on' : ''}`} onClick={() => toggleEnrich(a.key)}>
+                  <span className="enrich-cbx" aria-hidden="true">{enrichSel.has(a.key) ? '✓' : ''}</span>
+                  <span className="enrich-g" aria-hidden="true"><EnrichIcon name={a.key} /></span>
+                  <span className="enrich-txt"><span className="enrich-nm">{a.name}</span><span className="enrich-ds">{a.desc}</span></span>
+                </button>
+              ))}
+              <div className="enrich-sep" />
+              <div className="enrich-grp"><span>Grade</span></div>
+              {ENRICH_ACTIONS.filter(a => a.group === 'grade').map(a => (
+                <button type="button" role="menuitemcheckbox" aria-checked={enrichSel.has(a.key)} key={a.key}
+                  className={`enrich-mi${enrichSel.has(a.key) ? ' on' : ''}`} onClick={() => toggleEnrich(a.key)}>
+                  <span className="enrich-cbx" aria-hidden="true">{enrichSel.has(a.key) ? '✓' : ''}</span>
+                  <span className="enrich-g" aria-hidden="true"><EnrichIcon name={a.key} /></span>
+                  <span className="enrich-txt"><span className="enrich-nm">{a.name}</span><span className="enrich-ds">{a.desc}</span></span>
+                </button>
+              ))}
+              <div className="enrich-runbar">
+                <button type="button" className="enrich-run" disabled={enrichSel.size === 0}
+                  onClick={() => runEnrichSelected([...enrichSel])}>Run selected ({enrichSel.size})</button>
+              </div>
+              <button type="button" className="enrich-action" onClick={() => { setEnrichMenuOpen(false); runBuildCveDb(); }}
+                title={cveDb.built
+                  ? `Local CVE database: ${cveDb.count.toLocaleString()} CVEs${cveDb.years ? ` (${cveDb.years})` : ''}. Click to refresh from the NVD mirror on GitHub. CVE grading reads this offline — no live NVD calls.`
+                  : 'Build the local CVE database — downloads the NVD mirror from GitHub (~a few minutes, one time). CVE grading then works offline on any box.'}>
+                <span className="enrich-g" aria-hidden="true"><EnrichIcon name="cvedb" /></span>
+                <span className="enrich-nm">{cveDb.built ? 'Rebuild CVE DB' : 'Build CVE DB'}</span>
+                <span className="enrich-ds">{cveDb.built ? `offline · ${cveDb.count.toLocaleString()} CVEs` : 'offline · one-time'}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         {/* UTILITY — help + export, pushed right, quietest tier */}
         <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
