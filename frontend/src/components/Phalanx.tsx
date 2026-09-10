@@ -175,9 +175,12 @@ const ACTIVE = (() => {
   }
 })();
 
-export function Meander() {
+export function Meander({ fill = false }: { fill?: boolean } = {}) {
+  // `fill` stretches the frieze to the container's full width (preserveAspectRatio none) instead
+  // of scale-to-fit — for a full-bleed band that spans a wide panel edge to edge. Default keeps
+  // the aspect-preserving behaviour the header/splash friezes rely on.
   return (
-    <svg viewBox={`0 0 ${W} 50`} fill="none" preserveAspectRatio="xMinYMid meet"
+    <svg viewBox={`0 0 ${W} 50`} fill="none" preserveAspectRatio={fill ? 'none' : 'xMinYMid meet'}
       aria-hidden="true" focusable="false" style={{ height: 46, width: '100%', display: 'block' }}>
       {VARIANTS[ACTIVE]()}
     </svg>

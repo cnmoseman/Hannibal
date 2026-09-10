@@ -147,10 +147,10 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
       aria-label={creating ? 'Create operator passphrase' : 'Unlock Hannibal'}>
       <div className="vault-gate__card">
         <div className="vault-gate__brand-panel">
-          <div className="vault-gate__frieze-top" aria-hidden="true"><Meander /></div>
+          <div className="vault-gate__frieze-top" aria-hidden="true"><Meander fill /></div>
           <div className="vault-gate__crest" role="img" aria-label="Hannibal" />
           <figure className="vault-gate__epigraph"><blockquote>{epigraph}</blockquote></figure>
-          <div className="vault-gate__frieze-bot" aria-hidden="true"><Meander /></div>
+          <div className="vault-gate__frieze-bot" aria-hidden="true"><Meander fill /></div>
         </div>
 
         <div className="vault-gate__auth">
