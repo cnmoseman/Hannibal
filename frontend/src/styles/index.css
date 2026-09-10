@@ -1709,7 +1709,7 @@ body.af-codex-open .center-watermark { display: none; }
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 26px;
+  gap: 34px;
   padding: 56px 36px;
   background:
     radial-gradient(66% 52% at 50% 42%, color-mix(in srgb, var(--purple) 12%, transparent), transparent 70%),
@@ -1732,7 +1732,7 @@ body.af-codex-open .center-watermark { display: none; }
 /* The engraved crest, tinted to the theme accent (recolours with --purple) while
    keeping its shading via a multiply blend, then clipped to the crest silhouette. */
 .vault-gate__crest {
-  width: min(360px, 76%);
+  width: min(480px, 58%);
   aspect-ratio: 856 / 900;
   background-image:
     linear-gradient(150deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%),
@@ -1751,7 +1751,7 @@ body.af-codex-open .center-watermark { display: none; }
   font-family: 'Cinzel', 'Trajan Pro', Georgia, serif;
   font-style: italic;
   font-weight: 600;
-  font-size: 26px;
+  font-size: 34px;
   line-height: 1.2;
   white-space: nowrap;
   background: linear-gradient(150deg, var(--purple-bright), var(--purple) 60%, var(--purple-bright));
