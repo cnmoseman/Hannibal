@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef, type CSSProperties } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, type CSSProperties } from 'react';
 import { Meander } from './Phalanx';
 import { Button, Alert } from './ui';
 import { getVaultStatus, unlockVault, type VaultStatus } from '../api';
@@ -37,6 +37,13 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
   const [confirm, setConfirm] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Latin epigraph shown on the brand panel; picked once per mount.
+  const epigraph = useMemo(() => {
+    const q = ['Hannibal ad portas.', 'Praemonitus, praemunitus.', 'Scientia potentia est.',
+      'Si vis pacem, para bellum.', 'Audentes fortuna iuvat.', 'Amat victoria curam.'];
+    return q[Math.floor(Math.random() * q.length)];
+  }, []);
 
   // Fire `onSettled` once, when the INITIAL gate resolves — the cue to play the
   // intro splash. Kept behind a ref so a fresh `onSettled` prop each render never
@@ -138,25 +145,24 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
   return (
     <div ref={gateRef} className="vault-gate" role="dialog" aria-modal="true"
       aria-label={creating ? 'Create operator passphrase' : 'Unlock Hannibal'}>
-      <div className="header-frieze left vault-gate__frieze" aria-hidden="true"><Meander /></div>
-      <div className="header-frieze right vault-gate__frieze" aria-hidden="true"><Meander /></div>
-
       <div className="vault-gate__card">
-        <div className="vault-gate__brand">
-          <span className="vault-gate__logo" role="img" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</span>
-          <span className="vault-gate__tagline">OFFENSIVE SECURITY ASSISTANT</span>
+        <div className="vault-gate__brand-panel">
+          <div className="vault-gate__frieze-top" aria-hidden="true"><Meander /></div>
+          <div className="vault-gate__crest" role="img" aria-label="Hannibal" />
+          <figure className="vault-gate__epigraph"><blockquote>{epigraph}</blockquote></figure>
+          <div className="vault-gate__frieze-bot" aria-hidden="true"><Meander /></div>
         </div>
 
-        <div className="vault-gate__panel">
+        <div className="vault-gate__auth">
           <div>
             <div className="vault-gate__heading">
               {creating ? 'Create your operator passphrase' : 'Enter your passphrase'}
             </div>
-            <div className="vault-gate__sub">
-              {creating
-                ? 'Your API keys (LLM + OSINT) are encrypted at rest under this passphrase. It is held in memory only — never written to disk — so you enter it once per session. Choose something you can reproduce; there is no recovery if you forget it.'
-                : 'Unlock Hannibal to decrypt your saved API keys for this session.'}
-            </div>
+            {creating && (
+              <div className="vault-gate__sub">
+                Encrypted at rest under this passphrase, held in memory only — never written to disk. There is no recovery if you forget it.
+              </div>
+            )}
           </div>
 
           {error && <Alert tone="error">{error}</Alert>}
@@ -204,11 +210,11 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
             style={{ marginTop: 4, width: '100%', justifyContent: 'center' }}>
             {busy ? 'Working…' : creating ? 'Create & unlock' : 'Unlock'}
           </Button>
-        </div>
 
-        <button type="button" className="vault-gate__skip" onClick={skip} disabled={busy}>
-          {creating ? 'Continue without a vault →' : 'Continue without unlocking →'}
-        </button>
+          <button type="button" className="vault-gate__skip" onClick={skip} disabled={busy}>
+            {creating ? 'Continue without a vault →' : 'Continue without unlocking →'}
+          </button>
+        </div>
       </div>
     </div>
   );

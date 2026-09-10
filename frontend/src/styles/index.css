@@ -1684,22 +1684,93 @@ body.af-codex-open .center-watermark { display: none; }
   from { opacity: 0; }
   to   { opacity: 1; }
 }
-.vault-gate__frieze {
-  position: absolute;
-  top: 0;
-  width: 34%;
-  max-width: 460px;
-  opacity: 0.5;
-  color: var(--purple);
-}
 .vault-gate__card {
   position: relative;
   z-index: 1;
-  width: min(440px, calc(100vw - 40px));
+  width: min(900px, calc(100vw - 40px));
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  min-height: 560px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow-lg);
+  animation: vaultCardIn 0.5s var(--ease-out, ease) 0.06s both;
+}
+/* Left: brand panel — theme-tinted crest between Greek-key friezes, with a Latin epigraph */
+.vault-gate__brand-panel {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  animation: vaultCardIn 0.5s var(--ease-out, ease) 0.06s both;
+  align-items: center;
+  justify-content: center;
+  gap: 26px;
+  padding: 56px 36px;
+  background:
+    radial-gradient(66% 52% at 50% 42%, color-mix(in srgb, var(--purple) 12%, transparent), transparent 70%),
+    linear-gradient(155deg, #100f13, #08080a);
+}
+.vault-gate__frieze-top,
+.vault-gate__frieze-bot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  width: 100%;
+  color: var(--purple);
+  opacity: 0.55;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 20%, #000 80%, transparent);
+}
+.vault-gate__frieze-top { top: 14px; }
+.vault-gate__frieze-bot { bottom: 14px; transform: scaleY(-1); }
+/* The engraved crest, tinted to the theme accent (recolours with --purple) while
+   keeping its shading via a multiply blend, then clipped to the crest silhouette. */
+.vault-gate__crest {
+  width: min(360px, 76%);
+  aspect-ratio: 856 / 900;
+  background-image:
+    linear-gradient(150deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%),
+    url('../assets/brand-crest-mono.png');
+  background-repeat: no-repeat, no-repeat;
+  background-position: center, center;
+  background-size: contain, contain;
+  background-blend-mode: multiply;
+  -webkit-mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
+  mask: url('../assets/brand-crest-mono.png') center / contain no-repeat;
+  filter: drop-shadow(0 6px 20px color-mix(in srgb, var(--purple) 30%, transparent)) brightness(1.1);
+}
+.vault-gate__epigraph { position: relative; text-align: center; margin: 0; }
+.vault-gate__epigraph blockquote {
+  margin: 0;
+  font-family: 'Cinzel', 'Trajan Pro', Georgia, serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: 26px;
+  line-height: 1.2;
+  white-space: nowrap;
+  background: linear-gradient(150deg, var(--purple-bright), var(--purple) 60%, var(--purple-bright));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+/* Right: auth column */
+.vault-gate__auth {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 14px;
+  padding: 40px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+}
+@media (max-width: 720px) {
+  .vault-gate__card { grid-template-columns: 1fr; width: min(440px, calc(100vw - 32px)); min-height: 0; }
+  .vault-gate__brand-panel { min-height: 280px; padding: 40px 24px; gap: 20px; }
+  .vault-gate__epigraph blockquote { font-size: 22px; }
+  .vault-gate__auth { border-left: 0; border-top: 1px solid var(--border); }
 }
 @keyframes vaultCardIn {
   from { opacity: 0; transform: translateY(8px); }
