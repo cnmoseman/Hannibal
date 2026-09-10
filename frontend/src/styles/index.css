@@ -1768,8 +1768,11 @@ body.af-codex-open .center-watermark { display: none; }
   align-items: center;
   gap: 18px;
   padding: 48px;
-  background: var(--bg-panel);
-  border-left: 1px solid var(--border);
+  /* Soft seam instead of a hard rule: the auth panel eases in from the brand panel's dark edge
+     over ~120px, and a gentle inset shadow adds depth — so the two halves blend rather than
+     meeting at a crisp 1px line with a tonal jump. */
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bg-panel) 26%, #08080a) 0, var(--bg-panel) 120px);
+  box-shadow: inset 28px 0 50px -34px rgba(0, 0, 0, 0.7);
 }
 /* Keep the form itself readable when the column spans part of a wide monitor. */
 .vault-gate__auth > * { width: 100%; max-width: 420px; }
