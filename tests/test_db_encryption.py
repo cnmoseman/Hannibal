@@ -87,7 +87,7 @@ def test_integrity_error_is_driver_agnostic(enc_env):
     # DIFFERENT class from stdlib's — the union exported by src.database must still catch it, or the
     # concurrent-create dedup (engagement.py) would 500 once the DB is encrypted.
     tmp, db = enc_env
-    secrets.initialize_vault("pw"); secrets.enable_db_encryption()
+    secrets.initialize_vault("pwpwpwpw"); secrets.enable_db_encryption()
     database.init_db(str(db))
     with database.get_conn() as c:
         c.execute("INSERT INTO engagements (id,name,scope_json,status,created_at,updated_at) "
@@ -103,7 +103,7 @@ def test_migration_recovers_interrupted_final_swap(enc_env):
     # is gone and a complete keyed copy sits at .enc.tmp. init_db must finish the swap, not boot empty.
     import os, shutil
     tmp, db = enc_env
-    secrets.initialize_vault("pw"); secrets.enable_db_encryption()
+    secrets.initialize_vault("pwpwpwpw"); secrets.enable_db_encryption()
     database.init_db(str(db))
     with database.get_conn() as c:
         c.execute("INSERT INTO engagements (id,name,scope_json,status,created_at,updated_at) "
@@ -143,7 +143,7 @@ def test_migrates_legacy_plaintext(enc_env):
 
 def test_init_locked_raises(enc_env):
     tmp, db = enc_env
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     secrets.enable_db_encryption()
     secrets.clear_session_passphrase()          # enabled but locked
     with pytest.raises(DatabaseLocked):
@@ -152,7 +152,7 @@ def test_init_locked_raises(enc_env):
 
 def test_db_key_is_stable_and_passphrase_bound(enc_env):
     tmp, db = enc_env
-    secrets.initialize_vault("alpha")
+    secrets.initialize_vault("alpha123")
     secrets.enable_db_encryption()
     k1 = secrets.db_key_hex()
     assert k1 == secrets.db_key_hex()           # cached / stable within a session

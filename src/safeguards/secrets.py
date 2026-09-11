@@ -27,6 +27,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets as _pysecrets   # stdlib CSPRNG (token_bytes/token_urlsafe); our module shadows the name
 import stat
 from pathlib import Path
 from typing import Optional
@@ -47,6 +48,32 @@ _SCRYPT_P = 1
 # candidate passphrase and enforces the same passphrase across restarts.
 _VERIFIER = Path("./data/.vault_check")
 _VERIFIER_MARKER = "hannibal-vault-v1"
+
+# ── DEK/KEK indirection (recovery-code + change-passphrase support) ────────────
+# A vault created after this feature stores a stable random INTERNAL secret ("IP") in
+# data/.vault_keys, wrapped independently under BOTH the user passphrase and a recovery code. IP —
+# not the user passphrase — is what set_session_passphrase() holds and what every downstream
+# derivation (db_key_hex/file_key/credentials/verifier) uses, so the store is unlocked by EITHER the
+# passphrase or the recovery code with ZERO re-encryption, and a passphrase change is O(1).
+#
+# _DATA_DIR / _KEYS are module attrs (same indirection as _DB_SALT/_FILE_SALT) so tests/conftest can
+# redirect them to a throwaway dir for salt isolation. A vault WITHOUT .vault_keys is LEGACY (the
+# user passphrase IS the secret, exactly as before); recovery/change-passphrase are unavailable for
+# it and its unlock path is untouched.
+_DATA_DIR = Path("./data")
+_KEYS = _DATA_DIR / ".vault_keys"
+_KEYS_VERSION = 1
+
+# Server-side minimum passphrase length, enforced in initialize_vault + change_passphrase.
+_MIN_PASSPHRASE_LEN = 8
+
+# Recovery code: 160 bits (secrets.token_bytes(20)) encoded MSB-first, 5 bits/char, over Crockford
+# base32 (excludes I, L, O, U) -> exactly 32 canonical chars. The DISPLAY form is "HANN-" + eight
+# 4-char groups joined by dashes; only the 32-char canonical (no prefix/dashes) is fed to scrypt.
+_CROCKFORD_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+_RECOVERY_RAW_BYTES = 20      # 160 bits -> 32 base32 chars (160 / 5)
+_RECOVERY_CHARS = 32
+_RECOVERY_PREFIX = "HANN-"    # exact display prefix (WITH the dash), stripped before decoding
 
 # In-memory, per-process passphrase set by unlocking. NEVER persisted to disk.
 _session_passphrase: Optional[str] = None
@@ -280,35 +307,157 @@ def decrypt_line(token: str) -> str:
     return decrypt_bytes(token.encode("ascii")).decode("utf-8")
 
 
-# ── Vault init / unlock (verifier-backed) ─────────────────────────────────────
+# ── Atomic on-disk writes ─────────────────────────────────────────────────────
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write `data` to `path` atomically and 0600: a temp file in the SAME dir, flushed + fsynced,
+    then os.replace (atomic on one filesystem). A torn write to the verifier or the key-wrap file
+    would BRICK the vault (an unreadable IP means no passphrase or recovery code can ever open the
+    store), so both go through here. chmod is best-effort on non-POSIX."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(str(tmp), str(path))
+    try:
+        path.chmod(stat.S_IRUSR | stat.S_IWUSR)   # 0600; best-effort on non-POSIX
+    except OSError:
+        pass
+
+
+# ── Recovery code (Crockford base32 over 160 bits) ────────────────────────────
+def generate_recovery_code() -> str:
+    """Generate a fresh recovery code and return its DISPLAY form: "HANN-" followed by eight 4-char
+    groups joined by dashes. 160 bits of entropy (secrets.token_bytes(20)) are encoded MSB-first,
+    5 bits per character, over the Crockford base32 alphabet (excludes I, L, O, U) -> exactly 32
+    canonical characters. The canonical 32-char form (no prefix/dashes, via normalize_recovery_code)
+    is what is fed to scrypt."""
+    raw = _pysecrets.token_bytes(_RECOVERY_RAW_BYTES)          # 20 bytes = 160 bits
+    bits = int.from_bytes(raw, "big")
+    chars = [
+        _CROCKFORD_ALPHABET[(bits >> (5 * (_RECOVERY_CHARS - 1 - i))) & 0x1F]
+        for i in range(_RECOVERY_CHARS)
+    ]
+    canonical = "".join(chars)
+    groups = [canonical[i:i + 4] for i in range(0, _RECOVERY_CHARS, 4)]
+    return _RECOVERY_PREFIX + "-".join(groups)
+
+
+def normalize_recovery_code(raw: str) -> str:
+    """Canonicalize a typed recovery code to the exact 32-char Crockford form fed to scrypt.
+
+    Store-time and verify-time MUST both call this identical function so the bytes match. Steps:
+      1. uppercase, then strip ALL whitespace;
+      2. strip an exact leading "HANN-" prefix (with the dash) FIRST, then remove the remaining
+         group dashes — so the bare letters "HANN" inside the body are never blind-stripped;
+      3. Crockford-map the ambiguous glyphs O->0, I->1, L->1 (a typed U is NOT remapped, so it
+         fails the charset check below rather than silently mapping to something valid);
+      4. require every character in the Crockford alphabet AND a length of exactly 32.
+    A wrong-but-valid code raises the SAME SecretsError text as a malformed one (no closeness leak).
+    """
+    s = (raw or "").upper()
+    s = "".join(s.split())                      # strip all whitespace (spaces/tabs/newlines)
+    if s.startswith(_RECOVERY_PREFIX):          # exact "HANN-" (prefix only), never the bare letters
+        s = s[len(_RECOVERY_PREFIX):]
+    s = s.replace("-", "")                       # remaining group dashes
+    s = s.replace("O", "0").replace("I", "1").replace("L", "1")   # Crockford ambiguity map
+    if len(s) != _RECOVERY_CHARS or any(c not in _CROCKFORD_ALPHABET for c in s):
+        raise SecretsError("invalid recovery code")
+    return s
+
+
+# ── DEK/KEK key-wrap store (data/.vault_keys) ─────────────────────────────────
+def _is_dek_scheme() -> bool:
+    """True when this vault uses the DEK/KEK indirection — i.e. the key-wrap file exists. A vault
+    WITHOUT it is LEGACY (the user passphrase is itself the secret, exactly as before this feature)."""
+    return _KEYS.exists()
+
+
+def _read_keys() -> dict:
+    try:
+        return json.loads(_KEYS.read_bytes())
+    except Exception as exc:
+        raise SecretsError("vault key store is unreadable") from exc
+
+
+def _write_keys(obj: dict) -> None:
+    _atomic_write_bytes(_KEYS, json.dumps(obj, indent=2).encode("utf-8"))
+
+
+def _wrap(internal: str, secret_str: str) -> dict:
+    """Wrap the internal secret under `secret_str`, returning the {v,salt,ct} envelope as a dict
+    (each call salts independently, so the same IP wrapped twice yields different envelopes)."""
+    return json.loads(_encrypt({"s": internal}, secret_str))
+
+
+def _unwrap(envelope: dict, secret_str: str) -> str:
+    """Recover the internal secret from an envelope wrapped under `secret_str`. SecretsError on a
+    wrong secret (InvalidToken) or a malformed envelope."""
+    data = _decrypt(json.dumps(envelope).encode("utf-8"), secret_str)
+    internal = data.get("s") or ""
+    if not internal:
+        raise SecretsError("vault key store envelope is malformed")
+    return internal
+
+
+# ── Vault init / unlock / recover / change-passphrase (verifier-backed) ───────
 def is_initialized() -> bool:
     """True once a passphrase has been established (the verifier file exists)."""
     return _VERIFIER.exists()
 
 
-def initialize_vault(passphrase: str) -> None:
-    """Establish a NEW passphrase: write the verifier and set the session passphrase.
-    Use on first run when no vault exists yet."""
+def initialize_vault(passphrase: str, enforce_min_len: bool = True) -> str:
+    """Establish a NEW vault (DEK/KEK scheme) and RETURN its display recovery code.
+
+    Generates a stable random internal secret (IP), writes data/.vault_keys with IP wrapped
+    independently under both the user passphrase and a fresh recovery code, writes the verifier keyed
+    by IP, and sets the session passphrase to IP. The key-wrap is written BEFORE the verifier so a
+    crash between the two atomic writes leaves is_initialized() False and the next first-run CREATE
+    regenerates cleanly (the reverse order could strand a verifier keyed by a now-lost IP). The
+    recovery code is returned to the caller ONCE — it is never logged or persisted in plaintext."""
     passphrase = (passphrase or "").strip()
     if not passphrase:
         raise SecretsError("passphrase must not be empty")
-    _VERIFIER.parent.mkdir(parents=True, exist_ok=True)
-    _VERIFIER.write_bytes(_encrypt({"marker": _VERIFIER_MARKER}, passphrase))
-    try:
-        _VERIFIER.chmod(stat.S_IRUSR | stat.S_IWUSR)  # 0600; best-effort on non-POSIX
-    except OSError:
-        pass
-    set_session_passphrase(passphrase)
+    # The >=8 floor is the INTERACTIVE-create minimum. Headless bootstrap (establish_headless_vault)
+    # passes enforce_min_len=False so an operator's pre-existing short HANNIBAL_SECRET still creates
+    # the vault on a fresh deploy (no silent boot-locked regression); it logs a warning instead.
+    if enforce_min_len and len(passphrase) < _MIN_PASSPHRASE_LEN:
+        raise SecretsError(f"passphrase must be at least {_MIN_PASSPHRASE_LEN} characters")
+    internal = _pysecrets.token_urlsafe(32)                 # the stable internal secret (IP)
+    display_code = generate_recovery_code()
+    keys = {
+        "v": _KEYS_VERSION,
+        "pass": _wrap(internal, passphrase),
+        "recovery": _wrap(internal, normalize_recovery_code(display_code)),
+    }
+    _write_keys(keys)                                        # atomic 0600 — key-wrap first
+    _atomic_write_bytes(_VERIFIER, _encrypt({"marker": _VERIFIER_MARKER}, internal))   # verifier last
+    set_session_passphrase(internal)
+    return display_code
 
 
 def unlock(passphrase: str) -> None:
-    """Validate `passphrase` against the verifier and set it for this session.
-    Raises SecretsError on an empty/incorrect passphrase or an uninitialized vault."""
+    """Validate `passphrase` and set the session secret. In the DEK scheme the passphrase unwraps the
+    internal secret (IP) and IP becomes the session passphrase; in the LEGACY scheme the passphrase
+    is validated against the verifier and used directly (behavior unchanged). Raises SecretsError on
+    an empty/incorrect passphrase or an uninitialized vault."""
     passphrase = (passphrase or "").strip()
     if not passphrase:
         raise SecretsError("passphrase must not be empty")
     if not is_initialized():
         raise SecretsError("vault not initialized — create a passphrase first")
+    if _is_dek_scheme():
+        keys = _read_keys()
+        try:
+            internal = _unwrap(keys["pass"], passphrase)
+        except (SecretsError, KeyError, TypeError) as exc:
+            raise SecretsError("incorrect passphrase") from exc
+        set_session_passphrase(internal)
+        return
+    # LEGACY: no key-wrap — the user passphrase IS the secret, exactly as before this feature.
     try:
         data = _decrypt(_VERIFIER.read_bytes(), passphrase)
     except SecretsError as exc:
@@ -316,6 +465,119 @@ def unlock(passphrase: str) -> None:
     if data.get("marker") != _VERIFIER_MARKER:
         raise SecretsError("verifier mismatch")
     set_session_passphrase(passphrase)
+
+
+def recovery_available() -> bool:
+    """True when the vault is DEK-scheme AND its key-wrap holds a non-empty recovery envelope, i.e.
+    the operator can unlock with a recovery code. Always False for a legacy vault."""
+    if not _is_dek_scheme():
+        return False
+    try:
+        keys = _read_keys()
+    except SecretsError:
+        return False
+    return bool(keys.get("recovery"))
+
+
+def recover(code: str) -> None:
+    """Unlock via a recovery code. Does NOT rotate the code.
+
+    Normalizes and unwraps the internal secret from the recovery envelope and sets it as the session
+    secret. Rotation is deferred to a successful change_passphrase — so if the operator abandons the
+    forced set-new-passphrase step (e.g. reloads mid-flow), the recovery code is STILL valid and they
+    are not locked out (rotating here would mint a replacement the UI might never display). A
+    normalization/decrypt failure raises SecretsError("invalid recovery code") — the same text for a
+    malformed and a wrong-but-valid code, so nothing leaks whether the code was close. DEK-scheme
+    vaults only."""
+    if not _is_dek_scheme():
+        raise SecretsError("recovery is not available for this vault")
+    keys = _read_keys()
+    rec = keys.get("recovery")
+    if not rec:
+        raise SecretsError("recovery is not available for this vault")
+    canonical = normalize_recovery_code(code)               # raises "invalid recovery code" on shape
+    try:
+        internal = _unwrap(rec, canonical)
+    except SecretsError as exc:
+        raise SecretsError("invalid recovery code") from exc
+    set_session_passphrase(internal)
+
+
+def change_passphrase(new_passphrase: str) -> str:
+    """Change the operator passphrase in O(1) and rotate the recovery code; return the new display
+    code. Requires the vault UNLOCKED (the internal secret must be in the session). Rewrites ONLY the
+    "pass" and "recovery" wraps under the new secrets — the internal secret and the verifier are
+    unchanged, so NO data is re-encrypted. DEK-scheme vaults only."""
+    if not _is_dek_scheme():
+        raise SecretsError("change-passphrase is not available for this vault")
+    if not secret_available():
+        raise SecretsError("vault is locked — unlock before changing the passphrase")
+    new_passphrase = (new_passphrase or "").strip()
+    if len(new_passphrase) < _MIN_PASSPHRASE_LEN:
+        raise SecretsError(f"passphrase must be at least {_MIN_PASSPHRASE_LEN} characters")
+    internal = _current_passphrase()                        # in DEK mode the session secret IS IP
+    if not internal:
+        raise SecretsError("vault is locked — unlock before changing the passphrase")
+    # Defensive: confirm the session secret really is the internal secret (guards the rare case of a
+    # stray HANNIBAL_SECRET env fallback that never went through unlock) before we re-wrap under it —
+    # wrapping the wrong value would strand the verifier keyed by the real IP.
+    try:
+        marker = _decrypt(_VERIFIER.read_bytes(), internal)
+        if marker.get("marker") != _VERIFIER_MARKER:
+            raise SecretsError("session secret does not match the vault")
+    except SecretsError as exc:
+        raise SecretsError("vault is locked — unlock before changing the passphrase") from exc
+    keys = _read_keys()
+    keys["pass"] = _wrap(internal, new_passphrase)
+    new_display = generate_recovery_code()
+    keys["recovery"] = _wrap(internal, normalize_recovery_code(new_display))
+    _write_keys(keys)                                       # atomic; verifier + IP untouched
+    return new_display
+
+
+def regenerate_recovery_code() -> str:
+    """Mint a FRESH recovery code (invalidating the old one) and return its display form. Requires the
+    vault UNLOCKED. Rewrites ONLY the "recovery" wrap under the new code; the passphrase wrap, the
+    internal secret, and the verifier are untouched, so NO data is re-encrypted. This is the escape
+    hatch when the one-time code was never saved (a first-run create interrupted before the operator
+    stored it, or a reload on the reveal panel) — the operator regenerates one while still unlocked.
+    DEK-scheme vaults only."""
+    if not _is_dek_scheme():
+        raise SecretsError("recovery codes are not available for this vault")
+    if not secret_available():
+        raise SecretsError("vault is locked — unlock before regenerating a recovery code")
+    internal = _current_passphrase()                        # in DEK mode the session secret IS IP
+    if not internal:
+        raise SecretsError("vault is locked — unlock before regenerating a recovery code")
+    # Defensive: confirm the session secret really is the internal secret before re-wrapping under it
+    # (guards a stray HANNIBAL_SECRET env fallback that never went through unlock).
+    try:
+        marker = _decrypt(_VERIFIER.read_bytes(), internal)
+        if marker.get("marker") != _VERIFIER_MARKER:
+            raise SecretsError("session secret does not match the vault")
+    except SecretsError as exc:
+        raise SecretsError("vault is locked — unlock before regenerating a recovery code") from exc
+    keys = _read_keys()
+    new_display = generate_recovery_code()
+    keys["recovery"] = _wrap(internal, normalize_recovery_code(new_display))
+    _write_keys(keys)                                       # atomic; "pass" + verifier + IP untouched
+    return new_display
+
+
+def rollback_vault_creation() -> None:
+    """Undo a just-created vault whose post-create wiring (arm/bootstrap) failed. Removes the key-wrap
+    and verifier so is_initialized() is False again and the next first-run CREATE mints a FRESH
+    recovery code — otherwise the vault stays initialized and a retry takes the unlock branch, which
+    never re-shows the one-time code, stranding a code the operator never saw. Best-effort; also drops
+    any armed salts + the session so nothing half-armed lingers. DEK/legacy safe."""
+    for p in (_KEYS, _VERIFIER, _DB_SALT, _FILE_SALT):
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            pass   # best-effort; a leftover salt without a verifier is caught by the unlock orphan-guard
+    clear_session_passphrase()
 
 
 # ── Crypto core ───────────────────────────────────────────────────────────────

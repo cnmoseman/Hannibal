@@ -94,14 +94,14 @@ def test_vault_initialize_and_unlock(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     assert secrets.is_initialized() is False
 
-    secrets.initialize_vault("hunter2")
+    secrets.initialize_vault("hunter2x")
     assert secrets.is_initialized() is True
     assert secrets.secret_available() is True
     assert (tmp_path / "data" / ".vault_check").exists()
 
     secrets.clear_session_passphrase()          # lock
     assert secrets.secret_available() is False
-    secrets.unlock("hunter2")                    # unlock with correct passphrase
+    secrets.unlock("hunter2x")                   # unlock with correct passphrase
     assert secrets.secret_available() is True
 
 

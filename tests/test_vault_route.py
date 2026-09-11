@@ -28,11 +28,14 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(database, "_db_path", str(db))
     monkeypatch.setattr(bootstrap, "load_config",
                         lambda: types.SimpleNamespace(database=types.SimpleNamespace(path=str(db))))
+    from src.api.routes import settings as _settings_mod
     secrets.clear_session_passphrase()
     llm_secret._applied_envs.clear()
+    _settings_mod._vault_lockout_fails.clear()   # module-level limiter must not leak across tests
     yield
     secrets.clear_session_passphrase()
     llm_secret._applied_envs.clear()
+    _settings_mod._vault_lockout_fails.clear()
 
 
 def _client() -> TestClient:
@@ -50,10 +53,12 @@ def test_status_uninitialized():
 def test_first_unlock_creates_then_lock_and_reunlock():
     c = _client()
 
-    # First unlock CREATES the passphrase.
+    # First unlock CREATES the passphrase and returns the one-time recovery code.
     r = c.post("/api/settings/vault/unlock", json={"passphrase": "s3cr3t-phrase"})
     assert r.status_code == 200
-    assert r.json() == {"initialized": True, "unlocked": True}
+    body = r.json()
+    assert body["initialized"] is True and body["unlocked"] is True
+    assert body["recovery_code"] and body["recovery_code"].startswith("HANN-")
 
     # Lock drops the in-memory passphrase.
     r = c.post("/api/settings/vault/lock")
@@ -106,3 +111,44 @@ def test_create_refused_when_orphan_encrypted_data_exists(tmp_path):
     (tmp_path / "data" / "credentials.json.enc").write_bytes(b"opaque-ciphertext")
     r = _client().post("/api/settings/vault/unlock", json={"passphrase": "brand-new-pass"})
     assert r.status_code == 409
+
+
+def test_regenerate_recovery_code_invalidates_the_old_one():
+    c = _client()
+    created = c.post("/api/settings/vault/unlock", json={"passphrase": "s3cr3t-phrase"}).json()
+    old_code = created["recovery_code"]
+
+    # Regenerate while unlocked → a fresh code, different from the first.
+    r = c.post("/api/settings/vault/regenerate-recovery-code")
+    assert r.status_code == 200
+    new_code = r.json()["recovery_code"]
+    assert new_code and new_code.startswith("HANN-") and new_code != old_code
+
+    c.post("/api/settings/vault/lock")
+    # The OLD code no longer recovers; the NEW one does.
+    assert c.post("/api/settings/vault/recover", json={"recovery_code": old_code}).status_code == 400
+    r = c.post("/api/settings/vault/recover", json={"recovery_code": new_code})
+    assert r.status_code == 200 and r.json()["unlocked"] is True
+
+
+def test_regenerate_recovery_code_requires_unlocked():
+    c = _client()
+    c.post("/api/settings/vault/unlock", json={"passphrase": "s3cr3t-phrase"})
+    c.post("/api/settings/vault/lock")
+    assert c.post("/api/settings/vault/regenerate-recovery-code").status_code == 409
+
+
+def test_unlock_lockout_does_not_block_recovery():
+    c = _client()
+    created = c.post("/api/settings/vault/unlock", json={"passphrase": "s3cr3t-phrase"}).json()
+    code = created["recovery_code"]
+    c.post("/api/settings/vault/lock")
+
+    # Exhaust the /vault/unlock lockout bucket with wrong passphrases.
+    for _ in range(6):
+        c.post("/api/settings/vault/unlock", json={"passphrase": "wrong-passphrase"})
+    assert c.post("/api/settings/vault/unlock", json={"passphrase": "s3cr3t-phrase"}).status_code == 429
+
+    # Recovery uses a SEPARATE bucket, so it is NOT locked out by the failed unlocks.
+    r = c.post("/api/settings/vault/recover", json={"recovery_code": code})
+    assert r.status_code == 200 and r.json()["unlocked"] is True

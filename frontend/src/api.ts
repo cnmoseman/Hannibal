@@ -2195,7 +2195,17 @@ export async function getAuthStatus(): Promise<boolean> {
 }
 
 // ── Vault: per-session passphrase unlock for encrypted credentials ────────────
-export interface VaultStatus { initialized: boolean; unlocked: boolean; }
+export interface VaultStatus {
+  initialized: boolean;
+  unlocked: boolean;
+  // A single-use recovery code. Present ONLY on a first-run CREATE (from unlockVault) and on
+  // every rotation (recoverVault / changePassphrase). Shown to the operator exactly once —
+  // treat it as passphrase-equivalent. Absent on a plain unlock or status read.
+  recovery_code?: string;
+  // Set by recoverVault: the operator got back in with a recovery code and MUST now set a new
+  // passphrase before the gate releases.
+  needs_new_passphrase?: boolean;
+}
 
 export async function getVaultStatus(): Promise<VaultStatus> {
   const r = await fetch(`${BASE}/settings/vault`);
@@ -2203,7 +2213,8 @@ export async function getVaultStatus(): Promise<VaultStatus> {
   return r.json();
 }
 
-// First call (uninitialized) creates the passphrase; later calls validate it.
+// First call (uninitialized) creates the passphrase and returns a one-time `recovery_code`;
+// later calls validate it (no recovery_code). Surfaces the optional recovery_code either way.
 export async function unlockVault(passphrase: string): Promise<VaultStatus> {
   const r = await fetch(`${BASE}/settings/vault/unlock`, {
     method: 'POST',
@@ -2213,6 +2224,63 @@ export async function unlockVault(passphrase: string): Promise<VaultStatus> {
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.detail ?? `Unlock failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Recover access with the one-time recovery code (forgotten passphrase). On success the vault is
+// unlocked with `needs_new_passphrase:true` and a freshly rotated `recovery_code` — the operator
+// must set a new passphrase before the gate releases. 429 throttled, 400 no recovery on file,
+// 401 invalid code.
+export async function recoverVault(recoveryCode: string): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault/recover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ recovery_code: recoveryCode }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Recovery failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Set a new passphrase (after a recovery). Returns a freshly rotated one-time `recovery_code`.
+export async function changePassphrase(newPassphrase: string): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault/change-passphrase`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ new_passphrase: newPassphrase }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Passphrase change failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Mint a fresh recovery code while unlocked (returns it in recovery_code, shown once). The escape
+// hatch when the one-time code was never saved — an interrupted create or a reload on the reveal.
+export async function regenerateRecoveryCode(): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault/regenerate-recovery-code`, { method: 'POST' });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Could not regenerate recovery code: ${r.status}`);
+  }
+  return r.json();
+}
+
+// Destroy the vault and everything it protects (irreversible). The operator must type "RESET".
+// Returns an uninitialized status so the gate re-renders as first-run CREATE.
+export async function resetVault(): Promise<VaultStatus> {
+  const r = await fetch(`${BASE}/settings/vault/reset`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: 'RESET' }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Reset failed: ${r.status}`);
   }
   return r.json();
 }

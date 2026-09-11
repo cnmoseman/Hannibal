@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -137,7 +139,7 @@ async def test_llm_connection() -> LLMTestResult:
         )
     except asyncio.TimeoutError:
         return LLMTestResult(ok=False, provider=provider, model=model_name,
-                             error="Timed out after 90s — endpoint unreachable or model too slow to respond.")
+                             error="Timed out after 90s. Endpoint unreachable or model too slow to respond.")
     except Exception as e:
         return LLMTestResult(ok=False, provider=provider, model=model_name,
                              error=_clean_llm_error(e))
@@ -519,69 +521,101 @@ async def refresh_user_agents() -> dict:
             "source": payload.get("source"), "sample": payload.get("user_agents", [])[:4]}
 
 
-# ── Vault: per-session passphrase unlock for encrypted credentials ────────────
-# The operator passphrase is held in memory only (never written to disk). It must
-# be entered once per session to unlock the LLM key + OSINT credentials, which are
-# encrypted at rest under it. First run CREATES the passphrase; later runs UNLOCK.
+# ── Vault: per-session unlock, recovery code, passphrase change, destructive reset ────────────
+# The vault secret is held in memory only (never written to disk). It must be entered once per
+# session to unlock the encrypted DB + LLM key + OSINT credentials. First run CREATES the vault
+# (DEK/KEK scheme — see src.safeguards.secrets); later runs UNLOCK. A vault created under the DEK
+# scheme can ALSO be unlocked by a one-time recovery code, and its passphrase can be changed in O(1).
 class VaultStatus(BaseModel):
     initialized: bool   # a passphrase has been established (verifier exists)
-    unlocked: bool      # a passphrase is in effect this session
+    unlocked: bool      # a secret is in effect this session
+
+
+class VaultUnlockResult(VaultStatus):
+    # recovery_code is surfaced EXACTLY ONCE — on first-run create, on recover (the rotated
+    # replacement), and on change-passphrase (the rotated replacement). Never re-shown, never logged.
+    recovery_code: Optional[str] = None
+    needs_new_passphrase: bool = False   # set by /vault/recover so the UI forces a passphrase change
 
 
 class VaultUnlock(BaseModel):
     passphrase: str
 
 
-@router.get("/vault", response_model=VaultStatus)
-async def vault_status() -> VaultStatus:
-    return VaultStatus(initialized=secrets.is_initialized(),
-                       unlocked=secrets.secret_available())
+class VaultRecover(BaseModel):
+    recovery_code: str
 
 
-@router.post("/vault/unlock", response_model=VaultStatus)
-async def vault_unlock(body: VaultUnlock, request: Request) -> VaultStatus:
-    """Unlock (or, on first run, create) the vault with the operator passphrase.
-    On success, load any persisted LLM key into the environment for this session, arm whole-DB
-    encryption (encrypt-by-default, unless opted out), prime the DB key, and run the DB bootstrap
-    or an in-place migration so the store ends up encrypted with its data preserved."""
-    pw = (body.passphrase or "").strip()
-    if not pw:
-        raise HTTPException(status_code=400, detail="Passphrase must not be empty.")
-    try:
-        if secrets.is_initialized():
-            secrets.unlock(pw)
+class VaultChangePassphrase(BaseModel):
+    new_passphrase: str
+
+
+class VaultReset(BaseModel):
+    confirm: str
+
+
+# ── Brute-force / DoS brake for the unlock + recover scrypt paths ──────────────────────────────
+# Shared, IP-keyed, in-process failed-attempt limiter (mirrors the Command Post lead-auth limiter):
+# an attacker gets a bounded number of guesses per window before we short-circuit BEFORE the
+# expensive scrypt derive. Applied to BOTH /vault/unlock (the feasible brute-force target) and
+# /vault/recover. Lock-guarded for thread safety; a hard key cap bounds memory.
+_VAULT_LOCKOUT_THRESHOLD = 5       # failures within the window before lockout
+_VAULT_LOCKOUT_WINDOW = 300.0      # sliding window / lockout duration, seconds
+_VAULT_LOCKOUT_MAX_KEYS = 4096     # hard cap on tracked keys — bounds memory
+_vault_lockout_lock = threading.Lock()
+_vault_lockout_fails: dict[str, list[float]] = {}
+
+
+def _vault_client_ip(request: Request) -> str:
+    """The client IP for the lockout key. The HC local API is loopback / single-operator, so we key
+    on the transport peer only and never trust X-Forwarded-For — a client-supplied XFF could be
+    rotated to mint a fresh lockout key per guess and defeat the brute-force brake."""
+    return request.client.host if request.client else "-"
+
+
+def _vault_locked_out(key: str) -> bool:
+    """True when this IP has hit the failure threshold inside the window. Prunes aged-out failures
+    so the lock clears itself after the window."""
+    now = time.monotonic()
+    with _vault_lockout_lock:
+        fails = [t for t in _vault_lockout_fails.get(key, []) if t > now - _VAULT_LOCKOUT_WINDOW]
+        if fails:
+            _vault_lockout_fails[key] = fails
         else:
-            # Upgrade/mismatch guard: if encrypted stores already exist but there is no
-            # verifier, a fresh passphrase would orphan them (can never decrypt). Refuse
-            # rather than silently lock the operator out of their existing keys. The DB salt is
-            # included: an encrypted hannibal.db is keyed off the passphrase, so a fresh one
-            # would make the DB permanently unreadable.
-            orphan = [p for p in ("data/credentials.json.enc", "data/llm_key.enc", "data/.db_salt")
-                      if Path(p).exists()]
-            if orphan:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Encrypted data already exists without a passphrase verifier "
-                           "(likely an older build or a different HANNIBAL_SECRET). Set "
-                           "HANNIBAL_SECRET to the original passphrase, or remove "
-                           f"{', '.join(orphan)} to start fresh.",
-                )
-            secrets.initialize_vault(pw)
-    except secrets.SecretsError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+            _vault_lockout_fails.pop(key, None)
+        return len(fails) >= _VAULT_LOCKOUT_THRESHOLD
 
-    from src.safeguards import llm_secret
-    llm_secret.apply_persisted_llm_key(get_config().llm.api_key_env)
 
-    # Encrypt-by-default: arm encryption (unless opted out), prime the derived DB key, then get the
-    # on-disk store to match. If the DB has not bootstrapped yet this process (booted locked), the
-    # bootstrap's init_db does the create/migration. If it already bootstrapped plaintext this
-    # process and we JUST armed, migrate the store in place now so the next get_conn (keyed) works.
-    # A failure here must NOT leave the vault unlocked-in-memory but the DB unwired/half-armed: roll
-    # back the arm (when safe) and relock, then surface a clear error instead of a bare 500.
+def _vault_record_fail(key: str) -> None:
+    now = time.monotonic()
+    with _vault_lockout_lock:
+        fails = [t for t in _vault_lockout_fails.get(key, []) if t > now - _VAULT_LOCKOUT_WINDOW]
+        fails.append(now)
+        _vault_lockout_fails[key] = fails
+        if len(_vault_lockout_fails) > _VAULT_LOCKOUT_MAX_KEYS:
+            cutoff = now - _VAULT_LOCKOUT_WINDOW
+            for k in [k for k, v in _vault_lockout_fails.items() if not any(t > cutoff for t in v)]:
+                _vault_lockout_fails.pop(k, None)
+
+
+def _vault_record_success(key: str) -> None:
+    with _vault_lockout_lock:
+        _vault_lockout_fails.pop(key, None)
+
+
+async def _arm_and_bootstrap(request: Request) -> None:
+    """Shared post-unlock wiring for /vault/unlock AND /vault/recover so the two can never drift:
+    load any persisted LLM key, arm encrypt-by-default, prime the derived keys, and run the DB
+    bootstrap (booted-locked) or an in-place migration (already-bootstrapped) so the store ends up
+    encrypted with its data preserved. On failure, roll back the arm (when safe) and RELOCK, then
+    surface a 500 — never leave the vault unlocked-in-memory with a half-armed DB."""
     import asyncio
 
     from src import bootstrap
+    from src.safeguards import llm_secret
+
+    llm_secret.apply_persisted_llm_key(get_config().llm.api_key_env)
+
     armed = bootstrap.maybe_arm_encryption()
     bootstrap.maybe_arm_file_encryption()   # co-arm artifact/audit encryption (shares the opt-out env)
     try:
@@ -599,18 +633,197 @@ async def vault_unlock(body: VaultUnlock, request: Request) -> VaultStatus:
         if armed:
             bootstrap.rollback_arm_if_safe()
         secrets.clear_session_passphrase()
-        log.error("vault unlock: DB encryption arm/migration failed — reverted to locked", exc_info=True)
+        log.error("vault wiring: DB encryption arm/migration failed — reverted to locked", exc_info=True)
         raise HTTPException(
             status_code=500,
             detail="Could not enable database encryption; reverted to locked. See server logs.")
 
+
+@router.get("/vault", response_model=VaultStatus)
+async def vault_status() -> VaultStatus:
     return VaultStatus(initialized=secrets.is_initialized(),
                        unlocked=secrets.secret_available())
 
 
+@router.post("/vault/unlock", response_model=VaultUnlockResult)
+async def vault_unlock(body: VaultUnlock, request: Request) -> VaultUnlockResult:
+    """Unlock (or, on first run, create) the vault with the operator passphrase.
+    On success, load any persisted LLM key into the environment for this session, arm whole-DB
+    encryption (encrypt-by-default, unless opted out), prime the DB key, and run the DB bootstrap
+    or an in-place migration so the store ends up encrypted with its data preserved. On first-run
+    CREATE the generated recovery code is returned ONCE in the response (never re-shown, never
+    logged) so the operator can store it."""
+    pw = (body.passphrase or "").strip()
+    if not pw:
+        raise HTTPException(status_code=400, detail="Passphrase must not be empty.")
+    # Separate lockout bucket per endpoint: mistyping the passphrase must not lock out /vault/recover
+    # (the operator needs recovery precisely when they've been failing the passphrase).
+    lock_key = "unlock:" + _vault_client_ip(request)
+    if _vault_locked_out(lock_key):
+        raise HTTPException(status_code=429,
+                            detail="Too many attempts. Wait a few minutes and try again.")
+    created_code: Optional[str] = None
+    try:
+        if secrets.is_initialized():
+            try:
+                secrets.unlock(pw)
+            except secrets.SecretsError:
+                _vault_record_fail(lock_key)   # count only real credential failures (unlock is the target)
+                raise
+        else:
+            # Upgrade/mismatch guard: if encrypted stores already exist but there is no
+            # verifier, a fresh passphrase would orphan them (can never decrypt). Refuse
+            # rather than silently lock the operator out of their existing keys. The DB salt is
+            # included: an encrypted hannibal.db is keyed off the secret, so a fresh one
+            # would make the DB permanently unreadable.
+            orphan = [p for p in ("data/credentials.json.enc", "data/llm_key.enc", "data/.db_salt")
+                      if Path(p).exists()]
+            if orphan:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Encrypted data already exists without a passphrase verifier "
+                           "(likely an older build or a different HANNIBAL_SECRET). Set "
+                           "HANNIBAL_SECRET to the original passphrase, or remove "
+                           f"{', '.join(orphan)} to start fresh.",
+                )
+            created_code = secrets.initialize_vault(pw)   # returns the one-time recovery code
+    except secrets.SecretsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _vault_record_success(lock_key)
+
+    try:
+        await _arm_and_bootstrap(request)
+    except HTTPException:
+        # If a FIRST-RUN create wired up unsuccessfully, roll the vault creation back too (the arm
+        # rollback already ran inside _arm_and_bootstrap). Otherwise is_initialized() stays True and a
+        # retry takes the unlock branch, which never re-shows the one-time recovery code — stranding a
+        # code the operator never saw. Rolling back makes the retry a clean fresh create.
+        if created_code is not None:
+            secrets.rollback_vault_creation()
+        raise
+    return VaultUnlockResult(initialized=secrets.is_initialized(),
+                             unlocked=secrets.secret_available(),
+                             recovery_code=created_code)
+
+
+@router.post("/vault/recover", response_model=VaultUnlockResult)
+async def vault_recover(body: VaultRecover, request: Request) -> VaultUnlockResult:
+    """Unlock with a recovery code when the passphrase is lost. The code is NOT rotated here — it
+    stays valid until the operator sets a new passphrase (which mints and shows the replacement), so
+    abandoning the forced set-new-passphrase step never locks the operator out. The response sets
+    needs_new_passphrase=true. Rate-limited like unlock. Never logs the code."""
+    code = (body.recovery_code or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="Recovery code must not be empty.")
+    if not secrets.is_initialized():
+        raise HTTPException(status_code=400, detail="Vault is not initialized.")
+    if not secrets.recovery_available():
+        raise HTTPException(status_code=400, detail="Recovery is not available for this vault.")
+    lock_key = "recover:" + _vault_client_ip(request)   # own bucket, separate from /vault/unlock
+    if _vault_locked_out(lock_key):
+        raise HTTPException(status_code=429,
+                            detail="Too many attempts. Wait a few minutes and try again.")
+    try:
+        secrets.recover(code)
+    except secrets.SecretsError as exc:
+        _vault_record_fail(lock_key)
+        raise HTTPException(status_code=400, detail=str(exc))
+    _vault_record_success(lock_key)
+
+    await _arm_and_bootstrap(request)
+    # No recovery_code in the response: recover() does not rotate the code (it stays valid until the
+    # operator changes the passphrase, which returns the replacement). Prompt the change, don't force.
+    return VaultUnlockResult(initialized=secrets.is_initialized(),
+                             unlocked=secrets.secret_available(),
+                             needs_new_passphrase=True)
+
+
+@router.post("/vault/change-passphrase", response_model=VaultUnlockResult)
+async def vault_change_passphrase(body: VaultChangePassphrase) -> VaultUnlockResult:
+    """Change the operator passphrase (requires the vault UNLOCKED). O(1): rewrites only the key-wrap,
+    re-encrypting NO data, and rotates the recovery code — the replacement is returned once. Never
+    logs the passphrase or the code."""
+    if not secrets.secret_available():
+        raise HTTPException(status_code=409, detail="Unlock the vault before changing the passphrase.")
+    # Length is enforced by secrets.change_passphrase (via _MIN_PASSPHRASE_LEN); don't duplicate the
+    # literal here — a SecretsError below surfaces the same message as a 400.
+    try:
+        new_code = secrets.change_passphrase(body.new_passphrase or "")
+    except secrets.SecretsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return VaultUnlockResult(initialized=secrets.is_initialized(),
+                             unlocked=secrets.secret_available(),
+                             recovery_code=new_code)
+
+
+@router.post("/vault/regenerate-recovery-code", response_model=VaultUnlockResult)
+async def vault_regenerate_recovery_code() -> VaultUnlockResult:
+    """Mint a fresh recovery code (requires the vault UNLOCKED) and return it ONCE. The escape hatch
+    for when the one-time code was never saved — an interrupted first-run create, or a reload on the
+    reveal panel. Invalidates the previous code. Never logs the code."""
+    if not secrets.secret_available():
+        raise HTTPException(status_code=409, detail="Unlock the vault before regenerating a recovery code.")
+    try:
+        new_code = secrets.regenerate_recovery_code()
+    except secrets.SecretsError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return VaultUnlockResult(initialized=secrets.is_initialized(),
+                             unlocked=secrets.secret_available(),
+                             recovery_code=new_code)
+
+
+@router.post("/vault/reset")
+async def vault_reset(body: VaultReset, request: Request) -> dict:
+    """DESTRUCTIVE, IRREVERSIBLE. Wipe the vault AND all engagement data so an operator locked out
+    (forgotten passphrase, no recovery code) can start over. Requires body {"confirm":"RESET"} — NO
+    passphrase (the operator can't supply one by definition). QUIESCES the DB first (lock the vault,
+    revoke injected keys, mark the app not-ready + mid-migration, cancel the background loops) so
+    nothing re-creates a plaintext DB mid-wipe, then deletes the files. KEEPS config.yaml, the CP
+    certs, and data/api_token (so this session stays authenticated)."""
+    if (body.confirm or "") != "RESET":
+        raise HTTPException(status_code=400, detail='Send {"confirm":"RESET"} to confirm the wipe.')
+
+    import asyncio
+
+    from src import bootstrap, database
+    from src.safeguards import llm_secret
+
+    # QUIESCE FIRST — fail closed so no concurrent get_conn re-creates a plaintext DB mid-wipe.
+    secrets.clear_session_passphrase()
+    llm_secret.revoke_applied_keys()
+    request.app.state.db_ready = False
+    database._migrating = True            # keyed get_conn now fails closed too, until we clear it
+
+    # Best-effort cancel + await the DB-reading background loops (they already no-op on a locked DB;
+    # this stops them touching the tree at all during the wipe).
+    for attr in ("scheduler_task", "team_sync_task"):
+        task = getattr(request.app.state, attr, None)
+        if task is not None:
+            try:
+                task.cancel()
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+            setattr(request.app.state, attr, None)
+
+    summary = await asyncio.to_thread(bootstrap.wipe_vault_files)
+
+    # db_ready was already set False in the quiesce step above; just clear the bootstrap lock so the
+    # NEXT create/unlock re-runs the full bootstrap on the fresh store.
+    request.app.state._bootstrap_lock = None
+    database._migrating = False
+
+    log.warning("VAULT RESET performed — vault + engagement data wiped (%d deleted, %d failed)",
+                len(summary.get("deleted", [])), len(summary.get("failed", [])))
+    return {"reset": True,
+            "initialized": secrets.is_initialized(),
+            "unlocked": secrets.secret_available(),
+            **summary}
+
+
 @router.post("/vault/lock", response_model=VaultStatus)
 async def vault_lock(request: Request) -> VaultStatus:
-    """Lock the vault: drop the in-memory passphrase AND revoke any vault-injected
+    """Lock the vault: drop the in-memory secret AND revoke any vault-injected
     API key from the process environment (the encrypted store stays on disk and
     returns on the next unlock). Keys from the real env / .env are left untouched.
     On an encrypted DB, checkpoint the WAL on a final keyed connection before the key is dropped."""

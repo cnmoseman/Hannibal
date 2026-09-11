@@ -34,6 +34,7 @@ data/credentials.json
 data/credentials.json.enc
 data/llm_key.enc
 data/.vault_check
+data/.vault_keys
 data/.hannibal_key
 # At-rest encryption: per-install KDF salts + the one-time artifact-sweep marker. Runtime state,
 # never committed (the derived keys never touch disk; the salts are per-install).

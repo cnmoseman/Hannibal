@@ -254,7 +254,14 @@ def establish_headless_vault() -> None:
         return
     try:
         if not secrets.is_initialized():
-            secrets.initialize_vault(env_secret)
+            # Headless create: the operator set HANNIBAL_SECRET deliberately, so honor it even if it
+            # is under the interactive >=8 floor (a short secret must not silently boot-lock a fresh
+            # deploy). Warn so they can strengthen it. Existing installs take the unlock branch, which
+            # never had a length check, so nothing regresses there.
+            if len(env_secret.strip()) < secrets._MIN_PASSPHRASE_LEN:
+                log.warning("HANNIBAL_SECRET is under %d characters — consider a longer passphrase",
+                            secrets._MIN_PASSPHRASE_LEN)
+            secrets.initialize_vault(env_secret, enforce_min_len=False)
         else:
             secrets.unlock(env_secret)   # raises SecretsError on a wrong passphrase
     except secrets.SecretsError:
@@ -316,3 +323,107 @@ async def boot_database(app, *, allow_headless: bool = True) -> None:
                       exc_info=True)
     else:
         log.warning("Vault is locked — database access returns 503 until the operator unlocks")
+
+
+# ── Destructive vault reset (wipe everything the vault protects) ───────────────────────────────
+def _shred_unlink(path: Path) -> None:
+    """Best-effort overwrite-then-unlink of ONE file. Secure erase is unreliable on WSL/9p/CoW
+    filesystems (a write may land in a fresh block, leaving the original recoverable), so this is
+    defense-in-depth only — the unlink (deletion) is the real control. Never raises for a missing
+    file; a failed overwrite still proceeds to unlink."""
+    try:
+        if path.is_file() and not path.is_symlink():
+            length = path.stat().st_size
+            if length:
+                with open(path, "r+b", buffering=0) as fh:
+                    fh.write(os.urandom(length))
+                    fh.flush()
+                    os.fsync(fh.fileno())
+    except OSError:
+        pass
+    path.unlink(missing_ok=True)
+
+
+def wipe_vault_files() -> dict:
+    """DESTRUCTIVE: delete the encrypted DB + all its siblings, the salts/markers, the DEK key-wrap +
+    verifier, and all engagement artifacts/screenshots + the audit log. KEEPS config.yaml,
+    command_post_certs/ (CP mTLS trust) and data/api_token (keeps the current session authed).
+    Returns {"deleted": [...], "failed": [...]}. Blocking — call via asyncio.to_thread.
+
+    Ordering is load-bearing: the orphan-guard files the unlock route checks (credentials.json.enc,
+    llm_key.enc, .db_salt) AND the DEK key-wrap are removed BEFORE the verifier (.vault_check), and
+    the verifier is removed LAST and ONLY if every orphan guard actually went — otherwise a fresh
+    first-run CREATE would trip the settings 409 orphan guard and brick the vault. Paths come from
+    module attrs, anchored to the repo root (never hardcoded), so the DB's siblings and the .pre-
+    encrypt.bak plaintext copy are all captured. shred-then-unlink is best-effort; do not over-promise
+    secure erase."""
+    import shutil
+
+    from src.database import anchor_path
+    from src.osint import breach
+    from src.safeguards import llm_secret as _llm
+    from src.safeguards import secrets as _secrets
+
+    deleted: list[str] = []
+    failed: list[str] = []
+
+    def _anchor(p) -> Path:
+        # Relative module attrs (./data/...) resolve to the repo root; an absolute (test-redirected)
+        # path is honored as-is — same rule as init_db, so a restart from any CWD hits the same files.
+        return Path(anchor_path(str(p)))
+
+    def _rm(path: Path, label: str) -> bool:
+        """Delete one file. Returns True when the path is gone afterwards (or never existed)."""
+        try:
+            if path.exists() or path.is_symlink():
+                _shred_unlink(path)
+                deleted.append(label)
+            return not (path.exists() or path.is_symlink())
+        except OSError:
+            failed.append(label)
+            return False
+
+    def _rm_tree(path: Path, label: str) -> None:
+        if not path.exists():
+            return
+        for sub in path.rglob("*"):
+            if sub.is_file():
+                try:
+                    _shred_unlink(sub)
+                except OSError:
+                    pass
+        shutil.rmtree(path, ignore_errors=True)
+        (deleted if not path.exists() else failed).append(label)
+
+    cfg = load_config()
+
+    # 1) DB + every sibling (repo-root-anchored; the DB lives at the repo root, NOT under data/). The
+    #    .pre-encrypt.bak is a COMPLETE plaintext copy of the whole store — missing it would leave
+    #    plaintext after a "total wipe", so it is deleted explicitly here.
+    db = anchor_path(cfg.database.path)
+    for suffix in ("", "-wal", "-shm", "-journal", ".enc.tmp", ".rekey.bak", ".pre-encrypt.bak"):
+        _rm(Path(db + suffix), Path(db).name + suffix)
+
+    # 2) Orphan-guard files + the DEK key-wrap + the other salts/markers — all BEFORE the verifier.
+    guard_ok = True
+    guard_ok &= _rm(_anchor(_secrets._DB_SALT), "data/.db_salt")
+    guard_ok &= _rm(_anchor(_llm._STORE), "data/llm_key.enc")
+    guard_ok &= _rm(_anchor(breach._CREDS_ENC), "data/credentials.json.enc")
+    _rm(_anchor(breach._CREDS_FILE), "data/credentials.json")      # legacy plaintext creds, if any
+    _rm(_anchor(_secrets._KEYS), "data/.vault_keys")
+    _rm(_anchor(_secrets._FILE_SALT), "data/.file_salt")
+    _rm(_anchor(_SWEEP_MARKER), "data/.artifacts_encrypted")
+
+    # 3) Artifact trees + the audit log.
+    _rm_tree(_anchor("data/engagements"), "data/engagements")
+    _rm_tree(_anchor("data/screenshots"), "data/screenshots")
+    _rm(Path(anchor_path(cfg.audit.log_file)), "audit.log")
+
+    # 4) Verifier LAST — and only if the orphan guards are gone, so a fresh first-run CREATE is never
+    #    blocked by the settings 409 orphan guard.
+    if guard_ok:
+        _rm(_anchor(_secrets._VERIFIER), "data/.vault_check")
+    else:
+        failed.append("data/.vault_check (kept — an orphan-guard file survived)")
+
+    return {"deleted": deleted, "failed": failed}

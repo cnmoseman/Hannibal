@@ -521,9 +521,12 @@ def get_conn() -> Generator["_std.Connection", None, None]:
     from src.safeguards import secrets
 
     keyed = secrets.db_encryption_enabled()
-    if keyed and (_migrating or not secrets.secret_available()):
-        # Fail closed BEFORE opening a handle — never touch the ciphertext without the key, and
-        # never open the keyed driver on the still-plaintext file mid-migration (that would 500).
+    if _migrating or (keyed and not secrets.secret_available()):
+        # Fail closed BEFORE opening a handle. `_migrating` gates UNCONDITIONALLY (not just the keyed
+        # branch): during a vault reset the wipe deletes .db_salt, which flips `keyed` False — if the
+        # guard only covered the keyed branch, a concurrent request would then fall through to the
+        # stdlib driver and re-create a fresh plaintext hannibal.db that survives the "total wipe".
+        # Also never open the keyed driver on the still-plaintext file mid-migration (that would 500).
         raise DatabaseLocked("vault is locked — unlock to access the database")
     if keyed and _cipher is None:
         raise RuntimeError("DB encryption is enabled but the sqlcipher3 driver is not installed")

@@ -6,7 +6,7 @@ import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen } from '../sidepa
 import { emitAppEvent } from '../appEvents';
 import { FRIEZE_CHOICE_KEY, FRIEZE_OPTIONS } from './Phalanx';
 import { INTRO_CHOICE_KEY, INTRO_OPTIONS } from './Splash';
-import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
+import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, regenerateRecoveryCode, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
 import { Alert, Button, Toggle } from './ui';
 import { DoctorPanel } from './DoctorPanel';
 import SubtabIcon, { type SubIconName } from './SubtabIcon';
@@ -33,15 +33,15 @@ const PROVIDERS: Array<{ value: string; label: string; defaultEnv: string; defau
 
 const TEMPERATURE_HELP =
   'Temperature controls how random the model’s replies are. 0 = focused and deterministic ' +
-  '(the same prompt gives the same answer — best for precise, repeatable commands). Higher, ' +
-  'up to 2, makes replies more varied and creative. ~0.1–0.3 suits offensive tooling.';
+  '(the same prompt gives the same answer, best for precise, repeatable commands). Higher, ' +
+  'up to 2, makes replies more varied and creative. ~0.1-0.3 suits offensive tooling.';
 
 const MAX_TOKENS_HELP =
   'Max tokens is the longest reply the model may produce, measured in tokens (~4 characters each). ' +
   'Higher allows longer answers but costs more. Cloud providers clamp a value beyond their model’s ' +
-  'limit automatically — but a local/self-hosted model (Ollama, vLLM) takes it literally, so a very ' +
+  'limit automatically, but a local/self-hosted model (Ollama, vLLM) takes it literally, so a very ' +
   'large value on a slow model can generate for many minutes with no visible output (chat is not ' +
-  'streamed). Keep it modest (≈2048–4096) for local endpoints.';
+  'streamed). Keep it modest (≈2048-4096) for local endpoints.';
 
 const HUE_ORDER = [
   // warm → cool, antiquity-themed palette
@@ -110,6 +110,77 @@ function ModeIcon({ m }: { m: Mode }) {
   );
 }
 
+// Vault recovery code: regenerate a fresh one-time code while unlocked. The escape hatch for when
+// the code was never saved (an interrupted first-run create, or a reload on the reveal panel). Self-
+// contained state so it doesn't touch the main panel. data-nogreek keeps the brand cipher off the code.
+function VaultRecoveryCard() {
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function regenerate() {
+    setBusy(true); setErr(null);
+    try {
+      const s = await regenerateRecoveryCode();
+      if (s.recovery_code) { setCode(s.recovery_code); setSaved(false); }
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not regenerate recovery code');
+    } finally { setBusy(false); }
+  }
+  async function copy() {
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true); window.setTimeout(() => setCopied(false), 1500);
+      toast.success('Recovery code copied');
+    } catch { toast.error('Copy failed. Select the code and copy it manually.'); }
+  }
+
+  return (
+    <section style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 20, marginBottom: 16 }}>
+      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)', fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em' }}>
+        Recovery code
+      </div>
+      <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+        A recovery code lets you back into the vault if you forget your passphrase. Regenerate one if
+        you never saved it or misplaced it. This invalidates the previous code, and it is shown only once.
+      </div>
+      {err && <Alert tone="error">{err}</Alert>}
+      {!code ? (
+        <Button variant="secondary" size="sm" onClick={() => void regenerate()} disabled={busy}>
+          {busy ? 'Working…' : 'Regenerate recovery code'}
+        </Button>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Alert tone="warning" title="Save this now">
+            Store it somewhere safe and treat it exactly like your passphrase. It will not be shown again.
+          </Alert>
+          <div data-nogreek style={{ position: 'relative', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', letterSpacing: '0.06em', wordBreak: 'break-all', userSelect: 'all', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 6, padding: '14px 46px 14px 16px' }}>
+            {code}
+            <button type="button" onClick={() => void copy()} aria-label={copied ? 'Recovery code copied' : 'Copy recovery code'} title="Copy recovery code"
+              style={{ position: 'absolute', top: 8, right: 8, width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg-elevated)', color: copied ? 'var(--purple-bright)' : 'var(--text-secondary)', border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer', padding: 0 }}>
+              {copied ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+              )}
+            </button>
+          </div>
+          <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+            <input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} style={{ marginTop: 3, flexShrink: 0 }} />
+            <span>I have saved my recovery code.</span>
+          </label>
+          <Button variant="primary" size="sm" onClick={() => { setCode(null); setSaved(false); }} disabled={!saved}>
+            Done
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChange, beigeUnlocked }: Props) {
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [llm, setLlm] = useState<LLMSettings | null>(null);
@@ -163,7 +234,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
     } catch (err) {
       // Surface it — most often the backend hasn't been restarted since this endpoint
       // was added, so the PATCH 404s. Don't fail silently.
-      setOperatorError(`Couldn't save — ${err instanceof Error ? err.message : String(err)}. If you just updated, restart the ĦΔΠΠΙΒΔŁ backend.`);
+      setOperatorError(`Couldn't save: ${err instanceof Error ? err.message : String(err)}. If you just updated, restart the ĦΔΠΠΙΒΔŁ backend.`);
     } finally { setOperatorSaving(false); }
   }
 
@@ -509,7 +580,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>ĦΔΠΠΙΒΔŁ side panel</span>
             <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
-              title="Dock ĦΔΠΠΙΒΔŁ on the right of any tab — same conversation as the HANNIBAL tab">
+              title="Dock ĦΔΠΠΙΒΔŁ on the right of any tab: same conversation as the HANNIBAL tab">
               <input type="checkbox" checked={sidePanelOpen}
                 onChange={e => setSidePanelOpen(e.target.checked)} />
               <span style={{ color: 'var(--text-secondary)' }}>Dock ĦΔΠΠΙΒΔŁ on other tabs</span>
@@ -533,7 +604,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           </div>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
             A quick walkthrough of the workspace tabs on the demo engagements. It opens automatically
-            the first time you launch ĦΔΠΠΙΒΔŁ — replay it any time from here.
+            the first time you launch ĦΔΠΠΙΒΔŁ. Replay it any time from here.
           </div>
           <Button
             variant="secondary"
@@ -646,7 +717,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 20, lineHeight: 1.65 }}>
             The model ĦΔΠΠΙΒΔŁ uses for chat. Non-secret fields are written to
             <span style={{ fontFamily: 'var(--font-mono)' }}> config.yaml</span>. The API key
-            (if set here) is loaded into the running process only — for permanence, also export
+            (if set here) is loaded into the running process only. For permanence, also export
             it in your shell.
           </div>
 
@@ -672,7 +743,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                   background: 'color-mix(in srgb, var(--yellow) 12%, transparent)',
                   border: '1px solid color-mix(in srgb, var(--yellow) 40%, transparent)',
                   borderRadius: 6, padding: '8px 10px' }}>
-                  ⚠ Remote model — prompts are sent off this machine. Do not submit sensitive or
+                  ⚠ Remote model. Prompts are sent off this machine. Do not submit sensitive or
                   client engagement data. Use a local model (Ollama) for anything confidential.
                 </div>
               )}
@@ -693,7 +764,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                 )}
                 {llmDraft.provider === 'claude_code' && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-mono)' }}>
-                    sonnet · opus · haiku — runs via your local Claude Code login (no API credits)
+                    sonnet · opus · haiku: runs via your local Claude Code login (no API credits)
                   </div>
                 )}
               </div>
@@ -716,7 +787,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                   />
                   {!llmDraft.verify_ssl && (
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--yellow)', marginTop: 4, fontFamily: 'var(--font-mono)', lineHeight: 1.5 }}>
-                      ⚠ Your provider API key is sent over this channel — disabling verification exposes it to MITM credential theft. Only for a trusted local/self-signed server.
+                      ⚠ Your provider API key is sent over this channel. Disabling verification exposes it to MITM credential theft. Only for a trusted local/self-signed server.
                     </div>
                   )}
                 </div>
@@ -724,14 +795,14 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
 
               {llmDraft.provider === 'claude_code' ? (
                 <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6, background: 'var(--bg-elevated)', borderRadius: 6, padding: '10px 12px' }}>
-                  Uses your local <strong>Claude Code</strong> login — no API key needed. Requires the{' '}
+                  Uses your local <strong>Claude Code</strong> login, no API key needed. Requires the{' '}
                   <code style={{ fontFamily: 'var(--font-mono)' }}>claude</code> CLI installed and signed in to your
                   Pro/Max subscription, with <code style={{ fontFamily: 'var(--font-mono)' }}>ANTHROPIC_API_KEY</code> unset.
                   Usage counts against your Claude Code rate limits (shared with interactive use).
                 </div>
               ) : llmDraft.provider === 'bedrock' ? (<>
               <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6, background: 'var(--bg-elevated)', borderRadius: 6, padding: '10px 12px' }}>
-                Uses <strong>AWS Bedrock</strong> with the standard AWS credential chain — no API key here.
+                Uses <strong>AWS Bedrock</strong> with the standard AWS credential chain, no API key here.
                 Provide credentials via environment (<code style={{ fontFamily: 'var(--font-mono)' }}>AWS_ACCESS_KEY_ID</code> /
                 <code style={{ fontFamily: 'var(--font-mono)' }}> AWS_SECRET_ACCESS_KEY</code>), a shared profile, or an
                 instance role. Model is a Bedrock model id or inference-profile id/ARN.
@@ -775,7 +846,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                     color: llm?.api_key_set ? 'var(--green)' : 'var(--text-muted)',
                     textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-xs)',
                   }}>
-                    {llm?.api_key_set ? '✓ currently set' : '— not set in environment'}
+                    {llm?.api_key_set ? '✓ currently set' : 'not set in environment'}
                   </span>
                 </label>
                 <input
@@ -818,25 +889,25 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                 </div>
               </div>
               <p style={{ margin: '6px 2px 0', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                <strong>Temperature</strong> controls randomness — 0 is focused and repeatable
+                <strong>Temperature</strong> controls randomness: 0 is focused and repeatable
                 (best for precise commands), up to 2 is more varied. <strong>Max tokens</strong> caps
                 the reply length (~4 chars/token). Cloud providers clamp an oversized value to their
                 model's limit automatically.
               </p>
               <p style={{ margin: '4px 2px 0', fontSize: 'var(--text-sm)', color: 'var(--yellow)', lineHeight: 1.5 }}>
                 ⚠ On a <strong>local/self-hosted model</strong> (Ollama, vLLM) max tokens is taken
-                literally — a very large value on a slow model can generate for many minutes with no
-                visible output (chat isn't streamed). Keep it modest (≈2048–4096) for local endpoints.
+                literally. A very large value on a slow model can generate for many minutes with no
+                visible output (chat isn't streamed). Keep it modest (≈2048-4096) for local endpoints.
               </p>
 
               <Toggle
                 checked={llmDraft.compact_context}
                 onChange={v => updateDraft('compact_context', v)}
                 style={{ marginTop: 12 }}
-                label={<>Smaller / local model — <strong>compact prompts</strong></>}
+                label={<>Smaller / local model: <strong>compact prompts</strong></>}
               />
               <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', margin: '4px 2px 0', fontFamily: 'var(--font-mono)', lineHeight: 1.5 }}>
-                Trims the prompt so a 7–14B model isn't overwhelmed: drops the MITRE ATT&CK taxonomy
+                Trims the prompt so a 7-14B model isn't overwhelmed: drops the MITRE ATT&CK taxonomy
                 (~950 tokens) on command turns and caps chat history. Turn on for Ollama/local models;
                 leave off for frontier models (Claude, GPT).
               </div>
@@ -867,11 +938,11 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
               {llmTest && (
                 <Alert tone={llmTest.ok ? 'success' : 'error'} style={{ marginTop: 10, wordBreak: 'break-word' }}>
                   {llmTest.ok ? (
-                    <>✓ Connected — {llmTest.model} responded in {llmTest.latency_ms}ms.
+                    <>✓ Connected. {llmTest.model} responded in {llmTest.latency_ms}ms.
                       {llmTest.reply ? <span style={{ color: 'var(--text-secondary)' }}> Reply: “{llmTest.reply}”</span> : null}
                     </>
                   ) : (
-                    <>✗ No response — {llmTest.error || 'unknown error'}</>
+                    <>✗ No response: {llmTest.error || 'unknown error'}</>
                   )}
                 </Alert>
               )}
@@ -923,6 +994,8 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           )}
         </section>
 
+        <VaultRecoveryCard />
+
         {/* Operator identity — stamped as the Operator on hand-run commands in the audit
             log's copy-to-spreadsheet rows. Set at install; blank falls back to "operator". */}
         <section style={{
@@ -937,7 +1010,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           </div>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
             Your name or handle, stamped as the Operator on commands you run by hand in the audit
-            log — including its copy-to-spreadsheet rows. Set once at install; leave blank to fall
+            log, including its copy-to-spreadsheet rows. Set once at install; leave blank to fall
             back to “operator”.
           </div>
           {operatorDraft === null ? (
@@ -972,7 +1045,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           </div>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
             OSINT and scan traffic rotates through a pool of realistic browser User-Agents to blend
-            in. Pull the latest to keep them matching current browser versions — stale or malformed
+            in. Pull the latest to keep them matching current browser versions. Stale or malformed
             UAs are themselves a bot tell. Fetched from an upstream that tracks live browser releases;
             takes effect immediately (no restart).
           </div>

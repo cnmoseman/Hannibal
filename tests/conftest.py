@@ -30,6 +30,11 @@ from src.safeguards import secrets as _secrets
 _NOENC_DIR = _Path(_tempfile.mkdtemp(prefix="hannibal-test-noenc-"))
 _secrets._DB_SALT = _NOENC_DIR / ".db_salt"
 _secrets._FILE_SALT = _NOENC_DIR / ".file_salt"
+# The DEK/KEK recovery feature adds data/.vault_keys — a vault created after that feature drops one
+# in the working tree, which would flip the suite into the DEK scheme (and, worse, initialize_vault
+# would write it into the real ./data). Redirect it to the same throwaway dir as the salts so
+# _is_dek_scheme() defaults False and any vault a test creates stays isolated.
+_secrets._KEYS = _NOENC_DIR / ".vault_keys"
 
 # The mkdtemp dir would otherwise leak one directory per test-suite run; drop it at exit.
 import atexit as _atexit
@@ -53,8 +58,9 @@ def _no_stray_encryption_salts():
     keeps the shared default genuinely OFF regardless of what a test does to it.
     """
     _db, _file = _NOENC_DIR / ".db_salt", _NOENC_DIR / ".file_salt"
-    for _s in (_db, _file):
+    _keys = _NOENC_DIR / ".vault_keys"
+    for _s in (_db, _file, _keys):
         _s.unlink(missing_ok=True)
     yield
-    for _s in (_db, _file):
+    for _s in (_db, _file, _keys):
         _s.unlink(missing_ok=True)

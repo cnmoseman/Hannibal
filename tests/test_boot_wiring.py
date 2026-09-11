@@ -74,17 +74,17 @@ def test_can_bootstrap_plaintext(enc_env):
 
 
 def test_can_bootstrap_encrypted_gates_on_unlock(enc_env):
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     secrets.enable_db_encryption()
     secrets.clear_session_passphrase()
     assert bootstrap.can_bootstrap() is False
-    secrets.unlock("pw")
+    secrets.unlock("pwpwpwpw")
     assert bootstrap.can_bootstrap() is True
 
 
 # ── maybe_arm_encryption (encrypt-by-default) ─────────────────────────────────────────────────
 def test_arm_encryption_arms(enc_env):
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert not secrets.db_encryption_enabled()
     assert bootstrap.maybe_arm_encryption() is True   # armed
     assert secrets.db_encryption_enabled()            # salt written
@@ -92,13 +92,13 @@ def test_arm_encryption_arms(enc_env):
 
 def test_arm_respects_optout(enc_env, monkeypatch):
     monkeypatch.setenv("HANNIBAL_DISABLE_DB_ENCRYPTION", "1")
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert bootstrap.maybe_arm_encryption() is False
     assert secrets.db_encryption_enabled() is False   # stayed plaintext
 
 
 def test_arm_noop_when_already_enabled(enc_env):
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert bootstrap.maybe_arm_encryption() is True
     assert bootstrap.maybe_arm_encryption() is False  # already armed; idempotent
     assert secrets.db_encryption_enabled()
@@ -128,7 +128,7 @@ def test_post_unlock_bootstrap_idempotent(enc_env):
 
 def test_post_unlock_bootstrap_armed_creates_encrypted_db(enc_env):
     _tmp, db = enc_env
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert bootstrap.maybe_arm_encryption() is True   # arm before bootstrap => fresh encrypted DB
     secrets.set_db_key()
     app = _fake_app()
@@ -155,7 +155,7 @@ def test_arm_migrates_existing_plaintext_data(enc_env):
     assert _std.connect(str(db)).execute("SELECT count(*) FROM sqlite_master").fetchone()  # plaintext
 
     # 2) Arm + migrate in place.
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert bootstrap.maybe_arm_encryption() is True
     secrets.set_db_key()
     bootstrap.run_init_db()   # runs _migrate_plaintext_if_needed
@@ -184,7 +184,7 @@ def test_data_route_returns_503_when_locked(enc_env):
     from src.main import app
 
     # Arm + lock: db_encryption_enabled True, no passphrase => get_conn fails closed.
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     secrets.enable_db_encryption()
     secrets.clear_session_passphrase()
     assert secrets.db_locked() is True
@@ -204,15 +204,15 @@ def test_headless_creates_fresh_vault(enc_env, monkeypatch):
 
 
 def test_headless_validates_existing_correct_secret(enc_env, monkeypatch):
-    secrets.initialize_vault("right")
+    secrets.initialize_vault("rightright")
     secrets.clear_session_passphrase()
-    monkeypatch.setenv("HANNIBAL_SECRET", "right")
+    monkeypatch.setenv("HANNIBAL_SECRET", "rightright")
     bootstrap.establish_headless_vault()
     assert secrets.secret_available()
 
 
 def test_headless_wrong_secret_fails_closed(enc_env, monkeypatch):
-    secrets.initialize_vault("right")
+    secrets.initialize_vault("rightright")
     secrets.clear_session_passphrase()
     monkeypatch.setenv("HANNIBAL_SECRET", "wrong")
     bootstrap.establish_headless_vault()
@@ -223,7 +223,7 @@ def test_headless_wrong_secret_fails_closed(enc_env, monkeypatch):
 
 def test_boot_database_wrong_secret_on_encrypted_stays_locked(enc_env, monkeypatch):
     # Existing ENCRYPTED install + wrong HANNIBAL_SECRET must boot LOCKED, not brick/crash.
-    secrets.initialize_vault("right")
+    secrets.initialize_vault("rightright")
     secrets.enable_db_encryption()
     secrets.clear_session_passphrase()
     monkeypatch.setenv("HANNIBAL_SECRET", "wrong")
@@ -236,7 +236,7 @@ def test_boot_database_wrong_secret_on_encrypted_stays_locked(enc_env, monkeypat
 # ── driver-missing: never arm (would brick the store) ──────────────────────────────────────────
 def test_arm_refused_when_sqlcipher_driver_missing(enc_env, monkeypatch):
     monkeypatch.setattr(database, "_cipher", None)
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert bootstrap.maybe_arm_encryption() is False
     assert secrets.db_encryption_enabled() is False
 
@@ -244,14 +244,14 @@ def test_arm_refused_when_sqlcipher_driver_missing(enc_env, monkeypatch):
 # ── rollback after a failed arm ────────────────────────────────────────────────────────────────
 def test_rollback_removes_salt_when_db_still_plaintext(enc_env):
     bootstrap.run_init_db()                       # create a plaintext DB
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     assert bootstrap.maybe_arm_encryption() is True
     bootstrap.rollback_arm_if_safe()              # DB never migrated -> safe to disarm
     assert secrets.db_encryption_enabled() is False
 
 
 def test_rollback_keeps_salt_when_db_already_encrypted(enc_env):
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     bootstrap.maybe_arm_encryption()
     secrets.set_db_key()
     bootstrap.run_init_db()                        # DB is now encrypted
@@ -261,7 +261,7 @@ def test_rollback_keeps_salt_when_db_already_encrypted(enc_env):
 
 # ── migration window: get_conn fails CLOSED (503), not open (500) ──────────────────────────────
 def test_get_conn_fails_closed_during_migration(enc_env, monkeypatch):
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     secrets.enable_db_encryption()
     secrets.set_db_key()
     monkeypatch.setattr(database, "_migrating", True)   # simulate the in-place migration window
@@ -296,11 +296,11 @@ def test_route_encrypted_unlock_recovers_from_503(enc_env):
     from fastapi.testclient import TestClient
     from src.main import app
 
-    secrets.initialize_vault("pw")
+    secrets.initialize_vault("pwpwpwpw")
     secrets.enable_db_encryption()
     secrets.clear_session_passphrase()            # armed + locked -> boots locked
     with TestClient(app) as client:
         assert client.get("/api/engagements/").status_code == 503
-        r = client.post("/api/settings/vault/unlock", json={"passphrase": "pw"})
+        r = client.post("/api/settings/vault/unlock", json={"passphrase": "pwpwpwpw"})
         assert r.status_code == 200 and r.json()["unlocked"] is True
         assert client.get("/api/engagements/").status_code == 200   # DB reachable after unlock
