@@ -5,7 +5,7 @@ import { Button } from './ui';
 // tab and spotlights a target element (found by a [data-tour="…"] attribute), showing a
 // coach card beside it. Rides on the shipped Cannae demo engagement so a first-time
 // evaluator sees the whole workspace, one stop per tab: engagement, chat, commands, recon,
-// funnel, Surus, parser, tools, report, settings.
+// funnel, Surus, parser, tools, report, team server, settings.
 
 interface Step {
   tab?: string;         // switch the center tab before showing this step
@@ -84,7 +84,9 @@ const STEPS: Step[] = [
     title: 'Import outside tooling',
     body: 'Drop in output from other tools (Nmap, Nessus, Nuclei, BloodHound, RoadRecon, Certipy, ' +
       'PingCastle, and a dozen more formats). Hannibal turns it into ranked targets and ' +
-      'attack-path graphs, then folds them into the engagement’s findings and chat context.',
+      'attack-path graphs, then folds them into the engagement’s findings and chat context. ' +
+      'You can also turn on AI extraction: point it at any file, and the model pulls out ' +
+      'candidates you review, edit, and approve before they save to the engagement.',
   },
   {
     tab: 'tools', selector: '[data-tour="tab-tools"]',
@@ -103,26 +105,36 @@ const STEPS: Step[] = [
       'audit trail. This is the deliverable you hand to the client at the end.',
   },
   {
+    tab: 'teamserver', selector: '[data-tour="tab-teamserver"]',
+    eyebrow: 'Step 10 · Team Server',
+    title: 'Work as a team',
+    body: 'Connect this client to a Command Post, the shared team server, and run an engagement ' +
+      'alongside other operators. Once you are enrolled, your findings sync up to the team and ' +
+      'theirs come back, so everyone works from one picture. Enrollment and the operator roster ' +
+      'live on the Command Post. From here you connect, set per-engagement sync, and push or pull ' +
+      'whenever you want.',
+  },
+  {
     selector: '[data-tour="audit-toggle"]',
-    eyebrow: 'Step 10 · Audit log',
+    eyebrow: 'Step 11 · Audit log',
     title: 'Every command, recorded',
-    body: 'The clock icon opens the audit log — a timestamped, append-only record of every ' +
+    body: 'The clock icon opens the audit log: a timestamped, append-only record of every ' +
       'command the workspace runs, whether you type it by hand or Hannibal and Surus fire it. ' +
-      'It captures the command, its target, the executing host’s egress IP, and the outcome, so ' +
+      'It records the command, its target, the executing host’s egress IP, and the outcome, so ' +
       'the engagement stays accountable and you can show exactly what touched the target and when.',
   },
   {
     selector: '[data-tour="sidepanel-toggle"]',
-    eyebrow: 'Step 11 · Hannibal side panel',
+    eyebrow: 'Step 12 · Hannibal side panel',
     title: 'Keep Hannibal at hand',
     body: 'The laurel icon docks Hannibal as a side panel on the right of any tab, sharing the ' +
       'same conversation as the ĦΔΠΠΙΒΔŁ tab. Read your recon or a draft report on the left while ' +
-      'you ask Hannibal about it on the right — no need to leave the tab you’re on. It’s opt-in, ' +
-      'so toggle it whenever you want a co-pilot alongside the work.',
+      'you ask Hannibal about it on the right, without leaving the tab you’re on. It’s opt-in, ' +
+      'so toggle it whenever you want a second pair of hands alongside the work.',
   },
   {
     tab: 'settings', selector: '[data-tour="tab-settings"]',
-    eyebrow: 'Step 12 · Settings',
+    eyebrow: 'Step 13 · Settings',
     title: 'Wire up the engine',
     body: 'Choose your LLM provider (a cloud model or a local Ollama one), set the theme, toggle ' +
       'the completion chime, and manage scope enforcement and the safety guardrails. Set it once ' +

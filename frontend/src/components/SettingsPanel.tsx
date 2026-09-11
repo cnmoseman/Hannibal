@@ -9,6 +9,7 @@ import { INTRO_CHOICE_KEY, INTRO_OPTIONS } from './Splash';
 import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
 import { Alert, Button, Toggle } from './ui';
 import { DoctorPanel } from './DoctorPanel';
+import SubtabIcon, { type SubIconName } from './SubtabIcon';
 import { toast } from '../toast';
 
 interface Props {
@@ -53,16 +54,17 @@ const HUE_LABEL: Record<string, string> = {
   lapis: 'Lapis', amethyst: 'Amethyst', tyrian: 'Tyrian', steel: 'Steel',
 };
 
-// Left-nav groups. Each id gates which section cards render in the content pane;
-// only one group is visible at a time (macOS-Settings-style grouped sidebar).
-const GROUPS: Array<{ id: string; label: string; icon: string }> = [
-  { id: 'appearance', label: 'Appearance',           icon: '◐' },
-  { id: 'locale',     label: 'Time & Locale',        icon: '◷' },
-  { id: 'ai',         label: 'AI Provider',          icon: '✦' },
-  { id: 'security',   label: 'Execution & Security', icon: '⚿' },
-  { id: 'network',    label: 'OPSEC',                icon: '◈' },
-  { id: 'system',     label: 'Medicus',              icon: '⚕' },
-  { id: 'help',       label: 'Help',                 icon: '?' },
+// Sub-tab groups. Each id gates which section cards render below the bar;
+// only one group is visible at a time. Icons are engraved-duotone SubtabIcons
+// (SubtabIcon.tsx), matching the OSINT / Tools / Reports sub-tab bars.
+const GROUPS: Array<{ id: string; label: string; icon: SubIconName }> = [
+  { id: 'appearance', label: 'Appearance',           icon: 'appearance' },
+  { id: 'locale',     label: 'Time & Locale',        icon: 'locale' },
+  { id: 'ai',         label: 'AI Provider',          icon: 'ai' },
+  { id: 'security',   label: 'Execution & Security', icon: 'security' },
+  { id: 'network',    label: 'OPSEC',                icon: 'opsec' },
+  { id: 'system',     label: 'Medicus',              icon: 'medicus' },
+  { id: 'help',       label: 'Help',                 icon: 'help' },
 ];
 
 type LLMDraft = LLMSettings & { api_key: string };
@@ -274,51 +276,33 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
   const currentProvider = llmDraft ? (PROVIDERS.find(p => p.value === llmDraft.provider) ?? PROVIDERS[0]) : PROVIDERS[0];
 
   return (
-    <div style={{ display: 'flex', height: '100%', overflow: 'hidden' }}>
-      {/* Grouped sidebar nav — one category at a time */}
-      <nav style={{
-        flexShrink: 0, width: 232, borderRight: '1px solid var(--border)',
-        background: 'var(--bg-surface)', padding: 14, overflowY: 'auto',
-        display: 'flex', flexDirection: 'column', gap: 5,
-      }}>
-        <div style={{
-          fontFamily: 'var(--font-mono)', fontSize: 18, fontWeight: 600, color: 'var(--text-primary)',
-          letterSpacing: '0.02em', padding: '4px 8px 14px', display: 'flex', alignItems: 'center', gap: 9,
-        }}>
-          <span style={{ fontSize: 19 }}>⚙</span> Settings
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
+      {/* Horizontal sub-tab bar — one group at a time. Same chrome (.tab-bar / .tab /
+          .tab-ico) as the OSINT / Tools / Reports sub-tab bars. */}
+      <div className="tab-bar" role="tablist" aria-label="Settings" style={{ flexShrink: 0, paddingTop: 'var(--space-3)', alignItems: 'center' }}>
         {GROUPS.map(g => {
           const on = g.id === activeGroup;
           return (
             <button
+              type="button"
               key={g.id}
+              role="tab"
+              id={`settings-tab-${g.id}`}
+              aria-selected={on}
+              aria-controls={`settings-panel-${g.id}`}
+              className={`tab ${on ? 'active' : ''}`}
               onClick={() => setActiveGroup(g.id)}
-              aria-current={on ? 'page' : undefined}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 12, width: '100%',
-                padding: '11px 12px', borderRadius: 8, border: 'none', cursor: 'pointer',
-                fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', textAlign: 'left',
-                background: on ? 'color-mix(in srgb, var(--purple) 18%, transparent)' : 'transparent',
-                color: on ? 'var(--text-primary)' : 'var(--text-secondary)',
-                transition: 'background 0.12s var(--ease), color 0.12s var(--ease)',
-              }}
-              onMouseEnter={e => { if (!on) e.currentTarget.style.background = 'var(--bg-elevated)'; }}
-              onMouseLeave={e => { if (!on) e.currentTarget.style.background = 'transparent'; }}
             >
-              <span style={{
-                flexShrink: 0, width: 26, height: 26, borderRadius: 6, fontSize: 17,
-                display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1,
-                background: on ? 'color-mix(in srgb, var(--purple) 22%, transparent)' : 'var(--bg-elevated)',
-                color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
-              }}>{g.icon}</span>
-              {g.label}
+              <span className="tab-ico"><SubtabIcon name={g.icon} /></span>{g.label}
             </button>
           );
         })}
-      </nav>
+      </div>
 
-      {/* Content pane — renders only the active group's section card(s) */}
-      <div style={{ flex: 1, padding: 24, overflowY: 'auto', height: '100%' }}>
+      {/* Content pane — renders only the active group's section card(s), full width.
+          role=tabpanel + aria-labelledby links it back to the active tab (matches ReportPanel). */}
+      <div role="tabpanel" id={`settings-panel-${activeGroup}`} aria-labelledby={`settings-tab-${activeGroup}`}
+        style={{ flex: 1, padding: 24, overflowY: 'auto', minHeight: 0 }}>
         <div style={{ maxWidth: 720 }}>
 
           {activeGroup === 'appearance' && (<>

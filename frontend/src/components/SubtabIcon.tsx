@@ -19,7 +19,9 @@ export type SubIconName =
   // Tools categories
   | 'ai' | 'infogather' | 'vuln' | 'webapp' | 'database' | 'passwords'
   | 'wireless' | 'reveng' | 'exploit' | 'sniff' | 'postexploit' | 'forensics'
-  | 'reporting' | 'social' | 'network' | 'cloud' | 'other';
+  | 'reporting' | 'social' | 'network' | 'cloud' | 'other'
+  // Settings groups (AI Provider reuses the 'ai' chip motif above)
+  | 'appearance' | 'locale' | 'security' | 'opsec' | 'medicus' | 'help';
 
 // The soft filled body (drawn under the line). Omitted for icons whose form is
 // essentially linear (fingerprints, code brackets), which read better as pure line.
@@ -46,6 +48,13 @@ const FILL: Partial<Record<SubIconName, ReactNode>> = {
   network: <circle cx="12" cy="12" r="8.4" />,
   forensics: <path d="M10 8.2 4.6 17.7A1.2 1.2 0 0 0 5.6 19.6h12.8a1.2 1.2 0 0 0 1-1.9L14 8.2z" />,
   cloud: <path d="M7.6 18h8.6a3.9 3.9 0 0 0 .4-7.8 5.4 5.4 0 0 0-10.3-1.4A3.6 3.6 0 0 0 7 18Z" />,
+  // Settings groups — soft filled body under the crisp line (below).
+  appearance: <path d="M12 3.5a8.5 8.5 0 0 0 0 17z" />,          // left half of the contrast disc
+  locale: <circle cx="12" cy="12" r="8.5" />,                     // clock face body
+  security: <rect x="4.6" y="10.4" width="14.8" height="9.6" rx="2.2" />, // padlock body
+  opsec: <path d="M2.6 12S6 5.6 12 5.6 21.4 12 21.4 12 18 18.4 12 18.4 2.6 12 2.6 12Z" />, // eye almond
+  medicus: <path d="M9.8 3.4h4.4v6h6v4.4h-6v6H9.8v-6h-6V9.4h6z" />, // medical cross
+  help: <circle cx="12" cy="12" r="8.5" />,                       // help disc body
 };
 
 // The crisp line drawing.
@@ -75,6 +84,19 @@ const LINE: Record<SubIconName, ReactNode> = {
   network: <><circle cx="12" cy="12" r="8.4" /><ellipse cx="12" cy="12" rx="3.6" ry="8.4" /><path d="M3.6 12h16.8M5.2 7h13.6M5.2 17h13.6" /></>,
   cloud: <path d="M7.6 18h8.6a3.9 3.9 0 0 0 .4-7.8 5.4 5.4 0 0 0-10.3-1.4A3.6 3.6 0 0 0 7 18Z" />,
   other: <><circle cx="5.5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="18.5" cy="12" r="1.6" /></>,
+  // Settings groups.
+  // appearance — a contrast disc split down the middle (theme / light-dark).
+  appearance: <><circle cx="12" cy="12" r="8.5" /><path d="M12 3.5V20.5" /></>,
+  // locale — a clock face with hands (time & locale).
+  locale: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.6 2.2" /></>,
+  // security — a padlock (execution & security).
+  security: <><rect x="4.6" y="10.4" width="14.8" height="9.6" rx="2.2" /><path d="M7.8 10.4V7.6a4.2 4.2 0 0 1 8.4 0v2.8" /><circle cx="12" cy="14.6" r="1.4" fill="currentColor" stroke="none" /><path d="M12 14.6v2.6" /></>,
+  // opsec — an eye with a slash through it (stay hidden / OPSEC).
+  opsec: <><path d="M2.6 12S6 5.6 12 5.6 21.4 12 21.4 12 18 18.4 12 18.4 2.6 12 2.6 12Z" /><circle cx="12" cy="12" r="2.7" /><path d="M4 4 20 20" /></>,
+  // medicus — a medical cross (system health).
+  medicus: <path d="M9.8 3.4h4.4v6h6v4.4h-6v6H9.8v-6h-6V9.4h6z" />,
+  // help — a question mark inside a circle.
+  help: <><circle cx="12" cy="12" r="8.5" /><path d="M9.3 9.4a2.8 2.8 0 0 1 5.4 1c0 1.9-2.7 2.4-2.7 4.1" /><circle cx="12" cy="17.6" r="1" fill="currentColor" stroke="none" /></>,
 };
 
 // Kali tool categories → icon name. Unknown categories fall back to 'other'.

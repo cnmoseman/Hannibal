@@ -1710,7 +1710,10 @@ body.af-codex-open .center-watermark { display: none; }
   align-items: center;
   justify-content: center;
   gap: 34px;
-  padding: 56px 36px;
+  /* The friezes render a 46px band at top:14px / bottom:14px, so the band bottom edge is 60px
+     from each panel edge. Pad the content box past that with a comfortable buffer (>=24px at the
+     84px floor) so the crest and epigraph never reach the friezes on a short viewport at 100% zoom. */
+  padding: clamp(84px, 10vh, 96px) 36px;
   background:
     radial-gradient(66% 52% at 50% 42%, color-mix(in srgb, var(--purple) 12%, transparent), transparent 70%),
     linear-gradient(155deg, #100f13, #08080a);
@@ -1732,7 +1735,11 @@ body.af-codex-open .center-watermark { display: none; }
 /* The engraved crest, tinted to the theme accent (recolours with --purple) while
    keeping its shading via a multiply blend, then clipped to the crest silhouette. */
 .vault-gate__crest {
-  width: min(480px, 58%);
+  width: min(700px, 80%);
+  /* Cap the height so the crest shrinks on short viewports instead of overflowing into the friezes;
+     the smaller of width- and height-derived size wins, so it scales down on short screens. The
+     84px padding floor on the brand panel still guarantees the frieze buffer even at this cap. */
+  max-height: min(700px, 60vh);
   aspect-ratio: 856 / 900;
   background-image:
     linear-gradient(150deg, var(--purple-bright) 0%, var(--purple) 52%, var(--purple-bright) 100%),
@@ -1754,7 +1761,7 @@ body.af-codex-open .center-watermark { display: none; }
   /* Scale with the (now narrower, 3/5) brand panel and wrap rather than clip: a long Latin quote
      shrinks toward 24px and, if it still doesn't fit, balances onto a second line instead of being
      cut off by the card's overflow:hidden. */
-  font-size: clamp(24px, 2.6vw, 34px);
+  font-size: clamp(17px, 1.7vw, 23px);
   line-height: 1.25;
   text-wrap: balance;
   max-width: 100%;
@@ -1779,6 +1786,10 @@ body.af-codex-open .center-watermark { display: none; }
   z-index: 1;
   background: var(--bg-panel);
   border-left: 1px solid rgba(255, 255, 255, 0.07);
+  /* Round the inner (left) corners so the panel reads as a lifted card; the right edge stays
+     square because it is flush to the viewport edge. .vault-gate__card is overflow:hidden. */
+  border-top-left-radius: 14px;
+  border-bottom-left-radius: 14px;
   /* Layered shadow (a tighter contact edge + a wide soft cast) reads as a more lifted panel. */
   box-shadow: -12px 0 26px -10px rgba(0, 0, 0, 0.75), -42px 0 90px -24px rgba(0, 0, 0, 0.7);
 }
@@ -1786,9 +1797,11 @@ body.af-codex-open .center-watermark { display: none; }
 .vault-gate__auth > * { width: 100%; max-width: 420px; }
 @media (max-width: 720px) {
   .vault-gate__card { grid-template-columns: 1fr; grid-template-rows: auto 1fr; width: 100%; min-height: 100vh; }
-  .vault-gate__brand-panel { min-height: 44vh; padding: 40px 24px; gap: 20px; }
-  .vault-gate__epigraph blockquote { font-size: 22px; white-space: normal; }
-  .vault-gate__auth { border-left: 0; border-top: 1px solid var(--border); }
+  .vault-gate__brand-panel { min-height: 44vh; padding: 84px 24px; gap: 20px; }
+  .vault-gate__epigraph blockquote { font-size: 17px; white-space: normal; }
+  /* Stacked: the auth panel is now full-width UNDER the brand panel, so the inner-corner
+     rounding and the leftward "lifted card" shadow no longer apply — reset both. */
+  .vault-gate__auth { border-left: 0; border-top: 1px solid var(--border); border-radius: 0; box-shadow: none; }
 }
 @keyframes vaultCardIn {
   from { opacity: 0; transform: translateY(8px); }
@@ -2280,18 +2293,21 @@ body.af-codex-open .center-watermark { display: none; }
 .enrich-caret {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--text-sm); font-weight: 600;
-  color: var(--accent-text, #1a1406);
+  /* Match .btn-primary: near-black on the bronze face. --accent-text resolves to the light-bronze
+     --purple-bright in dark mode = no contrast on the --purple ground. */
+  color: var(--on-accent);
   background: var(--purple); border: 1px solid var(--purple);
   cursor: pointer; transition: background 120ms ease, opacity 120ms ease, box-shadow 120ms ease;
 }
 .enrich-primary {
   display: inline-flex; align-items: center; gap: 7px;
-  padding: 6px 12px; border-radius: 6px 0 0 6px; border-right-color: rgba(0,0,0,0.22);
+  /* Flush with the sm siblings (Re-seed / +Add host): same padding, font-size, and corner radius. */
+  padding: 3px 8px; font-size: 11px; border-radius: var(--radius-sm) 0 0 var(--radius-sm); border-right-color: rgba(0,0,0,0.22);
   letter-spacing: 0.02em;
 }
 .enrich-caret {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 26px; padding: 0; border-radius: 0 6px 6px 0; border-left: none;
+  width: 22px; padding: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; border-left: none;
   font-size: 11px; line-height: 1;
 }
 .enrich-primary:hover:not(:disabled),
@@ -2302,7 +2318,7 @@ body.af-codex-open .center-watermark { display: none; }
 .enrich-split.is-running .enrich-primary { opacity: 0.85; }
 .enrich-count { font-weight: 500; opacity: 0.72; }
 .enrich-ico { display: inline-flex; }
-.enrich-ico svg { width: 15px; height: 15px; }
+.enrich-ico svg { width: 13px; height: 13px; }
 
 .enrich-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
@@ -2340,7 +2356,9 @@ body.af-codex-open .center-watermark { display: none; }
 .enrich-run {
   width: 100%; padding: 8px 10px; border-radius: 6px; cursor: pointer;
   font-family: inherit; font-size: var(--text-sm); font-weight: 600; letter-spacing: 0.02em;
-  color: var(--accent-text, #1a1406); background: var(--purple); border: 1px solid var(--purple);
+  /* Match .btn-primary / .enrich-primary: near-black on the bronze face so the label reads
+     (the old --accent-text resolved to light-bronze --purple-bright in dark mode = no contrast). */
+  color: var(--on-accent); background: var(--purple); border: 1px solid var(--purple);
   transition: background 120ms ease, opacity 120ms ease;
 }
 .enrich-run:hover:not(:disabled) { background: var(--purple-bright); border-color: var(--purple-bright); }
