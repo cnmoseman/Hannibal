@@ -146,7 +146,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
       setCfg(result);                          // enrolled: connection is now configured
       setJoin(j => ({ ...j, token: '' }));     // one-time token is now spent
       setEditing(false);                       // token enrol is the sole success path — close the spent form
-      toast.success('Joined the Command Post — connection configured');
+      toast.success('Joined the Command Post. Connection configured');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setJoining(false); }
   };
@@ -160,8 +160,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         // the engagements it's enrolled in (the whole point of the trust-exercising probe).
         const who = r.operator_id ? ` as ${r.operator_id}` : '';
         const enr = r.enrollments?.length
-          ? ` — enrolled in ${r.enrollments.length} engagement${r.enrollments.length === 1 ? '' : 's'}`
-          : ' — no engagement enrollments';
+          ? `, enrolled in ${r.enrollments.length} engagement${r.enrollments.length === 1 ? '' : 's'}`
+          : ', no engagement enrollments';
         setReach({ ok: true, text: `Trusted${who}${enr}` });
       } else {
         setReach({ ok: false, text: r.error || 'Untrusted or unreachable' });
@@ -176,7 +176,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     setBusy(true); setError(null); setReach(null);
     try {
       setCfg(await tsUpdateConfig({ enabled: on }));
-      toast.success(on ? 'Reconnected to the Command Post' : 'Disconnected — sync paused');
+      toast.success(on ? 'Reconnected to the Command Post' : 'Disconnected. Sync paused');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -187,7 +187,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     setBusy(true); setError(null);
     try {
       setCfg(await tsUpdateConfig({ auto_sync: on }));
-      toast.success(on ? 'Auto-sync on — pushing + pulling on a timer' : 'Auto-sync off — use the manual buttons');
+      toast.success(on ? 'Auto-sync on: pushing + pulling on a timer' : 'Auto-sync off: use the manual buttons');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -206,7 +206,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     try {
       setCfg(await tsRotateCa(newCa));
       setNewCa('');
-      toast.success('Team CA replaced — verification on');
+      toast.success('Team CA replaced. Verification on');
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
   };
@@ -386,7 +386,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 'var(--space-3)' }}>
             <LabeledInput label="Command Post URL" value={join.base_url} onChange={v => setJ('base_url', v)} placeholder="https://command-post.team:8443" />
-            <ReadonlyInput label="Your operator ID" value={operatorName || '— set in Settings —'} hint="Tell your lead this exact name" />
+            <ReadonlyInput label="Your operator ID" value={operatorName || 'set in Settings'} hint="Tell your lead this exact name" />
             <LabeledInput label="Join token" value={join.token} onChange={v => setJ('token', v)} placeholder="one-time token from your lead" />
           </div>
           <div style={{ marginTop: 'var(--space-3)' }}>
@@ -412,12 +412,12 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                 description="Check the Command Post's server cert against the pinned team CA (keep on outside a lab)." />
               {!cfg.verify_tls && (
                 <div style={{ fontSize: 'var(--text-xs)', color: 'var(--orange)', marginTop: 4, fontFamily: MONO, lineHeight: 1.5 }}>
-                  ⚠ Your operator token is sent to the Command Post over this channel — disabling verification risks MITM credential theft.
+                  ⚠ Your operator token is sent to the Command Post over this channel. Disabling verification risks MITM credential theft.
                 </div>
               )}
               <div style={{ marginTop: 'var(--space-3)' }}>
                 <LabeledTextarea label="Replace team CA (PEM)" value={newCa} onChange={setNewCa}
-                  placeholder="paste a new team CA if your lead rotated it — replaces the pinned one and turns verification on" />
+                  placeholder="paste a new team CA if your lead rotated it: replaces the pinned one and turns verification on" />
               </div>
               <div style={{ marginTop: 'var(--space-3)' }}>
                 <Button variant="secondary" size="sm" onClick={rotateCa} disabled={busy || !newCa.trim()}>
@@ -435,7 +435,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         <Card padding="var(--space-4)">
           {assignments.length === 0 ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-              No assignments from the Command Post{cfg.enabled ? '' : (configured ? ' — reconnect to see them' : ' — configure the connection first')}.
+              No assignments from the Command Post{cfg.enabled ? '' : (configured ? ' (reconnect to see them)' : ' (configure the connection first)')}.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -473,7 +473,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             <div data-nogreek style={{ fontSize: 'var(--text-sm)', color: 'var(--red)' }}>{deconflictErr}</div>
           ) : deconfliction.length === 0 ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-              No team assignments for this engagement yet{cfg.enabled && cfg.base_url ? '' : (configured ? ' — reconnect to see them' : ' — configure the connection first')}.
+              No team assignments for this engagement yet{cfg.enabled && cfg.base_url ? '' : (configured ? ' (reconnect to see them)' : ' (configure the connection first)')}.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
@@ -533,10 +533,10 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           ) : visibleTeamFindings.length === 0 ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               {teamHasWithdrawn
-                ? 'All teammate findings for this engagement are withdrawn — toggle “Show withdrawn” to view them.'
+                ? 'All teammate findings for this engagement are withdrawn. Toggle “Show withdrawn” to view them.'
                 : pullStatus?.last_pull_at
                   ? 'No teammate findings for this engagement yet.'
-                  : effectiveAuto ? `Auto-syncing every ${syncInterval}s — teammates’ findings will appear here.`
+                  : effectiveAuto ? `Auto-syncing every ${syncInterval}s. Teammates’ findings will appear here.`
                     : active ? 'Click “Pull team findings” to fetch what teammates found.'
                       : configured ? 'Reconnect, then pull team findings.'
                         : 'Configure the connection first.'}

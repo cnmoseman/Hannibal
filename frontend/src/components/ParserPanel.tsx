@@ -38,56 +38,56 @@ function pill(active: boolean, color?: string): CSSProperties {
 // Plain-English meaning for each label the parser can emit, shown as a hover
 // tooltip so the operator doesn't have to memorise the shorthand.
 const TAG_DESC: Record<string, string> = {
-  'kerberoastable': 'Service account with an SPN — request its Kerberos service ticket and crack it offline (no special rights needed).',
-  'asrep-roastable': 'Kerberos pre-auth disabled — request the AS-REP and crack it offline; no credentials required.',
-  'unconstrained-delegation': 'Unconstrained delegation — coerce a privileged target to authenticate to this host and capture its TGT → domain compromise.',
-  'constrained-delegation': 'Constrained delegation configured — can impersonate users to the specific services it is trusted for.',
-  'password-not-required': 'passwordNotReqd is set — the account may authenticate with an empty password; try it directly before cracking.',
-  'reversible-encryption': 'AD stores a recoverable cleartext copy of the password — a DCSync or privileged read recovers the plaintext.',
-  'cleartext-cred': 'A cleartext credential is stored in an LDAP attribute (often world-readable) — read it and log in directly.',
-  'sid-history': 'SID history present — the account silently carries other SIDs’ rights; may hold hidden privileged access.',
-  'adminCount': 'adminCount=1 — is/was in a protected group; a prime target for spraying, Kerberoasting, or lateral movement.',
-  'pwd-never-expires': 'Password never expires — a cracked or leaked hash stays valid indefinitely.',
-  'delegatable-admin': 'Privileged account NOT marked “sensitive / not for delegation” — coerce it to a delegation host and capture its TGT.',
-  'gmsa': '(g)MSA managed service account — its auto-rotated password is readable by the principals allowed to retrieve it.',
-  'stale-password': 'Password unchanged for 2+ years — likely weak, reused, or forgotten.',
-  'pwd-5y+': 'Password unchanged for 5+ years — very likely weak/reused; prioritise for cracking.',
-  'webdav': 'WebClient/WebDAV running — coercible to authenticate over HTTP for NTLM relay (RBCD, or ADCS web enrollment).',
-  'eol-os': 'End-of-life / unsupported OS — unpatched and exploitable via known remote-service CVEs.',
-  'machineaccountquota': 'MachineAccountQuota > 0 — any domain user can create computer accounts (Resource-Based Constrained Delegation / Kerberos relay).',
-  'high-value-group': 'High-value group — not a flaw itself, but compromising any member inherits its privileges.',
-  'tier-0': 'Tier 0 / high-value asset (DC, Domain Admin, or marked high-value) — a crown-jewel target.',
+  'kerberoastable': 'Service account with an SPN: request its Kerberos service ticket and crack it offline (no special rights needed).',
+  'asrep-roastable': 'Kerberos pre-auth disabled: request the AS-REP and crack it offline; no credentials required.',
+  'unconstrained-delegation': 'Unconstrained delegation: coerce a privileged target to authenticate to this host and capture its TGT → domain compromise.',
+  'constrained-delegation': 'Constrained delegation configured: can impersonate users to the specific services it is trusted for.',
+  'password-not-required': 'passwordNotReqd is set: the account may authenticate with an empty password; try it directly before cracking.',
+  'reversible-encryption': 'AD stores a recoverable cleartext copy of the password: a DCSync or privileged read recovers the plaintext.',
+  'cleartext-cred': 'A cleartext credential is stored in an LDAP attribute (often world-readable): read it and log in directly.',
+  'sid-history': 'SID history present: the account silently carries other SIDs’ rights; may hold hidden privileged access.',
+  'adminCount': 'adminCount=1: is/was in a protected group; a prime target for spraying, Kerberoasting, or lateral movement.',
+  'pwd-never-expires': 'Password never expires: a cracked or leaked hash stays valid indefinitely.',
+  'delegatable-admin': 'Privileged account NOT marked “sensitive / not for delegation”: coerce it to a delegation host and capture its TGT.',
+  'gmsa': '(g)MSA managed service account: its auto-rotated password is readable by the principals allowed to retrieve it.',
+  'stale-password': 'Password unchanged for 2+ years: likely weak, reused, or forgotten.',
+  'pwd-5y+': 'Password unchanged for 5+ years: very likely weak/reused; prioritise for cracking.',
+  'webdav': 'WebClient/WebDAV running: coercible to authenticate over HTTP for NTLM relay (RBCD, or ADCS web enrollment).',
+  'eol-os': 'End-of-life / unsupported OS: unpatched and exploitable via known remote-service CVEs.',
+  'machineaccountquota': 'MachineAccountQuota > 0: any domain user can create computer accounts (Resource-Based Constrained Delegation / Kerberos relay).',
+  'high-value-group': 'High-value group: not a flaw itself, but compromising any member inherits its privileges.',
+  'tier-0': 'Tier 0 / high-value asset (DC, Domain Admin, or marked high-value): a crown-jewel target.',
   'owned': 'Marked as owned / already compromised in BloodHound.',
-  'disabled': 'Account is disabled — cannot authenticate; kept visible but de-ranked.',
-  'disabled-privileged': 'Privileged but currently disabled — re-enabling it (if you gain the rights) restores its access.',
-  'quick-win': 'Quick win — exploitable with no prerequisites or a single hop; a good place to start.',
-  'attack-path': 'Sits on a control path (ACL / group / admin edges) to a high-value Tier-0 target — see the reason for the exact chain.',
+  'disabled': 'Account is disabled: cannot authenticate; kept visible but de-ranked.',
+  'disabled-privileged': 'Privileged but currently disabled: re-enabling it (if you gain the rights) restores its access.',
+  'quick-win': 'Quick win: exploitable with no prerequisites or a single hop; a good place to start.',
+  'attack-path': 'Sits on a control path (ACL / group / admin edges) to a high-value Tier-0 target. See the reason for the exact chain.',
   // ADCS
-  'ADCS-ESC1': 'ADCS ESC1 — enrollee-supplied-subject auth template with no approval: request a cert as a Domain Admin and PKINIT.',
-  'ADCS-ESC2': 'ADCS ESC2 — Any-Purpose / no-EKU template with no approval: use it as an enrollment agent to impersonate.',
-  'ADCS-ESC3': 'ADCS ESC3 — Certificate Request Agent template: enroll on behalf of a privileged user.',
-  'ADCS-ESC6': 'ADCS ESC6 — CA accepts an arbitrary SAN (EDITF_ATTRIBUTESUBJECTALTNAME2): request a cert as any user.',
-  'ADCS-ESC8': 'ADCS ESC8 — HTTP web enrollment exposed: coerce a DC, relay NTLM to /certsrv, enroll a DC cert → DCSync.',
-  'ADCS-ESC9': 'ADCS ESC9 — issued certs omit the SID security extension: strong-mapping bypass via a UPN swap.',
-  'ADCS-ESC15': 'ADCS ESC15 (EKUwu / CVE-2024-49019) — schema-v1 enrollee-supplied subject: inject an EKU to authenticate as anyone.',
-  'ADCS-ESC16': 'ADCS ESC16 — the CA omits the SID extension for ALL certs (CA-wide ESC9).',
+  'ADCS-ESC1': 'ADCS ESC1. Enrollee-supplied-subject auth template with no approval: request a cert as a Domain Admin and PKINIT.',
+  'ADCS-ESC2': 'ADCS ESC2. Any-Purpose / no-EKU template with no approval: use it as an enrollment agent to impersonate.',
+  'ADCS-ESC3': 'ADCS ESC3. Certificate Request Agent template: enroll on behalf of a privileged user.',
+  'ADCS-ESC6': 'ADCS ESC6. CA accepts an arbitrary SAN (EDITF_ATTRIBUTESUBJECTALTNAME2): request a cert as any user.',
+  'ADCS-ESC8': 'ADCS ESC8. HTTP web enrollment exposed: coerce a DC, relay NTLM to /certsrv, enroll a DC cert → DCSync.',
+  'ADCS-ESC9': 'ADCS ESC9. Issued certs omit the SID security extension: strong-mapping bypass via a UPN swap.',
+  'ADCS-ESC15': 'ADCS ESC15 (EKUwu / CVE-2024-49019). Schema-v1 enrollee-supplied subject: inject an EKU to authenticate as anyone.',
+  'ADCS-ESC16': 'ADCS ESC16: the CA omits the SID extension for ALL certs (CA-wide ESC9).',
   // Azure / Entra
-  'global-admin': 'Global Administrator — full control of the Entra tenant: reset any user (including other Global Admins), grant any role, and reach every resource. The top-tier identity; treat as crown-jewels.',
-  'privileged-role': 'Holds a privileged Entra/AD role — see the reason for the specific role and its attacker path.',
-  'graph-app-permission': 'Service principal holds dangerous MS Graph app permissions (e.g. RoleManagement.ReadWrite) — can escalate to Global Admin.',
+  'global-admin': 'Global Administrator. Full control of the Entra tenant: reset any user (including other Global Admins), grant any role, and reach every resource. The top-tier identity; treat as crown-jewels.',
+  'privileged-role': 'Holds a privileged Entra/AD role. See the reason for the specific role and its attacker path.',
+  'graph-app-permission': 'Service principal holds dangerous MS Graph app permissions (e.g. RoleManagement.ReadWrite): can escalate to Global Admin.',
   'hidden-admin': 'Effective admin through ownership (owns a privileged app/SP/group) rather than a directly assigned role.',
-  'sp-owner': 'Owns a high-privilege service principal — can add a secret/cert to it and authenticate as that SP.',
-  'app-owner': 'Owns an app whose service principal is high-privilege — can add a credential and authenticate as that SP.',
-  'group-owner': 'Owns a group that holds a privileged role — can add themselves as a member and inherit the role.',
+  'sp-owner': 'Owns a high-privilege service principal: can add a secret/cert to it and authenticate as that SP.',
+  'app-owner': 'Owns an app whose service principal is high-privilege: can add a credential and authenticate as that SP.',
+  'group-owner': 'Owns a group that holds a privileged role: can add themselves as a member and inherit the role.',
   'group-inherited': 'Privilege is inherited via group membership, not assigned directly.',
-  'federated-cred': 'External federated identity credential (non-Microsoft issuer) — an outside workload can mint tokens as this app.',
-  'managed-identity': 'Azure managed identity — its credentials are reachable from the host via the IMDS endpoint.',
-  'sync-account': 'Directory-sync account (MSOL_/Sync_) — high-value; can DCSync on-prem and reset cloud credentials.',
+  'federated-cred': 'External federated identity credential (non-Microsoft issuer): an outside workload can mint tokens as this app.',
+  'managed-identity': 'Azure managed identity: its credentials are reachable from the host via the IMDS endpoint.',
+  'sync-account': 'Directory-sync account (MSOL_/Sync_): high-value; can DCSync on-prem and reset cloud credentials.',
   'guest': 'Guest (external / B2B) account.',
-  'guest-privileged': 'Guest account holding a privileged role — an external identity with internal power.',
-  'app-creds': 'App / service principal has client secrets or certificates — add or steal one to authenticate as the app.',
-  'breach-plaintext': 'Account appears in breach data WITH a plaintext password — try it directly.',
-  'breach-exposed': 'Account appears in breach data (exposed in a leak) — likely password reuse / credential stuffing.',
+  'guest-privileged': 'Guest account holding a privileged role: an external identity with internal power.',
+  'app-creds': 'App / service principal has client secrets or certificates: add or steal one to authenticate as the app.',
+  'breach-plaintext': 'Account appears in breach data WITH a plaintext password: try it directly.',
+  'breach-exposed': 'Account appears in breach data (exposed in a leak): likely password reuse / credential stuffing.',
   'unresolved-id': 'The identifier could not be resolved to a name from the collected data.',
 };
 
@@ -107,7 +107,7 @@ const TYPE_DESC: Record<string, string> = {
   // External-file parsers (Nmap / Nessus / Nuclei / Burp / ZAP / httpx / masscan / cloud / creds).
   'host': 'Reachable host (IP or hostname) with open ports or scan findings.',
   'web-endpoint': 'Reachable web endpoint (URL) with scanner or probe findings attached.',
-  'ad-domain': 'Active Directory domain — tenant-wide health / configuration score.',
+  'ad-domain': 'Active Directory domain: tenant-wide health / configuration score.',
   'cloud-resource': 'Cloud resource (S3 bucket, IAM principal, security group, ...) with a misconfiguration or exposure finding.',
 };
 
@@ -115,9 +115,9 @@ const TYPE_DESC: Record<string, string> = {
 function tagInfo(tag: string): string {
   if (TAG_DESC[tag]) return TAG_DESC[tag];
   let m = tag.match(/^(\d+)-creds$/);
-  if (m) return `${m[1]} client secrets/certificates on this app or service principal — add or steal one to authenticate as it.`;
+  if (m) return `${m[1]} client secrets/certificates on this app or service principal: add or steal one to authenticate as it.`;
   m = tag.match(/^(\d+)-graph-perms$/);
-  if (m) return `${m[1]} dangerous MS Graph app permissions held — can be abused to escalate in the tenant.`;
+  if (m) return `${m[1]} dangerous MS Graph app permissions held: can be abused to escalate in the tenant.`;
   return tag;
 }
 const typeInfo = (ty: string) => TYPE_DESC[ty] ?? ty;
@@ -306,7 +306,7 @@ export function ParserPanel({ engagement }: Props) {
         setAiTruncations(ev.truncations || []);
         setAiInScope({ ...scope });
         setAiProgress(null); aiStopRef.current = null;
-        if (!ev.model_ok) setAiError('The AI model failed on one or more files — results may be partial.');
+        if (!ev.model_ok) setAiError('The AI model failed on one or more files. Results may be partial.');
       } else if (ev.type === 'error') {
         setAiError(ev.error || 'AI extraction failed');
         setAiProgress(null); aiStopRef.current = null;
@@ -422,7 +422,7 @@ export function ParserPanel({ engagement }: Props) {
     if (!filtered.length || !engagement) return;
     const n = Math.min(10, filtered.length);
     const top = filtered.slice(0, n);
-    const lines = top.map((t, i) => `${i + 1}. ${t.name} — ${t.severity} (score ${t.score}, ${t.type})`);
+    const lines = top.map((t, i) => `${i + 1}. ${t.name}: ${t.severity} (score ${t.score}, ${t.type})`);
     const briefing = `Top ${n} targets from the parsed attack surface (${engagement.name}):\n\n`
       + lines.join('\n')
       + '\n\nRecommend an initial approach and prioritized next steps for these.';
@@ -455,9 +455,9 @@ export function ParserPanel({ engagement }: Props) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: 12, overflow: 'auto', height: '100%' }}>
       {/* Upload */}
       <div style={SECTION}>
-        <div style={LABEL}>FILE PARSER · DROP ANY RECON FILE — AUTO-DETECTED</div>
+        <div style={LABEL}>FILE PARSER · DROP ANY RECON FILE · AUTO-DETECTED</div>
         <div
-          role="button" tabIndex={0} aria-label="Upload a recon file — drag and drop or activate to browse"
+          role="button" tabIndex={0} aria-label="Upload a recon file: drag and drop or activate to browse"
           onDragOver={e => { e.preventDefault(); setDragOver(true); }}
           onDragLeave={() => setDragOver(false)}
           onDrop={onDrop}
@@ -469,7 +469,7 @@ export function ParserPanel({ engagement }: Props) {
             borderRadius: 6, padding: '20px 12px', textAlign: 'center', cursor: 'pointer',
             color: 'var(--text-muted)', fontSize: 'var(--text-base)',
           }}>
-          Drop recon, scan, identity, or cloud-posture output and Hannibal detects the format by content —
+          Drop recon, scan, identity, or cloud-posture output and Hannibal detects the format by content:
           BloodHound / AzureHound / RoadRecon, Nmap, Nessus, Nuclei, Certipy, PingCastle, Burp / ZAP,
           ScoutSuite / Prowler / CloudFox, gowitness captures, and more.
           Takes <code>.json</code>, <code>.xml</code>, <code>.csv</code>, <code>.db</code>, or <code>.zip</code>. Click to browse.
@@ -523,7 +523,7 @@ export function ParserPanel({ engagement }: Props) {
         {aiProgress && (
           <div style={{ marginTop: 10 }}>
             <div style={{ fontSize: 'var(--text-sm)', ...MONO, color: 'var(--text-muted)', marginBottom: 5 }}>
-              AI reading {aiProgress.files || files.length} file{(aiProgress.files || files.length) === 1 ? '' : 's'} — {aiProgress.found} candidate{aiProgress.found === 1 ? '' : 's'} so far…
+              AI reading {aiProgress.files || files.length} file{(aiProgress.files || files.length) === 1 ? '' : 's'}: {aiProgress.found} candidate{aiProgress.found === 1 ? '' : 's'} so far…
             </div>
             <div className="parse-progress-track"><div className="parse-progress-bar" /></div>
           </div>
@@ -551,7 +551,7 @@ export function ParserPanel({ engagement }: Props) {
           <div style={LABEL}>IMPORT STATUS</div>
           {gwBusy && (
             <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--text-muted)' }}>
-              gowitness capture — {gwProgress?.phase === 'analyzing'
+              gowitness capture: {gwProgress?.phase === 'analyzing'
                 ? `ranking ${gwProgress?.done ?? 0}/${gwProgress?.total ?? 0}…`
                 : 'extracting…'}
             </div>
@@ -562,7 +562,7 @@ export function ParserPanel({ engagement }: Props) {
           )}
           {gwResult && (
             <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--green)', marginTop: 4 }}>
-              ✓ gowitness — ranked {gwResult.count} host(s), saved to {engagement.name} (see the OSINT panel / report).
+              ✓ gowitness: ranked {gwResult.count} host(s), saved to {engagement.name} (see the OSINT panel / report).
               {gwResult.targets[0] && (
                 <span style={{ color: 'var(--text-secondary)' }}>{' '}Top: {gwResult.targets[0].host} ({gwResult.targets[0].tier}).</span>
               )}
@@ -570,17 +570,17 @@ export function ParserPanel({ engagement }: Props) {
           )}
           {ptResult && (
             <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--green)', marginTop: (gwResult || gwBusy) ? 8 : 0 }}>
-              ✓ Pentest-Tools — parsed {ptResult.parsed} · stored {ptResult.stored} into OSINT (subdomains → passive recon, deduped)
+              ✓ Pentest-Tools: parsed {ptResult.parsed} · stored {ptResult.stored} into OSINT (subdomains → passive recon, deduped)
               {Object.keys(ptResult.severity_counts).length > 0 && (
                 <span style={{ color: 'var(--text-secondary)' }}>
-                  {' — '}{Object.entries(ptResult.severity_counts).map(([k, v]) => `${k}:${v}`).join(' · ')}
+                  {' · '}{Object.entries(ptResult.severity_counts).map(([k, v]) => `${k}:${v}`).join(' · ')}
                 </span>
               )}
             </div>
           )}
           {osintResult && (
             <div style={{ fontSize: 'var(--text-base)', ...MONO, color: 'var(--green)', marginTop: (ptResult || gwResult || gwBusy) ? 8 : 0 }}>
-              ✓ Discover — {osintResult.emails} email{osintResult.emails === 1 ? '' : 's'} found · stored {osintResult.stored} new into OSINT (deduped)
+              ✓ Discover: {osintResult.emails} email{osintResult.emails === 1 ? '' : 's'} found · stored {osintResult.stored} new into OSINT (deduped)
             </div>
           )}
           {imported && (
@@ -636,7 +636,7 @@ export function ParserPanel({ engagement }: Props) {
               </div>
             )}
             {result.breach && !result.breach.checked && result.breach.available === false && (
-              <div style={{ fontSize: 'var(--text-sm)', ...MONO, color: 'var(--text-muted)' }}>Breach check skipped — no Dehashed API key.</div>
+              <div style={{ fontSize: 'var(--text-sm)', ...MONO, color: 'var(--text-muted)' }}>Breach check skipped: no Dehashed API key.</div>
             )}
           </div>
 
@@ -735,7 +735,7 @@ function TargetRow({ t, selected, onSelect }: { t: ParseTarget; selected: boolea
     <div style={{ paddingBottom: 6 }}>
       {/* Real <button> (not a bare div): keyboard-operable, and opens the detail drawer —
           hence aria-haspopup="dialog". Native button chrome neutralized to keep the card look. */}
-      <button type="button" onClick={onSelect} aria-haspopup="dialog" aria-label={`Target ${t.name} — open details`}
+      <button type="button" onClick={onSelect} aria-haspopup="dialog" aria-label={`Target ${t.name}: open details`}
         style={{ ...CARD, appearance: 'none', font: 'inherit', textAlign: 'left', width: '100%', cursor: 'pointer',
           borderColor: selected ? 'var(--purple)' : 'var(--border)', display: 'flex', gap: 10, alignItems: 'center' }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: SEV_COLOR[t.severity], flexShrink: 0 }} />

@@ -208,7 +208,7 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
                               <Toggle
                                 checked={isEnabled}
                                 onChange={() => onToggle(tool.name)}
-                                ariaLabel={`${tool.name} — ${isEnabled ? 'enabled' : 'disabled'}`}
+                                ariaLabel={`${tool.name}: ${isEnabled ? 'enabled' : 'disabled'}`}
                                 style={{ marginTop: 1 }}
                               />
                               <div style={{ flex: 1, minWidth: 0 }}>
@@ -457,7 +457,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         setMemoryStatus('Context ready.');
         await new Promise(r => setTimeout(r, 700));
       } catch {
-        setMemoryStatus('Context generation failed — will use defaults.');
+        setMemoryStatus('Context generation failed. Will use defaults.');
         await new Promise(r => setTimeout(r, 1200));
       } finally {
         setGeneratingMemory(false);
@@ -503,7 +503,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         // expand). Reload the list so a reopened edit starts from current state, and tell the
         // operator to reapply — never silently drop the concurrent change.
         try { setEngagements(await fetchEngagements()); } catch { /* keep stale list on refresh failure */ }
-        toast.error('This engagement changed while you were editing (its scope may have expanded). Reloaded — reopen it and reapply your change.');
+        toast.error('This engagement changed while you were editing (its scope may have expanded). Reloaded. Reopen it and reapply your change.');
         setShowModal(false);
         setEditingId(null);
       } else {
@@ -572,9 +572,9 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         return i.cleared ? `${name}: cleared` : `${name}: FAILED to clear`;
       });
       if (result.verified) {
-        toast.success(`Purge verified — ${target?.name ?? editingId}\n${lines.join('\n')}`);
+        toast.success(`Purge verified: ${target?.name ?? editingId}\n${lines.join('\n')}`);
       } else {
-        toast.error(`Purge incomplete — ${target?.name ?? editingId}\n${lines.join('\n')}`);
+        toast.error(`Purge incomplete: ${target?.name ?? editingId}\n${lines.join('\n')}`);
       }
     } catch { toast.error('Purge request failed'); }
   }
@@ -853,8 +853,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                         {cp.connected && cp.ops.length > 0
                           ? <div className="cc-ops">{cp.ops.map(o => <span className="cc-op" key={o} data-nogreek>{o}</span>)}</div>
                           : <div className="cc-opsempty">{
-                              !cp.connected ? 'Solo — not shared to a Command Post.'
-                                : cp.error ? 'Roster unavailable — not enrolled here, or the Command Post is unreachable.'
+                              !cp.connected ? 'Solo. Not shared to a Command Post.'
+                                : cp.error ? 'Roster unavailable: not enrolled here, or the Command Post is unreachable.'
                                   : 'No other operators on this engagement.'
                             }</div>}
                       </>
@@ -1062,7 +1062,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                   onClick={() => setPurgeConfirm(true)}
                   disabled={loading || generatingMemory}
                   style={{ marginRight: 'auto' }}
-                  title="Clear uploaded parser data and chat history to keep private info off disk — leaves audit log, screenshots, and config intact"
+                  title="Clear uploaded parser data and chat history to keep private info off disk. Leaves audit log, screenshots, and config intact"
                 >Purge Data</Button>
               )}
               {isEdit && (

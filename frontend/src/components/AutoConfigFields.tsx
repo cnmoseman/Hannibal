@@ -140,7 +140,7 @@ export function AutoConfigFields({ value, onChange, kind }: {
       {kind === 'vulnscan' && (
         <>
           <div className="form-group" style={{ margin: 0 }}>
-            <label>Ports (optional — default top 1000)</label>
+            <label>Ports (optional, default top 1000)</label>
             <input value={value.ports} onChange={e => set({ ports: e.target.value })} placeholder="22,80,443 or 1-65535" />
           </div>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--text-secondary)' }}>

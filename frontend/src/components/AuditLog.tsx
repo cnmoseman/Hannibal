@@ -163,7 +163,7 @@ export function AuditLog({ engagement, refreshSignal, active = true }: Props) {
             ))}
           </span>
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}
-            title={hasMore ? 'More entries are available — use Load more at the bottom' : undefined}>
+            title={hasMore ? 'More entries are available. Use Load more at the bottom.' : undefined}>
             {shown.length}{hasMore ? '+' : ''} {view === 'list' ? 'entries' : 'events'}
           </span>
         </span>
@@ -208,7 +208,7 @@ export function AuditLog({ engagement, refreshSignal, active = true }: Props) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               <EventBadge type={entry.event_type} />
               <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
-                <CopyButton value={buildAuditRow(entry, operator)} label="Copied row — paste into a sheet"
+                <CopyButton value={buildAuditRow(entry, operator)} label="Copied row. Paste into a sheet."
                   title="Copy this entry as a spreadsheet row: Date/Time, Operator, Egress IP, Target, Command, Output">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }} aria-hidden="true">

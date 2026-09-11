@@ -113,7 +113,7 @@ export function ToolsPanel({ engagement }: Props) {
       setProxyCount(saved.proxies.length);
       setProxyResult({ ok: true, msg: saved.proxies.length
         ? `Saved ${saved.proxies.length} prox${saved.proxies.length === 1 ? 'y' : 'ies'} · ${saved.policy}.`
-        : 'Pool cleared — egress disabled (every request leaves direct).' });
+        : 'Pool cleared. Egress disabled (every request leaves direct).' });
     } catch (err) {
       setProxyResult({ ok: false, msg: String(err instanceof Error ? err.message : err) });
     } finally { setProxySaving(false); }
@@ -482,7 +482,7 @@ export function ToolsPanel({ engagement }: Props) {
             </div>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.55, marginBottom: 12 }}>
               Spread the active-recon funnel's target-facing requests across a pool of proxies so no
-              single source IP shows the whole-cohort fan-out — the biggest scan tell. One proxy URL
+              single source IP shows the whole-cohort fan-out, the biggest scan tell. One proxy URL
               per line. <strong>Empty = disabled</strong> (every request leaves direct). Passive keyed-API
               calls (Shodan/Censys/NVD) always go direct and never use this pool.
             </div>
@@ -502,7 +502,7 @@ export function ToolsPanel({ engagement }: Props) {
             />
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
               Schemes: <code style={{ fontSize: 'var(--text-2xs)' }}>socks5 · socks5h · socks4 · http · https</code>. Blend
-              quality = pool quality (FireProx / residential best; VPS moderate; Tor exits are blocklisted — avoid).
+              quality = pool quality (FireProx / residential best; VPS moderate; Tor exits are blocklisted, avoid).
             </div>
 
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
@@ -516,8 +516,8 @@ export function ToolsPanel({ engagement }: Props) {
                   style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 8px',
                     background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6,
                     color: 'var(--text-primary)', boxSizing: 'border-box' }}>
-                  <option value="per-host">Per-Host — Stable Host→Proxy</option>
-                  <option value="round-robin">Round-Robin — Rotate Every Request</option>
+                  <option value="per-host">Per-Host: Stable Host→Proxy</option>
+                  <option value="round-robin">Round-Robin: Rotate Every Request</option>
                 </select>
               </div>
               <Button variant="primary" style={{ fontSize: 'var(--text-sm)', padding: '8px 14px' }}

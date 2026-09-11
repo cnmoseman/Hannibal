@@ -264,7 +264,7 @@ export function ChatMessages({
         if (text.includes('[PENDING APPROVAL]')) {
           setInlineCmdOutputs(prev => {
             const cur = prev.get(key) ?? { lines: [], running: true };
-            return new Map(prev).set(key, { ...cur, lines: [...cur.lines, '⚠ Approval mode is active — restart the backend server to run commands directly.\n'] });
+            return new Map(prev).set(key, { ...cur, lines: [...cur.lines, '⚠ Approval mode is active. Restart the backend server to run commands directly.\n'] });
           });
           continue;
         }
@@ -584,9 +584,9 @@ export function ChatMessages({
                 display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
                 borderBottom: '1px solid var(--border)',
               }}>
-                <span title="Reference-only — a Windows-native tool; discuss it, but it can't be run on this host">▣ REFERENCE-ONLY</span>
+                <span title="Reference-only: a Windows-native tool. Discuss it, but it can't be run on this host">▣ REFERENCE-ONLY</span>
                 <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
-                  Windows-only — not runnable here
+                  Windows-only, not runnable here
                 </span>
               </div>
               <pre style={{
@@ -630,7 +630,7 @@ export function ChatMessages({
                 display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
                 borderBottom: '1px solid var(--border)',
               }}>
-                <span title="Windows-only — not runnable on this Linux host">▢ WINDOWS-ONLY</span>
+                <span title="Windows-only: not runnable on this Linux host">▢ WINDOWS-ONLY</span>
                 <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
                   `{winBin}` not installed
                 </span>
@@ -720,9 +720,9 @@ export function ChatMessages({
                   display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
                   borderBottom: '1px solid var(--border)',
                 }}>
-                  <span title="Reference-only — a Windows-native tool; discuss it, but it can't be run on this host">▣ REFERENCE-ONLY</span>
+                  <span title="Reference-only: a Windows-native tool. Discuss it, but it can't be run on this host">▣ REFERENCE-ONLY</span>
                   <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
-                    Windows-only — not runnable here
+                    Windows-only, not runnable here
                   </span>
                 </div>
                 <pre style={{
@@ -749,7 +749,7 @@ export function ChatMessages({
                   display: 'flex', alignItems: 'center', gap: 'var(--space-2)',
                   borderBottom: '1px solid var(--border)',
                 }}>
-                  <span title="Windows-only — not runnable on this Linux host">▢ WINDOWS-ONLY</span>
+                  <span title="Windows-only: not runnable on this Linux host">▢ WINDOWS-ONLY</span>
                   <span style={{ marginLeft: 'auto', color: 'var(--text-muted)' }}>
                     `{winBin}` not installed
                   </span>

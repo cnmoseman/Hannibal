@@ -22,10 +22,10 @@ const TYPES: { key: AutoKind; label: string; desc: string }[] = [
 ];
 
 const INTENSITY = [
-  { value: 'passive',    label: 'Passive — recon only, no active probing' },
-  { value: 'safe',       label: 'Safe — non-intrusive checks only' },
-  { value: 'normal',     label: 'Normal — standard active testing' },
-  { value: 'aggressive', label: 'Aggressive — intrusive / exploitation attempts' },
+  { value: 'passive',    label: 'Passive: recon only, no active probing' },
+  { value: 'safe',       label: 'Safe: non-intrusive checks only' },
+  { value: 'normal',     label: 'Normal: standard active testing' },
+  { value: 'aggressive', label: 'Aggressive: intrusive / exploitation attempts' },
 ];
 
 const LABEL_CSS: React.CSSProperties = {
@@ -90,9 +90,9 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
   const scopeLines = useMemo(() => inScope.split('\n').map(s => s.trim()).filter(Boolean), [inScope]);
 
   const targetLabel =
-    type === 'webapp' ? 'Target URL(s) — one per line'
-    : type === 'pentest' ? 'Targets — IPs / CIDRs / domains, one per line'
-    : 'Targets — IPs / CIDRs / URLs, one per line';
+    type === 'webapp' ? 'Target URL(s), one per line'
+    : type === 'pentest' ? 'Targets: IPs / CIDRs / domains, one per line'
+    : 'Targets: IPs / CIDRs / URLs, one per line';
 
   const canGenerate = !!engagement && name.trim() !== '' && scopeLines.length > 0 && authorized;
   const approved = methStatus === 'approved' && !methStale;
@@ -135,7 +135,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
 
         <div>
           <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>
-            ⚔ ĦΔΠΠΙΒΔŁ — Autonomous Engagement
+            ⚔ ĦΔΠΠΙΒΔŁ · Autonomous Engagement
           </div>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>
             Configure an engagement and generate its methodology-driven plan. Select an engagement on the
@@ -143,7 +143,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
           </div>
           {populated && (
             <div style={{ marginTop: 8, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--green)' }}>
-              ✓ Loaded from engagement “{populated}” — edit anything below before generating.
+              ✓ Loaded from engagement “{populated}”. Edit anything below before generating.
             </div>
           )}
         </div>
@@ -151,7 +151,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
         {/* L3 autonomous run — gated on an approved methodology (below) */}
         <AutopilotRunner engagement={engagement} gate={{
           ok: approved,
-          reason: methStale ? 'Scope changed since approval — re-review & approve the methodology below to run.'
+          reason: methStale ? 'Scope changed since approval. Re-review & approve the methodology below to run.'
             : 'Approve the engagement methodology below before the autonomous run can start.',
         }} />
 
@@ -192,7 +192,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
               placeholder={type === 'webapp' ? 'https://app.target.com' : '10.10.10.0/24\ntarget.local'} />
           </div>
           <div className="form-group" style={{ margin: 0 }}>
-            <label>Out of scope — one per line</label>
+            <label>Out of scope, one per line</label>
             <textarea value={outScope} onChange={e => setOutScope(e.target.value)} rows={2} placeholder="admin.target.com&#10;10.10.10.1" />
           </div>
         </Section>
@@ -232,11 +232,11 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
         </div>
 
         {/* Methodology review gate — mandatory before the autonomous run unlocks */}
-        <Section title="Methodology — required before run">
+        <Section title="Methodology (required before run)">
           {!methStatus && (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.5 }}>
               The AI drafts a methodology from your config. You review and edit it, an AI check validates it for
-              completeness + scope safety, then you approve — only then does the autonomous run unlock, and the
+              completeness + scope safety, then you approve. Only then does the autonomous run unlock, and the
               approved methodology is embedded in the final report.
             </div>
           )}
@@ -244,7 +244,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
           {methStatus && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <StatusPill status={methStale ? 'stale' : methStatus} />
-              {methStale && <span style={{ fontSize: 'var(--text-sm)', color: 'var(--orange)' }}>scope changed since approval — re-review required</span>}
+              {methStale && <span style={{ fontSize: 'var(--text-sm)', color: 'var(--orange)' }}>scope changed since approval; re-review required</span>}
             </div>
           )}
 
@@ -256,7 +256,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
           )}
 
           {methStatus === 'changes_requested' && (methReview.issues?.length ?? 0) > 0 && (
-            <Alert tone="error" title="AI review found issues — fix and re-submit:">
+            <Alert tone="error" title="AI review found issues. Fix and re-submit:">
               <ul style={{ margin: 0, paddingLeft: 18, lineHeight: 1.6 }}>
                 {methReview.issues!.map((iss, i) => <li key={i}>{iss}</li>)}
               </ul>
@@ -265,12 +265,12 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
 
           {methStatus === 'ai_approved' && (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--green)', fontFamily: 'var(--font-mono)' }}>
-              ✓ AI review passed — approve to unlock the autonomous run.
+              ✓ AI review passed. Approve to unlock the autonomous run.
             </div>
           )}
           {approved && (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--green)', fontFamily: 'var(--font-mono)' }}>
-              ✓ Approved — autonomous run unlocked. Editing the methodology or changing scope requires re-approval.
+              ✓ Approved. Autonomous run unlocked. Editing the methodology or changing scope requires re-approval.
             </div>
           )}
 
@@ -312,7 +312,7 @@ function StatusPill({ status }: { status: string }) {
     changes_requested: { label: 'Changes requested', color: 'var(--red)' },
     ai_approved: { label: 'AI-approved · awaiting sign-off', color: 'var(--purple-bright)' },
     approved: { label: 'Approved ✓', color: 'var(--green)' },
-    stale: { label: 'Stale — re-review', color: 'var(--orange)' },
+    stale: { label: 'Stale · re-review', color: 'var(--orange)' },
   };
   const s = map[status] || map.draft;
   return (

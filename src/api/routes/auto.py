@@ -238,9 +238,9 @@ def run_start(req: StartRequest) -> StartResponse:
     if not method.is_approved(req.engagement_id, _engagement_cfg_hash(req.engagement_id)):
         if method.is_stale(req.engagement_id, _engagement_cfg_hash(req.engagement_id)):
             raise HTTPException(status_code=403,
-                                detail="scope changed since approval — re-review and approve the methodology")
+                                detail="scope changed since approval. Re-review and approve the methodology")
         raise HTTPException(status_code=403,
-                            detail="methodology not approved — generate, review, and approve it before running")
+                            detail="methodology not approved. Generate, review, and approve it before running")
     run_id, run = manager.start_run(
         req.engagement_id, scope,
         step_cap=req.step_cap, time_cap_secs=req.time_cap_secs,

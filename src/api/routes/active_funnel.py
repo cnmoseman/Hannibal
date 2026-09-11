@@ -387,7 +387,7 @@ async def seed_funnel(engagement_id: str):
                 # Nothing to seed from — a clear message beats an empty funnel the operator
                 # can't explain ("I ran a passive scan, why is it empty?").
                 raise HTTPException(status_code=400,
-                                    detail="No completed passive run found for this engagement — run a passive OSINT scan first.")
+                                    detail="No completed passive run found for this engagement. Run a passive OSINT scan first.")
             funnel = load_funnel(engagement_id, conn=conn)
             added = funnel.seed(sorted(hosts), sorted(ips))
             # Scope gate: eliminate out-of-scope nodes at seed so the funnel never touches them.
@@ -421,10 +421,10 @@ async def add_targets(engagement_id: str, body: AddTargetsRequest):
     if not hosts and not ips:
         if private:
             raise HTTPException(status_code=400,
-                                detail=f"Only private / non-routable IPs found ({len(private)}) — these are excluded "
+                                detail=f"Only private / non-routable IPs found ({len(private)}). These are excluded "
                                        "from scanning. Paste a public host or IP.")
         raise HTTPException(status_code=400,
-                            detail="No valid hosts or IPs found — paste one host or IP per line.")
+                            detail="No valid hosts or IPs found. Paste one host or IP per line.")
     ts = datetime.now(timezone.utc).isoformat()
     with get_conn() as conn:
         eng = conn.execute("SELECT scope_json FROM engagements WHERE id=?", (engagement_id,)).fetchone()
@@ -1121,7 +1121,7 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
         yield f"data: {json.dumps({'type': 'start', 'stage': 'nmap', 'host': node.value})}\n\n"
         from src.safeguards import sudo_session
         if sudo_session.get_password() is None:
-            yield f"data: {json.dumps({'type': 'sudo_required', 'stage': 'nmap', 'message': 'The nmap scan runs privileged (SYN / UDP / OS detection) — enter your sudo password to continue.'})}\n\n"
+            yield f"data: {json.dumps({'type': 'sudo_required', 'stage': 'nmap', 'message': 'The nmap scan runs privileged (SYN / UDP / OS detection). Enter your sudo password to continue.'})}\n\n"
             return
         try:
           with audit_context(engagement_id, "active-funnel"):
@@ -1132,7 +1132,7 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
                                        ua=http_client.random_user_agent())
             if res.get("method") == "sudo_failed":
                 sudo_session.clear()
-                yield f"data: {json.dumps({'type': 'sudo_required', 'stage': 'nmap', 'message': 'sudo password rejected — re-enter to continue.'})}\n\n"
+                yield f"data: {json.dumps({'type': 'sudo_required', 'stage': 'nmap', 'message': 'sudo password rejected. Re-enter to continue.'})}\n\n"
                 return
             node.data["open_ports"] = res.get("open_ports", [])
             if res.get("os"):
@@ -1300,7 +1300,7 @@ async def asn_expand(engagement_id: str, body: AsnExpandRequest | None = None) -
         known = _known_ips(funnel, scope)
     if not known:
         raise HTTPException(status_code=400,
-                            detail="No known public IPs yet — run Resolve on the funnel or add IPs to scope first")
+                            detail="No known public IPs yet. Run Resolve on the funnel or add IPs to scope first")
 
     kw = [k.strip() for k in ((body.keywords if body else None) or []) if k and k.strip()]
     if not kw:
@@ -1309,7 +1309,7 @@ async def asn_expand(engagement_id: str, body: AsnExpandRequest | None = None) -
         # Empty keywords = NO filter in expand_scope_from_ips (expands every non-CDN ASN) — the
         # dangerous case. Refuse rather than pass an empty tuple.
         raise HTTPException(status_code=400,
-                            detail="Provide at least one org keyword — expanding with no filter would pull in every non-CDN ASN")
+                            detail="Provide at least one org keyword. Expanding with no filter would pull in every non-CDN ASN")
 
     # Passive (Cymru + RIPEstat), non-target, but auditable — record the queries in the trail.
     with audit_context(engagement_id, "asn-expand"):

@@ -65,7 +65,7 @@ def surus_run_start(body: SurusRequest) -> SurusStartResponse:
         raise HTTPException(status_code=400, detail="target required")
     if not _phrase_ok(body.authorization_phrase):
         raise HTTPException(status_code=403,
-                            detail=f"authorization oath required — type '{AUTHORIZATION_PHRASE}' to launch")
+                            detail=f"authorization oath required. Type '{AUTHORIZATION_PHRASE}' to launch")
     with get_conn() as conn:
         eng = conn.execute("SELECT scope_json FROM engagements WHERE id=?",
                            (body.engagement_id,)).fetchone()

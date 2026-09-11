@@ -28,31 +28,31 @@ const STAGE_LABEL: Record<string, string> = {
 };
 // What each step actually runs, shown on hover (command + effect on the funnel).
 const STAGE_RUN: Record<string, string> = {
-  seed: 'SEED — no target contact\n'
+  seed: 'SEED: no target contact\n'
     + 'Pulls hosts + resolved IPs from the passive scan into the funnel.\n'
     + '→ de-dupes; out-of-scope hosts skipped. Nothing eliminated.',
-  resolve: 'RESOLVE — DNS lookup per host (system resolver)\n'
+  resolve: 'RESOLVE: DNS lookup per host (system resolver)\n'
     + 'getaddrinfo(<host>)   ·   IP nodes pass through\n'
     + '→ resolves: advance (IP recorded)\n'
     + '→ no record: eliminated (no DNS resolution)',
-  liveness: 'LIVENESS — one batched httpx probe over a WIDE web-port set\n'
+  liveness: 'LIVENESS: one batched httpx probe over a WIDE web-port set\n'
     + 'status / title / server per host across http:80,https:443,…:8080,:8443,… (narrows to 80/443 when stealthy)\n'
     + '→ any port responds: alive; every responder kept as a port sub-row\n'
     + '→ no response: eliminated. Falls back to a per-host GET if httpx is absent. 403/429 → back off.',
-  visual: 'VISUAL — screenshot + tech (enrich only)\n'
+  visual: 'VISUAL: screenshot + tech (enrich only)\n'
     + 'gowitness scan file -f <alive web hosts>\n'
     + '→ keeps screenshot + browser-detected tech; never eliminates.',
-  fingerprint: 'FINGERPRINT — EASM score (enrich only)\n'
-    + 'scores from the batched-probe data — login / WAF / TLS / headers — with no new contact\n'
+  fingerprint: 'FINGERPRINT: EASM score (enrich only)\n'
+    + 'scores from the batched-probe data (login / WAF / TLS / headers) with no new contact\n'
     + '→ never eliminates; attaches the priority score.',
-  select: 'SELECT — judgment gate, the funnel\'s last step (no target contact)\n'
+  select: 'SELECT: judgment gate, the funnel\'s last step (no target contact)\n'
     + 'hand-pick the hosts worth a closer look\n'
     + '→ then scan them per-host from the Scan panel.',
-  deep: 'DEEP (loud) — nuclei + common paths\n'
+  deep: 'DEEP (loud): nuclei + common paths\n'
     + 'nuclei -u https://<host> -u http://<host> -tags … -rate-limit 60\n'
     + '  + ~28 sensitive paths (/.git/HEAD, /.env, /api, /swagger.json…)\n'
     + '→ produces findings; never eliminates.',
-  ports: 'PORTS (loud, privileged) — two-phase nmap, per host\n'
+  ports: 'PORTS (loud, privileged): two-phase nmap, per host\n'
     + '① SYN/UDP discovery → ② -sV -O + NSE "default or (safe and vuln)" on the open ports\n'
     + '→ TCP/UDP switch; runs under sudo; enrich only (ports, services, OS, script output).',
 };
@@ -110,11 +110,11 @@ type SseResult = 'ok' | 'error' | 'aborted';
 // The passive side-actions folded into the split "Enrich" checklist. `enrich` actions add data;
 // `grade` scores what's been surfaced. Order here is display order; execution order is ENRICH_ORDER.
 const ENRICH_ACTIONS: { key: string; name: string; desc: string; group: 'enrich' | 'grade' }[] = [
-  { key: 'shodan',   name: 'Shodan',        desc: 'Passive ports & CVEs by IP — never touches the target', group: 'enrich' },
+  { key: 'shodan',   name: 'Shodan',        desc: 'Passive ports & CVEs by IP, never touches the target', group: 'enrich' },
   { key: 'vcve',     name: 'Version CVEs',  desc: "Correlate each host's observed versions to known CVEs",  group: 'enrich' },
   { key: 'takeover', name: 'Takeover sweep',desc: 'Test alive hosts for dangling CNAMEs & claimable services', group: 'enrich' },
   { key: 'aitypes',  name: 'AI site types', desc: 'Classify what each host is, using the LLM',              group: 'enrich' },
-  { key: 'sev',      name: 'CVE severity',  desc: 'Score the CVEs found — CVSS · KEV · EPSS',                group: 'grade'  },
+  { key: 'sev',      name: 'CVE severity',  desc: 'Score the CVEs found: CVSS · KEV · EPSS',                group: 'grade'  },
 ];
 
 // Small line-art glyphs for the Enrich menu (drawn, not font, so they render identically everywhere).
@@ -268,7 +268,7 @@ function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
   const kev = cves.some(v => v.kev);
   if (n === 0) {
     return (
-      <button data-norow onClick={onOpen} title="No CVEs correlated yet — open the dossier"
+      <button data-norow onClick={onOpen} title="No CVEs correlated yet. Open the dossier"
         style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56, cursor: 'pointer',
           padding: '4px 8px 5px', borderRadius: 7, background: 'var(--bg-surface)',
           border: '1px solid var(--border)', color: 'var(--text-muted)' }}>
@@ -287,7 +287,7 @@ function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
   const title = `${n} CVE${n === 1 ? '' : 's'}`
     + ([['critical', c.critical], ['high', c.high], ['medium', c.medium], ['low', c.low], ['info', c.info], ['ungraded', c.none]]
       .filter(([, v]) => (v as number) > 0).map(([k, v]) => `\n  ${v} ${k}`).join(''))
-    + (kev ? '\n  KEV — CISA known-exploited' : '') + '\nClick to open the CVE explorer';
+    + (kev ? '\n  KEV, CISA known-exploited' : '') + '\nClick to open the CVE explorer';
   return (
     <button data-norow onClick={onOpen} title={title}
       style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56, cursor: 'pointer',
@@ -404,7 +404,7 @@ function NotesEditor({ engId, node, onChanged }: {
       <textarea data-nogreek value={draft}
         onChange={e => { setDraft(e.target.value); if (status !== 'idle') setStatus('idle'); }}
         onBlur={save}
-        placeholder="Operator notes for this host — type here; saved when you click away."
+        placeholder="Operator notes for this host. Type here; saved when you click away."
         style={{ width: '100%', minHeight: 260, resize: 'vertical', boxSizing: 'border-box',
           border: '1px solid var(--border)', borderRadius: 8, padding: '12px 14px',
           background: 'var(--bg-surface)', color: 'var(--text-primary)', fontSize: 13,
@@ -412,9 +412,9 @@ function NotesEditor({ engId, node, onChanged }: {
       <div style={{ fontSize: 11, minHeight: 14, textAlign: 'right',
         color: status === 'error' ? 'var(--danger, #c0392b)' : 'var(--text-muted)' }}>
         {status === 'saving' ? 'Saving…'
-          : status === 'error' ? 'Save failed — your edit is kept; click away to retry'
+          : status === 'error' ? 'Save failed; your edit is kept, click away to retry'
           : status === 'saved' ? 'Saved'
-          : dirty ? 'Unsaved — click away to save' : ''}
+          : dirty ? 'Unsaved. Click away to save' : ''}
       </div>
     </div>
   );
@@ -544,13 +544,13 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
           <div style={{ flex: '0 0 auto', display: 'flex', alignItems: 'flex-start', gap: 8 }}>
             {onInfo && (
               <button onClick={() => onInfo(node, 'title')} aria-label="Edit host"
-                title="Edit host — title, server, scheme/status, site type, technology, CVE, finding, note"
+                title="Edit host: title, server, scheme/status, site type, technology, CVE, finding, note"
                 style={{ height: 30, padding: '0 12px', borderRadius: 7, cursor: 'pointer', display: 'flex',
                   alignItems: 'center', gap: 5, fontFamily: MONO, fontSize: 'var(--text-xs)',
                   background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>Edit</button>
             )}
             <button onClick={() => { onDrop?.(); }} aria-label="Drop host"
-              title="Drop this host — moves it to the eliminated bucket (re-includable later)"
+              title="Drop this host. Moves it to the eliminated bucket (re-includable later)"
               style={{ height: 30, padding: '0 10px', borderRadius: 7, cursor: 'pointer', display: 'flex',
                 alignItems: 'center', gap: 5, fontFamily: MONO, fontSize: 'var(--text-xs)',
                 background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>Drop</button>
@@ -695,7 +695,7 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
     );
   }
   const sorted = cvesSorted(cves);
-  const legend: [CveBand, string][] = [['critical', 'Critical 9+'], ['high', 'High 7–8.9'], ['medium', 'Medium 4–6.9'], ['low', 'Low <4'], ['none', 'Ungraded']];
+  const legend: [CveBand, string][] = [['critical', 'Critical 9+'], ['high', 'High 7-8.9'], ['medium', 'Medium 4-6.9'], ['low', 'Low <4'], ['none', 'Ungraded']];
   return (
     <>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -728,7 +728,7 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
                   <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>CVSS base</dt>
                   <dd style={{ margin: 0, fontFamily: MONO }}>{v.cvss == null ? 'not graded' : `${v.cvss.toFixed(1)} · ${v.band}`}</dd>
                   <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Exploited</dt>
-                  <dd style={{ margin: 0 }}>{v.kev ? <span style={{ color: 'var(--red)' }}>Yes — CISA KEV</span> : (v.exploited ? 'Yes — exploited' : 'No known campaign')}</dd>
+                  <dd style={{ margin: 0 }}>{v.kev ? <span style={{ color: 'var(--red)' }}>Yes, CISA KEV</span> : (v.exploited ? 'Yes, exploited' : 'No known campaign')}</dd>
                   {v.category && (<>
                     <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Category</dt>
                     <dd style={{ margin: 0 }}>{v.category}</dd>
@@ -1100,8 +1100,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       const s = await seedFunnel(engId);
       setState(s);
       const scope = s.scope_enforced
-        ? ` — ${s.out_of_scope} out-of-scope excluded`
-        : ' (no scope set — all in scope)';
+        ? `, ${s.out_of_scope} out-of-scope excluded`
+        : ' (no scope set, all in scope)';
       const priv = s.private_ips ? ` · ${s.private_ips} private IP(s) excluded` : '';
       toast.success(`Seeded ${s.added} new host(s)/IP(s) from passive${scope}${priv}.`);
     } catch (e) { toast.error(`Seed failed: ${e instanceof Error ? e.message : String(e)}`); }
@@ -1201,7 +1201,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
     abortRef.current?.();
     abortRef.current = null;
     setRunning(null);
-    toast.info('Scan halted — progress so far kept.');
+    toast.info('Scan halted. Progress so far kept.');
     setTimeout(() => { load(); }, 600);   // give the server a moment to persist, then refresh
   }
 
@@ -1286,7 +1286,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       } else if (ev.type === 'done') {
         setState(ev as unknown as FunnelState);
         if (!seen) {
-          toast.info('No CVEs to grade yet — run Shodan first.');
+          toast.info('No CVEs to grade yet. Run Shodan first.');
         } else if (!dbBuilt) {
           toast.info(`Graded ${graded} of ${unique} from Shodan. Click "Build CVE DB" to grade all of them offline.`);
         } else {
@@ -1318,11 +1318,11 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         setState(ev as unknown as FunnelState);
         if (!hosts) {
           // No host carried a versioned product — a genuinely empty cohort, not a lookup miss.
-          toast.info('No fingerprinted versions yet — run Liveness/Fingerprint first so product versions are detected.');
+          toast.info('No fingerprinted versions yet. Run Liveness/Fingerprint first so product versions are detected.');
         } else if (!found) {
           // We DID look up N host(s)' versions and matched nothing. Don't blame the fingerprint;
           // on a large cohort the keyless CVE source may be rate-limiting.
-          toast.info(`Checked ${hosts} host(s); no CVEs matched their versions. On a large cohort the CVE source can rate-limit — set an NVD_API_KEY (or Build CVE DB) and retry.`);
+          toast.info(`Checked ${hosts} host(s); no CVEs matched their versions. On a large cohort the CVE source can rate-limit, so set an NVD_API_KEY (or Build CVE DB) and retry.`);
         } else {
           const bits = [`${found} version→CVE match(es) across ${hosts} host(s)`];
           if (only) bits[0] += ' (selected)';
@@ -1341,7 +1341,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
   function runBuildCveDb() {
     if (running) return;
     setRunning('cvedb');
-    const cveToastId = toast.info('Building CVE database — downloading the NVD mirror from GitHub…', { ttl: 0 });
+    const cveToastId = toast.info('Building CVE database. Downloading the NVD mirror from GitHub…', { ttl: 0 });
     let total = 0;
     abortRef.current = buildCveDb(ev => {
       if (ev.type === 'progress') {
@@ -1352,7 +1352,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         setCveDb(ev as unknown as CveDbStatus);
         updateToast(cveToastId, { kind: 'success', ttl: 7000, msg: typeof ev.count === 'number' && ev.count > 0
           ? `CVE database ready: ${(ev.count as number).toLocaleString()} CVEs. Run ▲ CVE severity.`
-          : 'CVE database build finished but is empty — check connectivity to github.com.' });
+          : 'CVE database build finished but is empty. Check connectivity to github.com.' });
         setRunning(null);
       } else if (ev.type === 'error') {
         updateToast(cveToastId, { kind: 'error', ttl: 7000, msg: `CVE database build failed: ${ev.error}` });
@@ -1469,8 +1469,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       }
       if (!aborted && ordered.length > 1) {
         const scope = only ? ` on ${only.length} selected host(s)` : '';
-        if (failures === 0) toast.success(`Enrich complete — ${ordered.length} actions${scope}.`);
-        else toast.info(`Enrich finished — ${ordered.length - failures}/${ordered.length} action(s) succeeded${scope}.`);
+        if (failures === 0) toast.success(`Enrich complete: ${ordered.length} actions${scope}.`);
+        else toast.info(`Enrich finished: ${ordered.length - failures}/${ordered.length} action(s) succeeded${scope}.`);
       }
     } finally {
       // Only clear the lock if this run still owns it — a Halt/switch that started a newer run
@@ -1664,7 +1664,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                 </button>
               ))}
               <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-xs)' }}>
-                UDP is slow — opt in only when needed. Privileged (sudo).
+                UDP is slow. Opt in only when needed. Privileged (sudo).
               </span>
             </div>
           )}
@@ -1708,7 +1708,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           </Button>
         ) : (
           <span style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: MONO }}>
-            Funnel complete — all stages run.
+            Funnel complete. All stages run.
           </span>
         )}
         <TbDiv />
@@ -1719,7 +1719,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           Re-seed
         </Button>
         <Button variant="secondary" size="sm" disabled={!!running} onClick={() => setShowAdd(true)}
-          title="Manually add a host or IP to this engagement — records it in the OSINT inventory and seeds it into the funnel at the Seed stage.">
+          title="Manually add a host or IP to this engagement. Records it in the OSINT inventory and seeds it into the funnel at the Seed stage.">
           + Add host
         </Button>
         <TbDiv />
@@ -1729,7 +1729,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         <div className={`enrich-split${running === 'enrich' ? ' is-running' : ''}`}>
           <button type="button" className="enrich-primary" disabled={!!running || enrichSel.size === 0}
             onClick={() => runEnrichSelected([...enrichSel])}
-            title="Run the ticked enrichment actions together, in one pass, on the selected hosts (or the whole alive cohort if none are checked). All passive — never contacts the target.">
+            title="Run the ticked enrichment actions together, in one pass, on the selected hosts (or the whole alive cohort if none are checked). All passive. Never contacts the target.">
             <span className="enrich-ico" aria-hidden="true"><EnrichIcon name="shodan" /></span>
             {running === 'enrich' ? 'Enriching…' : <>Enrich <span className="enrich-count">({enrichSel.size})</span></>}
           </button>
@@ -1763,8 +1763,8 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               </div>
               <button type="button" className="enrich-action" onClick={() => { setEnrichMenuOpen(false); runBuildCveDb(); }}
                 title={cveDb.built
-                  ? `Local CVE database: ${cveDb.count.toLocaleString()} CVEs${cveDb.years ? ` (${cveDb.years})` : ''}. Click to refresh from the NVD mirror on GitHub. CVE grading reads this offline — no live NVD calls.`
-                  : 'Build the local CVE database — downloads the NVD mirror from GitHub (~a few minutes, one time). CVE grading then works offline on any box.'}>
+                  ? `Local CVE database: ${cveDb.count.toLocaleString()} CVEs${cveDb.years ? ` (${cveDb.years})` : ''}. Click to refresh from the NVD mirror on GitHub. CVE grading reads this offline, with no live NVD calls.`
+                  : 'Build the local CVE database. Downloads the NVD mirror from GitHub (~a few minutes, one time). CVE grading then works offline on any box.'}>
                 <span className="enrich-g" aria-hidden="true"><EnrichIcon name="cvedb" /></span>
                 <span className="enrich-nm">{cveDb.built ? 'Rebuild CVE DB' : 'Build CVE DB'}</span>
                 <span className="enrich-ds">{cveDb.built ? `offline · ${cveDb.count.toLocaleString()} CVEs` : 'offline · one-time'}</span>
@@ -1776,7 +1776,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         {/* UTILITY — help + export, pushed right, quietest tier */}
         <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
           <Button variant="ghost" size="sm" onClick={() => setCodexOpen(true)}
-            title="Codex — the key to this table: what every column, colour and badge means, and how a host earns its Priority.">
+            title="Codex, the key to this table: what every column, colour and badge means, and how a host earns its Priority.">
             ☰ Codex
           </Button>
           {engId && (
@@ -1794,7 +1794,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               <a className="btn-secondary btn-sm" href={funnelCsvUrl(engId, xlsxScope)} style={{ textDecoration: 'none' }}
                 title="Download the chosen hosts as a CSV for Excel or Google Sheets">CSV</a>
               <a className="btn-secondary btn-sm" href={funnelXlsxUrl(engId, xlsxScope)} style={{ textDecoration: 'none' }}
-                title="Excel workbook with each gowitness screenshot embedded per row — self-contained and emailable">Excel</a>
+                title="Excel workbook with each gowitness screenshot embedded per row. Self-contained and emailable">Excel</a>
               <a className="btn-secondary btn-sm" href={funnelHtmlUrl(engId, xlsxScope)}
                 onClick={e => {
                   // Pass the operator's live theme accent so the export matches what they see.
@@ -1802,7 +1802,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                   if (acc) { e.preventDefault(); window.location.href = funnelHtmlUrl(engId, xlsxScope, false, acc); }
                 }}
                 style={{ textDecoration: 'none' }}
-                title="Self-contained interactive HTML page mirroring the Active table — sort, filter, expand, view screenshots offline, no app needed">HTML</a>
+                title="Self-contained interactive HTML page mirroring the Active table: sort, filter, expand, and view screenshots offline without the app">HTML</a>
             </div>
           )}
         </div>
@@ -1823,7 +1823,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
         {/* Halt — stop whatever active-tab scan is running; the backend keeps progress so far. */}
         {running && (
           <Button variant="secondary" size="sm" onClick={haltScan}
-            title="Stop the running scan now — hosts already probed are kept"
+            title="Stop the running scan now. Hosts already probed are kept"
             style={{ marginLeft: 4, color: 'var(--red)', borderColor: 'var(--red)', fontFamily: MONO }}>
             ■ Halt
           </Button>
@@ -1895,7 +1895,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               }}>
                 {canRerun && (
                   <button onClick={() => onRerun(s)}
-                    title={`Re-run ${STAGE_LABEL[s] ?? s} — re-test every host from the previous step; hosts it previously dropped get another chance, and hosts that already advanced are kept${isLoud ? ' (loud: re-scans)' : ''}${state?.pacing ? ` · ~est ${fmtDur(estSeconds(s) ?? 0)}` : ''}`}
+                    title={`Re-run ${STAGE_LABEL[s] ?? s}: re-test every host from the previous step; hosts it previously dropped get another chance, and hosts that already advanced are kept${isLoud ? ' (loud: re-scans)' : ''}${state?.pacing ? ` · ~est ${fmtDur(estSeconds(s) ?? 0)}` : ''}`}
                     aria-label={`Re-run ${STAGE_LABEL[s] ?? s}`}
                     style={{ position: 'absolute', top: 4, right: 4, width: 18, height: 18, padding: 0,
                       lineHeight: '16px', textAlign: 'center', fontSize: 'var(--text-base)', cursor: 'pointer',
@@ -1959,7 +1959,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               <Button key={s} variant="secondary" size="sm" disabled={!!running}
                 className={running === s && runningHosts ? 'btn-running' : undefined}
                 onClick={() => runStepOnSelected(s)}
-                title={`Re-run ${STAGE_LABEL[s]} on just the ${pickedCount} selected host(s) — re-probes them in place. Hosts already past this step are refreshed; a host still waiting for it advances. The rest of the cohort is untouched.`}>
+                title={`Re-run ${STAGE_LABEL[s]} on just the ${pickedCount} selected host(s): re-probes them in place. Hosts already past this step are refreshed; a host still waiting for it advances. The rest of the cohort is untouched.`}>
                 {running === s && runningHosts ? `Running ${STAGE_LABEL[s]}…` : `↻ ${STAGE_LABEL[s]}`}
               </Button>
             ))}
@@ -1967,7 +1967,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           <Button variant="secondary" size="sm" disabled={!!running}
             onClick={() => dropMany(visibleAlive.filter(n => n.selected).map(n => n.value))}
             style={{ marginLeft: 'auto' }}
-            title={`Drop the ${pickedCount} selected host(s) — moves them to the eliminated bucket (re-includable later)`}>
+            title={`Drop the ${pickedCount} selected host(s). Moves them to the eliminated bucket (re-includable later)`}>
             Drop{pickedCount > 1 ? ` (${pickedCount})` : ''}
           </Button>
           <Button variant="secondary" size="sm" disabled={!!running}
@@ -2010,7 +2010,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                 <th style={{ padding: '4px 4px 4px 8px', width: 24,
                   position: 'sticky', top: 0, zIndex: 3,
                   background: 'var(--bg-black)', boxShadow: 'inset 0 -1px 0 var(--border)' }}
-                  title="Select hosts — promotes them and targets them for the run-step bar. Toggle all.">
+                  title="Select hosts. Promotes them and targets them for the run-step bar. Toggle all.">
                   <input type="checkbox" aria-label="Select all hosts"
                     ref={el => { if (el) el.indeterminate = !allStepSel && someStepSel; }}
                     checked={allStepSel}
@@ -2022,12 +2022,12 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                 {th('Title / Server', 'title')}
                 {th('Type')}
                 {th('Priority', 'priority',
-                  'Priority — EASM score 0–100 (role, login panels, banners, TLS, headers…). '
+                  'Priority: EASM score 0-100 (role, login panels, banners, TLS, headers…). '
                   + 'Informational ranking; check a host (left) to promote it. Computed at the Fingerprint stage.')}
                 {th('Findings', 'findings',
-                  'Findings — what the loud Deep stage discovered (nuclei matches + exposed paths).')}
+                  'Findings: what the loud Deep stage discovered (nuclei matches + exposed paths).')}
                 {th('CVEs', undefined,
-                  'Correlated CVEs — worst-severity colour, count, KEV bolt and the severity spread. '
+                  'Correlated CVEs: worst-severity colour, count, KEV bolt and the severity spread. '
                   + 'Click to open the host dossier on its CVE explorer.')}
               </tr>
             </thead>
@@ -2067,7 +2067,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                     {open && members.map(m => (
                       <tr key={m.value} style={{ borderTop: '1px solid var(--border)', background: 'color-mix(in srgb, var(--text-primary) 3%, transparent)' }}>
                         <td colSpan={9} style={{ padding: '3px 8px 3px 26px', fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
-                          ↳ {m.value} — duplicate (same app as {n.value})
+                          ↳ {m.value}: duplicate (same app as {n.value})
                         </td>
                       </tr>
                     ))}
@@ -2096,7 +2096,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
               )}
             </tbody>
           </table>
-          {alive.length === 0 && <div className="empty-state">All hosts eliminated — check the bucket below.</div>}
+          {alive.length === 0 && <div className="empty-state">All hosts eliminated. Check the bucket below.</div>}
           {alive.length > 0 && visibleAlive.length === 0 && filterActive && (
             <div className="empty-state">No hosts match “{hostFilter.trim()}”.</div>
           )}
@@ -2124,12 +2124,12 @@ export function ActiveFunnelPanel({ engagement }: Props) {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0 4px', flexWrap: 'wrap' }}>
               <Button variant="secondary" size="sm" disabled={elimSelValid.length === 0 || !!running}
                 onClick={() => reincludeMany(elimSelValid)}
-                title="Re-include the checked eliminated hosts — flips them back to active at the Seed stage">
+                title="Re-include the checked eliminated hosts. Flips them back to active at the Seed stage">
                 ↺ Re-include selected{elimSelValid.length ? ` (${elimSelValid.length})` : ''}
               </Button>
               <Button variant="secondary" size="sm" disabled={!!running}
                 onClick={() => reincludeMany(eliminated.map(n => n.value))}
-                title="Re-include every eliminated host — flips the whole bucket back to active">
+                title="Re-include every eliminated host. Flips the whole bucket back to active">
                 ↺ Re-include all ({eliminated.length})
               </Button>
             </div>
@@ -2162,7 +2162,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                         title={`Open ${hostUrl(n)} in a new tab`}>{n.value}</a>
                     </td>
                     <td style={{ padding: '3px 8px', color: 'var(--text-muted)', wordBreak: 'break-word' }}>
-                      {STAGE_LABEL[n.eliminated_stage ?? ''] ?? n.eliminated_stage} — {n.eliminated_reason}
+                      {STAGE_LABEL[n.eliminated_stage ?? ''] ?? n.eliminated_stage}: {n.eliminated_reason}
                     </td>
                     <td style={{ padding: '3px 8px', textAlign: 'right' }}>
                       <Button variant="secondary" size="sm" onClick={() => nodeAct(n.value, 'reinstate')}>re-include</Button>
@@ -2282,14 +2282,14 @@ function AddHostModal({ engId, onClose, onAdded }: {
     <Modal onClose={onClose} ariaLabel="Add host">
       <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', fontWeight: 600, marginBottom: 2 }}>Add host</div>
       <div style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 10 }}>
-        One host or IP per line — paste, drop a .txt file, or upload one. Added to the OSINT inventory
+        One host or IP per line: paste, drop a .txt file, or upload one. Added to the OSINT inventory
         and seeded into the funnel; out-of-scope entries are excluded.
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
         <input ref={fileRef} type="file" accept=".txt,.lst,.csv,text/plain" style={{ display: 'none' }}
           onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; loadFile(f); }} />
         <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()}
-          title="Load a .txt host list — its lines are added to the box below for review">⭱ Upload .txt</Button>
+          title="Load a .txt host list. Its lines are added to the box below for review">⭱ Upload .txt</Button>
         {fileNote && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: MONO }}>{fileNote}</span>}
       </div>
       <textarea data-nogreek
@@ -2390,18 +2390,18 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
   const swspan: CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--text-muted)', fontSize: 'var(--text-base)' };
 
   return (
-    <Modal onClose={onClose} ariaLabel="Codex — reading the Active table" maxWidth={820}
+    <Modal onClose={onClose} ariaLabel="Codex, reading the Active table" maxWidth={820}
       scroll padding="22px 26px 26px">
       <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Codex</h3>
         <p style={{ margin: '0 0 16px', ...lead }}>
-          How to read the Active table — every column, colour and badge, and how a host earns its Priority.
+          How to read the Active table: every column, colour and badge, and how a host earns its Priority.
         </p>
 
-        <H4>Commands — exactly what each stage runs</H4>
+        <H4>Commands: exactly what each stage runs</H4>
         <p style={{ margin: '0 0 8px', ...lead }}>
           The precise tool + flags each stage fires, for the selected stealth profile. Rendered from
           the live code, so this is what actually executes. The liveness pre-filter changes with the
-          profile — stealthy profiles dead-skip <b>passively</b> via Shodan InternetDB (no scan);
+          profile: stealthy profiles dead-skip <b>passively</b> via Shodan InternetDB (no scan);
           louder profiles use a fast nmap connect scan.
         </p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, margin: '0 0 10px' }}>
@@ -2438,55 +2438,55 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
           {!cmds && <p style={{ margin: 0, ...lead }}>Loading commands…</p>}
         </div>
 
-        <H4>Scan — per-host, on-demand</H4>
+        <H4>Scan: per-host, on-demand</H4>
         <p style={{ margin: '0 0 8px', ...lead }}>
-          Hit <b>Scan</b> on any host row to drop down ready-to-run commands for just that host —{' '}
+          Hit <b>Scan</b> on any host row to drop down ready-to-run commands for just that host:{' '}
           <b>nuclei</b>, <b>ffuf</b>, <b>feroxbuster</b>, <b>nikto</b> and <b>nmap</b>, plus a
           tech-based tool when the stack calls for it (e.g. <b>wpscan</b> on WordPress). Each command
           is editable and streams its output inline. Unlike the cohort <b>Ports</b> / <b>Deep</b>{' '}
-          stages — which scan every promoted survivor as a batch — the Scan panel aims the same tools
+          stages (which scan every promoted survivor as a batch), the Scan panel aims the same tools
           at one host, by hand, whenever you want.
         </p>
         <dl style={dl}>
           <Row term="✦ AI">Rewrites a single command tailored to this host's stack, ports and CVEs. Every AI suggestion is scope-checked and lint-flagged before it appears.</Row>
-          <Row term="Guardrails">Runs through the same executor as the Command tab — engagement scope, the sudo prompt for privileged scans, and a rotating browser User-Agent all apply.</Row>
+          <Row term="Guardrails">Runs through the same executor as the Command tab: engagement scope, the sudo prompt for privileged scans, and a rotating browser User-Agent all apply.</Row>
         </dl>
 
         <H4>Columns</H4>
         <dl style={dl}>
           <Row term="Host / IP">The hostname (links out) with its resolved IP. The picture icon opens the screenshot; ×N marks a cluster of duplicate hosts served once.</Row>
           <Row term="Stage">Furthest step the host passed in the recon funnel (see the pipeline below).</Row>
-          <Row term="Status">The HTTP response — scheme + status code, colour-coded.</Row>
+          <Row term="Status">The HTTP response: scheme + status code, colour-coded.</Row>
           <Row term="Owner">The AS org announcing the route, with an On-Prem / Cloud tag.</Row>
           <Row term="Title / Server / Tech">Page title, Server banner and tech; the shodan row adds passive ports / CVEs.</Row>
-          <Row term="Type">Site type — your pick, or Hannibal's ✦ AI suggestion.</Row>
-          <Row term="Priority">The 0–100 EASM score and its bar. Higher = more worth your attention.</Row>
+          <Row term="Type">Site type: your pick, or Hannibal's ✦ AI suggestion.</Row>
+          <Row term="Priority">The 0-100 EASM score and its bar. Higher = more worth your attention.</Row>
           <Row term="Find">◆ count of findings from per-host Scan panel runs (nuclei + exposed paths + content hits).</Row>
-          <Row term="Select">The leftmost checkbox. Check a host to promote it — it counts in Selected, is included in Selected-scope exports, passes the Select stage, and is the target for the run-step bar. Shift-click to select a range.</Row>
+          <Row term="Select">The leftmost checkbox. Check a host to promote it: it counts in Selected, is included in Selected-scope exports, passes the Select stage, and is the target for the run-step bar. Shift-click to select a range.</Row>
         </dl>
 
-        <H4>Priority — how the 0–100 score is built</H4>
+        <H4>Priority: how the 0-100 score is built</H4>
         <p style={{ margin: '0 0 8px', ...lead }}>
           An explainable EASM model: points are ADDED for exposure and sensitivity signals. Hover a score for its exact breakdown.
         </p>
         <dl style={dl}>
           <Row term="Role">Admin, auth, API, staging / dev, remote access, or exposed cloud storage.</Row>
           <Row term="Login panel">A sign-in surface is present.</Row>
-          <Row term="Status codes">Telling responses — 403 forbidden, 5xx errors.</Row>
+          <Row term="Status codes">Telling responses: 403 forbidden, 5xx errors.</Row>
           <Row term="Banner">A version-disclosing Server banner.</Row>
           <Row term="Unshielded">No WAF / CDN in front of the origin.</Row>
           <Row term="TLS">Expired, self-signed, or obsolete (TLS 1.0 / 1.1).</Row>
           <Row term="Headers">Missing security headers.</Row>
         </dl>
 
-        <H4>Stage — the funnel pipeline</H4>
+        <H4>Stage: the funnel pipeline</H4>
         <dl style={dl}>
           <Row term="Seed">Discovered by passive recon.</Row>
           <Row term="Resolve">DNS resolves (dead names dropped).</Row>
           <Row term="Liveness">Answers on HTTP/S across a wide web-port set (non-web dropped); each responding port becomes a sub-row.</Row>
           <Row term="Visual">Screenshot + tech (parked / empty may be dropped).</Row>
           <Row term="Fingerprint">TLS / headers / tech, and the Priority score is assigned.</Row>
-          <Row term="Select">Hand-pick the hosts worth a closer look — the funnel's last step. Loud scanning is then per-host in the Scan panel.</Row>
+          <Row term="Select">Hand-pick the hosts worth a closer look, the funnel's last step. Loud scanning is then per-host in the Scan panel.</Row>
         </dl>
 
         <H4>Colours &amp; badges</H4>
@@ -2498,12 +2498,12 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
         </div>
         <p style={{ margin: '8px 0 4px', ...lead }}>
           The shodan row's CVE badge is coloured by the worst CVSS (red ≥7, amber ≥4). Run <b>▲ CVE severity</b> to grade every
-          CVE — the full per-CVE severity, exploit class and CISA-KEV flag appear in the exported HTML report.
+          CVE. The full per-CVE severity, exploit class and CISA-KEV flag appear in the exported HTML report.
         </p>
         <dl style={{ ...dl, marginTop: 10 }}>
-          <Row term={<Chip label="On-Prem" color="var(--green)" />}>The org routes its own space — often a better target.</Row>
+          <Row term={<Chip label="On-Prem" color="var(--green)" />}>The org routes its own space, often a better target.</Row>
           <Row term={<Chip label="Cloud" />}>Hosted or behind a CDN.</Row>
-          <Row term="Priority bar">Fills in proportion to the 0–100 score.</Row>
+          <Row term="Priority bar">Fills in proportion to the 0-100 score.</Row>
           <Row term="◆ N">Findings gathered from per-host Scan panel runs.</Row>
           <Row term="✦ type">Hannibal's AI site-type guess (bright = applied &amp; nudged Priority; dim = low-confidence suggestion). Your pick always wins.</Row>
         </dl>
@@ -2511,8 +2511,8 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
         <H4>Getting around</H4>
         <p style={{ margin: 0, ...lead }}>
           Sort by any column header. Hover a Priority score for its point breakdown, or a truncated cell for the full value.
-          Check hosts (leftmost box) to select them, then <b>Scan</b> them per-host. Export the table (CSV / Excel / HTML) from the toolbar —
-          the HTML export carries this same Codex.
+          Check hosts (leftmost box) to select them, then <b>Scan</b> them per-host. Export the table (CSV / Excel / HTML) from the toolbar.
+          The HTML export carries this same Codex.
         </p>
     </Modal>
   );
@@ -2584,7 +2584,7 @@ function SiteTypeSelect({ value, onChange }: { value: string; onChange: (v: stri
 
   return (
     <select value={isCustom ? '__custom__' : value}
-      title="Manually set what kind of site this is — corrects a blank or mislabeled AI guess and nudges Priority."
+      title="Manually set what kind of site this is. Corrects a blank or mislabeled AI guess and nudges Priority."
       onChange={e => {
         const v = e.target.value;
         if (v === '__other__') { setDraft(isCustom ? value : ''); setEditing(true); }
@@ -2642,7 +2642,7 @@ function StatusCell({ n, onFields }: { n: FunnelNode; onFields: (v: string, f: N
 // CDN provider fronting the host (from the httpx probe). Blank when no CDN was detected.
 // A small accent dot marking a field the operator manually overrode (survives re-probes).
 function EditedDot() {
-  return <span title="Manually edited — survives stage re-runs"
+  return <span title="Manually edited; survives stage re-runs"
     style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--purple-bright)',
       display: 'inline-block', flex: '0 0 auto', cursor: 'default' }} />;
 }
@@ -2837,7 +2837,7 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
             <input style={inp} autoFocus placeholder="CVE-2021-26855" value={cveId} onChange={e => setCveId(e.target.value)} />
             <div style={{ display: 'flex', gap: 10 }}>
               <div style={{ flex: 1 }}>
-                <div style={lab}>CVSS (0–10)</div>
+                <div style={lab}>CVSS (0-10)</div>
                 <input style={inp} type="number" min="0" max="10" step="0.1" placeholder="9.8" value={cvss} onChange={e => setCvss(e.target.value)} />
               </div>
               <div style={{ flex: 1 }}>
@@ -2982,7 +2982,7 @@ function FindingsModal({ node, onClose }: { node: FunnelNode; onClose: () => voi
     <Modal onClose={onClose} ariaLabel={`Findings for ${node.value}`} maxWidth={720}
       scroll padding="22px 26px 26px">
       <h3 data-nogreek style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--red)', letterSpacing: '0.04em' }}>
-        ◆ Findings — {node.value}
+        ◆ Findings: {node.value}
       </h3>
       <p data-nogreek style={{ margin: '0 0 16px', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
         {list.length} finding{list.length === 1 ? '' : 's'} from Deep, per-host scans, Shodan &amp; version→CVE correlation.
@@ -3014,7 +3014,7 @@ function FindingsModal({ node, onClose }: { node: FunnelNode; onClose: () => voi
 // -rl/-t stay in the text box). Keyed by the command's `tool`.
 const SCAN_SWITCHES: Record<string, { flag: string; label: string; hint: string }[]> = {
   nuclei: [
-    { flag: '-silent', label: 'silent', hint: 'results only — no banner/progress' },
+    { flag: '-silent', label: 'silent', hint: 'results only, no banner/progress' },
     { flag: '-nc', label: 'no-color', hint: 'disable ANSI colour' },
     { flag: '-duc', label: 'no-update', hint: 'skip the template update check' },
     { flag: '-jsonl', label: 'jsonl', hint: 'JSON-lines output (parseable)' },
@@ -3093,11 +3093,11 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
 
   // Priority breakdown → native multi-line tooltip (like the funnel-rail tooltips).
   const priorityTitle = !scored
-    ? 'Not scored yet — priority is computed at the Fingerprint stage.'
+    ? 'Not scored yet. Priority is computed at the Fingerprint stage.'
     : [
-        `${n.value} — ${n.score}/100`,
+        `${n.value}: ${n.score}/100`,
         ...(n.score_breakdown ?? []).map(b => `+${b.points} ${b.desc}`),
-        'Informational — check the host (leftmost box) to promote it.',
+        'Informational: check the host (leftmost box) to promote it.',
       ].join('\n');
 
   return (
@@ -3121,7 +3121,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
           onClick={e => onStepSelect?.(n.value, (e.currentTarget as HTMLInputElement).checked, e.shiftKey)}
           onChange={() => { /* state handled in onClick */ }}
           aria-label={`Select ${n.value}`}
-          title="Select this host — promotes it (counts in Selected, included in Selected-scope exports, passes the Select stage) and targets it for the run-step bar. Shift-click another row to select the range." />
+          title="Select this host. Promotes it (counts in Selected, included in Selected-scope exports, passes the Select stage) and targets it for the run-step bar. Shift-click another row to select the range." />
       </td>
       <td style={{ padding: '4px 8px', fontFamily: MONO, whiteSpace: 'nowrap' }}>
         <a className="af-hostlink" href={hostUrl(n)} target="_blank" rel="noopener noreferrer"
@@ -3149,7 +3149,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
         )}
         {clusterCount > 0 && onToggleCluster && (
           <button onClick={onToggleCluster}
-            title={`${clusterCount} duplicate host(s) serving the same app — scanned once. Click to ${clusterOpen ? 'hide' : 'show'}.`}
+            title={`${clusterCount} duplicate host(s) serving the same app, scanned once. Click to ${clusterOpen ? 'hide' : 'show'}.`}
             style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)', cursor: 'pointer',
               background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 999,
               color: 'var(--text-secondary)' }}>
@@ -3157,7 +3157,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
           </button>
         )}
         {(n.ports?.length ?? 0) > 1 && (
-          <span title={`Answers on ${n.ports!.length} web ports: ${n.ports!.map(p => p.port).join(', ')} — each shown as a sub-row below`}
+          <span title={`Answers on ${n.ports!.length} web ports: ${n.ports!.map(p => p.port).join(', ')}. Each shown as a sub-row below`}
             style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)',
               background: 'color-mix(in srgb, var(--purple-bright) 14%, transparent)',
               border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)',
@@ -3204,8 +3204,8 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
       <td style={{ padding: '4px 8px', whiteSpace: 'nowrap' }}>
         <SiteTypeSelect value={n.operator_type ?? ''} onChange={v => onType(n.value, v)} />
         {n.ai_type && !(n.operator_type ?? '').trim() && (
-          <div title={`Hannibal's auto-classification — ${Math.round(n.ai_type.confidence * 100)}% confident.`
-            + (n.ai_type.applied ? ' Applied: nudges Priority.' : ' Below the confidence bar — a suggestion only.')
+          <div title={`Hannibal's auto-classification: ${Math.round(n.ai_type.confidence * 100)}% confident.`
+            + (n.ai_type.applied ? ' Applied: nudges Priority.' : ' Below the confidence bar, a suggestion only.')
             + ' Pick a type above to override.'}
             style={{ marginTop: 4, fontFamily: MONO, fontSize: 'var(--text-xs)', display: 'flex', alignItems: 'center',
               gap: 5, cursor: 'default', color: n.ai_type.applied ? 'var(--purple-bright)' : 'var(--text-muted)' }}>
@@ -3267,7 +3267,7 @@ function ScanSummary({ summary, onJump }: { summary: Record<string, string[]>; o
           const isOpen = open === id;
           return (
             <button key={id} onClick={() => setOpen(isOpen ? '' : (has ? id : ''))} disabled={!has}
-              title={has ? `${hosts.length} host(s) scanned with ${label} — click for the list` : `no ${label} scans yet`}
+              title={has ? `${hosts.length} host(s) scanned with ${label}. Click for the list` : `no ${label} scans yet`}
               style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
                 padding: '8px 4px', borderRadius: 7, cursor: has ? 'pointer' : 'default',
                 background: isOpen ? `color-mix(in srgb, ${cc} 12%, var(--bg-surface))` : 'var(--bg-surface)',
@@ -3621,7 +3621,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
               <>
                 {(SCAN_SWITCHES[active.tool]?.length ?? 0) > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                    <span data-nogreek title="Toggle a flag on/off — it's added to or removed from the command below"
+                    <span data-nogreek title="Toggle a flag on/off. It's added to or removed from the command below"
                       style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
                         letterSpacing: '0.07em', color: 'var(--text-muted)', marginRight: 2 }}>switches</span>
                     {SCAN_SWITCHES[active.tool].map(sw => {
@@ -3629,7 +3629,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
                       return (
                         <button key={sw.flag} data-nogreek disabled={aRunning}
                           onClick={() => setValues(prev => new Map(prev).set(aKey, scanToggleFlag(aVal, sw.flag)))}
-                          title={`${sw.flag} — ${sw.hint}`}
+                          title={`${sw.flag}: ${sw.hint}`}
                           style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.02em',
                             cursor: aRunning ? 'not-allowed' : 'pointer', padding: '2px 9px', borderRadius: 999,
                             color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',

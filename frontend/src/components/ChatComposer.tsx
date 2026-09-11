@@ -225,12 +225,12 @@ export function ChatComposer({
         </div>
         {!compact && mode === 'advise' && (
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            Describe your situation — foothold, open ports, goal.
+            Describe your situation: foothold, open ports, goal.
           </span>
         )}
         {!compact && mode === 'research' && (
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            Ask a question — searches the web, answers with cited sources.
+            Ask a question: searches the web, answers with cited sources.
           </span>
         )}
         {/* Model + context meter — which LLM is answering, and how full the
@@ -242,8 +242,8 @@ export function ChatComposer({
           const win = contextWindowFor(llm.model);   // null = window unknown → show tokens only, no bar
           const pct = win ? Math.min(100, Math.round((tok / win) * 100)) : 0;
           const title = win
-            ? `LLM: ${llm.provider} · ${llm.model} — ~${fmtTokens(tok)} of ${fmtTokens(win)} context tokens`
-            : `LLM: ${llm.provider} · ${llm.model} — ~${fmtTokens(tok)} tokens (context window unknown)`;
+            ? `LLM: ${llm.provider} · ${llm.model}, ~${fmtTokens(tok)} of ${fmtTokens(win)} context tokens`
+            : `LLM: ${llm.provider} · ${llm.model}, ~${fmtTokens(tok)} tokens (context window unknown)`;
           return (
             <span title={title} style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
               <span style={{ color: 'var(--purple-bright)' }}>◈</span>
@@ -305,7 +305,7 @@ export function ChatComposer({
           borderTopLeftRadius: 'var(--radius-sm)', borderTopRightRadius: 'var(--radius-sm)',
         }}>
           <span aria-hidden="true">⟳</span>
-          <span>Reconnecting to the backend — you can keep drafting; orders send once it's back.</span>
+          <span>Reconnecting to the backend. You can keep drafting; orders send once it's back.</span>
         </div>
       )}
 

@@ -140,7 +140,7 @@ def update_engagement(engagement_id: str, req: UpdateEngagementRequest):
         if req.expected_updated_at is not None and req.expected_updated_at != row_dict["updated_at"]:
             raise HTTPException(
                 status_code=409,
-                detail="This engagement changed since you opened it — reload and reapply your edit.",
+                detail="This engagement changed since you opened it. Reload and reapply your edit.",
             )
         scope_data = json.loads(row_dict["scope_json"])
 

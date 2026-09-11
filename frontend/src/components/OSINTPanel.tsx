@@ -273,7 +273,7 @@ export function OSINTPanel({ engagement }: Props) {
     setShotsLoading(true); setShotsError(null);
     try {
       const r = await captureScreenshots(engagement.id, target.trim());
-      if (!r.installed) setShotsError('gowitness not installed — run: sudo apt install gowitness');
+      if (!r.installed) setShotsError('gowitness not installed. Run: sudo apt install gowitness');
       else if (r.error) setShotsError(r.error);
       else if (!r.count) setShotsError('No screenshots captured (no reachable web endpoints?).');
       const list = await fetchScreenshots(engagement.id);
@@ -349,7 +349,7 @@ export function OSINTPanel({ engagement }: Props) {
         updateSlot(sid, { running: false, completed: true, runId: typeof event.run_id === 'number' ? event.run_id as number : null });
         setStop(sid, null);
         chime('scan');
-        toast.success(`OSINT scan complete — ${event.total_checks} checks on ${tgt}`);
+        toast.success(`OSINT scan complete. ${event.total_checks} checks on ${tgt}`);
         bumpBadge('osint');  // tab badge clears when the OSINT tab is viewed
         // The run's findings are persisted server-side just after 'done'; give it a beat, then diff.
         setTimeout(() => {
@@ -558,7 +558,7 @@ export function OSINTPanel({ engagement }: Props) {
             (same place Codex sits on the Active tab), shown for the passive-scan RECON view. */}
         {tab === 'recon' && (
           <Button variant="ghost" size="sm" onClick={() => setCodexOpen(true)}
-            title="Codex — exactly what the passive scan runs: every tool, its command/flags and what each option does."
+            title="Codex: exactly what the passive scan runs. Every tool, its command/flags and what each option does."
             style={{ marginLeft: 'auto', alignSelf: 'center' }}>
             ☰ Codex
           </Button>
@@ -583,7 +583,7 @@ export function OSINTPanel({ engagement }: Props) {
     if (!diff.has_previous) {
       return (
         <div style={{ ...SECTION, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          First recorded scan of {diff.target} — re-run later to see what changed.
+          First recorded scan of {diff.target}. Re-run later to see what changed.
         </div>
       );
     }
@@ -683,7 +683,7 @@ export function OSINTPanel({ engagement }: Props) {
           </>
         )}
         {!shots.length && !shotsLoading && !shotsError && (
-          <div className="empty-state">No screenshots yet — capture some above.</div>
+          <div className="empty-state">No screenshots yet. Capture some above.</div>
         )}
 
         {lightbox && (
@@ -718,7 +718,7 @@ export function OSINTPanel({ engagement }: Props) {
         <div style={LABEL}>OSINT CONFIGURATION</div>
         <input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com, IP, or +1 555 123 4567 (phone)" disabled={running} style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginBottom: 'var(--space-2)' }}>
-          No target contact — uses crt.sh, HackerTarget APIs, public DNS only. Active recon is the next step in the chain — run it from the ACTIVE tab.
+          No target contact: uses crt.sh, HackerTarget APIs, public DNS only. Active recon is the next step in the chain. Run it from the ACTIVE tab.
         </div>
         {/* SCAN OPTIONS — dark-web / amass / theHarvester sources, grouped so they read as one
             "how to scan" set instead of loose rows between the target and the run button. */}
@@ -744,8 +744,8 @@ export function OSINTPanel({ engagement }: Props) {
           style={{ marginBottom: 'var(--space-2-5)' }}
           label="Run amass subdomain enum"
           description={amass
-            ? <span style={{ color: 'var(--yellow)' }}>Much slower — amass can add many minutes and occasionally hangs. The other subdomain sources run either way.</span>
-            : 'Off by default — extra subdomain coverage at the cost of a much longer scan.'}
+            ? <span style={{ color: 'var(--yellow)' }}>Much slower. Amass can add many minutes and occasionally hangs. The other subdomain sources run either way.</span>
+            : 'Off by default. Extra subdomain coverage at the cost of a much longer scan.'}
         />
 
         {/* AI-Recon toggle — LLM-driven web search for subs/creds/people */}
@@ -764,7 +764,7 @@ export function OSINTPanel({ engagement }: Props) {
                 disabled={running}
                 onChange={v => { setUseSerpapi(v); try { localStorage.setItem('redteam.osint.useSerpapi', v ? '1' : '0'); } catch { /* ignore */ } }}
                 style={{ marginTop: 'var(--space-1)', marginLeft: 'var(--space-6)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}
-                label={<>Use SerpAPI <span style={{ opacity: 0.7 }}>(if configured — unchecked = DDG only)</span></>}
+                label={<>Use SerpAPI <span style={{ opacity: 0.7 }}>(if configured, unchecked = DDG only)</span></>}
               />
             )}
             {aiRecon && (
@@ -774,7 +774,7 @@ export function OSINTPanel({ engagement }: Props) {
                   fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
                 }}
               >
-                <span>Company name <span style={{ opacity: 0.7 }}>(optional — for LinkedIn / job-board people searches)</span></span>
+                <span>Company name <span style={{ opacity: 0.7 }}>(optional, for LinkedIn / job-board people searches)</span></span>
                 <input
                   type="text"
                   value={companyName}
@@ -896,7 +896,7 @@ export function OSINTPanel({ engagement }: Props) {
       {/* Post-scan breach check — pick which discovered emails to query + match mode */}
       {completed && foundEmails.length > 0 && (apiStatus.dehashed || apiStatus.hibp) && (
         <div style={SECTION}>
-          <div style={LABEL}>⚠ BREACH CHECK — {foundEmails.length} EMAIL(S) FOUND</div>
+          <div style={LABEL}>⚠ BREACH CHECK: {foundEmails.length} EMAIL(S) FOUND</div>
 
           <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', marginBottom: 'var(--space-2)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)' }}>
             <span style={{ color: 'var(--text-muted)' }}>Match:</span>
@@ -913,7 +913,7 @@ export function OSINTPanel({ engagement }: Props) {
             {(['dehashed', 'hibp'] as const).map(p => {
               const ok = !!apiStatus[p]; const noWildcard = p === 'hibp' && breachMatch === 'name';
               return (
-                <label key={p} title={!ok ? `Add a ${p} key in Settings` : (noWildcard ? 'HIBP needs a full email — use Exact' : '')}
+                <label key={p} title={!ok ? `Add a ${p} key in Settings` : (noWildcard ? 'HIBP needs a full email. Use Exact' : '')}
                   style={{ display: 'flex', gap: 'var(--space-1-5)', alignItems: 'center', color: ok && !noWildcard ? 'var(--text-secondary)' : 'var(--border)', cursor: ok && !noWildcard ? 'pointer' : 'not-allowed' }}>
                   <input type="checkbox" disabled={!ok || noWildcard} checked={breachProviders.has(p) && ok && !noWildcard}
                     onChange={e => setBreachProviders(s => { const n = new Set(s); e.target.checked ? n.add(p) : n.delete(p); return n; })} style={{ width: 'auto' }} />
@@ -1034,14 +1034,14 @@ export function OSINTPanel({ engagement }: Props) {
           <div style={{ margin: 'var(--space-2) 0 0', paddingLeft: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               <input type="radio" name="dorkEngine" checked={dorkEngine === 'serpapi'} onChange={() => setDorkEngine('serpapi')} style={{ width: 'auto', marginTop: 'var(--space-0-5)' }} />
-              <span><b>SerpAPI + AI</b> — real Google SERPs (faithful operators), AI relevance filter. <span style={{ color: 'var(--text-muted)' }}>Paid per query.</span>
+              <span><b>SerpAPI + AI</b>: real Google SERPs (faithful operators), AI relevance filter. <span style={{ color: 'var(--text-muted)' }}>Paid per query.</span>
                 {' '}{apiStatus.serpapi
                   ? <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--green)' }}>✓ Key</span>
                   : <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--yellow)' }} title="Add a SerpAPI key in Tools → APIs to enable, or use AI only">Needs key</span>}</span>
             </label>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               <input type="radio" name="dorkEngine" checked={dorkEngine === 'claude_code'} onChange={() => setDorkEngine('claude_code')} style={{ width: 'auto', marginTop: 'var(--space-0-5)' }} />
-              <span><b>AI only</b> — an AI assistant searches &amp; filters. <span style={{ color: 'var(--text-muted)' }}>No API cost (uses subscription); weaker on strict operators; capped at 25 queries.</span></span>
+              <span><b>AI only</b>: an AI assistant searches &amp; filters. <span style={{ color: 'var(--text-muted)' }}>No API cost (uses subscription); weaker on strict operators; capped at 25 queries.</span></span>
             </label>
           </div>
         )}
@@ -1083,7 +1083,7 @@ export function OSINTPanel({ engagement }: Props) {
             return (
               <Button variant="primary" style={{ fontSize: 'var(--text-sm)' }}
                 disabled={dorkRunLoading || dorkPicked.size === 0 || serpapiMissingKey}
-                title={serpapiMissingKey ? 'SerpAPI key not configured — add one in Tools → APIs, or switch to "AI only".' : undefined}
+                title={serpapiMissingKey ? 'SerpAPI key not configured. Add one in Tools → APIs, or switch to "AI only".' : undefined}
                 onClick={executeDorks}>
                 {dorkRunLoading
                   ? (dorkEngine === 'claude_code' ? 'Searching via AI…' : 'Running…')
@@ -1105,9 +1105,9 @@ export function OSINTPanel({ engagement }: Props) {
         )}
         {dorkAuto && (
           <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            {dorkPicked.size} of {dorks.length} dorks picked — tick the box on each card to choose which run.{' '}
+            {dorkPicked.size} of {dorks.length} dorks picked. Tick the box on each card to choose which run.{' '}
             {dorkEngine === 'claude_code'
-              ? `AI searches each (up to 25) — no API cost, shares your subscription rate limit.`
+              ? `AI searches each (up to 25): no API cost, shares your subscription rate limit.`
               : `SerpAPI bills per query.`}
           </div>
         )}
@@ -1116,7 +1116,7 @@ export function OSINTPanel({ engagement }: Props) {
           <div style={{ ...SECTION, borderColor: 'var(--purple-dim)' }}>
             <div style={LABEL}>AI VERIFICATION</div>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
-              Hand the {confidentCount} confident hit{confidentCount === 1 ? '' : 's'} to an AI assistant — it fetches off-site pages, judges what's genuinely high-value, and returns a to-verify shortlist.
+              Hand the {confidentCount} confident hit{confidentCount === 1 ? '' : 's'} to an AI assistant. It fetches off-site pages, judges what's genuinely high-value, and returns a to-verify shortlist.
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
               <input type="checkbox" checked={verifyActive} onChange={e => setVerifyActive(e.target.checked)} style={{ width: 'auto' }} />
@@ -1267,7 +1267,7 @@ export function OSINTPanel({ engagement }: Props) {
       </div>
       {r && (<>
         {dh && (
-          !dh.configured ? <InfoBox link={dh.manual_link} text="Dehashed not configured — search manually →" />
+          !dh.configured ? <InfoBox link={dh.manual_link} text="Dehashed not configured. Search manually →" />
           : dh.error ? <Alert tone="error">Dehashed error: {dh.error}</Alert>
           : (
             <div data-nogreek style={SECTION}>
@@ -1306,7 +1306,7 @@ export function OSINTPanel({ engagement }: Props) {
           )
         )}
         {hibpData && (
-          !hibpData.configured ? <InfoBox link={hibpData.manual_link} text="HIBP not configured — search manually →" />
+          !hibpData.configured ? <InfoBox link={hibpData.manual_link} text="HIBP not configured. Search manually →" />
           : hibpData.error ? <Alert tone="error">HIBP error: {hibpData.error}</Alert>
           : (
             <div data-nogreek style={SECTION}>
@@ -1861,7 +1861,7 @@ function MsftBlock({ d }: { d: Record<string, unknown> }) {
 // Passive-scan Codex — a static reference of exactly what the recon scan runs and what each
 // command does, grouped by when it fires. Styled to match the Active tab's Codex.
 const RECON_CODEX: { title: string; note?: string; rows: [string, string][] }[] = [
-  { title: 'Always — every scan', rows: [
+  { title: 'Always, every scan', rows: [
     ['whois <target>', 'Registrar, creation/expiry dates, registrant org and nameservers.'],
     ['DoH → A / AAAA / MX / NS / TXT / SOA / CAA', 'Core DNS footprint: addresses, mail exchangers, nameservers and policy records.'],
     ['crt.sh + passive sources → subdomains', 'Aggregate subdomains from certificate transparency and passive datasets.'],
@@ -1887,7 +1887,7 @@ const RECON_CODEX: { title: string; note?: string; rows: [string, string][] }[] 
     ['OTX indicators/domain/<domain>', 'URLs AlienVault OTX has observed for the domain.'],
   ] },
   { title: 'Opt-in', note: 'off unless you enable it', rows: [
-    ['amass enum -passive -d <domain>', 'Thorough passive subdomain enumeration — slow and memory-heavy.'],
+    ['amass enum -passive -d <domain>', 'Thorough passive subdomain enumeration. Slow and memory-heavy.'],
     ['ahmia dark-web search', 'Clearnet index of onion mentions: titles + URLs only, never fetched.'],
   ] },
   { title: 'Key-gated', note: 'only when the API key is set', rows: [
@@ -1900,14 +1900,14 @@ const RECON_CODEX: { title: string; note?: string; rows: [string, string][] }[] 
 function ReconCodexModal({ onClose }: { onClose: () => void }) {
   const lead: CSSProperties = { color: 'var(--text-secondary)', fontSize: 'var(--text-base)', lineHeight: 1.5 };
   return (
-    <Modal onClose={onClose} ariaLabel="Recon Codex — the passive scan" maxWidth={820}
+    <Modal onClose={onClose} ariaLabel="Recon Codex: the passive scan" maxWidth={820}
       scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
       <Button onClick={onClose} aria-label="Close Codex" variant="secondary" size="sm"
         style={{ position: 'absolute', top: 12, right: 14 }}>✕</Button>
         <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Recon Codex</h3>
         <p style={{ margin: '0 0 4px', ...lead }}>
           Exactly what the passive scan runs, in order. Passive means no packets to the target's own
-          infrastructure except plain DNS — everything else reads third-party datasets. Every command
+          infrastructure except plain DNS. Everything else reads third-party datasets. Every command
           is audited under the engagement.
         </p>
         {RECON_CODEX.map(sec => (
@@ -1915,7 +1915,7 @@ function ReconCodexModal({ onClose }: { onClose: () => void }) {
             <h4 style={{ margin: '18px 0 7px', fontSize: 'var(--text-xs)', letterSpacing: '0.07em', textTransform: 'uppercase',
               color: 'var(--purple-bright)', borderBottom: '1px solid var(--border)', paddingBottom: 4 }}>
               {sec.title}
-              {sec.note ? <span style={{ color: 'var(--text-muted)', textTransform: 'none', letterSpacing: 0 }}> — {sec.note}</span> : null}
+              {sec.note ? <span style={{ color: 'var(--text-muted)', textTransform: 'none', letterSpacing: 0 }}> · {sec.note}</span> : null}
             </h4>
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 16px' }}>
               {sec.rows.map(([cmd, desc]) => (

@@ -9,7 +9,7 @@ const ALLOWED_TYPES = new Set(['pentest', 'red_team']);
 
 const REQUIRED = [
   { key: 'sow_reference', label: 'SOW / contract reference', placeholder: 'SOW-2026-0142' },
-  { key: 'authorized_by', label: 'Authorized by (client signatory + date)', placeholder: 'Jane Client, CISO — 2026-06-01' },
+  { key: 'authorized_by', label: 'Authorized by (client signatory + date)', placeholder: 'Jane Client, CISO, 2026-06-01' },
   { key: 'roe_document', label: 'Rules-of-engagement document', placeholder: 'path or reference to signed RoE' },
 ] as const;
 

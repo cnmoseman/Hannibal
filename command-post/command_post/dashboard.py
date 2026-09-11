@@ -889,7 +889,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     </section>
     <section class="opcard">
       <h2>Deconfliction<button id="decon_dl" class="ghost" style="float:right" onclick="exportDecon()" title="Download the deconfliction map as CSV for the engagement report">Download CSV</button></h2>
-      <div class="decon-sub">Who&rsquo;s on what, per target &middot; collisions first &mdash; so nobody double-works a host.</div>
+      <div class="decon-sub">Who&rsquo;s on what, per target &middot; collisions first, so nobody double-works a host.</div>
       <div id="decon_list"><div class="opempty">Loading&hellip;</div></div>
     </section>
   </div>
@@ -1047,7 +1047,7 @@ function render(m){
   const gaps=(cov.unassigned_priority||[]).map(a=>{const c=SC[a.worst]||'var(--bronze)';
     return `<span class="covgap" style="border-color:${c}"><i style="background:${c}"></i>${esc(a.asset)} <b class="num">${n(a.count)}</b></span>`;}).join('');
   const covInner=(covRows||gaps)
-    ? `${covRows?`<div class="covlist">${covRows}</div>`:'<div class="muted">No operators assigned yet &mdash; assign work in the Operators tab.</div>'}`
+    ? `${covRows?`<div class="covlist">${covRows}</div>`:'<div class="muted">No operators assigned yet. Assign work in the Operators tab.</div>'}`
       +`${gaps?`<div class="covgaps"><div class="covgaps-h">${GK('Unassigned priority')}<span class="hint">critical &amp; high with no operator</span></div><div class="covgapwrap">${gaps}</div></div>`:''}`
     : '<span class="muted">No assignments yet, and no unassigned critical/high assets.</span>';
   const covPanel=`<div class="panel col-12">${H2('Coverage',covHint)}${covInner}</div>`;
@@ -1059,7 +1059,7 @@ function render(m){
   if(st==='TAMPERED'||(st==null&&ok===false)){
     iCls='bad';iIco='&#10007;';iLbl='Tamper detected';iSub='chain or mirror diverged';
   }else if(st==='LOCAL_ONLY'){
-    iCls='local';iIco='&#8943;';iLbl='Local only';iSub='mirror pending — not yet reconciled';
+    iCls='local';iIco='&#8943;';iLbl='Local only';iSub='mirror pending, not yet reconciled';
   }else if(st==='VERIFIED'){
     iCls='ok';iIco='&#10003;';iLbl='Chain verified';iSub='reconciled with off-box mirror';
   }else{ // no mirror configured: keyless self-consistency only — green is RESERVED for the
@@ -1298,7 +1298,7 @@ async function loadOperators(){
   const tb=document.getElementById('op_roster'), msg=document.getElementById('op_rmsg'); msg.textContent='';
   try{
     const {operators}=await opApi('GET','/admin/operators');
-    if(!operators.length){tb.innerHTML='<tr><td colspan="4" class="opempty">No operators yet &mdash; invite one above.</td></tr>';return;}
+    if(!operators.length){tb.innerHTML='<tr><td colspan="4" class="opempty">No operators yet. Invite one above.</td></tr>';return;}
     tb.innerHTML=operators.map(o=>{
       const chips=(o.engagements||[]).map(e=>`<span class="opchip">${esc(e)}</span>`).join('')||'<span class="opchip" style="opacity:.6">none</span>';
       const badge=`<span class="opbadge ${o.status==='revoked'?'revoked':'active'}">${esc(o.status)}</span>`;
@@ -1320,7 +1320,7 @@ async function opIssue(){
   document.getElementById('op_issue').disabled=true;
   try{
     const r=await opApi('POST','/admin/operators',{operator_id:op,engagements:engs});
-    m.className='opmsg ok';m.textContent='Token issued — copy it now, it is shown only once:';
+    m.className='opmsg ok';m.textContent='Token issued. Copy it now, it is shown only once:';
     tok.className='optoken show';tok.textContent=r.token;
     document.getElementById('op_id').value='';document.getElementById('op_engs').value='';
     loadOperators();
@@ -1422,7 +1422,7 @@ function renderAssets(){
   const q=(document.getElementById('asset_q').value||'').trim();
   const shown=ASSETS.filter(r=>_assetMatch(r,q));
   if(!shown.length){
-    tb.innerHTML='<tr><td colspan="7" class="opempty">'+(ASSETS.length?'No assets match.':'No assets yet &mdash; operators haven\'t pushed findings.')+'</td></tr>';
+    tb.innerHTML='<tr><td colspan="7" class="opempty">'+(ASSETS.length?'No assets match.':'No assets yet. Operators haven\'t pushed findings.')+'</td></tr>';
   }else{
     tb.innerHTML=shown.map(r=>{
       const on=ASSET_SEL.has(r.asset), bar=Math.max(4,Math.min(100,r.priority));
@@ -1793,14 +1793,14 @@ function auditOp(o){
   const run=ents.filter(e=>(e.event_type||'').toLowerCase()==='executed').length;
   const rows=ents.map(auditRow).join('')||'<tr><td colspan="7" class="opempty">No entries.</td></tr>';
   const chainWarn=tampered
-    ? `<div class="audit-op-warn"><b>Chain verification failed.</b> A stored entry was edited, reordered, or dropped &mdash; or the off-box mirror diverged (a wholesale rewrite or truncated tail). Preserve the store and investigate before trusting this operator&rsquo;s log.</div>`
+    ? `<div class="audit-op-warn"><b>Chain verification failed.</b> A stored entry was edited, reordered, or dropped, or else the off-box mirror diverged (a wholesale rewrite or truncated tail). Preserve the store and investigate before trusting this operator&rsquo;s log.</div>`
     : (local
       ? `<div class="audit-op-note"><b>Awaiting mirror reconciliation.</b> The chain is self-consistent, but its off-box copy is still pending or unreachable, so a wholesale rewrite cannot yet be ruled out.</div>`
       : '');
   const sigWarn=sig==='degraded'
-    ? `<div class="audit-op-warn"><b>Signature stripped.</b> This operator has signed a batch tip before, but the current chain tip carries no valid signature &mdash; an advance without signing, or a silently removed signature. Treat as suspicious until the operator re-signs.</div>`
+    ? `<div class="audit-op-warn"><b>Signature stripped.</b> This operator has signed a batch tip before, but the current chain tip carries no valid signature: an advance without signing, or a silently removed signature. Treat as suspicious until the operator re-signs.</div>`
     : (sig==='invalid'
-      ? `<div class="audit-op-warn"><b>Signature invalid.</b> A stored tip signature no longer verifies against the current chain tip &mdash; the signed content was altered, or the signature/key is corrupt. Preserve the store and investigate.</div>`
+      ? `<div class="audit-op-warn"><b>Signature invalid.</b> A stored tip signature no longer verifies against the current chain tip: the signed content was altered, or the signature/key is corrupt. Preserve the store and investigate.</div>`
       : '');
   const warn=chainWarn+sigWarn;
   const secAlarm=(tampered||sig==='invalid');

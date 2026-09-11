@@ -55,12 +55,12 @@ function CandidateRow({ c, onSeed }: { c: AttrCandidate; onSeed: (d: string) => 
       </div>
       {c.ai && (
         <div style={{ marginTop: 4, marginLeft: 4, display: 'flex', flexDirection: 'column', gap: 3 }}
-          title="AI judge verdict — the deciding call, researched on the live web from passive registry / CT / IP-intel sources. The deterministic rules are shown for comparison.">
+          title="AI judge verdict: the deciding call, researched on the live web from passive registry / CT / IP-intel sources. The deterministic rules are shown for comparison.">
           <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.5, color: 'var(--purple-bright)',
             display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap' }}>
             <span style={{ fontFamily: MONO, whiteSpace: 'nowrap' }}>✦ AI: {c.ai.verdict}</span>
             <span style={{ color: 'var(--text-muted)' }}>{Math.round((c.ai.confidence ?? 0) * 100)}%</span>
-            {c.ai.reason && <span style={{ color: 'var(--text-secondary)' }}>— {c.ai.reason}</span>}
+            {c.ai.reason && <span style={{ color: 'var(--text-secondary)' }}>· {c.ai.reason}</span>}
             {c.ai.rule_verdict && (
               <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
                 rules: {c.ai.rule_verdict.replace('_', ' ')}
@@ -131,7 +131,7 @@ function ClusterCard({ c }: { c: Cluster }) {
         ))}
         <span style={{ flex: 1 }} />
         <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}
-          title="Grouping confidence — how strongly these domains share infrastructure.">
+          title="Grouping confidence: how strongly these domains share infrastructure.">
           {pct}% match
         </span>
       </div>
@@ -157,7 +157,7 @@ function ClusterSection({ clusters }: { clusters: Cluster[] }) {
         Related clusters
       </label>
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: 6 }}>
-        Candidates that share infrastructure — they <b>look like one estate</b>. Grouping is for
+        Candidates that share infrastructure. They <b>look like one estate</b>. Grouping is for
         review only; nothing here has been added to scope.
       </div>
       <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '4px 10px' }}>
@@ -305,7 +305,7 @@ export function AttributionPanel({ engagement }: Props) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.6 }}>
         Turn a company name and/or a known domain into other domains they likely own, each
-        verified against its own registration. Output is <b>candidates for review</b> — it
+        verified against its own registration. Output is <b>candidates for review</b>. It
         never changes the engagement scope.
       </div>
 
@@ -316,7 +316,7 @@ export function AttributionPanel({ engagement }: Props) {
           style={{ width: '100%' }} />
       </div>
       <div>
-        <label style={labelStyle}>Seed domain(s) — one per line</label>
+        <label style={labelStyle}>Seed domain(s), one per line</label>
         <textarea value={seeds} onChange={e => setSeeds(e.target.value)} rows={2}
           placeholder="test.com" style={{ width: '100%' }} />
       </div>
@@ -341,7 +341,7 @@ export function AttributionPanel({ engagement }: Props) {
         </Button>
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
           fontSize: 'var(--text-sm)', color: useAi ? 'var(--purple-bright)' : 'var(--text-secondary)' }}
-          title="Turn the AI judge on to make it the PRIMARY verdict: an agent that researches each candidate on the live web (passive registry / Certificate Transparency / IP-intel sources — never the target itself) and decides. Slower and uses the configured model. Off = fast deterministic rules only.">
+          title="Turn the AI judge on to make it the PRIMARY verdict: an agent that researches each candidate on the live web (passive registry / Certificate Transparency / IP-intel sources, never the target itself) and decides. Slower and uses the configured model. Off = fast deterministic rules only.">
           <input type="checkbox" checked={useAi} onChange={e => setUseAi(e.target.checked)} />
           <span>✦ AI judge {useAi ? '(primary + web)' : ''}</span>
         </label>

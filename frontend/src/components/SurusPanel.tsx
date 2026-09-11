@@ -104,7 +104,7 @@ export function SurusPanel({ engagement }: Props) {
       ws.onclose = () => {
         if (wsRef.current !== ws) return;
         setDone((prev) => prev ?? { status: 'disconnected',
-          reason: 'connection lost — the run may still be executing on the server; reopen to reconnect' });
+          reason: 'connection lost. The run may still be executing on the server; reopen to reconnect' });
       };
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Surus start failed');
@@ -120,9 +120,9 @@ export function SurusPanel({ engagement }: Props) {
   return (
     <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div>
-        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', color: 'var(--text-primary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}><TabIcon name="mars" size={13} /> Surus — autonomous</div>
+        <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', color: 'var(--text-primary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}><TabIcon name="mars" size={13} /> Surus · autonomous</div>
         <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: 2 }}>
-          Overtly loud, <strong style={{ color: 'var(--text-secondary)' }}>AI-driven</strong> offensive testing of an in-scope target — the engine adapts each step to what it finds, following the Surus methodology. Exploitative steps pause for your confirm. For stealth recon, use the OSINT → Active funnel.
+          Overtly loud, <strong style={{ color: 'var(--text-secondary)' }}>AI-driven</strong> offensive testing of an in-scope target. The engine adapts each step to what it finds, following the Surus methodology. Exploitative steps pause for your confirm. For stealth recon, use the OSINT → Active funnel.
         </div>
       </div>
 
@@ -145,7 +145,7 @@ export function SurusPanel({ engagement }: Props) {
       {/* target */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <input value={target} disabled={running} onChange={e => setTarget(e.target.value)}
-          placeholder="in-scope target — host or URL" onKeyDown={e => { if (e.key === 'Enter') start(); }}
+          placeholder="in-scope target (host or URL)" onKeyDown={e => { if (e.key === 'Enter') start(); }}
           style={{ flex: 1, minWidth: 220, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', padding: '6px 10px' }} />
         {running && <Button onClick={halt}>Halt</Button>}
       </div>
@@ -205,7 +205,7 @@ export function SurusPanel({ engagement }: Props) {
               {e.stage && <span style={{ color: 'var(--purple-bright)' }}>[{e.stage}]</span>}{' '}
               {e.command
                 ? <span>{e.command}{e.tier === 2 ? <span style={{ color: 'var(--red)' }}> · tier-2</span> : null}</span>
-                : <span style={{ color: 'var(--text-muted)' }}>{e.kind}{e.reason ? ` — ${e.reason}` : ''}</span>}
+                : <span style={{ color: 'var(--text-muted)' }}>{e.kind}{e.reason ? ` · ${e.reason}` : ''}</span>}
             </div>
           ))}
         </div>

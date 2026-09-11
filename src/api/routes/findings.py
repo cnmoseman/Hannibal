@@ -228,7 +228,7 @@ async def push_to_defectdojo(engagement_id: str, body: DefectDojoPushRequest):
     cfg = get_config().defectdojo
     if not cfg.enabled or not cfg.base_url.strip():
         raise HTTPException(status_code=400,
-                            detail="DefectDojo integration is not enabled — configure it in Settings.")
+                            detail="DefectDojo integration is not enabled. Configure it in Settings.")
     api_key = os.environ.get(cfg.api_key_env)
     if not api_key:
         raise HTTPException(status_code=400,

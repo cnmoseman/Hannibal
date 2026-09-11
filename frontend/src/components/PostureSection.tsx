@@ -17,12 +17,12 @@ const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid 
 const MONO: CSSProperties = { fontFamily: 'var(--font-mono)' };
 
 const ATTACKER_TIPS: Record<string, string> = {
-  'no-mfa': 'No policy enforces MFA across all users and all apps without conditions — password-only auth possible for some accounts',
-  'has-mfa': 'A policy enforces MFA for all users on all apps with no extra conditions — password spray alone won\'t work',
+  'no-mfa': 'No policy enforces MFA across all users and all apps without conditions. Password-only auth possible for some accounts',
+  'has-mfa': 'A policy enforces MFA for all users on all apps with no extra conditions. Password spray alone won\'t work',
   'msol-open': 'Attackers can use MSOnline/AzureAD PowerShell to enumerate and modify the tenant remotely',
-  'msol-blocked': 'MSOnline PowerShell cmdlets are blocked — enumeration requires Graph API or other tools',
-  'no-secdef': 'Security Defaults off — baseline protections (admin MFA, legacy auth block) are not enforced',
-  'has-secdef': 'Security Defaults enabled — admins require MFA and legacy auth is blocked by default',
+  'msol-blocked': 'MSOnline PowerShell cmdlets are blocked. Enumeration requires Graph API or other tools',
+  'no-secdef': 'Security Defaults off: baseline protections (admin MFA, legacy auth block) are not enforced',
+  'has-secdef': 'Security Defaults enabled: admins require MFA and legacy auth is blocked by default',
 };
 
 function copyText(text: string) { navigator.clipboard.writeText(text).catch(() => {}); }
@@ -88,15 +88,15 @@ function postureToText(p: PostureData): string {
     lines.push(`Enforced MFA policies: ${ca.enforced_mfa?.length ?? 0}  |  Reporting-only: ${ca.reporting_mfa?.length ?? 0}`);
     for (const pol of (ca.enforced_mfa ?? [])) {
       const exc = pol.exclusions ? ` (${pol.exclusions} exclusions)` : '';
-      lines.push(`  [ENFORCED] ${pol.name} — scope: ${pol.scope}${exc}`);
+      lines.push(`  [ENFORCED] ${pol.name}, scope: ${pol.scope}${exc}`);
       if (pol.excluded_sample?.length) lines.push(`    excluded: ${pol.excluded_sample.join(', ')}`);
     }
     for (const pol of (ca.reporting_mfa ?? []))
-      lines.push(`  [REPORTING] ${pol.name} — scope: ${pol.scope}`);
+      lines.push(`  [REPORTING] ${pol.name}, scope: ${pol.scope}`);
     if (ca.top_excluded?.length) {
       lines.push('', 'Top CA-excluded users:');
       for (const u of ca.top_excluded) {
-        lines.push(`  ${u.upn} — excluded from ${u.count} policies`);
+        lines.push(`  ${u.upn}: excluded from ${u.count} policies`);
         if (u.policies?.length) for (const pn of u.policies) lines.push(`    · ${pn}`);
       }
     }
@@ -246,11 +246,11 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               secDefaults != null ? 'Security Defaults on' : 'Security Defaults off',
               secDefaults != null ? ATTACKER_TIPS['has-secdef'] : ATTACKER_TIPS['no-secdef'])}
             {devices && indicator(managedPct > 80, `${managedPct}% devices managed`,
-              managedPct > 80 ? 'Most devices are MDM-managed — lateral movement to unmanaged devices is limited' :
-                'Many devices are unmanaged — potential for unmonitored lateral movement')}
+              managedPct > 80 ? 'Most devices are MDM-managed. Lateral movement to unmanaged devices is limited' :
+                'Many devices are unmanaged: potential for unmonitored lateral movement')}
             {devices && indicator(compliantPct > 60, `${compliantPct}% compliant`,
               compliantPct > 60 ? 'Majority of devices pass compliance checks' :
-                'Low compliance — many devices may lack encryption, updated OS, or security baselines')}
+                'Low compliance: many devices may lack encryption, updated OS, or security baselines')}
           </div>
 
           {/* CA Policies */}
@@ -407,9 +407,9 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {Object.entries(devices.trust_types).map(([k, v]) => (
                   <Badge key={k} color="var(--text-muted)"
-                    title={k === 'Workplace' ? 'BYOD — personal devices, not domain-joined' :
-                      k === 'AzureAd' ? 'Azure AD joined — cloud-managed' :
-                      k === 'ServerAd' ? 'On-prem AD joined — domain-managed' : ''}>
+                    title={k === 'Workplace' ? 'BYOD: personal devices, not domain-joined' :
+                      k === 'AzureAd' ? 'Azure AD joined: cloud-managed' :
+                      k === 'ServerAd' ? 'On-prem AD joined: domain-managed' : ''}>
                     {k}: {v.toLocaleString()}
                   </Badge>
                 ))}
@@ -483,10 +483,10 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                     <Badge color="var(--text-muted)" title="Self-service password reset is available to users">SSPR: enabled</Badge>
                   )}
                   {tenant.dir_sync_enabled === true && (
-                    <Badge color="var(--blue)" title="On-prem AD syncs to Entra — compromise on-prem to pivot to cloud">DirSync: enabled</Badge>
+                    <Badge color="var(--blue)" title="On-prem AD syncs to Entra. Compromise on-prem to pivot to cloud">DirSync: enabled</Badge>
                   )}
                   {tenant.users_can_create_apps === true && (
-                    <Badge color="var(--yellow)" title="Any user can register app registrations — potential for rogue OAuth apps">
+                    <Badge color="var(--yellow)" title="Any user can register app registrations: potential for rogue OAuth apps">
                       users can create apps
                     </Badge>
                   )}

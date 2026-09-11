@@ -191,7 +191,7 @@ async def auto_parse(
         elif kind == "gowitness":
             gw_names.append(name)
         else:
-            warnings.append(f"{name}: unrecognized format — not BloodHound/AzureHound/RoadRecon/Pentest-Tools/gowitness/Discover")
+            warnings.append(f"{name}: unrecognized format (not BloodHound/AzureHound/RoadRecon/Pentest-Tools/gowitness/Discover)")
 
     out = AutoParseResult(detected=detected, gowitness_files=gw_names, warnings=warnings)
 
@@ -208,7 +208,7 @@ async def auto_parse(
 
     if pt_files:
         if not engagement_id.strip():
-            out.warnings.append("Pentest-Tools export needs an engagement selected — skipped.")
+            out.warnings.append("Pentest-Tools export needs an engagement selected; skipped.")
         else:
             with get_conn() as conn:
                 eng = conn.execute("SELECT id FROM engagements WHERE id=?", (engagement_id,)).fetchone()
@@ -233,7 +233,7 @@ async def auto_parse(
 
     if osint_files:
         if not engagement_id.strip():
-            out.warnings.append("Discover email list needs an engagement selected — skipped.")
+            out.warnings.append("Discover email list needs an engagement selected; skipped.")
         else:
             with get_conn() as conn:
                 if not conn.execute("SELECT id FROM engagements WHERE id=?", (engagement_id,)).fetchone():
@@ -508,9 +508,9 @@ def _build_parser_report_html(res: dict, title: str, theme: dict | None, want_pr
         "<div class='block lead'>"
         "This report ranks identities and assets by how much leverage they give an attacker, "
         "synthesized from BloodHound / AzureHound collection data. Each row is an "
-        "<b>observation</b> — a privileged role, a Kerberoastable or AS-REP-roastable account, "
+        "<b>observation</b>: a privileged role, a Kerberoastable or AS-REP-roastable account, "
         "delegation, a stale or missing credential, an end-of-life system, or membership in a "
-        "high-value group — grouped by severity. These are risk context, not vulnerabilities in "
+        "high-value group, grouped by severity. These are risk context, not vulnerabilities in "
         "themselves: privileged accounts are supposed to exist; what matters is the attacker "
         "leverage each one represents. Where a role grants that leverage, the attacker path it "
         "opens is spelled out inline. Group-held roles are expanded to the individual members "
@@ -545,7 +545,7 @@ def _build_parser_report_html(res: dict, title: str, theme: dict | None, want_pr
 
     # Search + filter toolbar
     h.append("<div class='tools'><div class='searchbar'>")
-    h.append("<input id='q' type='search' placeholder='Search targets — names, roles, tags, observations…'>")
+    h.append("<input id='q' type='search' placeholder='Search targets: names, roles, tags, observations…'>")
     h.append("<button class='tbtn' id='expand'>Expand all</button><button class='tbtn' id='collapse'>Collapse all</button>")
     h.append("</div><div class='fchips'>")
     for name, _c, _b, _o in sections:
@@ -1181,8 +1181,8 @@ async def import_to_engagement(req: ImportToEngagementRequest) -> ImportToEngage
         log.warning("intel reindex trigger failed for %s", req.engagement_id, exc_info=True)
 
     if skipped_intel:
-        warnings.append(f"{skipped_intel} identity/AD target(s) kept as chat intel — "
-                        f"use Link to Chat / the parser report.")
+        warnings.append(f"{skipped_intel} identity/AD target(s) kept as chat intel. "
+                        f"Use Link to Chat / the parser report.")
 
     log.info("Parser import to engagement %s: +%d hosts (%d web), +%d ports, findings +%d (%d new), "
              "%d out-of-scope, %d scope-added, %d intel skipped",

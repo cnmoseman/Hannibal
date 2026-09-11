@@ -60,7 +60,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
     setBusy(true);
     try {
       const d = await collectFindings(engId);
-      setNotice({ text: `Collected — ${d.new} new · ${d.updated} updated · ${d.reactivated} reopened · ${d.total} active` });
+      setNotice({ text: `Collected: ${d.new} new · ${d.updated} updated · ${d.reactivated} reopened · ${d.total} active` });
       await load();
     } catch (e) { setNotice({ text: `Collect failed: ${e instanceof Error ? e.message : String(e)}`, error: true }); }
     finally { setBusy(false); }
@@ -182,9 +182,9 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
                   display: 'grid', minWidth: 130 }}>
                   {(['sarif', 'json', 'csv'] as const).map(fmt => (
                     <button key={fmt} role="menuitem" onClick={() => doExport(fmt)}
-                      title={fmt === 'sarif' ? 'SARIF — findings for GitHub code scanning / DefectDojo'
-                        : fmt === 'json' ? 'JSON — generic machine-readable format'
-                        : 'CSV — opens in Excel / Google Sheets'}
+                      title={fmt === 'sarif' ? 'SARIF: findings for GitHub code scanning / DefectDojo'
+                        : fmt === 'json' ? 'JSON: generic machine-readable format'
+                        : 'CSV: opens in Excel / Google Sheets'}
                       onMouseEnter={e => { e.currentTarget.style.background = 'color-mix(in srgb, var(--text-primary) 8%, transparent)'; }}
                       onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
                       style={{ textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer',
@@ -249,7 +249,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
 
       {findings.length === 0 ? (
         <div className="empty-state" style={{ fontSize: 'var(--text-base)' }}>
-          No findings yet — run the Active funnel (or OSINT), then <b>Collect findings</b> to derive them.
+          No findings yet. Run the Active funnel (or OSINT), then <b>Collect findings</b> to derive them.
         </div>
       ) : (
         <div data-nogreek style={{ display: 'grid', gap: 'var(--space-2-5)' }}>

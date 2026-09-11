@@ -160,7 +160,7 @@ export function DoctorPanel() {
       <section style={sectionStyle}>
         <div style={headingStyle}>System Doctor</div>
         <div style={descStyle}>
-          A fast, offline self-check that this box has what ĦΔΠΠΙΒΔŁ needs — external tools on
+          A fast, offline self-check that this box has what ĦΔΠΠΙΒΔŁ needs: external tools on
           PATH plus the local runtime (config, database, data dir, embedder). Read-only; safe to
           run any time.
         </div>
@@ -195,7 +195,7 @@ export function DoctorPanel() {
                   <Glyph status={c.status} />
                   <span style={{ color: 'var(--text-secondary)', minWidth: 0 }}>
                     <span style={{ color: 'var(--text-muted)' }}>[{c.group}]</span> {c.label}
-                    {c.detail ? <span style={{ color: 'var(--text-muted)' }}> — {c.detail}</span> : null}
+                    {c.detail ? <span style={{ color: 'var(--text-muted)' }}>: {c.detail}</span> : null}
                   </span>
                 </div>
                 {c.fix && (
@@ -227,7 +227,7 @@ export function DoctorPanel() {
         <div style={headingStyle}>Update &amp; Verify</div>
         <div style={descStyle}>
           Pull the latest ĦΔΠΠΙΒΔŁ source, sync dependencies, rebuild the web UI when the pull
-          touches it, refresh tools, then re-run the self-check and a fast test subset — streamed
+          touches it, refresh tools, then re-run the self-check and a fast test subset, streamed
           step by step. The pull is fast-forward only and aborts if your working tree has
           uncommitted changes; nothing here restarts the server, so updated backend code takes
           effect on your next backend restart (a rebuilt UI just needs a browser refresh).
@@ -241,13 +241,13 @@ export function DoctorPanel() {
                     ? <span style={{ color: 'var(--yellow)' }}> · {preflight.dirty_files.length} uncommitted change(s)</span>
                     : <span style={{ color: 'var(--green)' }}> · clean</span>}
                 </>
-              : <span style={{ color: 'var(--yellow)' }}>not a git work tree — the update path is unavailable (self-check still works)</span>}
+              : <span style={{ color: 'var(--yellow)' }}>not a git work tree: the update path is unavailable (self-check still works)</span>}
           </div>
         )}
 
         {preflight?.dirty && (
           <Alert tone="warning" style={{ marginBottom: 12 }}>
-            ⚠ Working tree has uncommitted changes. Commit or stash them first — the update refuses
+            ⚠ Working tree has uncommitted changes. Commit or stash them first. The update refuses
             to pull over local edits and never discards your work.
           </Alert>
         )}
@@ -276,7 +276,7 @@ export function DoctorPanel() {
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
                   <Glyph status={s.status} />
                   <span style={{ color: 'var(--text-primary)' }}>{s.label}</span>
-                  {s.detail ? <span style={{ color: 'var(--text-muted)' }}>— {s.detail}</span> : null}
+                  {s.detail ? <span style={{ color: 'var(--text-muted)' }}>: {s.detail}</span> : null}
                 </div>
                 {s.lines && s.lines.length > 0 && <LineDump lines={s.lines} />}
               </div>
@@ -291,11 +291,11 @@ export function DoctorPanel() {
             <Alert tone={done.overall === 'pass' ? 'success' : 'error'}>
               {done.overall === 'pass'
                 ? '✓ Update & verify completed cleanly.'
-                : '✕ Update & verify reported failures — see the steps above.'}
+                : '✕ Update & verify reported failures. See the steps above.'}
             </Alert>
             {done.restart_required && (
               <Alert tone="warning">
-                ⚠ Restart required — source and/or dependencies changed. Restart the ĦΔΠΠΙΒΔŁ backend
+                ⚠ Restart required. Source and/or dependencies changed. Restart the ĦΔΠΠΙΒΔŁ backend
                 for the update to take effect.
               </Alert>
             )}

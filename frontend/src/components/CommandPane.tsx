@@ -225,7 +225,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
           <>
             {enforceScope === false && (
               <div style={{ textAlign: 'center', marginBottom: 8, padding: '7px 10px', borderRadius: 4, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--red)', background: 'color-mix(in srgb, var(--red) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 45%, transparent)' }}>
-                ⚠ Scope enforcement is OFF — commands run against ANY target, in or out of scope. You are responsible for staying within authorization. All commands are still audited. ⚠
+                ⚠ Scope enforcement is OFF. Commands run against ANY target, in or out of scope. You are responsible for staying within authorization. All commands are still audited. ⚠
               </div>
             )}
             <div className="form-group">
@@ -240,7 +240,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
             </div>
             {oosTargets.length > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, padding: '6px 9px', borderRadius: 4, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--yellow)', background: 'color-mix(in srgb, var(--yellow) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--yellow) 35%, transparent)' }}>
-                ⚠ Out of scope: {oosTargets.join(', ')} — not in this engagement's scope.
+                ⚠ Out of scope: {oosTargets.join(', ')}. Not in this engagement's scope.
               </div>
             )}
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>

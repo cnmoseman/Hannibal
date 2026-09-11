@@ -170,14 +170,14 @@ export function ReportPanel({ engagement }: Props) {
           color:'var(--text-secondary)', marginBottom:14, lineHeight:1.5 }}
           title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report">
           <input type="checkbox" checked={findingsRedact} onChange={e => setFindingsRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
-          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>— mask passwords, hashes &amp; keys in the export</span></span>
+          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>(masks passwords, hashes &amp; keys in the export)</span></span>
         </label>
         <div style={{ display:'flex', gap:6, alignItems:'center', marginTop:12 }}>
           <Button variant="primary" style={{ flex:1 }} onClick={handleGenerateFindings} disabled={selected.size === 0}>
             ↓ Generate Findings Report
           </Button>
           <Button variant="secondary" style={{ flexShrink:0 }} disabled={!generated}
-            title={generated ? 'Edit the Findings Report with the AI Scribe — non-destructive, reversible'
+            title={generated ? 'Edit the Findings Report with the AI Scribe (non-destructive, reversible)'
                              : 'Generate the report first to unlock the AI Scribe'}
             onClick={() => setShowReportEditor(true)}>
             AI Scribe
@@ -195,7 +195,7 @@ export function ReportPanel({ engagement }: Props) {
           ≡ Technical Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
-          The complete internal report — every section with full detail. Download it, or grab a
+          The complete internal report: every section with full detail. Download it, or grab a
           self-contained offline bundle you can hand to anyone.
         </div>
       </div>
@@ -205,11 +205,11 @@ export function ReportPanel({ engagement }: Props) {
           color:'var(--text-secondary)', marginBottom:'var(--space-1-5)', lineHeight:1.5 }}
           title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report + bundle">
           <input type="checkbox" checked={techRedact} onChange={e => setTechRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
-          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>— mask passwords, hashes &amp; keys in the export</span></span>
+          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>(masks passwords, hashes &amp; keys in the export)</span></span>
         </label>
         <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }} onClick={() => downloadOsintReport(engagement.id, undefined, techRedact)}>↓ Download Technical Report</Button>
         <Button variant="secondary" style={{ width:'100%', fontSize:'var(--text-base)', marginTop:'var(--space-1-5)' }}
-          title="Download a self-contained .zip (HTML + screenshots) — opens and works offline, hand it to anyone"
+          title="Download a self-contained .zip (HTML + screenshots): opens and works offline, hand it to anyone"
           onClick={() => downloadOsintReportBundle(engagement.id, techRedact)}>↓ Download Offline Bundle (.zip)</Button>
       </Card>
 
@@ -219,7 +219,7 @@ export function ReportPanel({ engagement }: Props) {
           <TabIcon name="mars" size={15} />Surus Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
-          A focused report scoped to the <strong style={{ color:'var(--text-primary)' }}>Surus</strong> pass only —
+          A focused report scoped to the <strong style={{ color:'var(--text-primary)' }}>Surus</strong> pass only:
           web vulnerabilities (Nuclei), correlated CVEs, and exposed paths. Surus findings also appear as their
           own section in the Findings and Technical reports above.
         </div>
@@ -229,11 +229,11 @@ export function ReportPanel({ engagement }: Props) {
         <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }}
           disabled={!surusRun}
           title={surusRun ? "Open a standalone report of just this engagement's Surus findings"
-                          : 'Run Surus first — no Surus pass has been run for this engagement yet'}
+                          : 'Run Surus first: no Surus pass has been run for this engagement yet'}
           onClick={() => openSurusReport(engagement.id, techRedact)}>↓ Generate Surus Report</Button>
         <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
           {surusRun ? 'opens in a new tab · Save as PDF'
-                    : 'Run Surus first — this report unlocks once a Surus pass has run'}
+                    : 'Run Surus first: this report unlocks once a Surus pass has run'}
         </span>
       </Card>
 
@@ -241,7 +241,7 @@ export function ReportPanel({ engagement }: Props) {
       <Card>
         <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-sm)', color:'var(--text-muted)', textTransform:'uppercase', letterSpacing:'0.08em', marginBottom:12 }}>Scan History</div>
         {history.length === 0
-          ? <div style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>No scans yet — run an OSINT scan to build history.</div>
+          ? <div style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>No scans yet. Run an OSINT scan to build history.</div>
           : (
             <div data-nogreek style={{ display:'flex', flexDirection:'column', gap:6 }}>
               {history.map(r => (

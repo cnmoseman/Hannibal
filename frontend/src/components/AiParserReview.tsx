@@ -113,7 +113,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
         {truncations.length > 0 && (
           <div style={{ background: 'color-mix(in srgb, var(--yellow) 12%, transparent)', border: '1px solid var(--yellow)',
             borderRadius: 4, padding: '6px 10px', fontSize: 'var(--text-sm)', ...MONO, color: 'var(--yellow)' }}>
-            ⚠ {truncations.length} file{truncations.length === 1 ? '' : 's'} truncated or skipped — some data may be missing:
+            ⚠ {truncations.length} file{truncations.length === 1 ? '' : 's'} truncated or skipped. Some data may be missing:
             <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>{truncations.join(' · ')}</div>
           </div>
         )}
@@ -167,8 +167,8 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
               {(r.ports?.length ?? 0) > 0 && <Badge color="var(--text-muted)">{r.ports!.length}p</Badge>}
               {(r.findings?.length ?? 0) > 0 && <Badge color="var(--yellow)">{r.findings!.length}f</Badge>}
               {!r._inScope && <Badge color="var(--red)" title={r._sel
-                ? 'Outside the engagement scope — accepted: committing will ADD it to scope'
-                : 'Outside the engagement scope — check to accept it and add it to scope on commit'}>
+                ? 'Outside the engagement scope, accepted: committing will ADD it to scope'
+                : 'Outside the engagement scope. Check to accept it and add it to scope on commit'}>
                 {r._sel ? 'out of scope → will add' : 'out of scope'}</Badge>}
               <IconButton title={r._open ? 'Collapse' : 'Edit'} onClick={() => patch(i, x => ({ ...x, _open: !x._open }))}>
                 {r._open ? '▾' : '✎'}

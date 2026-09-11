@@ -130,7 +130,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
       ws.onclose = () => {
         if (wsRef.current !== ws) return;
         setDone((prev) => prev ?? { status: 'disconnected',
-          reason: 'connection lost — the run may still be executing on the server; reopen to reconnect' });
+          reason: 'connection lost. The run may still be executing on the server; reopen to reconnect' });
       };
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Start failed');
@@ -194,11 +194,11 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
         {preview && !runId && (
           <>
             <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '6px 12px', fontSize: 'var(--text-base)' }}>
-              <Meta label="Target" value={preview.target || '— none in scope —'} />
+              <Meta label="Target" value={preview.target || 'none in scope'} />
               <Meta label="In scope" value={preview.in_scope ? '✓ yes' : '✗ no'} color={preview.in_scope ? 'var(--green)' : 'var(--red)'} />
-              <Meta label="Tier ceiling" value={preview.tier_ceiling === 1 ? 'Tier 1 — passive only' : 'Tier 2 — exploitation (confirm-gated)'} />
+              <Meta label="Tier ceiling" value={preview.tier_ceiling === 1 ? 'Tier 1: passive only' : 'Tier 2: exploitation (confirm-gated)'} />
               <Meta label="Stages" value={preview.stages.join(' → ')} />
-              <Meta label="Tools" value={preview.tools_to_run.join(', ') || '— none enabled —'} />
+              <Meta label="Tools" value={preview.tools_to_run.join(', ') || 'none enabled'} />
               <Meta label="Budget" value={`${preview.step_cap} steps · ${Math.round(preview.time_cap_secs / 60)} min`} />
             </div>
 
@@ -209,7 +209,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
             {preview.in_scope && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.07)' }}>
                 <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
-                  ⚔ Speak the oath to march on <code style={{ color: 'var(--text-primary)' }}>{preview.target}</code> — type <code style={{ color: 'var(--purple-bright)' }}>{preview.auth_phrase}</code> to authorize.
+                  ⚔ Speak the oath to march on <code style={{ color: 'var(--text-primary)' }}>{preview.target}</code>. Type <code style={{ color: 'var(--purple-bright)' }}>{preview.auth_phrase}</code> to authorize.
                 </div>
                 <input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder={preview.auth_phrase} />
                 <Button variant="primary" onClick={handleStart} disabled={!phraseOk || loading}
@@ -262,7 +262,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
                 <span style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
                   ⚠ New host not in scope:&nbsp;
                   <code style={{ color: 'var(--red)' }}>{(paused.blocked_hosts || []).join(', ') || 'unknown'}</code>
-                  &nbsp;— authorize and scan?
+                  . Authorize and scan?
                   <span style={{ display: 'block', marginTop: 2, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{paused.command}</span>
                 </span>
                 <Button variant="primary" onClick={handleConfirm} style={{ marginLeft: 'auto', padding: '5px 12px', fontSize: 'var(--text-sm)' }}>Authorize &amp; run</Button>
@@ -317,7 +317,7 @@ function EventRow({ e }: { e: WireEvent }) {
     return (
       <div style={{ color: 'var(--text-secondary)' }}>
         <span style={{ color: SEV_COLOR[sev] || 'var(--text-muted)', fontWeight: 600 }}>● {sev.toUpperCase()}</span>
-        &nbsp;{e.finding.title} <span style={{ color: 'var(--text-muted)' }}>— {e.finding.target}</span>
+        &nbsp;{e.finding.title} <span style={{ color: 'var(--text-muted)' }}>· {e.finding.target}</span>
       </div>
     );
   }
@@ -334,10 +334,10 @@ function EventRow({ e }: { e: WireEvent }) {
   // Stage transitions are informational, not failures — render distinctly (never red).
   if (kind === 'stage_advanced' || kind === 'stage_skipped') {
     const note = kind === 'stage_skipped'
-      ? 'skipped — no enabled tools'
+      ? 'skipped: no enabled tools'
       : e.reason === 'stage_cap'
-        ? 'step budget reached — advancing'
-        : 'stage complete — advancing';
+        ? 'step budget reached, advancing'
+        : 'stage complete, advancing';
     return (
       <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
         <span style={{ color: 'var(--purple-bright)', fontStyle: 'normal' }}>[{stage}]</span> → {note}
@@ -352,14 +352,14 @@ function EventRow({ e }: { e: WireEvent }) {
   const reasonColor = isError ? 'var(--red)'
     : (kind === 'rejected' || envErr) ? 'var(--orange)'
     : 'var(--text-muted)';
-  const reasonText = envErr ? 'environment error — skipped, not counted' : e.reason;
+  const reasonText = envErr ? 'environment error: skipped, not counted' : e.reason;
   return (
     // data-nogreek: the run log is DATA — real commands/output must never be ciphered
     // by the brand transform (a Greekified `-H` reads as `-Ħ` and breaks copy-paste).
     <div style={{ color: 'var(--text-muted)' }} data-nogreek>
       <span style={{ color: 'var(--purple-bright)' }}>[{stage}]</span> {tag}{' '}
       {e.command || e.kind}
-      {reasonText ? <span style={{ color: reasonColor }}> — {reasonText}</span> : null}
+      {reasonText ? <span style={{ color: reasonColor }}> · {reasonText}</span> : null}
     </div>
   );
 }

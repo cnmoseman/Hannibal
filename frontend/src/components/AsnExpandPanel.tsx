@@ -60,7 +60,7 @@ export function AsnExpandPanel({ engagement }: Props) {
       setDenied(new Set(r.existing_deny));
       setSelected(new Set());
       const n = r.candidates.length;
-      toast.success(n ? `${n} candidate range${n === 1 ? '' : 's'} across ${r.asns.length} AS` : 'No candidate ranges matched — try broader keywords');
+      toast.success(n ? `${n} candidate range${n === 1 ? '' : 's'} across ${r.asns.length} AS` : 'No candidate ranges matched. Try broader keywords');
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'ASN expand failed');
     } finally {
@@ -109,9 +109,9 @@ export function AsnExpandPanel({ engagement }: Props) {
         <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 var(--space-3)' }}>
           Take the public IPs already known for this engagement, find the ASes routing them, keep the
           ones whose org matches your keywords (shared hosting / CDN is always dropped), and expand each
-          to its announced prefixes — turning a handful of IPs into candidate scope ranges.
+          to its announced prefixes, turning a handful of IPs into candidate scope ranges.
           <br />
-          <strong style={{ color: 'var(--yellow)' }}>Review only — nothing is scoped until you click Add.</strong>
+          <strong style={{ color: 'var(--yellow)' }}>Review only. Nothing is scoped until you click Add.</strong>
         </p>
         <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
           <input
@@ -131,7 +131,7 @@ export function AsnExpandPanel({ engagement }: Props) {
           </Button>
         </div>
         <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', fontFamily: MONO, marginTop: 'var(--space-2)' }}>
-          Leave blank to derive keywords from the engagement name + scope domains. Passive — queries
+          Leave blank to derive keywords from the engagement name + scope domains. Passive. Queries
           Team&nbsp;Cymru + RIPEstat by IP, never the target.
         </div>
       </div>
@@ -174,7 +174,7 @@ export function AsnExpandPanel({ engagement }: Props) {
           {result.skipped_cdn.length > 0 && (
             <div style={SECTION}>
               <div style={{ ...LABEL, color: 'var(--text-muted)' }}>
-                SKIPPED — SHARED HOSTING / CDN ({result.skipped_cdn.length})
+                SKIPPED: SHARED HOSTING / CDN ({result.skipped_cdn.length})
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
                 {result.skipped_cdn.map(s => (
@@ -184,7 +184,7 @@ export function AsnExpandPanel({ engagement }: Props) {
                 ))}
               </div>
               <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>
-                Never expanded — one customer IP behind shared infra would pull in thousands of ranges you don't own.
+                Never expanded. One customer IP behind shared infra would pull in thousands of ranges you don't own.
               </div>
             </div>
           )}
@@ -192,7 +192,7 @@ export function AsnExpandPanel({ engagement }: Props) {
           {result.unmatched.length > 0 && (
             <div style={SECTION}>
               <div style={{ ...LABEL, color: 'var(--text-muted)' }}>
-                NOT MATCHED — NO KEYWORD HIT ({result.unmatched.length})
+                NOT MATCHED: NO KEYWORD HIT ({result.unmatched.length})
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
                 {result.unmatched.map(s => (
@@ -202,7 +202,7 @@ export function AsnExpandPanel({ engagement }: Props) {
                 ))}
               </div>
               <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 'var(--space-2)' }}>
-                Routed by a known IP but the org didn't match your keywords — add a keyword to include these.
+                Routed by a known IP but the org didn't match your keywords. Add a keyword to include these.
               </div>
             </div>
           )}

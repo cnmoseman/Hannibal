@@ -181,7 +181,7 @@ def rotate_ca(payload: CaRotateRequest) -> CommandPostSettings:
         raise HTTPException(400, "ca_cert must be a valid PEM certificate")
     op = get_config().command_post.operator_id
     if not _OPERATOR_ID_RE.match(op or ""):
-        raise HTTPException(400, "not enrolled yet — join a Command Post first")
+        raise HTTPException(400, "not enrolled yet. Join a Command Post first")
     _CERT_DIR.mkdir(parents=True, exist_ok=True)
     ca_path = _CERT_DIR / f"{op}-ca.crt"
     ca_path.write_text(pem, encoding="utf-8")

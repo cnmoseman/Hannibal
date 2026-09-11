@@ -533,7 +533,7 @@ async def save_credentials(body: CredentialsRequest):
     if not secrets.secret_available():
         raise HTTPException(
             status_code=400,
-            detail="Vault is locked — unlock with your operator passphrase to store credentials.",
+            detail="Vault is locked. Unlock with your operator passphrase to store credentials.",
         )
 
     known = all_field_keys()
@@ -551,8 +551,8 @@ async def save_credentials(body: CredentialsRequest):
         except secrets.SecretsError:
             raise HTTPException(
                 status_code=409,
-                detail="Existing credentials can't be decrypted with the current passphrase — "
-                       "unlock with the correct one before saving (saving now would erase them).",
+                detail="Existing credentials can't be decrypted with the current passphrase. "
+                       "Unlock with the correct one before saving (saving now would erase them).",
             )
     else:
         # No encrypted store yet: _load_creds() migrates any legacy plaintext.
