@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useSyncExternalStore } from 'react';
 import type { Engagement } from '../types';
-import { fetchEngagements, createEngagement, updateEngagement, deleteEngagement, purgeEngagementData, fetchTools, generateEngagementMemory } from '../api';
+import { fetchEngagements, createEngagement, updateEngagement, deleteEngagement, purgeEngagementData, fetchTools, generateEngagementMemory, tsGetConfig, tsGetDeconfliction, type CpConfig } from '../api';
 import { PhishingCampaignSection } from './PhishingCampaignSection';
 import type { PhishingConfig } from '../types';
 import type { ToolStatus } from '../api';
@@ -15,6 +15,11 @@ import { subscribeScans, scanningKey } from '../scanManager';
 import { Button, Disclosure, Modal, Toggle } from './ui';
 
 type SortKey = 'recent' | 'created' | 'name' | 'type' | 'manual';
+
+/** Host portion of a Command Post base URL, for the calling card (falls back to the raw string). */
+function hostOf(url: string): string {
+  try { return new URL(url).host; } catch { return url; }
+}
 
 /** Map an engagement type to the playbook/auto kind for the shared fields. */
 export function autoKindFor(t: string): AutoKind {
@@ -249,6 +254,13 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   // guard work: the engagements list auto-refreshes every 10s, so reading updated_at at save
   // time would pick up a concurrent change and mask exactly the conflict we want to catch.
   const [editBaseUpdatedAt, setEditBaseUpdatedAt] = useState<string | undefined>(undefined);
+  // Calling-card Command Post section: the connection config (fetched once) and the operator
+  // roster for the ACTIVE engagement, pulled from the CP deconfliction map on selection.
+  const [cpConfig, setCpConfig] = useState<CpConfig | null>(null);
+  // Roster for the active engagement's card. `forId` guards against rendering a stale roster on
+  // the newly-selected engagement; `error` distinguishes a failed/unenrolled fetch from a genuinely
+  // empty roster (never claim "no operators" on a failure). null = not yet resolved (Checking…).
+  const [cpOps, setCpOps] = useState<{ forId: string; ops: string[]; connected: boolean; error: boolean } | null>(null);
   const [purgeConfirm, setPurgeConfirm] = useState(false);   // gate the irreversible data purge
 
   // Modal form state
@@ -286,6 +298,36 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   const [tplNameInput, setTplNameInput] = useState('');
   // Templates now live on the HC backend (durable per operator box); load them once on mount.
   useEffect(() => { loadTemplates().then(setTemplates).catch(() => {}); }, []);
+  // Calling-card Command Post section for the active engagement. Refetch the CONFIG on each
+  // selection (the operator may have joined/left a CP in the Team tab while this stayed mounted),
+  // then the OTHER operators on the engagement from the CP deconfliction map (self filtered out).
+  // A failed/unenrolled fetch is flagged `error` (never rendered as "no operators"); `forId` ties
+  // the result to the engagement it was fetched for so a stale roster can't paint on a new one.
+  useEffect(() => {
+    if (!activeId) { setCpOps(null); return; }
+    const id = activeId;
+    let cancelled = false;
+    setCpOps(null);   // reset to Checking… so the previous engagement's roster never flashes
+    (async () => {
+      let cfg: CpConfig | null = null;
+      try { cfg = await tsGetConfig(); } catch { cfg = null; }
+      if (cancelled) return;
+      setCpConfig(cfg);
+      const connected = !!(cfg?.enabled && cfg.base_url);
+      if (!connected) { setCpOps({ forId: id, ops: [], connected: false, error: false }); return; }
+      try {
+        const targets = await tsGetDeconfliction(id);
+        if (cancelled) return;
+        const self = cfg?.operator_id;
+        const set = new Set<string>();
+        targets.forEach(t => (t.operators ?? []).forEach(o => { if (o.operator && o.operator !== self) set.add(o.operator); }));
+        setCpOps({ forId: id, ops: [...set].sort(), connected: true, error: false });
+      } catch {
+        if (!cancelled) setCpOps({ forId: id, ops: [], connected: true, error: true });
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [activeId]);
   const [customOrder, setCustomOrder] = useState<string[]>(loadOrder);
   const [dragId, setDragId] = useState<string | null>(null);
   // Live "currently scanning" set, sourced from the global scan manager.
@@ -771,25 +813,65 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               })()}
               <span className={`phase-badge phase-${e.current_phase}`}>{e.current_phase}</span>
             </div>
-            {e.id === activeId && (
-              <>
-                <div className="scope-section">
-                  <div className="scope-label">Engagement ID</div>
-                  <div className="scope-item" style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)' }}>
-                    <code data-nogreek style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', wordBreak: 'break-all', color: 'var(--text-secondary)' }}>{e.id}</code>
-                    <button title="Copy engagement id (what the Command Post grants + pushes key on)"
-                      onClick={ev => { ev.stopPropagation(); copyText(e.id, 'Engagement id copied'); }}
-                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.04em', padding: 0 }}>copy</button>
+            {e.id === activeId && (() => {
+              // The calling card — the engagement's dossier folded into the expanded row: where it
+              // sits in the campaign (stage funnel), its scope, and its Command Post status + roster.
+              const idx = PHASES.findIndex(p => p.value === e.current_phase);
+              const stageLabel = idx >= 0 ? PHASES[idx].label : (e.current_phase || '—');
+              const cidrs = e.scope.cidrs ?? [], ips = e.scope.ips ?? [], domains = e.scope.domains ?? [];
+              const hasScope = cidrs.length + ips.length + domains.length > 0;
+              // Only trust the roster if it was fetched for THIS engagement (guards a stale flash).
+              const cp = cpOps && cpOps.forId === e.id ? cpOps : null;
+              return (
+                <div className="calling-card" onClick={ev => ev.stopPropagation()}>
+                  <div className="cc-stage">Campaign · Stage <b data-nogreek>{stageLabel}</b>{idx >= 0 ? ` (${idx + 1}/${PHASES.length})` : ''}</div>
+                  <div className="cc-funnel" aria-hidden="true">
+                    {PHASES.map((p, i) => <i key={p.value} className={i < idx ? 'on' : i === idx ? 'cur' : ''} />)}
+                  </div>
+
+                  <div className="cc-sec">
+                    <div className="cc-label">Scope</div>
+                    <div className="cc-chips">
+                      {cidrs.map(c => <span className="cc-chip cidr" key={c} data-nogreek>{c}</span>)}
+                      {ips.map(ip => <span className="cc-chip" key={ip} data-nogreek>{ip}</span>)}
+                      {domains.map(d => <span className="cc-chip" key={d} data-nogreek>{d}</span>)}
+                      {!hasScope && <span className="cc-chip cc-empty">No assets in scope yet</span>}
+                    </div>
+                  </div>
+
+                  <div className="cc-sec">
+                    <div className="cc-label">Command Post</div>
+                    {cp === null ? (
+                      <div className="cc-opsempty">Checking…</div>
+                    ) : (
+                      <>
+                        <div className="cc-cprow">
+                          <span className={`cc-cpstat ${cp.connected ? 'on' : 'off'}`}><span className="cc-cpdot" />{cp.connected ? 'Connected' : 'Local only'}</span>
+                          {cp.connected && cpConfig?.base_url && <span className="cc-cphost" data-nogreek>{hostOf(cpConfig.base_url)}</span>}
+                          {cp.connected && !cp.error && cp.ops.length > 0 && <span className="cc-cphost">· {cp.ops.length} operator{cp.ops.length > 1 ? 's' : ''}</span>}
+                        </div>
+                        {cp.connected && cp.ops.length > 0
+                          ? <div className="cc-ops">{cp.ops.map(o => <span className="cc-op" key={o} data-nogreek>{o}</span>)}</div>
+                          : <div className="cc-opsempty">{
+                              !cp.connected ? 'Solo — not shared to a Command Post.'
+                                : cp.error ? 'Roster unavailable — not enrolled here, or the Command Post is unreachable.'
+                                  : 'No other operators on this engagement.'
+                            }</div>}
+                      </>
+                    )}
+                  </div>
+
+                  <div className="cc-sec">
+                    <div className="cc-label">Engagement ID</div>
+                    <div className="cc-idrow">
+                      <code data-nogreek className="cc-id">{e.id}</code>
+                      <button className="cc-copy" title="Copy engagement id (what the Command Post grants + pushes key on)"
+                        onClick={ev => { ev.stopPropagation(); copyText(e.id, 'Engagement id copied'); }}>copy</button>
+                    </div>
                   </div>
                 </div>
-                <div className="scope-section">
-                  <div className="scope-label">Scope</div>
-                  {e.scope.cidrs?.map(c => <div className="scope-item" key={c}>⊕ {c}</div>)}
-                  {e.scope.ips?.map(ip => <div className="scope-item" key={ip}>• {ip}</div>)}
-                  {e.scope.domains?.map(d => <div className="scope-item" key={d}>⊞ {d}</div>)}
-                </div>
-              </>
-            )}
+              );
+            })()}
           </div>
         ))}
 

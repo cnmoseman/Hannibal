@@ -2353,3 +2353,35 @@ body.af-codex-open .center-watermark { display: none; }
 }
 .enrich-action:hover { background: var(--purple-bg); }
 .enrich-action .enrich-ds { margin-left: auto; }
+
+/* Engagement calling card — the dossier folded into the expanded engagement row:
+   campaign stage funnel, scope chips, and Command Post status + operator roster. */
+.calling-card { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-1-5); }
+.cc-stage { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); }
+.cc-stage b { color: var(--purple-bright); font-weight: 600; }
+.cc-funnel { display: flex; gap: 3px; }
+.cc-funnel i { flex: 1; height: 5px; border-radius: 2px; background: color-mix(in srgb, var(--border) 60%, transparent); }
+.cc-funnel i.on { background: linear-gradient(90deg, var(--purple-dim, var(--purple)), var(--purple-bright)); }
+.cc-funnel i.cur { background: var(--purple-bright); box-shadow: 0 0 6px color-mix(in srgb, var(--purple-bright) 55%, transparent); }
+.cc-sec { display: flex; flex-direction: column; gap: var(--space-1); }
+.cc-label { font-family: var(--font-mono); font-size: var(--text-2xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
+.cc-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.cc-chip { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; padding: 2px 7px; white-space: nowrap; }
+.cc-chip.cidr { color: color-mix(in srgb, var(--blue) 70%, var(--text-primary)); border-color: color-mix(in srgb, var(--blue) 34%, transparent); }
+.cc-chip.cc-empty { color: var(--text-muted); border-style: dashed; }
+.cc-cprow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cc-cpstat { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: var(--text-2xs); }
+.cc-cpstat.on { color: color-mix(in srgb, var(--green) 72%, var(--text-primary)); }
+.cc-cpstat.off { color: var(--text-muted); }
+.cc-cpdot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent); }
+.cc-cpstat.on .cc-cpdot { animation: ccPulse 2s ease-in-out infinite; }
+@keyframes ccPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) { .cc-cpstat.on .cc-cpdot { animation: none; } }
+.cc-cphost { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); }
+.cc-ops { display: flex; flex-wrap: wrap; gap: 5px; }
+.cc-op { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 20px; padding: 2px 9px; }
+.cc-opsempty { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); }
+.cc-idrow { display: flex; align-items: center; gap: var(--space-1-5); }
+.cc-id { font-family: var(--font-mono); font-size: var(--text-2xs); word-break: break-all; color: var(--text-secondary); }
+.cc-copy { background: none; border: none; cursor: pointer; color: var(--text-muted); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: 0.04em; padding: 0; }
+.cc-copy:hover { color: var(--purple-bright); }
