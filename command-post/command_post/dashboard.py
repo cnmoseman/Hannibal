@@ -401,10 +401,14 @@ _PAGE = r"""<!doctype html>
     clip:rect(0 0 0 0);white-space:nowrap;border:0;}
   /* view tabs */
   .tabs{display:flex;gap:4px;margin-right:auto;}
-  .tab{background:transparent;border:1px solid transparent;color:var(--text-muted);cursor:pointer;
+  .tab{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid transparent;
+    color:var(--text-muted);cursor:pointer;
     font-family:var(--font-sans);font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;
     padding:5px 12px;border-radius:8px;}
   .tab:hover{color:var(--text-secondary);}
+  /* Roman-god tab emblems (currentColor + 0.22 duotone) — same engraved language as the HC tabs. */
+  .tab-ico{display:inline-flex;flex-shrink:0;}
+  .tab-ico svg{display:block;}
   .tab.active{color:var(--accent-text);background:var(--bronze-bg);border-color:transparent;font-weight:600;}
   /* operators tab */
   .opcard{background:var(--bg-panel);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin-bottom:20px;}
@@ -554,8 +558,10 @@ _PAGE = r"""<!doctype html>
   .kev{color:var(--red);font-weight:700;border:1px solid rgba(255,69,58,0.5);border-radius:4px;padding:0 4px;font-size:9px;margin-left:4px;}
   .sevdot{display:inline-block;font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.05em;
     padding:2px 6px;border-radius:4px;text-transform:uppercase;}
-  .asset-link{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;}
+  .asset-link{color:inherit;cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px;}
   .asset-link:hover{color:var(--bronze);}
+  .asset-row{cursor:pointer;}
+  .asset-row:hover{background:color-mix(in srgb,var(--text-primary) 4%,transparent);}
   /* asset detail modal */
   .modal-ov{position:fixed;inset:0;background:rgba(0,0,0,0.62);display:flex;align-items:flex-start;
     justify-content:center;padding:32px 16px;z-index:50;overflow:auto;}
@@ -576,12 +582,30 @@ _PAGE = r"""<!doctype html>
   .am-meta{font-family:var(--font-mono);font-size:12px;color:var(--text-muted);margin-bottom:10px;}
   .am-row{font-family:var(--font-sans);font-size:12px;margin:4px 0;}
   .am-row>b{color:var(--text-muted);font-weight:600;margin-right:6px;font-size:10px;letter-spacing:0.05em;text-transform:uppercase;}
-  .am-find{border:1px solid var(--border);border-radius:6px;padding:10px 12px;margin-bottom:8px;}
-  .am-find-h{display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap;}
-  .am-find-h b{font-family:var(--font-sans);font-size:13px;}
-  .am-find div{font-family:var(--font-sans);font-size:12px;color:var(--text-secondary);margin:3px 0;line-height:1.45;}
-  .am-find div>b{color:var(--text-muted);font-size:10px;letter-spacing:0.04em;text-transform:uppercase;margin-right:6px;}
-  .am-find .mono{font-family:var(--font-mono);font-size:11px;color:var(--text-primary);word-break:break-all;}
+  /* Findings — HC Report/Team grouped-severity format: collapsible buckets with hard square-ended
+     severity-coloured underline headers, each finding expandable to its enrichment. */
+  .am-sevgroup{margin-bottom:9px;}
+  .am-sevhead{display:flex;align-items:center;gap:6px;width:100%;background:none;border:none;
+    border-radius:0;padding:3px 0;margin:2px 0 6px;cursor:pointer;font-family:var(--font-mono);
+    font-size:11px;text-transform:uppercase;letter-spacing:0.06em;}
+  .am-sevhead .chev{flex-shrink:0;transition:transform 0.15s;}
+  .am-sevgroup[data-open="1"] .am-sevhead .chev{transform:rotate(90deg);}
+  .am-sevbody{display:none;}
+  .am-sevgroup[data-open="1"] .am-sevbody{display:block;}
+  .am-frow{border:1px solid var(--border);border-radius:6px;margin-bottom:6px;overflow:hidden;}
+  .am-frow-h{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;flex-wrap:wrap;
+    width:100%;background:none;border:none;text-align:left;font:inherit;color:inherit;}
+  .am-frow-h .chev{flex-shrink:0;color:var(--text-muted);transition:transform 0.15s;}
+  .am-frow[data-open="1"] .am-frow-h .chev{transform:rotate(90deg);}
+  .am-frow-h .ftitle{font-family:var(--font-sans);font-size:13px;color:var(--text-primary);}
+  .am-frow-h .fasset{font-family:var(--font-mono);font-size:11px;color:var(--text-muted);word-break:break-all;}
+  .am-frow-h .fcvss{font-family:var(--font-mono);font-size:10px;color:var(--text-muted);}
+  .am-frow-h .fsrc{font-family:var(--font-mono);font-size:10px;color:var(--text-muted);margin-left:auto;}
+  .am-fdetail{display:none;padding:2px 12px 11px 30px;}
+  .am-frow[data-open="1"] .am-fdetail{display:block;}
+  .am-fdetail div{font-family:var(--font-sans);font-size:12px;color:var(--text-secondary);margin:3px 0;line-height:1.45;}
+  .am-fdetail div>b{color:var(--text-muted);font-size:10px;letter-spacing:0.04em;text-transform:uppercase;margin-right:6px;}
+  .am-fdetail .mono{font-family:var(--font-mono);font-size:11px;color:var(--text-primary);word-break:break-all;}
   /* Tactical Bento asset-detail layout */
   .bento-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:14px;}
   .bento-box{background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;
@@ -807,11 +831,11 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
   </div>
   <div class="subbar"><div class="subbar-in">
     <nav class="tabs" role="tablist" aria-label="Views">
-      <button class="tab active" id="tab-overview" role="tab" aria-selected="true" onclick="showTab('overview')">Overview</button>
-      <button class="tab" id="tab-assets" role="tab" aria-selected="false" onclick="showTab('assets')">Assets</button>
-      <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')">Coverage</button>
-      <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')">Audit</button>
-      <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')">Operators</button>
+      <button class="tab active" id="tab-overview" role="tab" aria-selected="true" onclick="showTab('overview')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3c2.4 1.4 3.6 3.7 3.6 5.6 0 2.3-1.6 3.9-3.6 3.9s-3.6-1.6-3.6-3.9C8.4 6.7 9.6 4.4 12 3Z"/></g><path d="M12 21V10.5"/><path d="M12 3c2.4 1.4 3.6 3.7 3.6 5.6 0 2.3-1.6 3.9-3.6 3.9s-3.6-1.6-3.6-3.9C8.4 6.7 9.6 4.4 12 3Z"/><ellipse cx="12" cy="8.2" rx="1.7" ry="2.2"/><circle cx="12" cy="8.4" r="0.6" fill="currentColor" stroke="none"/><path d="M12 13.5 9.5 14.7M12 13.5 14.5 14.7M12 16.5 10 17.6M12 16.5 14 17.6"/></svg></span>Overview</button>
+      <button class="tab" id="tab-assets" role="tab" aria-selected="false" onclick="showTab('assets')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M8.6 20.5 9 8.5a3 3 0 0 1 6 0l.4 12Z"/></g><path d="M5 20.5h14"/><path d="M8.6 20.5 9 8.5a3 3 0 0 1 6 0l.4 12"/><circle cx="12" cy="6.6" r="0.7"/><path d="M9.6 12.5h4.8M9.7 15.5h4.6"/></svg></span>Assets</button>
+      <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="12" r="1.6"/></g><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="1.6"/><path d="M12 3.6v4.8M12 15.6v4.8M3.6 12h4.8M15.6 12h4.8M6.1 6.1 9.5 9.5M14.5 14.5 17.9 17.9M17.9 6.1 14.5 9.5M9.5 14.5 6.1 17.9"/></svg></span>Coverage</button>
+      <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/></g><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/><path d="M7.5 20.5h9M8.6 20.5 9.1 17.5h5.8l.5 3"/></svg></span>Audit</button>
+      <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M8.5 6.5h7v6h-7Z"/></g><path d="M12 21V4"/><path d="M12 4 10.9 6h2.2Z"/><path d="M8 6.5h8"/><path d="M8.5 6.5v6h7v-6"/><path d="M10 9h4M10 11h3"/><path d="M8.5 12.5 9.5 14M15.5 12.5 14.5 14M12 12.5V14"/></svg></span>Operators</button>
     </nav>
     <div id="picker" class="eng-picker" style="display:none">
       <button type="button" id="picker-btn" class="eng-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Switch active engagement" onclick="togglePicker()">
@@ -1162,7 +1186,11 @@ function _wirePicker(){
     const amb=document.getElementById('asset_modal_body');
     if(amb) amb.addEventListener('click',ev=>{   // delegated so a re-rendered modal keeps working; data-attr avoids inline-handler injection
       const wb=ev.target.closest('[data-wd]');
-      if(wb) withdrawFinding(wb.dataset.wd);
+      if(wb){ withdrawFinding(wb.dataset.wd); return; }
+      const sh=ev.target.closest('[data-sev-toggle]');   // collapse/expand a severity group
+      if(sh){ const g=sh.closest('.am-sevgroup'); if(g){ const o=g.dataset.open!=='1'; g.dataset.open=o?'1':'0'; sh.setAttribute('aria-expanded',o?'true':'false'); } return; }
+      const fh=ev.target.closest('[data-find-toggle]');  // expand/collapse one finding's detail
+      if(fh){ const r=fh.closest('.am-frow'); if(r){ const o=r.dataset.open!=='1'; r.dataset.open=o?'1':'0'; fh.setAttribute('aria-expanded',o?'true':'false'); } }
     });
     menu.addEventListener('keydown',ev=>{
       if(ev.key!=='Enter'&&ev.key!==' ') return;
@@ -1413,7 +1441,7 @@ async function exportDecon(){
 }
 // ── asset triage grid: search/filter -> multi-select -> bulk assign ───────────
 let ASSETS=[], ASSET_SEL=new Set();
-const SEVBG={critical:'var(--red)',high:'var(--red)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+const SEVBG={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 async function loadAssets(){
   const tb=document.getElementById('asset_rows');
   if(!ENG){tb.innerHTML='<tr><td colspan="7" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
@@ -1450,9 +1478,11 @@ function renderAssets(){
         +(r.kev?'<span class="kev">KEV</span>':''))||'<span class="muted">&mdash;</span>';
       const col=SEVBG[r.worst]||'var(--text-muted)';
       const ops=(r.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
-      return `<tr class="${on?'sel':''}">
+      // Site URL for the name link — scheme hard-gated to http/https (default https), matching HC's hostUrl.
+      const url=/^https?:\/\//i.test(r.asset)?r.asset:'https://'+r.asset;
+      return `<tr class="asset-row ${on?'sel':''}" data-asset-open="${esc(r.asset)}" title="View all findings & details">
         <td class="c-sel"><input type="checkbox" ${on?'checked':''} data-asset-sel="${esc(r.asset)}" aria-label="Select ${esc(r.asset)}"></td>
-        <td><span class="id asset-link" data-asset-open="${esc(r.asset)}" title="View all findings & details">${esc(r.asset)}</span></td>
+        <td><a class="id asset-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(url)} in a new tab">${esc(r.asset)}</a></td>
         <td class="c-prio"><span class="prio">${r.priority}<span class="bar"><i style="width:${bar}%"></i></span></span></td>
         <td>${tech}</td><td>${cves}</td>
         <td class="c-sev"><span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(r.worst)}</span></td>
@@ -1471,6 +1501,7 @@ function renderAssets(){
   tb.addEventListener('click',e=>{
     const sel=e.target.closest('[data-asset-sel]');
     if(sel){toggleAssetSel(sel.getAttribute('data-asset-sel'),sel);return;}
+    if(e.target.closest('a')) return;   // the asset-name link opens the site in a new tab — never the modal
     const open=e.target.closest('[data-asset-open]');
     if(open){openAssetDetail(open.getAttribute('data-asset-open'));}
   });
@@ -1570,15 +1601,17 @@ function _amScoring(score, bd){
 }
 // paths[] + fuzz[{path,status}] → one deduped Path/Status table of discovered content.
 function _amContent(paths, ...hitLists){
+  // ffuf (fuzz) + feroxbuster (ferox) hits are both [{path,status}]. Collect ALL distinct statuses
+  // per path (a Set) so two scanners disagreeing on a path (e.g. 403 vs 200) both show, rather than
+  // one silently winning.
   const map=new Map();
-  // ffuf (fuzz) + feroxbuster (ferox) hits are both [{path,status}]; a status-bearing hit wins.
-  hitLists.forEach(a=>(Array.isArray(a)?a:[]).forEach(x=>{ if(x&&x.path!=null){
-    const k=String(x.path), s=x.status!=null?String(x.status):'';
-    if(!map.has(k)||(!map.get(k)&&s)) map.set(k, s||map.get(k)||''); } }));
-  (Array.isArray(paths)?paths:[]).forEach(p=>{ if(p!=null&&!map.has(String(p))) map.set(String(p),''); });
+  const add=(p,s)=>{ const k=String(p); if(!map.has(k)) map.set(k,new Set()); if(s!=null&&s!=='') map.get(k).add(String(s)); };
+  hitLists.forEach(a=>(Array.isArray(a)?a:[]).forEach(x=>{ if(x&&x.path!=null) add(x.path, x.status); }));
+  (Array.isArray(paths)?paths:[]).forEach(p=>{ if(p!=null) add(p, null); });
   if(!map.size) return '';
   return `<table class="bento-tbl"><thead><tr><th>Path</th><th>Status</th></tr></thead><tbody>`+
-    [...map].map(([p,s])=>`<tr><td class="wrap">${esc(p)}</td><td>${s?esc(s):_AM_DASH}</td></tr>`).join('')+`</tbody></table>`;
+    [...map].map(([p,set])=>{ const s=[...set].join(' / ');
+      return `<tr><td class="wrap">${esc(p)}</td><td>${s?esc(s):_AM_DASH}</td></tr>`; }).join('')+`</tbody></table>`;
 }
 // nuclei/nikto: {count, findings:[{name,severity[,template]}]} → compact severity-tagged table.
 // A summary of the scanners' hits (distinct from the enriched per-finding cards in the Findings box).
@@ -1611,16 +1644,24 @@ function _amWebPorts(wp){
       `<td>${p.http_status!=null?esc(String(p.http_status)):_AM_DASH}</td>`+
       `<td class="wrap">${[p.title,p.server].filter(Boolean).map(x=>esc(String(x))).join(' &middot; ')||_AM_DASH}</td></tr>`).join('')+`</tbody></table>`;
 }
-// keys already rendered in a dedicated section/box above — everything else falls to "Other signals".
-const _AM_FUNNEL_CONSUMED=new Set(['scans','score','score_breakdown','paths','fuzz','ferox','host_scripts','ports','nuclei','nikto','port']);
-function _amOther(extra){
+// Fallback dump: every extra key NOT already surfaced by a dedicated box (passed in `handled`) —
+// so a key with no renderer (e.g. scalar `port`), an empty/malformed value whose box rendered
+// nothing, or an unrecognised key still shows here instead of silently vanishing, exactly like the
+// old raw _amKvObj dump did.
+function _amOther(extra, handled){
   if(!extra||typeof extra!=='object') return '';
-  return Object.keys(extra).filter(k=>!_AM_FUNNEL_CONSUMED.has(k))
+  return Object.keys(extra).filter(k=>!handled.has(k))
     .map(k=>_kvrow(String(k), esc(_amFmtV(extra[k])))).filter(Boolean).join('');
 }
+// Findings severity buckets — mirrors the HC Report/Team format (4 buckets, info→low); colours come
+// from the shared SEVBG map (no separate copy to drift).
+const _FBUCKETS=['critical','high','medium','low'];
+function _fbucket(s){ s=String(s||'info').toLowerCase(); return (s==='critical'||s==='high'||s==='medium')?s:'low'; }
+function _CHEV(cls){ return `<svg class="${cls}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`; }
 function renderAssetDetail(d){
   const h=d.host||{};
   const ex=h.extra||{};   // the funnel's loud recon blobs; rendered into the boxes below.
+  const handled=new Set();   // extra keys surfaced by a dedicated box; the rest fall to "Other signals".
   // 1. Overview
   const httpLine=[h.scheme, (h.http_status!=null?String(h.http_status):''), h.title].filter(Boolean).map(esc).join(' &middot; ');
   const ipLine=[h.ip, h.ptr].filter(Boolean).map(esc).join(' / ');
@@ -1649,6 +1690,7 @@ function renderAssetDetail(d){
       `</tbody></table>`
     : '';
   const webPorts=_amWebPorts(ex.ports);
+  if(webPorts) handled.add('ports');   // shown as "Web services" in the Ports box
   const portsInner=(nmapTbl||webPorts)
     ? nmapTbl+(webPorts?`<div class="bento-sub">Web services</div>${webPorts}`:'')
     : _AM_DASH;
@@ -1661,13 +1703,14 @@ function renderAssetDetail(d){
     +(d.kev?'<span class="kev" style="margin-right:6px">KEV</span>':'')
     +_extraCve.map(c=>tag(c,'var(--red)')).join('');
   const cves=cveChips||_AM_DASH;
-  // 5. Findings (full-width, scrollable)
-  const finds=(d.findings||[]).map(f=>{
-    const col=SEVBG[f.severity]||'var(--text-muted)';
+  // 5. Findings — grouped into collapsible severity buckets, matching the HC Report (FindingsTriage)
+  //    and Team (TeamServerPanel) findings format: square-ended severity-coloured underline headers,
+  //    default-collapsed, info folded into low; each finding expands to its full enrichment. Toggles
+  //    are wired via delegated data-attr clicks on the modal body (see _wirePicker).
+  const _fRow=(f)=>{
+    // Endpoint + CVSS live in the row header (below), so they are omitted from the detail rows.
     const parts=[
-      _kv('Endpoint', f.endpoint?`<span class="mono">${esc(f.endpoint)}</span>`:''),
       _kv('CVEs', (f.cve_ids&&f.cve_ids.length)?f.cve_ids.map(esc).join(', '):''),
-      _kv('CVSS', f.cvss!=null?esc(String(f.cvss)):''),
       _kv('CWE', f.cwe?esc(String(f.cwe)):''),
       _kv('ATT&CK', f.attack_technique_id?esc(String(f.attack_technique_id)):''),
       _kv('Description', f.description?esc(f.description):''),
@@ -1678,11 +1721,25 @@ function renderAssetDetail(d){
       _kv('Last seen', f.last_seen?esc(f.last_seen):''),
     ].join('');
     const wd=f.fingerprint?`<button class="am-wd" type="button" title="Withdraw this finding from the Command Post" data-wd="${esc(f.fingerprint)}">Withdraw</button>`:'';
-    return `<div class="am-find"><div class="am-find-h">
-      <span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(f.severity)}</span>
-      <b>${esc(f.title)}</b><span class="muted">${esc(f.source)}</span>${wd}</div>${parts}</div>`;
+    const asset=f.endpoint?`<span class="fasset">${esc(f.endpoint)}</span>`:'';
+    const cvss=f.cvss!=null?`<span class="fcvss">CVSS ${esc(String(f.cvss))}</span>`:'';
+    return `<div class="am-frow" data-open="0">
+      <button type="button" class="am-frow-h" data-find-toggle aria-expanded="false">${_CHEV('chev')}
+        <span class="ftitle">${esc(f.title)}</span>${asset}${cvss}
+        <span class="fsrc">${esc(f.source)}</span></button>
+      <div class="am-fdetail">${parts}${wd}</div></div>`;
+  };
+  const findsGrouped=_FBUCKETS.map(b=>{
+    const list=(d.findings||[]).filter(f=>_fbucket(f.severity)===b);
+    if(!list.length) return '';
+    const col=SEVBG[b];
+    return `<div class="am-sevgroup" data-open="0">
+      <button type="button" class="am-sevhead" data-sev-toggle aria-expanded="false"
+        style="color:${col};border-bottom:2px solid color-mix(in srgb,${col} 55%,transparent)">
+        ${_CHEV('chev')}<span>${b} &middot; ${list.length}</span></button>
+      <div class="am-sevbody">${list.map(_fRow).join('')}</div></div>`;
   }).join('')||'<div class="opempty">No findings recorded.</div>';
-  const findsInner=`<div class="bento-scroll">${finds}</div>`;
+  const findsInner=`<div class="bento-scroll">${findsGrouped}</div>`;
   // 6. Security + TLS + Headers
   const sec=h.security||{};
   const _list=(a,sep)=>(Array.isArray(a)&&a.length)?a.map(x=>esc(String(x))).join(sep):'';
@@ -1723,11 +1780,17 @@ function renderAssetDetail(d){
   //     are consumed in the Ports box above; the rest below. Each box is included only when it has
   //     content so a sparse host stays compact. Anything unrecognised falls to "Other signals".
   const scoringInner=_amScoring(ex.score, ex.score_breakdown);
+  if(scoringInner){ handled.add('score'); handled.add('score_breakdown'); }
   const contentInner=_amContent(ex.paths, ex.fuzz, ex.ferox);   // ffuf + feroxbuster hits
+  if(contentInner){ handled.add('paths'); handled.add('fuzz'); handled.add('ferox'); }
   const scanFindingsInner=_amScanFindings(ex.nuclei,'Nuclei')+_amScanFindings(ex.nikto,'Nikto');
+  if(scanFindingsInner){ handled.add('nuclei'); handled.add('nikto'); }
   const hostScriptsInner=_amHostScripts(ex.host_scripts);
+  if(hostScriptsInner) handled.add('host_scripts');
   const scansInner=_amScans(ex.scans);
-  const otherInner=_amOther(ex);
+  if(scansInner) handled.add('scans');
+  // Every extra key not surfaced above (unrendered like scalar `port`, empty/malformed, or unknown).
+  const otherInner=_amOther(ex, handled);
   const funnelBoxes=[
     scoringInner?_amBox('Priority scoring', `<div class="bento-scroll">${scoringInner}</div>`):'',
     scanFindingsInner?_amBox('Scanner findings', `<div class="bento-scroll">${scanFindingsInner}</div>`):'',
