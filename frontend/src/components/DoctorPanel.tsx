@@ -167,7 +167,7 @@ export function DoctorPanel() {
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 12 }}>
           <Button variant="secondary" onClick={loadDiagnostics} disabled={loadingReport}>
-            {loadingReport ? '↻ Checking…' : '↻ Run diagnostics'}
+            {loadingReport ? <><span className="spinner on-current" aria-hidden="true" style={{ marginRight: 6 }} />Checking…</> : '↻ Run diagnostics'}
           </Button>
           {report && (
             <span style={{ fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', display: 'flex', gap: 10 }}>
@@ -259,7 +259,7 @@ export function DoctorPanel() {
             disabled={running || (preflight ? !preflight.can_update : false)}
             title="git pull --ff-only → uv sync → refresh tools → self-check → fast tests"
           >
-            {running ? '↻ Updating…' : 'Update & verify'}
+            {running ? <><span className="spinner on-current" aria-hidden="true" style={{ marginRight: 6 }} />Updating…</> : 'Update & verify'}
           </Button>
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}
             title="Skip the fast pytest subset (still runs git pull, uv sync, and the self-check)">

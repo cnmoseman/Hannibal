@@ -1353,6 +1353,9 @@ main > .tab-bar {
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
 }
+/* In-button spinner: track + moving segment both from the button's own text colour, so it
+   stays visible on any button (the accent segment would vanish on the gold primary button). */
+.spinner.on-current { border-color: color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; }
 
 @keyframes spin {
   to { transform: rotate(360deg); }
@@ -1370,19 +1373,6 @@ main > .tab-bar {
   font-family: var(--font-mono);
   text-align: center;
   gap: 8px;
-}
-
-/* Faint elephant mark above empty-state copy — carries the Carthage motif into
-   the quiet "nothing here yet" moments. */
-.empty-state-mark {
-  width: 56px;
-  height: 56px;
-  margin-bottom: 2px;
-  background: var(--purple);
-  opacity: 0.22;
-  -webkit-mask: url('../assets/brand-elephant.png') center / contain no-repeat;
-  mask: url('../assets/brand-elephant.png') center / contain no-repeat;
-  flex-shrink: 0;
 }
 
 /* Uniform blank page (no engagement): opaque cover + centred text over the

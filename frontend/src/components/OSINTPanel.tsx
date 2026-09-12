@@ -1201,7 +1201,7 @@ export function OSINTPanel({ engagement }: Props) {
                       {run.error ? (
                         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--red)', fontFamily: 'var(--font-mono)' }}>SerpAPI: {run.error}</div>
                       ) : run.results.length === 0 ? (
-                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>No results returned.</div>
+                        <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>No results returned.</div>
                       ) : (<>
                         {confident.map((h, j) => (
                           <div key={`c${j}`} style={{ fontSize: 'var(--text-sm)' }}>

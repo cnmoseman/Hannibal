@@ -211,7 +211,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
                 <input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder={preview.auth_phrase} />
                 <Button variant="primary" onClick={handleStart} disabled={!phraseOk || loading}
                   style={{ alignSelf: 'flex-start', padding: '8px 16px', fontSize: 'var(--text-base)' }}>
-                  {loading ? 'Starting…' : '▶ Authorize'}
+                  {loading ? <><span className="spinner on-current" aria-hidden="true" style={{ marginRight: 6 }} />Starting…</> : '▶ Authorize'}
                 </Button>
               </div>
             )}

@@ -18,7 +18,7 @@ export function ToastHost() {
               {t.action.label}
             </button>
           )}
-          <button className="toast-close" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>×</button>
+          <button className="toast-close" aria-label="Dismiss" onClick={() => dismissToast(t.id)}>✕</button>
         </div>
       ))}
     </div>

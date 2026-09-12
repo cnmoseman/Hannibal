@@ -152,7 +152,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
           FINDINGS <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· Promote to reports</span>
         </div>
         <Button variant="primary" size="sm" disabled={busy} onClick={collect} style={{ minWidth: 140, marginLeft: 'auto' }}>
-          {busy ? 'Collecting…' : '⟳ Collect findings'}
+          {busy ? <><span className="spinner on-current" aria-hidden="true" style={{ marginRight: 6 }} />Collecting…</> : '⟳ Collect findings'}
         </Button>
         <Button variant="secondary" size="sm" onClick={() => setAdding(a => !a)}>
           {adding ? 'Cancel' : '+ Add finding'}

@@ -775,7 +775,6 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         )}
         {engagements.length === 0 && (
           <div className="empty-state">
-            <div className="empty-state-mark" aria-hidden="true" />
             No engagements yet.<br />Click + to begin a campaign.
           </div>
         )}

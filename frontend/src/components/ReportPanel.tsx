@@ -241,7 +241,7 @@ export function ReportPanel({ engagement }: Props) {
       <Card>
         <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-sm)', color:'var(--text-muted)', textTransform:'uppercase', letterSpacing:'0.08em', marginBottom:12 }}>Scan History</div>
         {history.length === 0
-          ? <div style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>No scans yet. Run an OSINT scan to build history.</div>
+          ? <div className="empty-state">No scans yet. Run an OSINT scan to build history.</div>
           : (
             <div data-nogreek style={{ display:'flex', flexDirection:'column', gap:6 }}>
               {history.map(r => (
