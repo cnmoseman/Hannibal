@@ -249,17 +249,13 @@ function cvesSorted(cves: HostCve[]): HostCve[] {
     return (b.kev ? 1 : 0) - (a.kev ? 1 : 0);
   });
 }
-// KEV lightning bolt (monochrome inline SVG — no coloured emoji).
-function kevBolt(size = 10) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"
-      style={{ flex: '0 0 auto', verticalAlign: '-1px' }}>
-      <path d="M13 2 4 14h6l-1 8 9-12h-6z" />
-    </svg>
-  );
-}
+// KEV is marked one way everywhere: red uppercase "KEV" text (see kevMark).
+const kevMark = (
+  <span style={{ color: 'var(--red)', fontWeight: 600, fontSize: 'var(--text-2xs)', letterSpacing: '0.04em' }}
+    title="CISA known-exploited">KEV</span>
+);
 
-// The V1 CVE severity badge: one box — worst-band colour + count + KEV bolt + a mini
+// The V1 CVE severity badge: one box — worst-band colour + count + KEV mark + a mini
 // distribution bar. Clicking it opens the dossier straight on the CVEs tab. Fed from real
 // per-node CVE data (hostCves). `data-norow` keeps the row-click from also firing.
 function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
@@ -297,8 +293,7 @@ function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
       <span style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
         <span style={{ fontFamily: MONO, fontSize: 16, fontWeight: 600, lineHeight: 1, color: col, fontVariantNumeric: 'tabular-nums' }}>{n}</span>
         {kev ? (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, fontFamily: MONO, fontSize: 9,
-            fontWeight: 600, letterSpacing: '0.04em', color: 'var(--red)' }}>KEV</span>
+          kevMark
         ) : (
           <span style={{ fontSize: 9, letterSpacing: '0.09em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>CVE</span>
         )}
@@ -513,7 +508,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                 <span style={lbl}>CVEs</span>
                 <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: bandColor(worst) }}>
-                  {cves.length}{kev ? ' · KEV' : ''}
+                  {cves.length}{kev && <> · {kevMark}</>}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
@@ -716,7 +711,7 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
               style={{ width: '100%', display: 'grid', gridTemplateColumns: '1fr 60px 1fr auto', gap: 12, alignItems: 'center',
                 padding: '10px 14px', cursor: 'pointer', background: 'none', border: 'none', textAlign: 'left' }}>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                {v.id}{v.kev && <span style={{ color: 'var(--red)', display: 'inline-flex' }} title="CISA known-exploited">{kevBolt(11)}</span>}
+                {v.id}{v.kev && kevMark}
               </span>
               <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: 14, color: col }}>{v.cvss == null ? '—' : v.cvss.toFixed(1)}</span>
               <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.category || ''}</span>
@@ -2028,7 +2023,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
                 {th('Findings', 'findings',
                   'Findings: what the loud Deep stage discovered (nuclei matches + exposed paths).')}
                 {th('CVEs', undefined,
-                  'Correlated CVEs: worst-severity colour, count, KEV bolt and the severity spread. '
+                  'Correlated CVEs: worst-severity colour, count, KEV mark and the severity spread. '
                   + 'Click to open the host dossier on its CVE explorer.')}
               </tr>
             </thead>

@@ -183,7 +183,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
 
   const indicator = (ok: boolean, label: string, tip: string) => (
     <span style={{ ...MONO, fontSize: 'var(--text-sm)', display: 'inline-flex', alignItems: 'center', gap: 5 }} title={tip}>
-      <span style={{ width: 7, height: 7, borderRadius: '50%', background: ok ? 'var(--green)' : 'var(--red)', flexShrink: 0 }} />
+      <span className="stat-dot" style={{ color: ok ? 'var(--green)' : 'var(--red)' }} />
       <span style={{ color: ok ? 'var(--text-muted)' : 'var(--text-primary)' }}>{label}</span>
     </span>
   );

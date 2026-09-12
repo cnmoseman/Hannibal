@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import type { Engagement } from '../types';
 import { asnExpand, applyScopeCandidates, type AsnExpandResult, type AsnGroup } from '../api';
 import { toast } from '../toast';
-import { Button } from './ui';
+import { Badge, Button } from './ui';
 
 interface Props {
   engagement: Engagement | null;
@@ -23,17 +23,6 @@ function _seedKeywords(name: string): string {
   return Array.from(new Set(
     (name || '').split(/[^a-zA-Z0-9]+/).map(t => t.trim().toLowerCase()).filter(t => t.length >= 3),
   )).join(', ');
-}
-
-function Badge({ text, color }: { text: string; color: string }) {
-  return (
-    <span style={{
-      fontFamily: MONO, fontSize: 'var(--text-2xs)', letterSpacing: '0.06em', padding: '2px 6px',
-      borderRadius: 4, color, whiteSpace: 'nowrap',
-      background: `color-mix(in srgb, ${color} 12%, transparent)`,
-      border: `1px solid color-mix(in srgb, ${color} 40%, transparent)`,
-    }}>{text}</span>
-  );
 }
 
 export function AsnExpandPanel({ engagement }: Props) {
@@ -230,7 +219,7 @@ function AsnGroupCard({
         <span style={{ fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)' }}>AS{group.asn}</span>
         <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={group.org}>{group.org || 'unknown org'}</span>
         {group.cc && <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{group.cc}</span>}
-        {group.matched_keyword && <Badge text={`matched "${group.matched_keyword}"`} color="var(--purple-bright)" />}
+        {group.matched_keyword && <Badge color="var(--purple-bright)" style={{ textTransform: 'none' }}>{`matched "${group.matched_keyword}"`}</Badge>}
       </div>
       {group.source_ips.length > 0 && (
         <div style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginBottom: 'var(--space-2)' }}>
@@ -253,8 +242,8 @@ function AsnGroupCard({
               <input type="checkbox" checked={selected.has(cidr)} disabled={isIn || isDeny}
                 onChange={() => onToggle(cidr)} aria-label={`select ${cidr}`} />
               <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-primary)', flex: 1 }}>{cidr}</span>
-              {isIn && <Badge text="IN SCOPE" color="var(--green)" />}
-              {isDeny && <Badge text="DENIED" color="var(--red)" />}
+              {isIn && <Badge color="var(--green)">IN SCOPE</Badge>}
+              {isDeny && <Badge color="var(--red)">DENIED</Badge>}
               {!isIn && !isDeny && (
                 <>
                   <Button variant="success" size="sm" disabled={busy}

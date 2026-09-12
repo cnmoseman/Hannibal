@@ -2372,6 +2372,13 @@ body.af-codex-open .center-watermark { display: none; }
 .cc-cpstat.on .cc-cpdot { animation: ccPulse 2s ease-in-out infinite; }
 @keyframes ccPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 @media (prefers-reduced-motion: reduce) { .cc-cpstat.on .cc-cpdot { animation: none; } }
+/* Shared status dot: 6px, glow ring in its own colour; add .pulse for live/connected states.
+   Set the colour via inline `color` (currentColor drives both fill and glow). Named .stat-dot to
+   avoid the pre-existing scoped .app-header .status-dot rule. */
+.stat-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0;
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 16%, transparent); }
+.stat-dot.pulse { animation: ccPulse 2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .stat-dot.pulse { animation: none; } }
 .cc-cphost { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); }
 .cc-ops { display: flex; flex-wrap: wrap; gap: 5px; }
 .cc-op { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 20px; padding: 2px 9px; }

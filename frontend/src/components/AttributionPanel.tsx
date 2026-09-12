@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ChangeEvent } from 'react';
 import type { Engagement } from '../types';
 import { runAttribution, verifyManyOwnership, type AttrCandidate, type Cluster } from '../api';
-import { Button } from './ui';
+import { Badge, Button } from './ui';
 import { safeHref } from '../safeUrl';
 
 interface Props {
@@ -27,14 +27,7 @@ const SOURCE_LABEL: Record<string, string> = {
 
 function VerdictBadge({ v }: { v: string }) {
   const d = VERDICT[v] ?? { label: v.toUpperCase(), color: 'var(--text-muted)' };
-  return (
-    <span style={{
-      fontFamily: MONO, fontSize: 'var(--text-2xs)', letterSpacing: '0.06em', padding: '2px 6px',
-      borderRadius: 4, color: d.color, whiteSpace: 'nowrap',
-      background: `color-mix(in srgb, ${d.color} 12%, transparent)`,
-      border: `1px solid color-mix(in srgb, ${d.color} 40%, transparent)`,
-    }}>{d.label}</span>
-  );
+  return <Badge color={d.color}>{d.label}</Badge>;
 }
 
 function CandidateRow({ c, onSeed }: { c: AttrCandidate; onSeed: (d: string) => void }) {

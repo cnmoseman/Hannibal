@@ -287,7 +287,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',
             color: pillTone, background: `color-mix(in srgb, ${pillTone} 12%, transparent)`,
             border: `1px solid color-mix(in srgb, ${pillTone} 30%, transparent)`, borderRadius: '999px', padding: 'var(--space-0-5) var(--space-2)' }}>
-            <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: pillTone }} />
+            <span aria-hidden="true" className="stat-dot" style={{ color: pillTone }} />
             <span data-nogreek>{pillText}</span>
           </span>
           {/* Read-only sync-mode badge — sibling of the connection pill. Green=auto,
