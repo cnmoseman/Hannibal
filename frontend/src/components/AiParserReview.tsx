@@ -1,5 +1,6 @@
 import { useState, useMemo, type CSSProperties } from 'react';
 import { Badge, Button, IconButton } from './ui';
+import { severityColor } from '../severity';
 import type { ParseResult, ParseTarget, ParsePort, FindingItem } from '../api';
 
 // Review + edit surface for AI-extracted candidates. Every row is PRE-SELECTED to move into the
@@ -13,9 +14,6 @@ const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid 
 const INPUT: CSSProperties = {
   background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)',
   fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: '3px 6px', minWidth: 0,
-};
-const SEV_COLOR: Record<string, string> = {
-  critical: 'var(--red)', high: 'var(--yellow)', medium: 'var(--blue)', low: 'var(--text-muted)', info: 'var(--text-muted)',
 };
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
 const TYPES = ['host', 'web-endpoint', 'cloud-resource'];
@@ -160,7 +158,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" checked={r._sel} aria-label={`Move ${r.name}`}
                 onChange={e => patch(i, x => ({ ...x, _sel: e.target.checked }))} />
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: SEV_COLOR[r.severity], flexShrink: 0 }} />
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: severityColor(r.severity), flexShrink: 0 }} />
               <input value={r.name} onChange={e => patch(i, x => ({ ...x, name: e.target.value, id: e.target.value }))}
                 aria-label="host / asset" style={{ ...INPUT, flex: 1, textDecoration: r._sel ? 'none' : 'line-through' }} />
               <Badge color="var(--text-muted)">{r.type}</Badge>
@@ -259,7 +257,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
                     <span style={{ ...MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>OBSERVATIONS</span>
                     {r.reasons.map((rr, k) => (
                       <div key={k} style={{ display: 'flex', gap: 6, fontSize: 'var(--text-sm)' }}>
-                        <span style={{ color: SEV_COLOR[rr.severity], ...MONO, fontSize: 'var(--text-2xs)', minWidth: 54 }}>{rr.severity}</span>
+                        <span style={{ color: severityColor(rr.severity), ...MONO, fontSize: 'var(--text-2xs)', minWidth: 54 }}>{rr.severity}</span>
                         <span style={{ color: 'var(--text-secondary)' }}>{rr.text}</span>
                       </div>
                     ))}

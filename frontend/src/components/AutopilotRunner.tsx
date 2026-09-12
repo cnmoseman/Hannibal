@@ -5,6 +5,7 @@ import {
   type AutopilotPreview,
 } from '../api';
 import { Alert, Button } from './ui';
+import { severityColor } from '../severity';
 import { parseWireFrame } from '../wireEvent';
 
 /**
@@ -30,10 +31,6 @@ type WireEvent = {
 // (the tail is what matters in a live log) and note the count rather than drop them silently.
 const MAX_LOG_EVENTS = 500;
 
-const SEV_COLOR: Record<string, string> = {
-  critical: 'var(--red)', high: 'var(--red)', medium: 'var(--orange)',
-  low: 'var(--yellow, #eab308)', info: 'var(--text-muted)',
-};
 
 export function AutopilotRunner({ engagement, gate }: { engagement: Engagement | null; gate?: { ok: boolean; reason: string } }) {
   const gated = !!gate && !gate.ok;
@@ -316,7 +313,7 @@ function EventRow({ e }: { e: WireEvent }) {
     const sev = e.finding.severity?.toLowerCase() || 'info';
     return (
       <div style={{ color: 'var(--text-secondary)' }}>
-        <span style={{ color: SEV_COLOR[sev] || 'var(--text-muted)', fontWeight: 600 }}>● {sev.toUpperCase()}</span>
+        <span style={{ color: severityColor(sev), fontWeight: 600 }}>● {sev.toUpperCase()}</span>
         &nbsp;{e.finding.title} <span style={{ color: 'var(--text-muted)' }}>· {e.finding.target}</span>
       </div>
     );

@@ -7,6 +7,7 @@ import { PostureSection } from './PostureSection';
 import { VirtualList } from './VirtualList';
 import { AiParserReview } from './AiParserReview';
 import { Badge, Button, IconButton } from './ui';
+import { severityColor, SEVERITY_ORDER } from '../severity';
 
 type SortKey = 'score' | 'name' | 'severity';
 const SORT_LABELS: Record<SortKey, string> = { score: 'Score', name: 'Name', severity: 'Severity' };
@@ -21,10 +22,6 @@ const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--
 const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, padding: '8px 10px' };
 const MONO: CSSProperties = { fontFamily: 'var(--font-mono)' };
 
-const SEV_COLOR: Record<string, string> = {
-  critical: 'var(--red)', high: 'var(--yellow)', medium: 'var(--blue)', low: 'var(--text-muted)', info: 'var(--text-muted)',
-};
-const SEV_ORDER = ['critical', 'high', 'medium', 'low'];
 
 function pill(active: boolean, color?: string): CSSProperties {
   return {
@@ -612,10 +609,10 @@ export function ParserPanel({ engagement }: Props) {
                   : <span style={{ ...MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>None detected</span>}
               </span>
             </div>
-            {SEV_ORDER.some(s => result.severity_counts[s]) && (
+            {SEVERITY_ORDER.some(s => result.severity_counts[s]) && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {SEV_ORDER.filter(s => result.severity_counts[s]).map(s => (
-                  <Badge key={s} color={SEV_COLOR[s]} filled={s === 'critical'}>{s} · {result.severity_counts[s]}</Badge>
+                {SEVERITY_ORDER.filter(s => result.severity_counts[s]).map(s => (
+                  <Badge key={s} color={severityColor(s)} filled={s === 'critical'}>{s} · {result.severity_counts[s]}</Badge>
                 ))}
               </div>
             )}
@@ -687,9 +684,9 @@ export function ParserPanel({ engagement }: Props) {
           {/* Filters — severity + type, with the live count on the right */}
           {result.target_count > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-              {SEV_ORDER.filter(s => result.severity_counts[s]).map(s => (
+              {SEVERITY_ORDER.filter(s => result.severity_counts[s]).map(s => (
                 <button key={s} onClick={() => toggle(sevFilter, s, setSevFilter)}
-                  style={pill(sevFilter.has(s), SEV_COLOR[s])}>{s}</button>
+                  style={pill(sevFilter.has(s), severityColor(s))}>{s}</button>
               ))}
               {types.length > 0 && <span style={{ width: 1, alignSelf: 'stretch', background: 'var(--border)', margin: '0 2px' }} />}
               {types.map(ty => (
@@ -738,11 +735,11 @@ function TargetRow({ t, selected, onSelect }: { t: ParseTarget; selected: boolea
       <button type="button" onClick={onSelect} aria-haspopup="dialog" aria-label={`Target ${t.name}: open details`}
         style={{ ...CARD, appearance: 'none', font: 'inherit', textAlign: 'left', width: '100%', cursor: 'pointer',
           borderColor: selected ? 'var(--purple)' : 'var(--border)', display: 'flex', gap: 10, alignItems: 'center' }}>
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: SEV_COLOR[t.severity], flexShrink: 0 }} />
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: severityColor(t.severity), flexShrink: 0 }} />
         <span style={{ ...MONO, fontSize: 'var(--text-base)', color: t.enabled ? 'var(--text-primary)' : 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
         <Badge color="var(--text-muted)" title={typeInfo(t.type)}>{t.type}</Badge>
         {t.tags.map(tag => <Badge key={tag} color={tagColor(tag)} title={tagInfo(tag)}>{tag}</Badge>)}
-        <span style={{ marginLeft: 'auto', ...MONO, fontSize: 'var(--text-base)', color: SEV_COLOR[t.severity], flexShrink: 0 }}>{t.score}</span>
+        <span style={{ marginLeft: 'auto', ...MONO, fontSize: 'var(--text-base)', color: severityColor(t.severity), flexShrink: 0 }}>{t.score}</span>
         <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-base)', flexShrink: 0 }}>›</span>
       </button>
     </div>
@@ -757,17 +754,17 @@ function TargetDetail({ t, onClose }: { t: ParseTarget; onClose: () => void }) {
       boxShadow: '-8px 0 24px rgba(0,0,0,0.3)', display: 'flex', flexDirection: 'column', outline: 'none',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
-        <span style={{ width: 9, height: 9, borderRadius: '50%', background: SEV_COLOR[t.severity], flexShrink: 0 }} />
+        <span style={{ width: 9, height: 9, borderRadius: '50%', background: severityColor(t.severity), flexShrink: 0 }} />
         <span style={{ ...MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', wordBreak: 'break-all' }}>{t.name}</span>
         <IconButton title="Close" onClick={onClose} style={{ marginLeft: 'auto', fontSize: 16 }}>✕</IconButton>
       </div>
       <div style={{ padding: 12, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          <Badge color={SEV_COLOR[t.severity]} filled={t.severity === 'critical'}>{t.severity}</Badge>
+          <Badge color={severityColor(t.severity)} filled={t.severity === 'critical'}>{t.severity}</Badge>
           <Badge color="var(--text-muted)" title={typeInfo(t.type)}>{t.type}</Badge>
           {!t.enabled && <Badge color="var(--text-muted)" title={tagInfo('disabled')}>disabled</Badge>}
           {t.tags.map(tag => <Badge key={tag} color={tagColor(tag)} title={tagInfo(tag)}>{tag}</Badge>)}
-          <span style={{ marginLeft: 'auto', ...MONO, fontSize: 'var(--text-md)', color: SEV_COLOR[t.severity] }}>score {t.score}</span>
+          <span style={{ marginLeft: 'auto', ...MONO, fontSize: 'var(--text-md)', color: severityColor(t.severity) }}>score {t.score}</span>
         </div>
         {t.id && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', ...MONO, wordBreak: 'break-all', userSelect: 'all' }}>id: {t.id}</div>}
         {t.domain && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', ...MONO }}>domain: {t.domain}</div>}
@@ -776,7 +773,7 @@ function TargetDetail({ t, onClose }: { t: ParseTarget; onClose: () => void }) {
             <div style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--purple)', letterSpacing: '0.06em' }}>REASONS</div>
             {t.reasons.map((r, i) => (
               <div key={i} style={{ display: 'flex', gap: 8, fontSize: 'var(--text-sm)', alignItems: 'baseline' }}>
-                <span style={{ color: SEV_COLOR[r.severity], ...MONO, fontSize: 'var(--text-2xs)', minWidth: 54 }}>{r.severity}</span>
+                <span style={{ color: severityColor(r.severity), ...MONO, fontSize: 'var(--text-2xs)', minWidth: 54 }}>{r.severity}</span>
                 <span style={{ color: 'var(--text-primary)' }}>{r.text}</span>
               </div>
             ))}

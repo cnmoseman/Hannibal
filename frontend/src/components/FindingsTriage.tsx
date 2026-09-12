@@ -7,22 +7,12 @@ import {
 } from '../api';
 import { toast } from '../toast';
 import { Button, StatTile } from './ui';
+import { severityColor, severityBucket, SEVERITY_ORDER } from '../severity';
 
 // Findings triage — the operator surface for the findings-bridge. Collect (derive + reconcile
 // findings from the active funnel + OSINT), then explicitly PROMOTE which ones enter the
 // Findings + Technical reports. Only promoted findings render in those reports.
-const SEV_COLOR: Record<string, string> = {
-  critical: 'var(--red)', high: 'var(--orange)', medium: 'var(--yellow)',
-  low: 'var(--text-muted)', info: 'var(--text-muted)',
-};
-const SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
-// Findings collapse into exactly 4 severity buckets (matching the posture rollup). Info-level
-// findings fold into Low so there are never more than four collapsible groups.
-const SEV_BUCKETS = ['critical', 'high', 'medium', 'low'] as const;
-const bucketOf = (sev?: string): string => {
-  const s = (sev || 'info').toLowerCase();
-  return s === 'critical' || s === 'high' || s === 'medium' ? s : 'low';
-};
+// Severity colour + 5-bucket grouping (Info its own group) come from the shared severity module.
 const MONO = 'var(--font-mono)';
 
 export function FindingsTriage({ engagement }: { engagement: Engagement | null }) {
@@ -151,8 +141,8 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
   if (!engId) return <div className="empty-state">Select an engagement to triage findings.</div>;
 
   const promotedCount = findings.filter(f => f.promoted).length;
-  const grouped = SEV_BUCKETS
-    .map(sev => [sev, findings.filter(f => bucketOf(f.severity) === sev)] as const)
+  const grouped = SEVERITY_ORDER
+    .map(sev => [sev, findings.filter(f => severityBucket(f.severity) === sev)] as const)
     .filter(([, list]) => list.length);
 
   return (
@@ -218,7 +208,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
               style={{ flex: '2 1 220px', padding: '6px 8px', fontSize: 'var(--text-base)' }} />
             <select value={mf.severity} onChange={e => setMf({ ...mf, severity: e.target.value })}
               style={{ flex: '0 0 auto', padding: '6px 8px', fontSize: 'var(--text-base)', fontFamily: MONO }}>
-              {SEV_ORDER.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
+              {SEVERITY_ORDER.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
             </select>
             <input placeholder="Asset (host / URL)" value={mf.asset}
               onChange={e => setMf({ ...mf, asset: e.target.value })}
@@ -237,11 +227,11 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
 
       {rollup && findings.length > 0 && (
         <div style={{ display: 'flex', gap: 'var(--space-2)', marginBottom: 'var(--space-2-5)', flexWrap: 'wrap' }}>
-          {(['critical', 'high', 'medium', 'low'] as const).map(b => (
-            <StatTile key={b} value={rollup.counts[b] ?? 0} label={b} color={SEV_COLOR[b]} />
+          {SEVERITY_ORDER.map(b => (
+            <StatTile key={b} value={rollup.counts[b] ?? 0} label={b} color={severityColor(b)} />
           ))}
           <StatTile value={(rollup.worst ?? '—').toUpperCase()} label="posture"
-            color={SEV_COLOR[rollup.worst ?? 'info']} valueSize="var(--text-md)" />
+            color={severityColor(rollup.worst ?? 'info')} valueSize="var(--text-md)" />
         </div>
       )}
 
@@ -263,10 +253,10 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
                   // Hard, square-ended severity rule: borderRadius 0 overrides the global button radius
                   // (which was curving the underline's ends up); 2px in the severity hue reads crisp.
                   border: 'none', borderRadius: 0,
-                  borderBottom: `2px solid color-mix(in srgb, ${SEV_COLOR[sev]} 55%, transparent)`,
+                  borderBottom: `2px solid color-mix(in srgb, ${severityColor(sev)} 55%, transparent)`,
                   padding: '3px 0', cursor: 'pointer',
                   fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em',
-                  color: SEV_COLOR[sev], margin: '2px 0 4px' }}>
+                  color: severityColor(sev), margin: '2px 0 4px' }}>
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4}
                   strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
                   style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s var(--ease)', flexShrink: 0 }}>
@@ -282,7 +272,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
                 return (
                   <div key={f.id} style={{ display: 'flex', flexDirection: 'column',
                     padding: 'var(--space-1) var(--space-1-5)', border: '1px solid var(--border)',
-                    background: `color-mix(in srgb, ${SEV_COLOR[sev]} 6%, var(--bg-surface))`,
+                    background: `color-mix(in srgb, ${severityColor(sev)} 6%, var(--bg-surface))`,
                     borderRadius: 'var(--radius-xs)', marginBottom: 'var(--space-1)', opacity: f.promoted ? 1 : 0.7 }}>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                       <input type="checkbox" checked={!!f.promoted} onChange={() => togglePromote(f)}

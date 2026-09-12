@@ -9,6 +9,7 @@ import {
 } from '../api';
 import { SudoModal } from './SudoModal';
 import { Button, Modal } from './ui';
+import { severityColor } from '../severity';
 import { toast, updateToast } from '../toast';
 import { nodeMatchesFilter } from '../funnelFilter';
 
@@ -2900,12 +2901,7 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
   );
 }
 
-// Severity → colour for the per-finding chips (mirrors the CVSS bands used elsewhere:
-// critical/high = red, medium = amber, low = green, info = muted).
-const SEV_COLOR: Record<string, string> = {
-  critical: 'var(--red)', high: 'var(--red)', medium: 'var(--yellow)',
-  low: 'var(--green)', info: 'var(--text-muted)',
-};
+// Per-finding severity colour comes from the shared severity module (single source of truth).
 
 // One folded finding, rendered as a leading kind/severity chip + the finding text. The
 // backend emits three shapes: "[sev] name" (nuclei/nikto), "path: /x" (exposed paths) and
@@ -2922,7 +2918,7 @@ function FindingLine({ text }: { text: string }) {
   if (sev) {
     label = sev[1].toLowerCase();
     glyph = SEV_GLYPH[label] ?? '•';
-    color = SEV_COLOR[label] ?? 'var(--text-secondary)';
+    color = severityColor(label);
     body = sev[2] || '—';
   } else if (kind) {
     const isPath = kind[1].toLowerCase() === 'path';

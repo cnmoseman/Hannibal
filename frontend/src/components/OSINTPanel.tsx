@@ -22,6 +22,7 @@ import {
 import { SudoModal } from './SudoModal';
 import { mergeBreachEmailSelection, type BreachEmailSeed } from '../breachSelection';
 import { Alert, Button, Card, Modal, Toggle } from './ui';
+import { severityColor } from '../severity';
 import { AttributionPanel } from './AttributionPanel';
 import { AsnExpandPanel } from './AsnExpandPanel';
 import { useAppEvent } from '../appEvents';
@@ -1008,7 +1009,6 @@ export function OSINTPanel({ engagement }: Props) {
     const runByQuery: Record<string, DorkRun> = {};
     for (const r of dorkRuns) runByQuery[r.query] = r;
     const confidentCount = dorkRuns.reduce((n, r) => n + r.results.filter(h => h.confident).length, 0);
-    const sevColor = (s: string) => ({ critical: 'var(--red)', high: 'var(--red)', medium: 'var(--yellow)', low: 'var(--text-muted)' } as Record<string, string>)[(s || '').toLowerCase()] ?? 'var(--text-muted)';
     return (<>
       <div style={SECTION}>
         <div style={LABEL}>GOOGLE DORK GENERATOR</div>
@@ -1068,7 +1068,7 @@ export function OSINTPanel({ engagement }: Props) {
           <div style={{ marginTop: 'var(--space-2)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             {mdSaved.map((m, i) => (
               <div key={i} style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                ✓ <span style={{ textTransform: 'uppercase', color: m.severity === 'critical' || m.severity === 'high' ? 'var(--red)' : 'var(--text-secondary)' }}>{m.severity}</span> · {m.file}
+                ✓ <span style={{ textTransform: 'uppercase', color: severityColor(m.severity) }}>{m.severity}</span> · {m.file}
               </div>
             ))}
           </div>
@@ -1143,7 +1143,7 @@ export function OSINTPanel({ engagement }: Props) {
                     {verifyResult.findings.map((f, i) => (
                       <div key={i} style={CARD}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', marginBottom: 'var(--space-1)' }}>
-                          <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', fontWeight: 700, color: sevColor(f.severity) }}>{(f.severity || 'n/a').toUpperCase()}</span>
+                          <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', fontWeight: 700, color: severityColor(f.severity) }}>{(f.severity || 'n/a').toUpperCase()}</span>
                           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{f.intent}{f.fetched ? ' · fetched ✓' : ' · snippet-only'}</span>
                         </div>
                         <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-primary)', fontWeight: 600 }}>{f.what_it_is}</div>

@@ -11,6 +11,7 @@ import {
 import { toast } from '../toast';
 import { copyText } from '../clipboard';
 import { Button, Alert, Card, Toggle, Modal } from './ui';
+import { severityColor, severityBucket, SEVERITY_ORDER, SEVERITY_LABEL } from '../severity';
 
 // Team Server CLIENT tab. This Hannibal is a client of a remote Command Post: it
 // configures the connection (mTLS), then pushes THIS engagement's findings + command
@@ -547,8 +548,8 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             </div>
           ) : (
             <div data-nogreek style={{ display: 'grid', gap: 'var(--space-2-5)' }}>
-              {TEAM_SEV_ORDER.map(sev => {
-                const list = visibleTeamFindings.filter(f => teamSevBucket(f.severity) === sev);
+              {SEVERITY_ORDER.map(sev => {
+                const list = visibleTeamFindings.filter(f => severityBucket(f.severity) === sev);
                 if (list.length === 0) return null;
                 const c = severityColor(sev);
                 const open = openSev.has(sev);
@@ -570,7 +571,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                         style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s var(--ease)', flexShrink: 0 }}>
                         <path d="M9 6l6 6-6 6" />
                       </svg>
-                      <span>{TEAM_SEV_LABEL[sev]} · {list.length}</span>
+                      <span>{SEVERITY_LABEL[sev]} · {list.length}</span>
                     </button>
                     {open && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', paddingLeft: 'var(--space-4)', marginBottom: 'var(--space-2)' }}>
@@ -705,25 +706,8 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-// Severity → color, tiered on the theme palette (critical/high are the loud ones).
-// Team findings group into five collapsible severity sections. Unlike the HC triage rollup (which
-// folds info into low), team findings keep Info as its own group.
-const TEAM_SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info'] as const;
-const TEAM_SEV_LABEL: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
-function teamSevBucket(sev: string): string {
-  const s = (sev || 'info').toLowerCase();
-  return (TEAM_SEV_ORDER as readonly string[]).includes(s) ? s : 'info';
-}
-
-function severityColor(sev: string): string {
-  const s = (sev || '').toLowerCase();
-  // Matches the Findings-tab severity palette (FindingsTriage SEV_COLOR) so the two views agree.
-  return s === 'critical' ? 'var(--red)'
-    : s === 'high' ? 'var(--orange)'
-    : s === 'medium' ? 'var(--yellow)'
-    : s === 'low' ? 'var(--text-muted)'
-    : 'var(--text-muted)';
-}
+// Severity colour + 5-bucket grouping (Info its own group) come from the shared severity module,
+// so team findings read identically to the Findings/Report tab.
 
 // Labeled text input — the <label> wraps the <input> so they're programmatically
 // associated (no placeholder-as-label). Label chrome ciphers; the typed value doesn't.
