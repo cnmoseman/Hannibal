@@ -21,6 +21,14 @@ function hostOf(url: string): string {
   try { return new URL(url).host; } catch { return url; }
 }
 
+/** Slugified engagement id derived from a name — mirrors the backend _slugify_engagement_id
+ *  (keep letters/digits, collapse other runs to '-', trim '-', case preserved). Used to show the
+ *  Engagement ID row ONLY when the id has diverged from the current name (a rename, a duplicate-name
+ *  '-2' suffix, or a uuid fallback) — the case where the id is non-obvious and worth surfacing. */
+function slugEngagementId(name: string): string {
+  return (name || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
 /** Map an engagement type to the playbook/auto kind for the shared fields. */
 export function autoKindFor(t: string): AutoKind {
   if (t === 'web_app') return 'webapp';
@@ -702,7 +710,16 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
   return (
     <>
       <div className="panel-header">
-        <span className="panel-icon">◈</span>
+        <span className="panel-icon" aria-hidden="true">
+          {/* Scutum + upright spear (SP1) — Roman arms, the war Hannibal waged. */}
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8}
+            strokeLinecap="round" strokeLinejoin="round">
+            <rect x="3.5" y="5" width="9" height="14" rx="2" />
+            <circle cx="8" cy="12" r="1.2" />
+            <path d="M18 3.5v17" />
+            <path d="M16.4 6 18 2.8 19.6 6z" />
+          </svg>
+        </span>
         ENGAGEMENTS
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 'var(--space-1)', position: 'relative' }}>
           {templates.length > 0 && (
@@ -803,15 +820,15 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                   vuln_assessment: { label: 'Vuln Assess', hue: 'var(--blue)' },
                 };
                 const m = ENG_META[e.scope.engagement_type ?? 'pentest'] ?? ENG_META['pentest'];
+                // Underline style: uppercase label with a hue underline, no box — quieter than a
+                // filled pill so the engagement name stays the loudest thing in the header.
                 return (
-                  <span style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', padding: '1px 5px', borderRadius: 3,
-                    textTransform: 'uppercase', letterSpacing: '0.04em',
-                    background: `color-mix(in srgb, ${m.hue} 14%, transparent)`,
-                    border: `1px solid color-mix(in srgb, ${m.hue} 42%, transparent)`,
-                    color: `color-mix(in srgb, ${m.hue} 64%, var(--text-primary))` }}>{m.label}</span>
+                  <span style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)',
+                    textTransform: 'uppercase', letterSpacing: '0.05em', padding: '0 1px 2px',
+                    borderBottom: `2px solid ${m.hue}`,
+                    color: `color-mix(in srgb, ${m.hue} 60%, var(--text-primary))` }}>{m.label}</span>
                 );
               })()}
-              <span className={`phase-badge phase-${e.current_phase}`}>{e.current_phase}</span>
             </div>
             {e.id === activeId && (() => {
               // The calling card — the engagement's dossier folded into the expanded row: where it
@@ -820,6 +837,9 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               const stageLabel = idx >= 0 ? PHASES[idx].label : (e.current_phase || '—');
               const cidrs = e.scope.cidrs ?? [], ips = e.scope.ips ?? [], domains = e.scope.domains ?? [];
               const hasScope = cidrs.length + ips.length + domains.length > 0;
+              // Only surface the Engagement ID when it differs from the name's slug (rename /
+              // duplicate / uuid fallback) — otherwise it just echoes the name.
+              const idDiffers = e.id !== slugEngagementId(e.name);
               // Only trust the roster if it was fetched for THIS engagement (guards a stale flash).
               const cp = cpOps && cpOps.forId === e.id ? cpOps : null;
               return (
@@ -831,12 +851,30 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
 
                   <div className="cc-sec">
                     <div className="cc-label">Scope</div>
-                    <div className="cc-chips">
-                      {cidrs.map(c => <span className="cc-chip cidr" key={c} data-nogreek>{c}</span>)}
-                      {ips.map(ip => <span className="cc-chip" key={ip} data-nogreek>{ip}</span>)}
-                      {domains.map(d => <span className="cc-chip" key={d} data-nogreek>{d}</span>)}
-                      {!hasScope && <span className="cc-chip cc-empty">No assets in scope yet</span>}
-                    </div>
+                    {hasScope ? (
+                      <div className="cc-scope">
+                        {cidrs.length > 0 && (
+                          <div className="cc-scope-line k-cidr">
+                            <span className="cc-scope-kind">CIDR</span>
+                            <span className="cc-scope-vals" data-nogreek>{cidrs.join(', ')}</span>
+                          </div>
+                        )}
+                        {ips.length > 0 && (
+                          <div className="cc-scope-line k-ip">
+                            <span className="cc-scope-kind">IPs</span>
+                            <span className="cc-scope-vals" data-nogreek>{ips.join(', ')}</span>
+                          </div>
+                        )}
+                        {domains.length > 0 && (
+                          <div className="cc-scope-line k-domain">
+                            <span className="cc-scope-kind">Domains</span>
+                            <span className="cc-scope-vals" data-nogreek>{domains.join(', ')}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="cc-opsempty">No assets in scope yet</div>
+                    )}
                   </div>
 
                   <div className="cc-sec">
@@ -861,6 +899,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                     )}
                   </div>
 
+                  {idDiffers && (
                   <div className="cc-sec">
                     <div className="cc-label">Engagement ID</div>
                     <div className="cc-idrow">
@@ -869,6 +908,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                         onClick={ev => { ev.stopPropagation(); copyText(e.id, 'Engagement id copied'); }}>copy</button>
                     </div>
                   </div>
+                  )}
                 </div>
               );
             })()}

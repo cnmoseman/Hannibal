@@ -42,6 +42,10 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
   const [deconflictErr, setDeconflictErr] = useState<string | null>(null);
   const [teamFindings, setTeamFindings] = useState<CpTeamFinding[]>([]);
   const [teamFindingsErr, setTeamFindingsErr] = useState<string | null>(null);
+  // Which severity groups are expanded in the team-findings list. Default all-collapsed, matching
+  // the Findings tab (FindingsTriage) — click a header to expand.
+  const [openSev, setOpenSev] = useState<Set<string>>(() => new Set());
+  const toggleSev = (s: string) => setOpenSev(prev => { const n = new Set(prev); n.has(s) ? n.delete(s) : n.add(s); return n; });
   const [showWithdrawn, setShowWithdrawn] = useState(false);
   const [pullingFindings, setPullingFindings] = useState(false);
   const [pullStatus, setPullStatus] = useState<CpPullStatus | null>(null);
@@ -542,31 +546,62 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                         : 'Configure the connection first.'}
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-              {visibleTeamFindings.map(f => (
-                <div key={f.fingerprint} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap',
-                  padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
-                  opacity: f.withdrawn ? 0.55 : 1 }}>
-                  <SeverityDot severity={f.severity} />
-                  <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)',
-                    textDecoration: f.withdrawn ? 'line-through' : 'none' }}>{f.title || '(untitled)'}</span>
-                  {f.asset && <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{f.asset}</span>}
-                  {f.withdrawn && (
-                    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
-                      letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
-                      withdrawn{f.withdrawn_reason ? ` · ${f.withdrawn_reason}` : ''}
-                    </span>
-                  )}
-                  {f.promoted && (
-                    <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
-                      letterSpacing: '0.06em', color: 'var(--green)', border: '1px solid var(--green)', borderRadius: 'var(--radius-sm)', padding: '1px 6px' }}>promoted</span>
-                  )}
-                  <span style={{ flex: 1 }} />
-                  <div style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
-                    {f.reported_by.map(op => <OperatorChip key={op} operator={op} status="reported" />)}
+            <div data-nogreek style={{ display: 'grid', gap: 'var(--space-2-5)' }}>
+              {TEAM_SEV_ORDER.map(sev => {
+                const list = visibleTeamFindings.filter(f => teamSevBucket(f.severity) === sev);
+                if (list.length === 0) return null;
+                const c = severityColor(sev);
+                const open = openSev.has(sev);
+                return (
+                  <div key={sev}>
+                    {/* Collapsible severity header — same treatment as the Findings tab (FindingsTriage):
+                        underline rule + rotating chevron + "SEVERITY · count" in the severity colour. */}
+                    <button type="button" onClick={() => toggleSev(sev)} aria-expanded={open} title={open ? 'Collapse' : 'Expand'}
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', background: 'none',
+                        // Hard, square-ended rule — borderRadius 0 overrides the global button radius so the
+                        // underline's ends don't curve up; 2px in the severity hue (matches FindingsTriage).
+                        border: 'none', borderRadius: 0,
+                        borderBottom: `2px solid color-mix(in srgb, ${c} 55%, transparent)`,
+                        padding: '3px 0', cursor: 'pointer',
+                        fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em',
+                        color: c, margin: '2px 0 4px' }}>
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4}
+                        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+                        style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s var(--ease)', flexShrink: 0 }}>
+                        <path d="M9 6l6 6-6 6" />
+                      </svg>
+                      <span>{TEAM_SEV_LABEL[sev]} · {list.length}</span>
+                    </button>
+                    {open && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)', paddingLeft: 'var(--space-4)', marginBottom: 'var(--space-2)' }}>
+                        {list.map(f => (
+                          <div key={f.fingerprint} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap',
+                            padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)',
+                            opacity: f.withdrawn ? 0.55 : 1 }}>
+                            <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)',
+                              textDecoration: f.withdrawn ? 'line-through' : 'none' }}>{f.title || '(untitled)'}</span>
+                            {f.asset && <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>{f.asset}</span>}
+                            {f.withdrawn && (
+                              <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
+                                letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
+                                withdrawn{f.withdrawn_reason ? ` · ${f.withdrawn_reason}` : ''}
+                              </span>
+                            )}
+                            {f.promoted && (
+                              <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase',
+                                letterSpacing: '0.06em', color: 'var(--green)', border: '1px solid var(--green)', borderRadius: 'var(--radius-sm)', padding: '1px 6px' }}>promoted</span>
+                            )}
+                            <span style={{ flex: 1 }} />
+                            <div style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
+                              {f.reported_by.map(op => <OperatorChip key={op} operator={op} status="reported" />)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {pullStatus?.last_pull_at && (
@@ -620,7 +655,7 @@ function HeaderMenu({ items }: { items: MenuItem[] }) {
   if (items.length === 0) return null;
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <Button variant="ghost" size="sm" aria-haspopup="menu" aria-expanded={open} title="More actions" onClick={() => setOpen(o => !o)}>⋯</Button>
+      <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={open} title="More actions" onClick={() => setOpen(o => !o)}>⋯</Button>
       {open && (
         <div role="menu" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 20, minWidth: 176,
           background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
@@ -671,26 +706,23 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 // Severity → color, tiered on the theme palette (critical/high are the loud ones).
-function severityColor(sev: string): string {
-  const s = (sev || '').toLowerCase();
-  return s === 'critical' ? 'var(--red)'
-    : s === 'high' ? 'var(--orange)'
-    : s === 'medium' ? 'var(--purple-bright)'
-    : s === 'low' ? 'var(--text-secondary)'
-    : 'var(--text-muted)';
+// Team findings group into five collapsible severity sections. Unlike the HC triage rollup (which
+// folds info into low), team findings keep Info as its own group.
+const TEAM_SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info'] as const;
+const TEAM_SEV_LABEL: Record<string, string> = { critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', info: 'Info' };
+function teamSevBucket(sev: string): string {
+  const s = (sev || 'info').toLowerCase();
+  return (TEAM_SEV_ORDER as readonly string[]).includes(s) ? s : 'info';
 }
 
-// A team finding's severity as a small colored dot + label. The label is a fixed vocabulary
-// (not operator data), so it isn't marked data-nogreek.
-function SeverityDot({ severity }: { severity: string }) {
-  const c = severityColor(severity);
-  return (
-    <span title={severity} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)',
-      fontFamily: MONO, fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.06em', color: c }}>
-      <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: c }} />
-      {severity || 'info'}
-    </span>
-  );
+function severityColor(sev: string): string {
+  const s = (sev || '').toLowerCase();
+  // Matches the Findings-tab severity palette (FindingsTriage SEV_COLOR) so the two views agree.
+  return s === 'critical' ? 'var(--red)'
+    : s === 'high' ? 'var(--orange)'
+    : s === 'medium' ? 'var(--yellow)'
+    : s === 'low' ? 'var(--text-muted)'
+    : 'var(--text-muted)';
 }
 
 // Labeled text input — the <label> wraps the <input> so they're programmatically

@@ -707,37 +707,6 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
   font-family: var(--font-mono);
 }
 
-.phase-badge {
-  display: inline-block;
-  font-size: 10px;
-  font-family: var(--font-mono);
-  padding: 1px 5px;
-  border-radius: 3px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  /* Readable in every mode without per-theme tuning: the label is the hue blended
-     toward the foreground ink — a LIGHT tint of the hue in dark mode (text-primary
-     ≈ white) and a DARK tint in light/beige mode (text-primary ≈ black) — so it
-     always clears AA contrast. Fill + border are translucent tints of the hue. */
-  background: color-mix(in srgb, var(--badge-hue, var(--blue)) 14%, transparent);
-  color: color-mix(in srgb, var(--badge-hue, var(--blue)) 64%, var(--text-primary));
-  border: 1px solid color-mix(in srgb, var(--badge-hue, var(--blue)) 42%, transparent);
-}
-
-/* Engagement lifecycle phases (operator-set on the engagement). */
-.phase-osint             { --badge-hue: #3b82f6; }
-.phase-scanning          { --badge-hue: #2693bd; }
-.phase-exploiting        { --badge-hue: #22c55e; }
-.phase-report            { --badge-hue: #eab308; }
-/* Legacy phase values kept so older engagements still render a coloured badge. */
-.phase-recon             { --badge-hue: #3b82f6; }
-.phase-exploration       { --badge-hue: #22c55e; }
-.phase-exploitation      { --badge-hue: #22c55e; }
-.phase-post-exploitation { --badge-hue: #a855f7; }
-.phase-lateral-movement  { --badge-hue: #f97316; }
-.phase-scripting         { --badge-hue: #ef4444; }
-.phase-reporting         { --badge-hue: #eab308; }
-
 .scope-section {
   margin-top: 8px;
   padding-top: 8px;
@@ -2383,10 +2352,14 @@ body.af-codex-open .center-watermark { display: none; }
 .cc-funnel i.cur { background: var(--purple-bright); box-shadow: 0 0 6px color-mix(in srgb, var(--purple-bright) 55%, transparent); }
 .cc-sec { display: flex; flex-direction: column; gap: var(--space-1); }
 .cc-label { font-family: var(--font-mono); font-size: var(--text-2xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--text-muted); }
-.cc-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.cc-chip { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-secondary); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 4px; padding: 2px 7px; white-space: nowrap; }
-.cc-chip.cidr { color: color-mix(in srgb, var(--blue) 70%, var(--text-primary)); border-color: color-mix(in srgb, var(--blue) 34%, transparent); }
-.cc-chip.cc-empty { color: var(--text-muted); border-style: dashed; }
+/* Scope: minimal inline — one line per kind, hue-tinted label + comma-joined values, no chips. */
+.cc-scope { display: flex; flex-direction: column; gap: 3px; }
+.cc-scope-line { font-family: var(--font-mono); font-size: var(--text-2xs); line-height: 1.6; }
+.cc-scope-line.k-cidr   { --h: var(--blue); }
+.cc-scope-line.k-ip     { --h: var(--yellow); }
+.cc-scope-line.k-domain { --h: var(--green); }
+.cc-scope-kind { font-size: 9px; letter-spacing: 0.08em; text-transform: uppercase; color: color-mix(in srgb, var(--h) 62%, var(--text-muted)); margin-right: 6px; }
+.cc-scope-vals { color: color-mix(in srgb, var(--h) 70%, var(--text-primary)); word-break: break-all; }
 .cc-cprow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cc-cpstat { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: var(--text-2xs); }
 .cc-cpstat.on { color: color-mix(in srgb, var(--green) 72%, var(--text-primary)); }

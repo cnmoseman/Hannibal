@@ -158,8 +158,8 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
   return (
     <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 'var(--space-4)', marginBottom: 'var(--space-4)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginBottom: 'var(--space-2-5)' }}>
-        <div style={{ fontFamily: MONO, fontSize: 'var(--text-md)', fontWeight: 600, letterSpacing: '0.04em' }}>
-          FINDINGS <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· Promote to Reports</span>
+        <div style={{ fontFamily: MONO, fontSize: 'var(--text-md)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+          FINDINGS <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· Promote to reports</span>
         </div>
         <Button variant="primary" size="sm" disabled={busy} onClick={collect} style={{ minWidth: 140, marginLeft: 'auto' }}>
           {busy ? 'Collecting…' : '⟳ Collect findings'}
@@ -260,7 +260,11 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
             <div key={sev}>
               <button onClick={() => toggleSev(sev)} aria-expanded={open} title={open ? 'Collapse' : 'Expand'}
                 style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', background: 'none',
-                  border: 'none', borderBottom: '1px solid var(--border)', padding: '3px 0', cursor: 'pointer',
+                  // Hard, square-ended severity rule: borderRadius 0 overrides the global button radius
+                  // (which was curving the underline's ends up); 2px in the severity hue reads crisp.
+                  border: 'none', borderRadius: 0,
+                  borderBottom: `2px solid color-mix(in srgb, ${SEV_COLOR[sev]} 55%, transparent)`,
+                  padding: '3px 0', cursor: 'pointer',
                   fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em',
                   color: SEV_COLOR[sev], margin: '2px 0 4px' }}>
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4}
