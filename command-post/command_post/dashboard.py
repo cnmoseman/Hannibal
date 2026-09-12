@@ -558,12 +558,17 @@ _PAGE = r"""<!doctype html>
   .asset-link:hover{color:var(--bronze);}
   /* asset detail modal */
   .modal-ov{position:fixed;inset:0;background:rgba(0,0,0,0.62);display:flex;align-items:flex-start;
-    justify-content:center;padding:48px 16px;z-index:50;overflow:auto;}
+    justify-content:center;padding:32px 16px;z-index:50;overflow:auto;}
   .modal-ov[hidden]{display:none;}   /* the class display:flex would otherwise override [hidden] */
   .modal-card{position:relative;background:var(--bg-panel);border:1px solid var(--border);border-radius:10px;
     max-width:1120px;width:100%;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,0.5);}
+  /* Asset modal only: cap the card to the viewport and scroll its body INSIDE the card, so the whole
+     modal (and its close button) always render on screen instead of overflowing off the bottom. Kept
+     scoped to #asset_modal so the shorter settings modal keeps its plain overlay-scroll behaviour. */
+  #asset_modal .modal-card{max-height:calc(100vh - 64px);display:flex;flex-direction:column;overflow:hidden;}
+  #asset_modal_body{flex:1 1 auto;min-height:0;overflow:auto;margin:-4px -8px 0;padding:4px 8px 0;}
   .modal-x{position:absolute;top:12px;right:14px;background:none;border:none;color:var(--text-muted);
-    font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;}
+    font-size:22px;line-height:1;cursor:pointer;padding:2px 6px;z-index:1;}
   .modal-x:hover{color:var(--text-primary);}
   .modal-card h2{font-family:var(--font-mono);font-size:16px;margin:0 30px 2px 0;word-break:break-all;}
   .modal-card h3{font-family:var(--font-sans);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;
@@ -595,6 +600,19 @@ _PAGE = r"""<!doctype html>
   .kvrow>span.k{color:var(--text-muted);flex:0 0 auto;min-width:88px;max-width:150px;word-break:break-all;}
   .kvrow>span.v{color:var(--text-secondary);flex:1 1 auto;min-width:0;word-break:break-all;}
   @media(max-width:820px){.bento-grid{grid-template-columns:1fr;}}
+  /* funnel scan output + sub-sections (readable, not raw JSON) */
+  .bento-sub{font-family:var(--font-sans);font-size:9px;letter-spacing:0.07em;text-transform:uppercase;
+    color:var(--text-muted);font-weight:600;margin:12px 0 5px;}
+  .bento-tbl td.wrap{white-space:normal;word-break:break-word;}
+  .am-pre{font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);white-space:pre-wrap;
+    word-break:break-word;margin:5px 0 0;line-height:1.45;max-height:240px;overflow:auto;
+    background:var(--bg-panel);border:1px solid var(--border);border-radius:6px;padding:8px 10px;}
+  .am-scan{border:1px solid var(--border);border-radius:6px;padding:9px 11px;margin-bottom:9px;}
+  .am-scan:last-child{margin-bottom:0;}
+  .am-scan-h{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px;}
+  .am-scan-cmd{font-family:var(--font-mono);font-size:11px;color:var(--text-primary);
+    word-break:break-all;margin:3px 0;line-height:1.4;}
+  .am-scan-cmd .k{color:var(--bronze);margin-right:5px;}
   /* Tags matched to the Hannibal client Chip: neutral by default (bg-surface + border), color
      only for meaning (CVEs red, severity red/yellow). Colored = tinted border+text, no fill. */
   .tag{display:inline-block;font-family:var(--font-mono);font-size:11px;line-height:1.5;
@@ -1523,8 +1541,86 @@ function tag(label,color){
 function _sevTag(sev){ const c=SEVBG[sev]; return c&&c!=='var(--text-muted)'?tag(String(sev),c):tag(String(sev)); }
 // Security grade keeps a meaningful hue (A green … F red), same restraint as HC's CVE colors.
 function _gradeHue(g){ return ({A:'var(--green)',B:'var(--green)',C:'var(--yellow)',D:'var(--orange)',E:'var(--red)',F:'var(--red)'})[String(g||'').toUpperCase()[0]]||null; }
+// ── funnel data: render the loud recon blobs the HC pushes under host.extra as READABLE
+//    sections instead of one raw JSON.stringify dump. Every renderer is defensive (guards the
+//    shape and returns '' when empty) so a host missing a key just omits that section. ──────────
+function _amPre(text){ return `<pre class="am-pre">${esc(String(text))}</pre>`; }
+// scans: {tool:{tool,command,output,ran_at,exit_code}} → one card per tool (command + output).
+function _amScans(scans){
+  if(!scans||typeof scans!=='object'||Array.isArray(scans)) return '';
+  const order=['nmap','ffuf','feroxbuster','nuclei','httpx','katana','gowitness'];
+  const keys=Object.keys(scans).sort((a,b)=>{const ia=order.indexOf(a),ib=order.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});
+  return keys.map(k=>{
+    const s=scans[k]; if(!s||typeof s!=='object') return '';
+    const meta=[s.exit_code!=null?('exit '+esc(String(s.exit_code))):'', s.ran_at?esc(String(s.ran_at)):''].filter(Boolean).join(' &middot; ');
+    const cmd=s.command?`<div class="am-scan-cmd"><span class="k">$</span>${esc(String(s.command))}</div>`:'';
+    const out=s.output?_amPre(s.output):'';
+    return `<div class="am-scan"><div class="am-scan-h">${tag(String(s.tool||k))}<span class="muted">${meta}</span></div>${cmd}${out}</div>`;
+  }).filter(Boolean).join('');
+}
+// score + score_breakdown[{points,desc,key,bucket}] → EASM score line + points table (desc order).
+function _amScoring(score, bd){
+  const head=score!=null?`<div class="am-row"><b>EASM score</b> <b style="color:var(--text-primary)">${esc(String(score))}</b> / 100</div>`:'';
+  const rows=(Array.isArray(bd)?bd.slice():[]).sort((a,b)=>(Number(b&&b.points)||0)-(Number(a&&a.points)||0));
+  const tbl=rows.length?`<table class="bento-tbl"><thead><tr><th>Pts</th><th>Signal</th><th>Bucket</th></tr></thead><tbody>`+
+    rows.map(r=>`<tr><td>${esc(String(r.points!=null?r.points:''))}</td>`+
+      `<td class="wrap">${esc(String(r.desc||r.key||''))}</td>`+
+      `<td>${r.bucket?tag(String(r.bucket)):_AM_DASH}</td></tr>`).join('')+`</tbody></table>`:'';
+  return head+tbl;
+}
+// paths[] + fuzz[{path,status}] → one deduped Path/Status table of discovered content.
+function _amContent(paths, ...hitLists){
+  const map=new Map();
+  // ffuf (fuzz) + feroxbuster (ferox) hits are both [{path,status}]; a status-bearing hit wins.
+  hitLists.forEach(a=>(Array.isArray(a)?a:[]).forEach(x=>{ if(x&&x.path!=null){
+    const k=String(x.path), s=x.status!=null?String(x.status):'';
+    if(!map.has(k)||(!map.get(k)&&s)) map.set(k, s||map.get(k)||''); } }));
+  (Array.isArray(paths)?paths:[]).forEach(p=>{ if(p!=null&&!map.has(String(p))) map.set(String(p),''); });
+  if(!map.size) return '';
+  return `<table class="bento-tbl"><thead><tr><th>Path</th><th>Status</th></tr></thead><tbody>`+
+    [...map].map(([p,s])=>`<tr><td class="wrap">${esc(p)}</td><td>${s?esc(s):_AM_DASH}</td></tr>`).join('')+`</tbody></table>`;
+}
+// nuclei/nikto: {count, findings:[{name,severity[,template]}]} → compact severity-tagged table.
+// A summary of the scanners' hits (distinct from the enriched per-finding cards in the Findings box).
+function _amScanFindings(blob, label){
+  if(!blob||typeof blob!=='object') return '';
+  const fs=Array.isArray(blob.findings)?blob.findings:[];
+  if(!fs.length) return '';
+  const hasTpl=fs.some(f=>f&&f.template);
+  const rows=fs.map(f=>{
+    const sev=String((f&&f.severity)||'').toLowerCase();
+    const col=SEVBG[sev]||'var(--text-muted)';
+    return `<tr><td><span class="sevdot" style="color:${col};border:1px solid ${col}">${esc(sev||'—')}</span></td>`+
+      `<td class="wrap">${esc(String((f&&f.name)||''))}</td>`+
+      (hasTpl?`<td>${f&&f.template?esc(String(f.template)):_AM_DASH}</td>`:'')+`</tr>`;
+  }).join('');
+  return `<div class="bento-sub">${esc(label)}${blob.count!=null?' &middot; '+esc(String(blob.count)):''}</div>`+
+    `<table class="bento-tbl"><thead><tr><th>Sev</th><th>Finding</th>${hasTpl?'<th>Template</th>':''}</tr></thead><tbody>${rows}</tbody></table>`;
+}
+// host_scripts[{id,output}] → labelled output blocks (nmap NSE host scripts).
+function _amHostScripts(hs){
+  if(!Array.isArray(hs)||!hs.length) return '';
+  return hs.map(s=>(s&&(s.id||s.output))?`<div class="am-row"><b>${esc(String(s.id||''))}</b></div>${s.output?_amPre(s.output):''}`:'').filter(Boolean).join('');
+}
+// extra.ports[{port,scheme,http_status,title,server}] → HTTP services table (folded into Ports box).
+function _amWebPorts(wp){
+  if(!Array.isArray(wp)||!wp.length) return '';
+  return `<table class="bento-tbl"><thead><tr><th>Port</th><th>Scheme</th><th>Status</th><th>Title / Server</th></tr></thead><tbody>`+
+    wp.map(p=>`<tr><td>${tag(String(p.port!=null?p.port:''))}</td>`+
+      `<td>${p.scheme?esc(String(p.scheme)):_AM_DASH}</td>`+
+      `<td>${p.http_status!=null?esc(String(p.http_status)):_AM_DASH}</td>`+
+      `<td class="wrap">${[p.title,p.server].filter(Boolean).map(x=>esc(String(x))).join(' &middot; ')||_AM_DASH}</td></tr>`).join('')+`</tbody></table>`;
+}
+// keys already rendered in a dedicated section/box above — everything else falls to "Other signals".
+const _AM_FUNNEL_CONSUMED=new Set(['scans','score','score_breakdown','paths','fuzz','ferox','host_scripts','ports','nuclei','nikto','port']);
+function _amOther(extra){
+  if(!extra||typeof extra!=='object') return '';
+  return Object.keys(extra).filter(k=>!_AM_FUNNEL_CONSUMED.has(k))
+    .map(k=>_kvrow(String(k), esc(_amFmtV(extra[k])))).filter(Boolean).join('');
+}
 function renderAssetDetail(d){
   const h=d.host||{};
+  const ex=h.extra||{};   // the funnel's loud recon blobs; rendered into the boxes below.
   // 1. Overview
   const httpLine=[h.scheme, (h.http_status!=null?String(h.http_status):''), h.title].filter(Boolean).map(esc).join(' &middot; ');
   const ipLine=[h.ip, h.ptr].filter(Boolean).map(esc).join(' / ');
@@ -1542,14 +1638,19 @@ function renderAssetDetail(d){
   ].join('')||_AM_DASH;
   // 2. Tech — neutral tags (like the HC funnel row)
   const tech=(d.tech||[]).map(t=>tag(String(t))).join('')||_AM_DASH;
-  // 3. Ports — neutral port badge (service + version alongside)
+  // 3. Ports — neutral port badge (service + version alongside), with the funnel's HTTP services
+  //    (host.extra.ports) folded in below as a Web services table so both live in one box.
   const ports=(h.ports||[]);
-  const portsInner=ports.length
+  const nmapTbl=ports.length
     ? `<table class="bento-tbl"><thead><tr><th>Port</th><th>Service</th><th>Version</th></tr></thead><tbody>`+
       ports.map(p=>`<tr><td>${tag(String(p.port!=null?p.port:''))}</td>`+
         `<td>${p.service?esc(String(p.service)):_AM_DASH}</td>`+
         `<td>${p.version?esc(String(p.version)):_AM_DASH}</td></tr>`).join('')+
       `</tbody></table>`
+    : '';
+  const webPorts=_amWebPorts(ex.ports);
+  const portsInner=(nmapTbl||webPorts)
+    ? nmapTbl+(webPorts?`<div class="bento-sub">Web services</div>${webPorts}`:'')
     : _AM_DASH;
   // 4. CVEs — asset findings' CVEs + KEV + host version_cves + shodan vulns (incl. operator-added),
   //    all deduped into one colored view so a manually-added host CVE shows here too.
@@ -1616,10 +1717,25 @@ function renderAssetDetail(d){
     :(h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH);
   // 10. Coverage
   const ops=(d.operators||[]).map(o=>tag(String(o))).join('')||_AM_DASH;
-  // 11. Funnel data (raw) — literal parity: every OTHER key the funnel node carries (ai_type,
-  //     score, final_url, jarm, web ports, the loud scan blobs) not already shown in a box above.
-  const extraRows=_amKvObj(h.extra);
-  const extraInner=extraRows?`<div class="bento-scroll">${extraRows}</div>`:_AM_DASH;
+  // 11. Funnel data — the loud recon blobs the HC pushes under host.extra, rendered as READABLE
+  //     sections (scan output, scoring, content discovery, host scripts) instead of one raw JSON
+  //     dump, and folded into the boxes above where they belong (web services → Ports). Web ports
+  //     are consumed in the Ports box above; the rest below. Each box is included only when it has
+  //     content so a sparse host stays compact. Anything unrecognised falls to "Other signals".
+  const scoringInner=_amScoring(ex.score, ex.score_breakdown);
+  const contentInner=_amContent(ex.paths, ex.fuzz, ex.ferox);   // ffuf + feroxbuster hits
+  const scanFindingsInner=_amScanFindings(ex.nuclei,'Nuclei')+_amScanFindings(ex.nikto,'Nikto');
+  const hostScriptsInner=_amHostScripts(ex.host_scripts);
+  const scansInner=_amScans(ex.scans);
+  const otherInner=_amOther(ex);
+  const funnelBoxes=[
+    scoringInner?_amBox('Priority scoring', `<div class="bento-scroll">${scoringInner}</div>`):'',
+    scanFindingsInner?_amBox('Scanner findings', `<div class="bento-scroll">${scanFindingsInner}</div>`):'',
+    contentInner?_amBox('Content discovery', `<div class="bento-scroll">${contentInner}</div>`):'',
+    hostScriptsInner?_amBox('Host scripts', `<div class="bento-scroll">${hostScriptsInner}</div>`):'',
+    otherInner?_amBox('Other signals', `<div class="bento-scroll">${otherInner}</div>`):'',
+    scansInner?_amBox('Scan output', `<div class="bento-scroll">${scansInner}</div>`, true):'',
+  ].filter(Boolean).join('');
   return `<h2 id="am_title">${esc(d.asset)}</h2>
     <div class="am-meta">priority <b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; worst ${_sevTag(d.worst)} &middot; ${esc(d.count)} finding(s)</div>
     <div class="bento-grid">
@@ -1632,7 +1748,7 @@ function renderAssetDetail(d){
       ${_amBox('Security / TLS / Headers', thInner)}
       ${_amBox('Screenshots', shot)}
       ${_amBox('Coverage', ops)}
-      ${_amBox('Funnel data', extraInner, true)}
+      ${funnelBoxes}
       ${_amBox(`Findings (${(d.findings||[]).length})`, findsInner, true)}
     </div>`;
 }
