@@ -1668,6 +1668,10 @@ body.af-codex-open .center-watermark { display: none; }
   display: grid;
   grid-template-columns: 3fr 2fr;   /* Hannibal brand : login = 3 : 2 */
   overflow: hidden;
+  /* Match the brand panel's dark base so the auth panel's rounded inner corners (its 14px top-left /
+     bottom-left radius) reveal the same colour as the Hannibal section they curve against, instead of
+     the outer .vault-gate background (whose top purple radial otherwise bled through those cutouts). */
+  background: linear-gradient(155deg, #100f13, #08080a);
   animation: vaultCardIn 0.5s var(--ease-out, ease) 0.06s both;
 }
 /* Left: brand panel — theme-tinted crest between Greek-key friezes, with a Latin epigraph */
