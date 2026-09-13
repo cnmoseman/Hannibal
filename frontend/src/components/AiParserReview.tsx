@@ -1,5 +1,5 @@
 import { useState, useMemo, type CSSProperties } from 'react';
-import { Badge, Button, IconButton, Chevron } from './ui';
+import { Alert, Badge, Button, IconButton, Chevron } from './ui';
 import { severityColor } from '../severity';
 import type { ParseResult, ParseTarget, ParsePort, FindingItem } from '../api';
 
@@ -109,11 +109,10 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
           you commit; scope and secrets are re-checked on the server.
         </div>
         {truncations.length > 0 && (
-          <div style={{ background: 'color-mix(in srgb, var(--yellow) 12%, transparent)', border: '1px solid var(--yellow)',
-            borderRadius: 4, padding: '6px 10px', fontSize: 'var(--text-sm)', ...MONO, color: 'var(--yellow)' }}>
+          <Alert tone="warning">
             ⚠ {truncations.length} file{truncations.length === 1 ? '' : 's'} truncated or skipped. Some data may be missing:
             <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>{truncations.join(' · ')}</div>
-          </div>
+          </Alert>
         )}
         {result.warnings.length > 0 && (
           <div style={{ fontSize: 'var(--text-sm)', color: 'var(--yellow)', ...MONO, display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -121,12 +120,11 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
           </div>
         )}
         {acceptedOOS.length > 0 && (
-          <div style={{ background: 'color-mix(in srgb, var(--red) 12%, transparent)', border: '1px solid var(--red)',
-            borderRadius: 4, padding: '6px 10px', fontSize: 'var(--text-sm)', ...MONO, color: 'var(--red)' }}>
+          <Alert tone="error">
             ⚠ {acceptedOOS.length} accepted asset{acceptedOOS.length === 1 ? ' is' : 's are'} OUT OF SCOPE.
             Committing will ADD {acceptedOOS.length === 1 ? 'it' : 'them'} to this engagement's scope:
             <div style={{ color: 'var(--text-secondary)', marginTop: 3 }}>{acceptedOOS.map(scopeAsset).join(', ')}</div>
-          </div>
+          </Alert>
         )}
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button size="sm" onClick={() => setRows(rs => rs.map(r => ({ ...r, _sel: true })))}>SELECT ALL</Button>

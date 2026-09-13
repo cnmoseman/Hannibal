@@ -6,7 +6,8 @@ import { prefillChat } from '../chatPrefill';
 import { PostureSection } from './PostureSection';
 import { VirtualList } from './VirtualList';
 import { AiParserReview } from './AiParserReview';
-import { Badge, Button, IconButton } from './ui';
+import { Badge, Button, IconButton, Toggle } from './ui';
+import { copyText } from '../clipboard';
 import { severityColor, SEVERITY_ORDER } from '../severity';
 
 type SortKey = 'score' | 'name' | 'severity';
@@ -389,9 +390,9 @@ export function ParserPanel({ engagement }: Props) {
   };
 
   const copyNames = () => {
-    navigator.clipboard?.writeText(filtered.map(t => t.name).join('\n')).then(() => {
-      setCopied(true); setTimeout(() => setCopied(false), 1500);
-    }).catch(() => {});
+    void copyText(filtered.map(t => t.name).join('\n'), 'Names copied').then(ok => {
+      if (ok) { setCopied(true); setTimeout(() => setCopied(false), 1500); }
+    });
   };
 
   const linkToChat = () => {
@@ -494,20 +495,8 @@ export function ParserPanel({ engagement }: Props) {
           {(files.length > 0 || result || aiResult) && (
             <Button variant="secondary" onClick={clearAll}>CLEAR</Button>
           )}
-          <label title={llmOk ? 'Read any file with the AI: it extracts hosts, ports, and findings you review before importing' : 'Configure an LLM provider in Settings to enable the AI parser'}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontSize: 'var(--text-sm)', ...MONO,
-              color: llmOk ? 'var(--text-muted)' : 'var(--border)', cursor: llmOk ? 'pointer' : 'not-allowed' }}>
-            <input type="checkbox" checked={aiParser && llmOk} disabled={!llmOk}
-              onChange={e => setAiParser(e.target.checked)} />
-            AI PARSER {llmOk ? '' : '(no LLM)'}
-          </label>
-          <label title={dehashedOk ? 'Correlate parsed accounts against Dehashed breach data' : 'Add a Dehashed API key in Settings to enable'}
-            style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-sm)', ...MONO,
-              color: dehashedOk ? 'var(--text-muted)' : 'var(--border)', cursor: dehashedOk ? 'pointer' : 'not-allowed' }}>
-            <input type="checkbox" checked={checkBreaches && dehashedOk} disabled={!dehashedOk}
-              onChange={e => setCheckBreaches(e.target.checked)} />
-            CHECK BREACHES {dehashedOk ? '(Dehashed)' : '(no key)'}
-          </label>
+          <Toggle checked={aiParser && llmOk} onChange={setAiParser} disabled={!llmOk} label={<>AI PARSER {llmOk ? "" : "(no LLM)"}</>} style={{ marginLeft: 'auto' }} />
+          <Toggle checked={checkBreaches && dehashedOk} onChange={setCheckBreaches} disabled={!dehashedOk} label={<>CHECK BREACHES {dehashedOk ? "(Dehashed)" : "(no key)"}</>} />
         </div>
         {loading && (
           <div style={{ marginTop: 10 }}>

@@ -3,7 +3,7 @@ import {
   fetchDoctorReport, fetchDoctorPreflight, runDoctorStream,
   type DoctorReport, type DoctorCheck, type DoctorPreflight, type DoctorStatus,
 } from '../api';
-import { Alert, Button, Modal } from './ui';
+import { Alert, Button, Modal, Toggle } from './ui';
 
 // The Hannibal Doctor: a fast read-only self-check plus a GUARDED maintenance
 // cycle (git pull --ff-only → uv sync → tool refresh → self-check → fast test
@@ -261,12 +261,7 @@ export function DoctorPanel() {
           >
             {running ? <><span className="spinner on-current" aria-hidden="true" style={{ marginRight: 6 }} />Updating…</> : 'Update & verify'}
           </Button>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}
-            title="Skip the fast pytest subset (still runs git pull, uv sync, and the self-check)">
-            <input type="checkbox" checked={skipTests} disabled={running}
-              onChange={e => setSkipTests(e.target.checked)} />
-            Skip tests
-          </label>
+          <Toggle checked={skipTests} onChange={setSkipTests} disabled={running} label="Skip tests" />
         </div>
 
         {steps.length > 0 && (

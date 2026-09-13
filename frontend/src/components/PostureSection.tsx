@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import type { PostureData } from '../api';
 import { Badge, Button, Chevron, Disclosure } from './ui';
+import { copyText } from '../clipboard';
 
 type ToolbarProps = {
   onCopy?: () => void;
@@ -24,12 +25,10 @@ const ATTACKER_TIPS: Record<string, string> = {
   'has-secdef': 'Security Defaults enabled: admins require MFA and legacy auth is blocked by default',
 };
 
-function copyText(text: string) { navigator.clipboard.writeText(text).catch(() => {}); }
-
 function Copyable({ text, children }: { text: string; children: React.ReactNode }) {
   const [ok, setOk] = useState(false);
   return (
-    <span onClick={e => { e.stopPropagation(); copyText(text); setOk(true); setTimeout(() => setOk(false), 1200); }}
+    <span onClick={e => { e.stopPropagation(); copyText(text, ''); setOk(true); setTimeout(() => setOk(false), 1200); }}
       style={{ cursor: 'pointer' }} title={`Copy: ${text}`}>
       {children}
       {ok && <span style={{ color: 'var(--green)', fontSize: 'var(--text-2xs)', marginLeft: 4 }}>Copied</span>}
@@ -205,7 +204,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               style={{ ...MONO, fontSize: 'var(--text-sm)', padding: '5px 8px', background: 'var(--bg-black)', color: 'var(--text-primary)',
                 border: '1px solid var(--border)', borderRadius: 4, outline: 'none', flex: 1, boxSizing: 'border-box' }} />
             {toolbar && <>
-              <Button variant="tool" onClick={() => { navigator.clipboard?.writeText(postureToText(posture)).then(() => { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); }).catch(() => {}); }}>{tbCopied ? '✓ COPIED' : 'COPY'}</Button>
+              <Button variant="tool" onClick={() => { copyText(postureToText(posture), 'Posture copied').then(ok => { if (ok) { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); } }); }}>{tbCopied ? '✓ COPIED' : 'COPY'}</Button>
               <Button variant="tool" onClick={() => {
                 const blob = new Blob([postureToText(posture)], { type: 'text/plain' });
                 const url = URL.createObjectURL(blob);
@@ -376,18 +375,18 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, marginBottom: 6 }}>
                 <div style={{ ...MONO, fontSize: 'var(--text-sm)', display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', letterSpacing: '0.04em' }}>Total Active</span>
-                  <span style={{ color: 'var(--text-primary)', fontSize: 'var(--text-md)' }}>{devices.total.toLocaleString()}</span>
+                  <span style={{ color: 'var(--text-primary)', fontSize: 'var(--text-md)', fontVariantNumeric: 'tabular-nums' }}>{devices.total.toLocaleString()}</span>
                 </div>
                 <div style={{ ...MONO, fontSize: 'var(--text-sm)', display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', letterSpacing: '0.04em' }}>Managed</span>
-                  <span style={{ color: managedPct < 60 ? 'var(--yellow)' : 'var(--text-primary)' }}>
+                  <span style={{ color: managedPct < 60 ? 'var(--yellow)' : 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                     {devices.managed.toLocaleString()}
                   </span>
                   <Bar pct={managedPct} warn={managedPct < 60} />
                 </div>
                 <div style={{ ...MONO, fontSize: 'var(--text-sm)', display: 'flex', flexDirection: 'column', gap: 3 }}>
                   <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', letterSpacing: '0.04em' }}>Compliant</span>
-                  <span style={{ color: compliantPct < 50 ? 'var(--yellow)' : 'var(--text-primary)' }}>
+                  <span style={{ color: compliantPct < 50 ? 'var(--yellow)' : 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
                     {devices.compliant.toLocaleString()}
                   </span>
                   <Bar pct={compliantPct} warn={compliantPct < 50} />
@@ -396,6 +395,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {Object.entries(devices.trust_types).map(([k, v]) => (
                   <Badge key={k} color="var(--text-muted)"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
                     title={k === 'Workplace' ? 'BYOD: personal devices, not domain-joined' :
                       k === 'AzureAd' ? 'Azure AD joined: cloud-managed' :
                       k === 'ServerAd' ? 'On-prem AD joined: domain-managed' : ''}>

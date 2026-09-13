@@ -1,6 +1,6 @@
 import { useState, useEffect, useSyncExternalStore } from 'react';
 import { THEMES, applyTheme, saveTheme, onAccent, type Theme, type Mode } from '../themes';
-import { TIMEZONES, DATE_FORMATS, AUDIT_PAGE_SIZES, getHourFormat, getTimeZone, getDateFormat, getAuditPageSize, setHourFormat, setTimeZone, setDateFormat, setAuditPageSize, type DateFormat } from '../time';
+import { TIMEZONES, DATE_FORMATS, AUDIT_PAGE_SIZES, getHourFormat, getTimeZone, getDateFormat, getAuditPageSize, setHourFormat, setTimeZone, setDateFormat, setAuditPageSize, formatTs, useTimePrefVersion, type DateFormat } from '../time';
 import { chimeEnabled, setChimeEnabled } from '../chime';
 import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen } from '../sidepanel';
 import { emitAppEvent } from '../appEvents';
@@ -203,6 +203,9 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
   const [activeGroup, setActiveGroup] = useState<string>('appearance');
   // Side-panel visibility — controlled so it stays in sync with the ✦ header toggle.
   const sidePanelOpen = useSyncExternalStore(subscribeSidePanel, isSidePanelOpen, isSidePanelOpen);
+  const [chime, setChime] = useState(chimeEnabled());
+  // Re-render when the user's time zone / format preference changes so displayed timestamps update live.
+  useTimePrefVersion();
 
   useEffect(() => {
     fetchLLMSettings()
@@ -563,12 +566,12 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Completion sound</span>
-            <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
-              title="Play a soft ping when a command, OSINT scan, Hannibal reply, or Surus run completes">
-              <input type="checkbox" defaultChecked={chimeEnabled()}
-                onChange={e => setChimeEnabled(e.target.checked)} />
-              <span style={{ color: 'var(--text-secondary)' }}>Ping when actions finish</span>
-            </label>
+            <Toggle
+              checked={chime}
+              onChange={c => { setChime(c); setChimeEnabled(c); }}
+              label="Ping when actions finish"
+              style={{ marginLeft: 'auto' }}
+            />
           </div>
 
           {/* Hannibal side panel — an opt-in dock on the right of any tab, sharing ONE
@@ -579,12 +582,12 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>ĦΔΠΠΙΒΔŁ side panel</span>
-            <label style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
-              title="Dock ĦΔΠΠΙΒΔŁ on the right of any tab: same conversation as the HANNIBAL tab">
-              <input type="checkbox" checked={sidePanelOpen}
-                onChange={e => setSidePanelOpen(e.target.checked)} />
-              <span style={{ color: 'var(--text-secondary)' }}>Dock ĦΔΠΠΙΒΔŁ on other tabs</span>
-            </label>
+            <Toggle
+              checked={sidePanelOpen}
+              onChange={setSidePanelOpen}
+              label="Dock ĦΔΠΠΙΒΔŁ on other tabs"
+              style={{ marginLeft: 'auto' }}
+            />
           </div>
 
         </section>
@@ -739,13 +742,10 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
               </div>
 
               {!isLocalLLM && (
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--yellow)', lineHeight: 1.5,
-                  background: 'color-mix(in srgb, var(--yellow) 12%, transparent)',
-                  border: '1px solid color-mix(in srgb, var(--yellow) 40%, transparent)',
-                  borderRadius: 6, padding: '8px 10px' }}>
+                <Alert tone="warning">
                   ⚠ Remote model. Prompts are sent off this machine. Do not submit sensitive or
                   client engagement data. Use a local model (Ollama) for anything confidential.
-                </div>
+                </Alert>
               )}
 
               <div>
@@ -1059,7 +1059,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                 <span style={{ fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                   {ua.count} in rotation
                   {ua.using_refreshed_file && ua.updated
-                    ? ` · updated ${new Date(ua.updated).toLocaleString()}`
+                    ? ` · updated ${formatTs(ua.updated)}`
                     : ' · built-in baseline'}
                 </span>
               )}

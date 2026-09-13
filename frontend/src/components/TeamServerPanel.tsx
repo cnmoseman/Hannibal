@@ -516,11 +516,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           <SectionLabel>Team Findings</SectionLabel>
           <span style={{ flex: 1 }} />
           {engagement && teamHasWithdrawn && (
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO,
-              fontSize: 'var(--text-xs)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', cursor: 'pointer' }}>
-              <input type="checkbox" checked={showWithdrawn} onChange={e => setShowWithdrawn(e.target.checked)} />
-              Show withdrawn
-            </label>
+            <Toggle checked={showWithdrawn} onChange={setShowWithdrawn} label="Show withdrawn" />
           )}
           {showManual && (
             <Button variant="secondary" size="sm" onClick={pullTeamFindings} disabled={pullingFindings || !engagement || !active}>

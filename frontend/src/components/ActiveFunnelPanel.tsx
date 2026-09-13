@@ -8,7 +8,7 @@ import {
   type AddTargetsResult, type CveDbStatus, type FunnelCommands, type FunnelEstimate, type FunnelNode, type FunnelState, type FuzzShot, type HostScanCommand, type NodeFields, type ShodanData,
 } from '../api';
 import { SudoModal } from './SudoModal';
-import { Button, Chevron, Modal } from './ui';
+import { Button, Chevron, Modal, Toggle } from './ui';
 import { severityColor } from '../severity';
 import { toast, updateToast } from '../toast';
 import { nodeMatchesFilter } from '../funnelFilter';
@@ -2842,9 +2842,7 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
                 </select>
               </div>
             </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 10, fontSize: 'var(--text-base)', color: 'var(--text-secondary)', cursor: 'pointer' }}>
-              <input type="checkbox" checked={kev} onChange={e => setKev(e.target.checked)} /> CISA Known-Exploited (KEV)
-            </label>
+            <Toggle checked={kev} onChange={setKev} label="CISA Known-Exploited (KEV)" style={{ marginTop: 10 }} />
           </>
         )}
         {kind === 'note' && (

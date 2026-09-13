@@ -1026,10 +1026,7 @@ export function OSINTPanel({ engagement }: Props) {
           ))}
         </div>
         <Button variant="primary" style={{ width: '100%', fontSize: 'var(--text-base)' }} disabled={!target.trim() || dorksLoading || dorkSelected.size === 0} onClick={generateDorks}>{dorksLoading ? 'Generating…' : 'Generate Dorks'}</Button>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)', cursor: 'pointer', margin: 'var(--space-2-5) 0 0', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
-          <input type="checkbox" checked={dorkAuto} onChange={e => setDorkAuto(e.target.checked)} style={{ width: 'auto' }} />
-          Auto-run &amp; AI-filter results
-        </label>
+        <Toggle checked={dorkAuto} onChange={setDorkAuto} label={<>Auto-run &amp; AI-filter results</>} style={{ margin: 'var(--space-2-5) 0 0' }} />
         {dorkAuto && (
           <div style={{ margin: 'var(--space-2) 0 0', paddingLeft: 'var(--space-5)', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
             <label style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
@@ -1118,10 +1115,7 @@ export function OSINTPanel({ engagement }: Props) {
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
               Hand the {confidentCount} confident hit{confidentCount === 1 ? '' : 's'} to an AI assistant. It fetches off-site pages, judges what's genuinely high-value, and returns a to-verify shortlist.
             </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)', cursor: 'pointer', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', marginBottom: 'var(--space-2)' }}>
-              <input type="checkbox" checked={verifyActive} onChange={e => setVerifyActive(e.target.checked)} style={{ width: 'auto' }} />
-              Active: also fetch the target's OWN domain (your host touches target infra)
-            </label>
+            <Toggle checked={verifyActive} onChange={setVerifyActive} label="Active: also fetch the target's OWN domain (your host touches target infra)" style={{ marginBottom: 'var(--space-2)' }} />
             <Button variant="primary" style={{ fontSize: 'var(--text-sm)' }} disabled={verifyLoading} onClick={runVerify}>
               {verifyLoading ? 'Verifying… (agentic, may take a minute)' : `⌕ Verify ${confidentCount} hit${confidentCount === 1 ? '' : 's'} with AI`}
             </Button>

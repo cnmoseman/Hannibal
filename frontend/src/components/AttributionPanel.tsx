@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ChangeEvent } from 'react';
 import type { Engagement } from '../types';
 import { runAttribution, verifyManyOwnership, type AttrCandidate, type Cluster } from '../api';
-import { Badge, Button, Chevron } from './ui';
+import { Badge, Button, Chevron, Toggle } from './ui';
 import { safeHref } from '../safeUrl';
 
 interface Props {
@@ -330,12 +330,7 @@ export function AttributionPanel({ engagement }: Props) {
           disabled={!vBusy && !vDomains.trim()}>
           {vBusy ? 'Halt' : `Verify${domainList().length ? ` ${domainList().length}` : ''}`}
         </Button>
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-          fontSize: 'var(--text-sm)', color: useAi ? 'var(--purple-bright)' : 'var(--text-secondary)' }}
-          title="Turn the AI judge on to make it the PRIMARY verdict: an agent that researches each candidate on the live web (passive registry / Certificate Transparency / IP-intel sources, never the target itself) and decides. Slower and uses the configured model. Off = fast deterministic rules only.">
-          <input type="checkbox" checked={useAi} onChange={e => setUseAi(e.target.checked)} />
-          <span>✦ AI judge {useAi ? '(primary + web)' : ''}</span>
-        </label>
+        <Toggle checked={useAi} onChange={setUseAi} label={<>✦ AI judge {useAi ? "(primary + web)" : ""}</>} />
         <label className="btn-secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
           Upload .txt
           <input type="file" accept=".txt,.csv,.list" onChange={onUpload} style={{ display: 'none' }} />

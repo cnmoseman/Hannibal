@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Modal } from './ui';
+import { Alert, Button, Modal } from './ui';
 
 // The browser knows its own origin — used to warn when a sudo password would
 // travel over a non-localhost (possibly cleartext ws/http) connection.
@@ -30,10 +30,10 @@ export function SudoModal({ command, onSubmit, onCancel }: Props) {
         $ {command}
       </div>
       {!IS_LOCAL_ORIGIN && (
-        <div style={{ fontSize: 'var(--text-sm)', color: 'var(--red, #e06c75)', background: 'color-mix(in srgb, var(--red, #e06c75) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--red, #e06c75) 35%, transparent)', borderRadius: 4, padding: '6px 9px', marginBottom: 10 }}>
+        <Alert tone="error" style={{ marginBottom: 10 }}>
           ⚠ You're not on localhost. Unless this connection is over HTTPS/WSS, your
           password could be sent in cleartext. Proceed only if you trust the link.
-        </div>
+        </Alert>
       )}
       <input
         type="password"

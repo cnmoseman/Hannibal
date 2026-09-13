@@ -4,7 +4,7 @@ import { runCommandStream, sudoStatus, sudoClear, fetchExecutionSettings } from 
 import { onPivot } from '../pivot';
 import { outOfScopeTargets } from '../scopeGuard';
 import { SudoModal } from './SudoModal';
-import { Button } from './ui';
+import { Button, Alert } from './ui';
 import { CopyButton } from './CopyButton';
 import { chime } from '../chime';
 
@@ -224,9 +224,9 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
         {engagement && (
           <>
             {enforceScope === false && (
-              <div style={{ textAlign: 'center', marginBottom: 8, padding: '7px 10px', borderRadius: 4, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--red)', background: 'color-mix(in srgb, var(--red) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--red) 45%, transparent)' }}>
+              <Alert tone="error" style={{ textAlign: 'center', marginBottom: 8 }}>
                 ⚠ Scope enforcement is OFF. Commands run against ANY target, in or out of scope. You are responsible for staying within authorization. All commands are still audited. ⚠
-              </div>
+              </Alert>
             )}
             <div className="form-group">
               <label>Command</label>
@@ -239,9 +239,9 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
               />
             </div>
             {oosTargets.length > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, padding: '6px 9px', borderRadius: 4, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--yellow)', background: 'color-mix(in srgb, var(--yellow) 12%, transparent)', border: '1px solid color-mix(in srgb, var(--yellow) 35%, transparent)' }}>
+              <Alert tone="warning" style={{ marginBottom: 8 }}>
                 ⚠ Out of scope: {oosTargets.join(', ')}. Not in this engagement's scope.
-              </div>
+              </Alert>
             )}
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
               <Button variant="primary" size="sm" onClick={handleRun} disabled={!command.trim() || isRunning}>

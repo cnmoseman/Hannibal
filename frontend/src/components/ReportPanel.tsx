@@ -10,8 +10,9 @@ import { FindingsTriage } from './FindingsTriage';
 import { ExecReportEditor } from './ExecReportEditor';
 import SubtabIcon from './SubtabIcon';
 import TabIcon from './TabIcons';
-import { Button, Card, IconButton } from './ui';
+import { Button, Card, IconButton, Toggle } from './ui';
 import { toast } from '../toast';
+import { formatTs, useTimePrefVersion } from '../time';
 
 interface Props {
   engagement: Engagement | null;
@@ -39,6 +40,7 @@ export function ReportPanel({ engagement }: Props) {
   // below it (a technical/offensive export with no toggle of its own).
   const [findingsRedact, setFindingsRedact] = useState(true);
   const [techRedact, setTechRedact] = useState(true);
+  useTimePrefVersion();   // re-render when the user's time-format preference changes
 
   useEffect(() => {
     getFindingsSections()
@@ -166,12 +168,7 @@ export function ReportPanel({ engagement }: Props) {
           <span style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>Prepared for</span>
           <input value={preparedFor} onChange={e => setPreparedFor(e.target.value)} placeholder="Client / recipient" style={{ fontSize:'var(--text-base)' }} />
         </div>
-        <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:'var(--text-base)',
-          color:'var(--text-secondary)', marginBottom:14, lineHeight:1.5 }}
-          title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report">
-          <input type="checkbox" checked={findingsRedact} onChange={e => setFindingsRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
-          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>(masks passwords, hashes &amp; keys in the export)</span></span>
-        </label>
+        <Toggle checked={findingsRedact} onChange={setFindingsRedact} label="Redact secrets" description="masks passwords, hashes & keys in the export" style={{ marginBottom:14 }} />
         <div style={{ display:'flex', gap:6, alignItems:'center', marginTop:12 }}>
           <Button variant="primary" style={{ flex:1 }} onClick={handleGenerateFindings} disabled={selected.size === 0}>
             ↓ Generate Findings Report
@@ -201,12 +198,7 @@ export function ReportPanel({ engagement }: Props) {
       </div>
 
       <Card>
-        <label style={{ display:'flex', alignItems:'flex-start', gap:8, cursor:'pointer', fontSize:'var(--text-base)',
-          color:'var(--text-secondary)', marginBottom:'var(--space-1-5)', lineHeight:1.5 }}
-          title="Masks breach passwords, hashes, API keys, tokens and private keys in the exported report + bundle">
-          <input type="checkbox" checked={techRedact} onChange={e => setTechRedact(e.target.checked)} style={{ width:'auto', marginTop:2 }} />
-          <span>Redact secrets <span style={{ color:'var(--text-muted)' }}>(masks passwords, hashes &amp; keys in the export)</span></span>
-        </label>
+        <Toggle checked={techRedact} onChange={setTechRedact} label="Redact secrets" description="masks passwords, hashes & keys in the export" style={{ marginBottom:'var(--space-1-5)' }} />
         <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }} onClick={() => downloadOsintReport(engagement.id, undefined, techRedact)}>↓ Download Technical Report</Button>
         <Button variant="secondary" style={{ width:'100%', fontSize:'var(--text-base)', marginTop:'var(--space-1-5)' }}
           title="Download a self-contained .zip (HTML + screenshots): opens and works offline, hand it to anyone"
@@ -249,7 +241,7 @@ export function ReportPanel({ engagement }: Props) {
                   <div style={{ flex:1, minWidth:0 }}>
                     <div style={{ fontSize:'var(--text-base)', fontFamily:'var(--font-mono)', color:'var(--text-primary)', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{r.target}</div>
                     <div style={{ fontSize:'var(--text-2xs)', fontFamily:'var(--font-mono)', color:'var(--text-muted)', marginTop:2 }}>
-                      <span style={{ textTransform:'uppercase' }}>{r.mode}</span> · {r.status} · {new Date(r.started_at).toLocaleString()}
+                      <span style={{ textTransform:'uppercase' }}>{r.mode}</span> · {r.status} · {formatTs(r.started_at)}
                     </div>
                   </div>
                   <Button variant="secondary" size="sm" style={{ fontSize:'var(--text-xs)', flexShrink:0 }} onClick={() => openOsintRunReport(r.id)}>Open</Button>

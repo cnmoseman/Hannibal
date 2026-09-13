@@ -6,7 +6,7 @@
  */
 import { useRef, useState } from 'react';
 import { uploadWordlist } from '../api';
-import { Button } from './ui';
+import { Button, Toggle } from './ui';
 
 export type AutoKind = 'webapp' | 'pentest' | 'vulnscan';
 
@@ -143,10 +143,7 @@ export function AutoConfigFields({ value, onChange, kind }: {
             <label>Ports (optional, default top 1000)</label>
             <input value={value.ports} onChange={e => set({ ports: e.target.value })} placeholder="22,80,443 or 1-65535" />
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--text-secondary)' }}>
-            <input type="checkbox" checked={value.authenticated} onChange={e => set({ authenticated: e.target.checked })} style={{ width: 'auto' }} />
-            Authenticated scan
-          </label>
+          <Toggle checked={value.authenticated} onChange={c => set({ authenticated: c })} label="Authenticated scan" />
         </>
       )}
 

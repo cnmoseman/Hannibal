@@ -4,7 +4,7 @@ import { generateMethodology, getMethodology, submitMethodology, approveMethodol
 import { AutoConfigFields, emptyAuto, autoFromConfig, type AutoCfg, type AutoKind } from './AutoConfigFields';
 import { AutopilotRunner } from './AutopilotRunner';
 import { autoKindFor } from './EngagementPanel';
-import { Alert, Button } from './ui';
+import { Alert, Button, Toggle } from './ui';
 
 /**
  * ĦΔΠΠΙΒΔŁ — autonomous engagement console.
@@ -214,10 +214,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
             <label>Max duration (minutes)</label>
             <input value={maxMinutes} onChange={e => setMaxMinutes(e.target.value.replace(/[^0-9]/g, ''))} placeholder="60" />
           </div>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', color: 'var(--text-secondary)' }}>
-            <input type="checkbox" checked={stopOnCritical} onChange={e => setStopOnCritical(e.target.checked)} style={{ width: 'auto' }} />
-            Stop on first critical finding
-          </label>
+          <Toggle checked={stopOnCritical} onChange={setStopOnCritical} label="Stop on first critical finding" />
         </Section>
 
         {/* Authorization gate */}

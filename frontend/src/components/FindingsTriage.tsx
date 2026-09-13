@@ -6,7 +6,7 @@ import {
   type Finding, type FindingsRollup, type DefectDojoSettings,
 } from '../api';
 import { toast } from '../toast';
-import { Button, StatTile } from './ui';
+import { Button, StatTile, Alert } from './ui';
 import { severityColor, severityBucket, SEVERITY_ORDER } from '../severity';
 
 // Findings triage — the operator surface for the findings-bridge. Collect (derive + reconcile
@@ -235,7 +235,9 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
         </div>
       )}
 
-      {notice.text && <div style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: notice.error ? 'var(--red)' : 'var(--text-muted)', marginBottom: 'var(--space-2)' }}>{notice.text}</div>}
+      {notice.text && (notice.error
+        ? <Alert tone="error" style={{ marginBottom: 'var(--space-2)' }}>{notice.text}</Alert>
+        : <div style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginBottom: 'var(--space-2)' }}>{notice.text}</div>)}
 
       {findings.length === 0 ? (
         <div className="empty-state" style={{ fontSize: 'var(--text-base)' }}>
