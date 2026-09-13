@@ -204,7 +204,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
             )}
 
             {preview.in_scope && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.3)', background: 'rgba(239,68,68,0.07)' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 6, border: '1px solid color-mix(in srgb, var(--red) 30%, transparent)', background: 'color-mix(in srgb, var(--red) 7%, transparent)' }}>
                 <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
                   ⚔ Speak the oath to march on <code style={{ color: 'var(--text-primary)' }}>{preview.target}</code>. Type <code style={{ color: 'var(--purple-bright)' }}>{preview.auth_phrase}</code> to authorize.
                 </div>
@@ -255,7 +255,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
             })()}
 
             {paused && paused.pause_kind === 'scope' && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.45)', background: 'rgba(239,68,68,0.08)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 6, border: '1px solid color-mix(in srgb, var(--red) 45%, transparent)', background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}>
                 <span style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
                   ⚠ New host not in scope:&nbsp;
                   <code style={{ color: 'var(--red)' }}>{(paused.blocked_hosts || []).join(', ') || 'unknown'}</code>

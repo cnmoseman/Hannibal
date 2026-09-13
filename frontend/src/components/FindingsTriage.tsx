@@ -6,7 +6,7 @@ import {
   type Finding, type FindingsRollup, type DefectDojoSettings,
 } from '../api';
 import { toast } from '../toast';
-import { Button, StatTile, Alert } from './ui';
+import { Button, StatTile, Alert, Chevron } from './ui';
 import { severityColor, severityBucket, SEVERITY_ORDER } from '../severity';
 
 // Findings triage — the operator surface for the findings-bridge. Collect (derive + reconcile
@@ -164,7 +164,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
             <div style={{ position: 'relative' }}>
               <Button variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={exportOpen}
                 aria-controls="findings-export-menu"
-                onClick={() => setExportOpen(o => !o)}>Export ▾</Button>
+                onClick={() => setExportOpen(o => !o)}>Export <Chevron open={exportOpen} size={12} /></Button>
               {exportOpen && (
                 <div id="findings-export-menu" role="menu" style={{ position: 'absolute', top: '100%', left: 0, marginTop: 4,
                   zIndex: 20, background: 'var(--bg-surface)', border: '1px solid var(--border)',
