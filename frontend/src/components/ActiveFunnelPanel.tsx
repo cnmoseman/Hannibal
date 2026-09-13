@@ -8,7 +8,7 @@ import {
   type AddTargetsResult, type CveDbStatus, type FunnelCommands, type FunnelEstimate, type FunnelNode, type FunnelState, type FuzzShot, type HostScanCommand, type NodeFields, type ShodanData,
 } from '../api';
 import { SudoModal } from './SudoModal';
-import { Button, Modal } from './ui';
+import { Button, Chevron, Modal } from './ui';
 import { severityColor } from '../severity';
 import { toast, updateToast } from '../toast';
 import { nodeMatchesFilter } from '../funnelFilter';
@@ -452,10 +452,9 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
     ['commands', 'Commands', null], ['notes', 'Notes', null]);
   const siteType = (node.operator_type || '').trim() || node.ai_type?.type || '';
 
-  const lbl: CSSProperties = { fontFamily: MONO, fontSize: 10.5, letterSpacing: '0.11em', textTransform: 'uppercase', color: 'var(--text-muted)' };
   const kvRow = (k: string, v: ReactNode) => (
     <div style={{ display: 'contents' }}>
-      <dt style={{ ...lbl, paddingTop: 2 }}>{k}</dt>
+      <dt className="eyebrow" style={{ paddingTop: 2 }}>{k}</dt>
       <dd style={{ margin: 0, color: 'var(--text-primary)', fontSize: 13 }}>{v}</dd>
     </div>
   );
@@ -486,19 +485,19 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
               )}
             </h2>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 8, fontFamily: MONO, fontSize: 'var(--text-xs)' }}>
-              <span style={{ padding: '1px 7px', borderRadius: 999, border: `1px solid color-mix(in srgb, ${statusColor(node.http_status)} 45%, transparent)`, color: statusColor(node.http_status) }}>
+              <span style={{ padding: '1px 7px', borderRadius: 'var(--radius-sm)', border: `1px solid color-mix(in srgb, ${statusColor(node.http_status)} 45%, transparent)`, color: statusColor(node.http_status) }}>
                 {(node.scheme ?? 'https').toUpperCase()} {node.http_status ?? '—'}
               </span>
-              <span style={{ padding: '1px 7px', borderRadius: 5, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
+              <span style={{ padding: '1px 7px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>
                 stage: {STAGE_LABEL[node.stage] ?? node.stage}
               </span>
               {siteType && (
-                <span style={{ padding: '1px 7px', borderRadius: 5, background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>{siteType}</span>
+                <span style={{ padding: '1px 7px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>{siteType}</span>
               )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 18, flexWrap: 'wrap', marginTop: 12 }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span style={lbl}>Priority</span>
+                <span className="eyebrow">Priority</span>
                 {node.score != null ? (
                   <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: scoreColor(node.score) }}>
                     {node.score}<span style={{ color: 'var(--text-muted)', fontSize: 11 }}>/100</span>
@@ -506,18 +505,18 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
                 ) : <span style={{ fontFamily: MONO, color: 'var(--text-muted)' }}>—</span>}
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span style={lbl}>CVEs</span>
+                <span className="eyebrow">CVEs</span>
                 <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: bandColor(worst) }}>
                   {cves.length}{kev && <> · {kevMark}</>}
                 </span>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                <span style={lbl}>Findings</span>
+                <span className="eyebrow">Findings</span>
                 <span style={{ fontFamily: MONO, fontSize: 15, fontWeight: 600, color: node.findings ? 'var(--red)' : 'var(--text-muted)' }}>{node.findings ?? 0}</span>
               </div>
               {(node.net_org || node.hosting) && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
-                  <span style={lbl}>Owner</span>
+                  <span className="eyebrow">Owner</span>
                   <span data-nogreek style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                     {node.net_org || node.hosting}{node.net_asn ? ` (AS${node.net_asn})` : ''}
                   </span>
@@ -565,7 +564,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
                 borderBottom: `2px solid ${on ? 'var(--purple-bright)' : 'transparent'}` }}>
               {label}
               {ct != null && (
-                <span style={{ fontFamily: MONO, fontSize: 10, borderRadius: 999, padding: '0 6px',
+                <span style={{ fontFamily: MONO, fontSize: 10, borderRadius: 'var(--radius-sm)', padding: '0 6px',
                   background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-muted)' }}>{ct}</span>
               )}
             </button>
@@ -597,7 +596,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
                 {(webPorts.length > 0 || otherPorts.length > 0) && (
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px' }}>
-                      <h3 style={{ ...lbl, fontSize: 11.5 }}>Ports</h3>
+                      <h3 className="eyebrow">Ports</h3>
                       <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
                     </div>
                     {webPorts.map(p => (
@@ -609,10 +608,10 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
                     ))}
                     {otherPorts.length > 0 && (
                       <div style={{ marginTop: webPorts.length ? 10 : 0 }}>
-                        <div style={{ ...lbl, marginBottom: 6 }}>Other observed (Shodan)</div>
+                        <div className="eyebrow" style={{ marginBottom: 6 }}>Other observed (Shodan)</div>
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           {otherPorts.map(p => (
-                            <span key={p} data-nogreek style={{ fontFamily: MONO, fontSize: 12, padding: '2px 7px', borderRadius: 5,
+                            <span key={p} data-nogreek style={{ fontFamily: MONO, fontSize: 12, padding: '2px 7px', borderRadius: 'var(--radius-sm)',
                               background: 'var(--bg-surface)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }}>{p}</span>
                           ))}
                         </div>
@@ -623,7 +622,7 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
                 {(node.score != null || (node.score_breakdown?.length ?? 0) > 0) && (
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: (webPorts.length || otherPorts.length) ? '20px 0 10px' : '0 0 10px' }}>
-                      <h3 style={{ ...lbl, fontSize: 11.5 }}>Priority</h3>
+                      <h3 className="eyebrow" style={{ fontSize: 11.5 }}>Priority</h3>
                       <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
                     </div>
                     {node.score != null && (
@@ -716,7 +715,7 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
               <span style={{ fontFamily: MONO, fontWeight: 600, fontSize: 14, color: col }}>{v.cvss == null ? '—' : v.cvss.toFixed(1)}</span>
               <span style={{ fontSize: 12.5, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.category || ''}</span>
               <span style={{ fontFamily: MONO, fontSize: 10, letterSpacing: '0.08em', textTransform: 'uppercase', color: col,
-                border: `1px solid ${col}`, borderRadius: 999, padding: '1px 8px', justifySelf: 'end' }}>{v.band === 'none' ? 'ungraded' : v.band}</span>
+                border: `1px solid ${col}`, borderRadius: 'var(--radius-sm)', padding: '1px 8px', justifySelf: 'end' }}>{v.band === 'none' ? 'ungraded' : v.band}</span>
             </button>
             {isOpen && (
               <div style={{ padding: '0 14px 14px', borderTop: '1px solid var(--border)' }}>
@@ -837,7 +836,7 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
           {funnel.map((f, i) => (
             <div key={`f${i}`} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 12px', marginBottom: 6,
               border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg-surface)' }}>
-              <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 7px', borderRadius: 999, flex: '0 0 auto',
+              <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 7px', borderRadius: 'var(--radius-sm)', flex: '0 0 auto',
                 color: 'var(--purple-bright)', border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)' }}>{f.stage}</span>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-secondary)', flex: '0 0 auto' }}>{f.tool}</span>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 12.5, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.detail}</span>
@@ -859,7 +858,7 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px', cursor: e.output ? 'pointer' : 'default',
                 borderBottom: isOpen ? '1px solid var(--border)' : 'none', background: 'var(--bg-black)' }}>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)', flex: '0 0 auto' }}>{e.timestamp?.replace('T', ' ').slice(0, 19)}</span>
-              <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 6px', borderRadius: 999, flex: '0 0 auto',
+              <span style={{ fontFamily: MONO, fontSize: 10, padding: '1px 6px', borderRadius: 'var(--radius-sm)', flex: '0 0 auto',
                 color: unknownExit ? 'var(--text-muted)' : ok ? 'var(--green)' : 'var(--red)',
                 border: `1px solid color-mix(in srgb, ${unknownExit ? 'var(--text-muted)' : ok ? 'var(--green)' : 'var(--red)'} 45%, transparent)` }}>
                 exit {e.exit_code ?? '—'}
@@ -871,7 +870,7 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
                   color: copied === e.id ? 'var(--green)' : 'var(--text-secondary)' }}>
                 {copied === e.id ? 'Copied' : 'Copy'}
               </button>
-              {e.output ? <span style={{ flex: '0 0 auto', color: 'var(--text-muted)', fontSize: 12 }}>{isOpen ? '▾' : '▸'}</span> : null}
+              {e.output ? <Chevron open={isOpen} color="var(--text-muted)" size={12} style={{ flex: '0 0 auto' }} /> : null}
             </div>
             {isOpen && e.output && (
               <pre data-nogreek style={{ margin: 0, padding: 12, maxHeight: 320, overflow: 'auto', fontFamily: MONO, fontSize: 12, lineHeight: 1.6, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>{e.output}</pre>
@@ -1731,7 +1730,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
           </button>
           <button type="button" className={`enrich-caret${enrichMenuOpen ? ' open' : ''}`} disabled={!!running}
             aria-label="Choose enrichment actions" aria-expanded={enrichMenuOpen} aria-haspopup="menu"
-            onClick={() => setEnrichMenuOpen(o => !o)}>▾</button>
+            onClick={() => setEnrichMenuOpen(o => !o)}><Chevron open={enrichMenuOpen} size={12} /></button>
           {enrichMenuOpen && (
             <div className="enrich-menu" role="menu">
               <div className="enrich-grp"><span>Enrich · add data</span><span className="enrich-hint">{enrichSel.size} selected</span></div>
@@ -2107,7 +2106,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
       {eliminated.length > 0 && (
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
           <Button variant="secondary" size="sm" onClick={() => setShowElim(v => !v)}>
-            {showElim ? '▾' : '▸'} Eliminated ({eliminated.length})
+            <Chevron open={showElim} size={12} /> Eliminated ({eliminated.length})
           </Button>
           {showElim && (() => {
             // Only count checks that still refer to a currently-eliminated host (a prior
@@ -2190,7 +2189,7 @@ export function ActiveFunnelPanel({ engagement }: Props) {
             maxHeight: 'calc(100vh - max(80px, 10vh) - 24px)', cursor: 'default', outline: 'none' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontFamily: MONO, fontSize: 'var(--text-base)', color: '#f5f5f7' }}>
               {shot.status != null && (
-                <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '1px 8px', borderRadius: 999,
+                <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '1px 8px', borderRadius: 'var(--radius-sm)',
                   background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.28)', color: '#f5f5f7' }}>
                   {shot.status}
                 </span>
@@ -3142,9 +3141,9 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
           <button onClick={onToggleCluster}
             title={`${clusterCount} duplicate host(s) serving the same app, scanned once. Click to ${clusterOpen ? 'hide' : 'show'}.`}
             style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)', cursor: 'pointer',
-              background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 999,
+              background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)',
               color: 'var(--text-secondary)' }}>
-            {clusterOpen ? '▾' : '▸'} ×{clusterCount + 1}
+            <Chevron open={clusterOpen} size={12} /> ×{clusterCount + 1}
           </button>
         )}
         {(n.ports?.length ?? 0) > 1 && (
@@ -3152,7 +3151,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
             style={{ marginLeft: 8, padding: '1px 7px', fontFamily: MONO, fontSize: 'var(--text-xs)',
               background: 'color-mix(in srgb, var(--purple-bright) 14%, transparent)',
               border: '1px solid color-mix(in srgb, var(--purple-bright) 40%, transparent)',
-              borderRadius: 999, color: 'var(--purple-bright)' }}>
+              borderRadius: 'var(--radius-sm)', color: 'var(--purple-bright)' }}>
             {n.ports!.length} ports
           </span>
         )}
@@ -3164,7 +3163,7 @@ const NodeRow = memo(function NodeRow({ n, engId, clusterCount = 0, clusterOpen 
                 <button key={t} data-nogreek onClick={() => onOpenScan?.(t)}
                   title={`View the ${t} scan output for this host`}
                   style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.03em', padding: '0 6px', height: 15,
-                    lineHeight: '13px', borderRadius: 999, cursor: 'pointer', color: cc,
+                    lineHeight: '13px', borderRadius: 'var(--radius-sm)', cursor: 'pointer', color: cc,
                     background: `color-mix(in srgb, ${cc} 14%, transparent)`,
                     border: `1px solid color-mix(in srgb, ${cc} 40%, transparent)` }}>
                   {t}
@@ -3546,7 +3545,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
                     boxShadow: cRun ? `0 0 0 3px color-mix(in srgb, ${cc} 30%, transparent)` : 'none' }} />
                   {c.tool}
                   {c.id === 'tech' && <span data-nogreek style={{ fontSize: 'var(--text-xs)', color: cc, letterSpacing: 0,
-                    background: `color-mix(in srgb, ${cc} 16%, transparent)`, borderRadius: 999, padding: '0 5px' }}>tech</span>}
+                    background: `color-mix(in srgb, ${cc} 16%, transparent)`, borderRadius: 'var(--radius-sm)', padding: '0 5px' }}>tech</span>}
                   {cWarn && <span style={{ color: 'var(--yellow)' }}>⚠</span>}
                 </button>
               );
@@ -3622,7 +3621,7 @@ function ScanPanel({ n, engId, onChanged, initialTool, onShot }: {
                           onClick={() => setValues(prev => new Map(prev).set(aKey, scanToggleFlag(aVal, sw.flag)))}
                           title={`${sw.flag}: ${sw.hint}`}
                           style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', letterSpacing: '0.02em',
-                            cursor: aRunning ? 'not-allowed' : 'pointer', padding: '2px 9px', borderRadius: 999,
+                            cursor: aRunning ? 'not-allowed' : 'pointer', padding: '2px 9px', borderRadius: 'var(--radius-sm)',
                             color: on ? 'var(--purple-bright)' : 'var(--text-secondary)',
                             background: on ? 'color-mix(in srgb, var(--purple-bright) 16%, transparent)' : 'transparent',
                             border: `1px solid ${on ? 'color-mix(in srgb, var(--purple-bright) 55%, transparent)' : 'var(--border)'}` }}>

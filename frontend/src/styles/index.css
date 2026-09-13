@@ -803,6 +803,16 @@ button:active { transform: scale(0.97); }
 /* Press feedback is movement — drop it (not just shorten it) under reduced-motion. */
 @media (prefers-reduced-motion: reduce) { button:active { transform: none; } }
 
+/* Disclosure trigger: neutralize the global button chrome so a <Disclosure> summary is a
+   drop-in for the old clickable header <div>. Kept as a class (not inline) so a consumer
+   className — e.g. the shared `.eyebrow` token, defined later so it wins — can override
+   font/colour; per-site summaryStyle (inline) still overrides both. */
+.disclosure-trigger {
+  appearance: none; background: none; border: none; border-radius: 0;
+  margin: 0; padding: 0; font: inherit; color: inherit;
+  text-align: left; width: 100%; cursor: pointer;
+}
+
 .btn-primary {
   background: var(--purple);
   color: var(--on-accent);
@@ -852,6 +862,21 @@ button:active { transform: scale(0.97); }
 .btn-danger:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
 
 .btn-sm { padding: 3px 8px; font-size: 11px; }
+
+/* Toolbar button: the compact monospace control used in section toolbars/headers (the Posture
+   toolbar, the Scribe report header). A first-class variant so those stop hand-rolling inline
+   styles. `.is-active` / [aria-pressed="true"] is the toggle-on fill; callers may tint the fill
+   with an inline `background`/`color` for a semantic accent (e.g. green "linked", red "reset"). */
+.btn-tool {
+  font-family: var(--font-mono); font-size: var(--text-xs); font-weight: 500;
+  letter-spacing: 0.04em; padding: 5px 10px; border-radius: var(--radius-xs);
+  background: transparent; border: 1px solid var(--border); color: var(--text-secondary);
+  white-space: nowrap;
+}
+.btn-tool:hover:not(:disabled) { border-color: var(--border-hover); color: var(--text-primary); background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-elevated)); }
+.btn-tool.is-active, .btn-tool[aria-pressed="true"] { background: var(--purple); border-color: transparent; color: var(--on-accent); }
+.btn-tool.is-active:hover:not(:disabled), .btn-tool[aria-pressed="true"]:hover:not(:disabled) { background: var(--purple-bright); color: var(--on-accent-bright); }
+.btn-tool:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
 
 /* Glyph-only buttons & panel icons: optically centre a single character so it
    sits dead-centre in its box regardless of the glyph's own font metrics. */
@@ -1373,6 +1398,14 @@ main > .tab-bar {
   font-family: var(--font-mono);
   text-align: center;
   gap: 8px;
+}
+
+/* Eyebrow: small uppercase mono kicker label (the recurring section-header kicker) */
+.eyebrow {
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 /* Uniform blank page (no engagement): opaque cover + centred text over the

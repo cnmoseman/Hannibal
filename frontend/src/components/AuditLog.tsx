@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import type { Engagement, AuditEntry } from '../types';
 import { fetchAuditLog, fetchOperatorSettings } from '../api';
 import { CopyButton } from './CopyButton';
-import { isActivationKey } from './ui';
+import { IconButton, isActivationKey } from './ui';
 import { formatTs, useTimePrefVersion, getAuditPageSize } from '../time';
 
 interface Props {
@@ -175,9 +175,8 @@ export function AuditLog({ engagement, refreshSignal, active = true }: Props) {
               style={{ width: '100%', boxSizing: 'border-box', padding: '5px 26px 5px 9px', fontSize: 'var(--text-sm)',
                 fontFamily: 'var(--font-mono)' }} />
             {query && (
-              <button onClick={() => setQuery('')} title="Clear" aria-label="Clear search"
-                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', background: 'none',
-                  border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--text-md)', lineHeight: 1 }}>✕</button>
+              <IconButton title="Clear" onClick={() => setQuery('')}
+                style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', padding: 0 }}>✕</IconButton>
             )}
           </div>
         )}

@@ -418,10 +418,10 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
                 {busy ? 'Working…' : 'Recover'}
               </Button>
 
-              <button type="button" style={{ ...ghostLinkStyle, alignSelf: 'center' }}
+              <Button variant="ghost" style={{ ...ghostLinkStyle, alignSelf: 'center' }}
                 onClick={() => { setError(null); setCode(''); setView('auth'); }}>
                 Back to passphrase
-              </button>
+              </Button>
             </>
           ) : (
             /* ── create / unlock / set-new passphrase ─────────────────────── */
@@ -495,15 +495,15 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
                   create (nothing to recover) or the forced set-new step. */}
               {view === 'auth' && !creating && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', marginTop: 4 }}>
-                  <button type="button" style={ghostLinkStyle}
+                  <Button variant="ghost" style={ghostLinkStyle}
                     onClick={() => { setError(null); setCode(''); setView('recovery'); }}>
                     Forgot passphrase? Use recovery code
-                  </button>
-                  <button type="button"
+                  </Button>
+                  <Button variant="ghost"
                     style={{ ...ghostLinkStyle, color: 'color-mix(in srgb, var(--red) 70%, var(--text-muted))' }}
                     onClick={() => { setError(null); setResetConfirm(''); setResetOpen(true); }}>
                     Reset vault
-                  </button>
+                  </Button>
                 </div>
               )}
             </>

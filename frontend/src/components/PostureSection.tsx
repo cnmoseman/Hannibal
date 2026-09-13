@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import type { PostureData } from '../api';
-import { Badge, Disclosure } from './ui';
+import { Badge, Button, Chevron, Disclosure } from './ui';
 
 type ToolbarProps = {
   onCopy?: () => void;
@@ -12,7 +12,6 @@ type ToolbarProps = {
 };
 
 const SECTION: CSSProperties = { background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 6, padding: 12 };
-const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple)', marginBottom: 8, letterSpacing: '0.08em' };
 const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, padding: '8px 10px' };
 const MONO: CSSProperties = { fontFamily: 'var(--font-mono)' };
 
@@ -51,7 +50,7 @@ function Subsection({ title, count, children, style, defaultOpen = true, maxHeig
           display: 'flex', alignItems: 'center', gap: 6, userSelect: 'none' }}
         regionStyle={maxHeight ? { maxHeight, overflowY: 'auto', overflowX: 'hidden' } : undefined}
         summary={<>
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', width: 8 }}>{open ? '▾' : '▸'}</span>
+          <Chevron open={open} size={12} color="var(--text-muted)" />
           {title}
           {count != null && <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', fontWeight: 400 }}>({count})</span>}
         </>}
@@ -140,16 +139,6 @@ function postureToText(p: PostureData): string {
   return lines.join('\n');
 }
 
-function tbtn(active: boolean, color?: string): CSSProperties {
-  return {
-    background: active ? (color || 'var(--purple)') : 'var(--bg-black)',
-    color: active ? 'var(--on-accent)' : 'var(--text-muted)',
-    border: `1px solid ${active ? 'transparent' : 'var(--border)'}`,
-    borderRadius: 4, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-    letterSpacing: '0.04em', cursor: 'pointer', padding: '5px 10px', whiteSpace: 'nowrap',
-  };
-}
-
 export function PostureSection({ posture, toolbar }: { posture: PostureData; toolbar?: ToolbarProps }) {
   const [mainOpen, setMainOpen] = useState(true);
   const [search, setSearch] = useState('');
@@ -196,10 +185,11 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
       <Disclosure
         open={mainOpen}
         onToggle={() => setMainOpen(o => !o)}
-        summaryStyle={{ ...LABEL, display: 'flex', alignItems: 'center', gap: 8, marginBottom: mainOpen ? 8 : 0 }}
+        className="eyebrow"
+        summaryStyle={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: mainOpen ? 8 : 0 }}
         regionStyle={{ display: 'flex', flexDirection: 'column', gap: 10 }}
         summary={<>
-          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{mainOpen ? '▾' : '▸'}</span>
+          <Chevron open={mainOpen} color="var(--text-muted)" />
           ENVIRONMENT POSTURE · ROADRECON
           <span style={{ marginLeft: 'auto', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', letterSpacing: 0, textTransform: 'none' }}>
             {ca ? `${(ca.enforced_mfa?.length ?? 0) + (ca.reporting_mfa?.length ?? 0)} CA policies` : ''}
@@ -215,21 +205,20 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
               style={{ ...MONO, fontSize: 'var(--text-sm)', padding: '5px 8px', background: 'var(--bg-black)', color: 'var(--text-primary)',
                 border: '1px solid var(--border)', borderRadius: 4, outline: 'none', flex: 1, boxSizing: 'border-box' }} />
             {toolbar && <>
-              <button onClick={() => { navigator.clipboard?.writeText(postureToText(posture)).then(() => { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); }).catch(() => {}); }}
-                style={tbtn(false)}>{tbCopied ? '✓ COPIED' : 'COPY'}</button>
-              <button onClick={() => {
+              <Button variant="tool" onClick={() => { navigator.clipboard?.writeText(postureToText(posture)).then(() => { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); }).catch(() => {}); }}>{tbCopied ? '✓ COPIED' : 'COPY'}</Button>
+              <Button variant="tool" onClick={() => {
                 const blob = new Blob([postureToText(posture)], { type: 'text/plain' });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a'); a.href = url; a.download = 'posture.txt'; a.click();
                 URL.revokeObjectURL(url);
-              }} style={tbtn(false)}>⭳ .TXT</button>
-              {toolbar.onReport && <button onClick={toolbar.onReport} style={tbtn(true)}>⎙ REPORT</button>}
+              }}>⭳ .TXT</Button>
+              {toolbar.onReport && <Button variant="tool" active onClick={toolbar.onReport}>⎙ REPORT</Button>}
               {toolbar.hasEngagement && toolbar.onLink && (
-                <button onClick={toolbar.onLink}
+                <Button variant="tool" active={!!toolbar.linked} onClick={toolbar.onLink}
                   title="Send posture + targets to the chat agent"
-                  style={tbtn(!!toolbar.linked, toolbar.linked ? 'var(--green)' : undefined)}>
+                  style={toolbar.linked ? { background: 'var(--green)', borderColor: 'transparent', color: 'var(--on-accent)' } : undefined}>
                   {toolbar.linked ? '✓ LINKED' : '⇢ LINK TO CHAT'}
-                </button>
+                </Button>
               )}
             </>}
           </div>
@@ -271,7 +260,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                           <Copyable text={p.name}><span>{p.name}</span></Copyable>
                           {p.exclusions > 0 && <span style={{ color: 'var(--yellow)', fontSize: 'var(--text-xs)', flexShrink: 0 }}>{p.exclusions} excl</span>}
                           <span style={{ color: 'var(--text-muted)', marginLeft: 'auto', flexShrink: 0, fontSize: 'var(--text-xs)' }}>{p.scope}</span>
-                          <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', width: 8 }}>{expanded ? '▾' : '▸'}</span>
+                          <Chevron open={expanded} size={12} color="var(--text-muted)" />
                         </div>
                         {expanded && (
                           <div style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '2px 0 4px 18px',
@@ -305,7 +294,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                       </Copyable>
                       {p.exclusions > 0 && <span style={{ color: 'var(--yellow)', fontSize: 'var(--text-xs)', flexShrink: 0 }}>{p.exclusions} excl</span>}
                       <span style={{ color: 'var(--text-muted)', marginLeft: 'auto', flexShrink: 0, fontSize: 'var(--text-xs)' }}>{p.scope}</span>
-                      <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', width: 8 }}>{expanded ? '▾' : '▸'}</span>
+                      <Chevron open={expanded} size={12} color="var(--text-muted)" />
                     </div>
                     {expanded && (
                       <div style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '2px 0 4px 18px',
@@ -342,7 +331,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                       <span style={{ color: 'var(--text-muted)', marginLeft: 'auto', fontSize: 'var(--text-xs)', flexShrink: 0 }}>
                         excluded from {u.count} {u.count === 1 ? 'policy' : 'policies'}
                       </span>
-                      {hasPolicies && <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', width: 8 }}>{expanded ? '▾' : '▸'}</span>}
+                      {hasPolicies && <Chevron open={expanded} size={12} color="var(--text-muted)" />}
                     </div>
                     {expanded && hasPolicies && (
                       <div style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', padding: '2px 0 6px 18px',
@@ -441,7 +430,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                         style={{ ...MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)', padding: '3px 0', display: 'flex', gap: 6,
                           cursor: ml.length > 0 ? 'pointer' : 'default', alignItems: 'center' }}
                         title={ml.length > 0 ? 'Click to show members' : ''}>
-                        {ml.length > 0 && <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', width: 8 }}>{expanded ? '▾' : '▸'}</span>}
+                        {ml.length > 0 && <Chevron open={expanded} size={12} color="var(--text-muted)" />}
                         <Copyable text={g.name}><span style={{ color: 'var(--text-primary)' }}>{g.name}</span></Copyable>
                         <span style={{ marginLeft: 'auto', flexShrink: 0 }}>({g.members} members)</span>
                       </div>

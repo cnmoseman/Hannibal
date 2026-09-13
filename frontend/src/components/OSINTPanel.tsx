@@ -21,7 +21,7 @@ import {
 } from '../api';
 import { SudoModal } from './SudoModal';
 import { mergeBreachEmailSelection, type BreachEmailSeed } from '../breachSelection';
-import { Alert, Button, Card, Modal, Toggle } from './ui';
+import { Alert, Button, Card, Chevron, IconButton, Modal, Toggle } from './ui';
 import { severityColor } from '../severity';
 import { AttributionPanel } from './AttributionPanel';
 import { AsnExpandPanel } from './AsnExpandPanel';
@@ -646,7 +646,7 @@ export function OSINTPanel({ engagement }: Props) {
                 <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>Category:</span>
                 {['', ...cats].map(c => (
                   <button key={c || 'all'} onClick={() => setShotCat(c)}
-                    style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: 'var(--space-0-5) var(--space-2-5)', borderRadius: 999, cursor: 'pointer',
+                    style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', padding: 'var(--space-0-5) var(--space-2-5)', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
                       color: shotCat === c ? 'var(--on-accent)' : 'var(--text-secondary)',
                       background: shotCat === c ? 'var(--purple)' : 'var(--bg-surface)',
                       border: `1px solid ${shotCat === c ? 'var(--purple)' : 'var(--border)'}` }}>
@@ -806,7 +806,7 @@ export function OSINTPanel({ engagement }: Props) {
                   theHarvester and Misc sources
                 </span>
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', minWidth: 38, textAlign: 'right' }}>{selCount} on</span>
-                <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{thOpen ? '▾' : '▸'}</span>
+                <Chevron open={thOpen} color="var(--text-muted)" />
               </button>
               {thOpen && (
                 <div data-nogreek style={{ maxHeight: 280, overflowY: 'auto', scrollbarGutter: 'stable', padding: 'var(--space-1-5) var(--space-2)', background: 'var(--bg-black)' }}>
@@ -1695,7 +1695,7 @@ function CertBlock({ d }: { d: Record<string, unknown> }) {
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)', flexWrap: 'wrap' }}>
         <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>{total} subdomain{total === 1 ? '' : 's'}</span>
         {Object.entries(sources).map(([k, v]) => (
-          <span key={k} title={`${k}: ${v}`} style={{ fontSize: 'var(--text-2xs)', padding: 'var(--space-0-5) var(--space-1-5)', borderRadius: 999, color: srcColor(v), border: `1px solid ${srcColor(v)}` }}>
+          <span key={k} title={`${k}: ${v}`} style={{ fontSize: 'var(--text-2xs)', padding: 'var(--space-0-5) var(--space-1-5)', borderRadius: 'var(--radius-sm)', color: srcColor(v), border: `1px solid ${srcColor(v)}` }}>
             {k} {v === 'ok' ? '✓' : v}
           </span>
         ))}
@@ -1902,8 +1902,8 @@ function ReconCodexModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} ariaLabel="Recon Codex: the passive scan" maxWidth={820}
       scroll padding="22px 26px 26px" card={{ position: 'relative' }}>
-      <Button onClick={onClose} aria-label="Close Codex" variant="secondary" size="sm"
-        style={{ position: 'absolute', top: 12, right: 14 }}>✕</Button>
+      <IconButton onClick={onClose} title="Close Codex"
+        style={{ position: 'absolute', top: 12, right: 14 }}>✕</IconButton>
         <h3 style={{ margin: '0 0 4px', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>Recon Codex</h3>
         <p style={{ margin: '0 0 4px', ...lead }}>
           Exactly what the passive scan runs, in order. Passive means no packets to the target's own

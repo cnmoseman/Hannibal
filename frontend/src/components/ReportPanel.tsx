@@ -10,7 +10,7 @@ import { FindingsTriage } from './FindingsTriage';
 import { ExecReportEditor } from './ExecReportEditor';
 import SubtabIcon from './SubtabIcon';
 import TabIcon from './TabIcons';
-import { Button, Card } from './ui';
+import { Button, Card, IconButton } from './ui';
 import { toast } from '../toast';
 
 interface Props {
@@ -253,8 +253,7 @@ export function ReportPanel({ engagement }: Props) {
                     </div>
                   </div>
                   <Button variant="secondary" size="sm" style={{ fontSize:'var(--text-xs)', flexShrink:0 }} onClick={() => openOsintRunReport(r.id)}>Open</Button>
-                  <button title="Delete this scan + report" onClick={() => removeRun(r.id)}
-                    style={{ background:'none', border:'none', color:'var(--red)', cursor:'pointer', fontSize:'var(--text-md)', padding:'0 4px', flexShrink:0 }}>✕</button>
+                  <IconButton title="Delete this scan + report" onClick={() => removeRun(r.id)} color="var(--red)">✕</IconButton>
                 </div>
               ))}
             </div>

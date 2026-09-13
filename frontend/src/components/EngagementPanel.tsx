@@ -12,7 +12,7 @@ import {
   loadTemplates, addTemplate, removeTemplate, type EngTemplate,
 } from '../engagementMeta';
 import { subscribeScans, scanningKey } from '../scanManager';
-import { Button, Disclosure, Modal, Toggle } from './ui';
+import { Button, Chevron, Disclosure, IconButton, Modal, Toggle } from './ui';
 
 type SortKey = 'recent' | 'created' | 'name' | 'type' | 'manual';
 
@@ -110,8 +110,8 @@ function TargetInput({ label, placeholder, items, onAdd, onRemove }: {
               fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--purple-bright)',
             }}>
               {item}
-              <button onClick={() => onRemove(item)}
-                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, fontSize: 'var(--text-base)', lineHeight: 1 }}>✕</button>
+              <IconButton title="Remove" onClick={() => onRemove(item)}
+                style={{ fontSize: 'var(--text-base)', padding: 0 }}>✕</IconButton>
             </span>
           ))}
         </div>
@@ -147,7 +147,7 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
           padding: '10px 0', userSelect: 'none',
         }}
         summary={<>
-          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--purple)' }}>{toolsOpen ? '▾' : '▸'}</span>
+          <Chevron open={toolsOpen} color="var(--purple)" />
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', flex: 1 }}>
             Tools
           </span>
@@ -191,7 +191,7 @@ function ToolsSelector({ availableTools, selectedTools, onToggle, onToggleCatego
                         color: enabledInCat === catTools.length ? 'var(--green)' : enabledInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
                         {enabledInCat}/{catTools.length}
                       </span>
-                      <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginLeft: 'var(--space-1)' }}>{isOpen ? '▾' : '▸'}</span>
+                      <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 'var(--space-1)' }} />
                     </>}
                   >
                     {/* Tools inside category */}
@@ -724,7 +724,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 'var(--space-1)', position: 'relative' }}>
           {templates.length > 0 && (
             <Button variant="secondary" size="sm" onClick={() => setTplMenuOpen(o => !o)}
-              title="New from template" style={{ fontSize: 'var(--text-sm)' }}>❏ ▾</Button>
+              title="New from template" style={{ fontSize: 'var(--text-sm)' }}>❏ <Chevron open={tplMenuOpen} size={12} /></Button>
           )}
           <Button variant="primary" size="sm" className="btn-glyph" onClick={openModal} title="New engagement" aria-label="New engagement">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
@@ -748,8 +748,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                     flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer',
                     color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: '5px 8px', borderRadius: 'var(--radius-xs)',
                   }}>{t.name}</button>
-                  <button onClick={() => handleDeleteTemplate(t.id)} title="Delete template"
-                    style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--text-base)', padding: '0 6px' }}>✕</button>
+                  <IconButton title="Delete template" onClick={() => handleDeleteTemplate(t.id)}
+                    style={{ fontSize: 'var(--text-base)', padding: '0 6px' }}>✕</IconButton>
                 </div>
               ))}
             </div>
@@ -888,7 +888,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                           {cp.connected && !cp.error && cp.ops.length > 0 && <span className="cc-cphost">· {cp.ops.length} operator{cp.ops.length > 1 ? 's' : ''}</span>}
                         </div>
                         {cp.connected && cp.ops.length > 0
-                          ? <div className="cc-ops">{cp.ops.map(o => <span className="cc-op" key={o} data-nogreek>{o}</span>)}</div>
+                          ? <div className="cc-ops">{cp.ops.map(o => <span className="cc-op" key={o} data-nogreek style={{ color: 'var(--text-muted)', background: 'none', border: '1px solid var(--text-muted)', borderRadius: 'var(--radius-sm)' }}>{o}</span>)}</div>
                           : <div className="cc-opsempty">{
                               !cp.connected ? 'Solo. Not shared to a Command Post.'
                                 : cp.error ? 'Roster unavailable: not enrolled here, or the Command Post is unreachable.'
@@ -936,8 +936,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--purple-bright)', flex: 1 }}>
                 ◈ {isEdit ? 'Edit Engagement' : 'New Engagement'}
               </span>
-              <button onClick={closeModal} disabled={loading || generatingMemory}
-                style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 18, lineHeight: 1 }}>✕</button>
+              <IconButton title="Close" onClick={closeModal} disabled={loading || generatingMemory}
+                style={{ fontSize: 18 }}>✕</IconButton>
             </div>
 
             {/* Scrollable body */}

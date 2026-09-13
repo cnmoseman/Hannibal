@@ -7,7 +7,7 @@ import { emitAppEvent } from '../appEvents';
 import { FRIEZE_CHOICE_KEY, FRIEZE_OPTIONS } from './Phalanx';
 import { INTRO_CHOICE_KEY, INTRO_OPTIONS } from './Splash';
 import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, regenerateRecoveryCode, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
-import { Alert, Button, Toggle } from './ui';
+import { Alert, Button, Chevron, Toggle } from './ui';
 import { DoctorPanel } from './DoctorPanel';
 import SubtabIcon, { type SubIconName } from './SubtabIcon';
 import { toast } from '../toast';
@@ -1080,10 +1080,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                     padding: '8px 10px', cursor: 'pointer',
                   }}
                 >
-                  <span style={{
-                    display: 'inline-block', transition: 'transform 0.12s ease',
-                    transform: uaListOpen ? 'rotate(90deg)' : 'none', color: 'var(--text-muted)',
-                  }}>▸</span>
+                  <Chevron open={uaListOpen} color="var(--text-muted)" />
                   {uaListOpen ? 'Hide' : 'Browse'} the {(ua.agents ?? ua.sample).length} User-Agents in rotation
                 </button>
                 {uaListOpen && (

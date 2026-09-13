@@ -49,17 +49,18 @@ export function Badge({ color = 'var(--text-muted)', title, filled = false, chil
 // for `<button className="btn-primary">` with no visual change; `variant` picks the class,
 // `size='sm'` adds .btn-sm. All native button props (onClick, disabled, type, title…) pass
 // through. Use IconButton for borderless glyph buttons.
-type ButtonVariant = 'primary' | 'secondary' | 'success' | 'danger' | 'ghost';
+type ButtonVariant = 'primary' | 'secondary' | 'success' | 'danger' | 'ghost' | 'tool';
 const _VARIANT_CLASS: Record<ButtonVariant, string> = {
   primary: 'btn-primary', secondary: 'btn-secondary',
-  success: 'btn-success', danger: 'btn-danger', ghost: 'btn-ghost',
+  success: 'btn-success', danger: 'btn-danger', ghost: 'btn-ghost', tool: 'btn-tool',
 };
 export const Button = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   size?: 'sm' | 'md';
-}>(function Button({ variant = 'secondary', size = 'md', type = 'button', className, children, ...rest }, ref) {
-  const cls = [_VARIANT_CLASS[variant], size === 'sm' ? 'btn-sm' : '', className].filter(Boolean).join(' ');
-  return <button ref={ref} type={type} className={cls} {...rest}>{children}</button>;
+  active?: boolean;   // toggle/pressed state — for variant="tool" toolbar toggles (sets aria-pressed + the active fill)
+}>(function Button({ variant = 'secondary', size = 'md', active, type = 'button', className, children, ...rest }, ref) {
+  const cls = [_VARIANT_CLASS[variant], size === 'sm' ? 'btn-sm' : '', active ? 'is-active' : '', className].filter(Boolean).join(' ');
+  return <button ref={ref} type={type} className={cls} aria-pressed={active === undefined ? undefined : active} {...rest}>{children}</button>;
 });
 
 // A surface card: the recurring `bg-surface + 1px border + --radius + padding` pattern in
@@ -101,10 +102,7 @@ export function StatTile({ value, label, color = 'var(--text-primary)', valueSiz
       border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', ...style,
     }}>
       <div style={{ fontSize: valueSize, fontWeight: 700, lineHeight: 'var(--leading-tight)', color, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
-      <div style={{
-        fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em',
-        color: 'var(--text-muted)', marginTop: 'var(--space-0-5)',
-      }}>{label}</div>
+      <div className="eyebrow" style={{ marginTop: 'var(--space-0-5)' }}>{label}</div>
     </div>
   );
 }
@@ -322,19 +320,16 @@ export function Disclosure({
     <>
       <button
         type="button"
-        className={className}
+        // `.disclosure-trigger` (index.css) neutralizes the global button chrome so the trigger
+        // is a byte-for-byte stand-in for the old clickable <div>. Kept as a class (not inline)
+        // so a consumer `className` — e.g. the shared `.eyebrow` token — can override font/colour;
+        // per-site `summaryStyle` (inline) still wins over both.
+        className={['disclosure-trigger', className].filter(Boolean).join(' ')}
         aria-expanded={open}
         aria-controls={open ? regionId : undefined}
         onClick={onToggle}
         title={summaryTitle}
-        style={{
-          // Neutralize the global `button` chrome (padding/border/radius/font) so the trigger
-          // is a byte-for-byte stand-in for the old clickable <div>; callers add back what the
-          // header needs via summaryStyle.
-          appearance: 'none', background: 'none', border: 'none', borderRadius: 0, margin: 0, padding: 0,
-          font: 'inherit', color: 'inherit', textAlign: 'left', width: '100%',
-          cursor: 'pointer', ...summaryStyle,
-        }}
+        style={summaryStyle}
       >
         {summary}
       </button>
@@ -348,23 +343,29 @@ export function Disclosure({
   );
 }
 
-// A borderless icon/glyph button. `title` doubles as the accessible name.
+// A borderless icon/glyph button. `title` doubles as the accessible name. When `disabled`,
+// the native disabled attr is set, onClick is suppressed, and it dims to a not-allowed cursor.
 export const IconButton = forwardRef<HTMLButtonElement, {
   title?: string;
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
+  onMouseDown?: (e: MouseEvent<HTMLButtonElement>) => void;   // e.g. preventDefault() to keep an input focused when clearing it
   color?: string;
+  disabled?: boolean;
   children: ReactNode;
   style?: CSSProperties;
-}>(function IconButton({ title, onClick, color = 'var(--text-muted)', children, style }, ref) {
+}>(function IconButton({ title, onClick, onMouseDown, color = 'var(--text-muted)', disabled = false, children, style }, ref) {
   return (
     <button
       ref={ref}
       type="button"
       title={title}
       aria-label={title}
-      onClick={onClick}
+      disabled={disabled}
+      onMouseDown={onMouseDown}
+      onClick={disabled ? undefined : onClick}
       style={{
-        background: 'none', border: 'none', color, cursor: 'pointer',
+        background: 'none', border: 'none', color,
+        cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.4 : 1,
         fontSize: 'var(--text-md)', lineHeight: 1, padding: '0 4px', flexShrink: 0, ...style,
       }}
     >
@@ -372,6 +373,43 @@ export const IconButton = forwardRef<HTMLButtonElement, {
     </button>
   );
 });
+
+// The one expand/collapse chevron. Replaces the ad-hoc idioms (text glyphs ▸/▾/▴, a rotated ▸,
+// a ✎/▾ swap) scattered across the panels: a single right-pointing SVG that rotates 90deg to
+// point down when open. Decorative (aria-hidden) — the trigger it sits in owns the label. The
+// rotation transitions unless the viewer prefers reduced motion.
+const _chevronReduceMotion = typeof window !== 'undefined'
+  && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+export function Chevron({ open, size = 14, color = 'currentColor', style, className }: {
+  open: boolean;                 // rotate to point down when true
+  size?: number;                 // px, applied to both width/height
+  color?: string;
+  style?: CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={color}
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{
+        flexShrink: 0, verticalAlign: 'middle',
+        transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
+        transition: _chevronReduceMotion ? undefined : 'transform var(--t-fast) var(--ease-out)',
+        ...style,
+      }}
+    >
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
 
 // The one switch. Replaces the ~5 hand-rolled `<label><input type=checkbox>…</label>`
 // grammars for labelled on/off options. Wraps a real checkbox (native keyboard + SR

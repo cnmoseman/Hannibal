@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ChangeEvent } from 'react';
 import type { Engagement } from '../types';
 import { runAttribution, verifyManyOwnership, type AttrCandidate, type Cluster } from '../api';
-import { Badge, Button } from './ui';
+import { Badge, Button, Chevron } from './ui';
 import { safeHref } from '../safeUrl';
 
 interface Props {
@@ -40,7 +40,7 @@ function CandidateRow({ c, onSeed }: { c: AttrCandidate; onSeed: (d: string) => 
         <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{c.score.toFixed(2)}</span>
         {c.signals.length > 0 && (
           <Button variant="secondary" size="sm" style={{ padding: '1px 7px', fontSize: 'var(--text-xs)' }}
-            onClick={() => setOpen(o => !o)}>{open ? '▾' : '▸'} {c.signals.length} sig</Button>
+            onClick={() => setOpen(o => !o)}><Chevron open={open} /> {c.signals.length} sig</Button>
         )}
         <Button variant="secondary" size="sm" style={{ padding: '1px 7px', fontSize: 'var(--text-xs)' }}
           title="Add this domain to the seed box for a follow-up hop (never touches engagement scope)"
@@ -145,8 +145,7 @@ function ClusterSection({ clusters }: { clusters: Cluster[] }) {
   if (clusters.length === 0) return null;
   return (
     <div>
-      <label style={{ fontSize: 'var(--text-sm)', fontFamily: MONO, color: 'var(--text-muted)',
-        textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4, display: 'block' }}>
+      <label className="eyebrow" style={{ marginBottom: 4, display: 'block' }}>
         Related clusters
       </label>
       <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', lineHeight: 1.6, marginBottom: 6 }}>
@@ -287,8 +286,7 @@ export function AttributionPanel({ engagement }: Props) {
     e.target.value = '';                       // allow re-uploading the same file
   }
 
-  const labelStyle = { fontSize: 'var(--text-sm)', fontFamily: MONO, color: 'var(--text-muted)',
-    textTransform: 'uppercase' as const, letterSpacing: '0.06em', marginBottom: 4, display: 'block' };
+  const labelStyle = { marginBottom: 4, display: 'block' as const };
 
   // "+ seed" on a result row appends the domain to the seed box for a follow-up hop.
   const onSeed = (d: string) =>
@@ -304,19 +302,19 @@ export function AttributionPanel({ engagement }: Props) {
 
       {/* identity inputs */}
       <div>
-        <label style={labelStyle}>Company / owner name</label>
+        <label className="eyebrow" style={labelStyle}>Company / owner name</label>
         <input value={owner} onChange={e => setOwner(e.target.value)} placeholder="Test Inc."
           style={{ width: '100%' }} />
       </div>
       <div>
-        <label style={labelStyle}>Seed domain(s), one per line</label>
+        <label className="eyebrow" style={labelStyle}>Seed domain(s), one per line</label>
         <textarea value={seeds} onChange={e => setSeeds(e.target.value)} rows={2}
           placeholder="test.com" style={{ width: '100%' }} />
       </div>
 
       {/* candidate list to verify (paste or upload) */}
       <div>
-        <label style={labelStyle}>Verify domains against the owner above</label>
+        <label className="eyebrow" style={labelStyle}>Verify domains against the owner above</label>
         <textarea value={vDomains} onChange={e => setVDomains(e.target.value)} rows={3}
           placeholder={'hello.com\nexample.net\n…  (paste one per line, or upload a .txt)'}
           style={{ width: '100%' }} />

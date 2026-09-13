@@ -13,10 +13,6 @@ const SECTION: CSSProperties = {
   background: 'var(--bg-surface)', border: '1px solid var(--border)',
   borderRadius: 'var(--radius-sm)', padding: 'var(--space-3)',
 };
-const LABEL: CSSProperties = {
-  fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--purple)',
-  marginBottom: 'var(--space-2)', letterSpacing: '0.08em',
-};
 
 // Prefill the keyword box from the engagement name — the same tokens the backend would derive.
 function _seedKeywords(name: string): string {
@@ -94,7 +90,7 @@ export function AsnExpandPanel({ engagement }: Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
       <div style={SECTION}>
-        <div style={LABEL}>ASN SCOPE EXPANSION</div>
+        <div className="eyebrow" style={{ marginBottom: 'var(--space-2)' }}>ASN SCOPE EXPANSION</div>
         <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.5, margin: '0 0 var(--space-3)' }}>
           Take the public IPs already known for this engagement, find the ASes routing them, keep the
           ones whose org matches your keywords (shared hosting / CDN is always dropped), and expand each
@@ -162,7 +158,7 @@ export function AsnExpandPanel({ engagement }: Props) {
 
           {result.skipped_cdn.length > 0 && (
             <div style={SECTION}>
-              <div style={{ ...LABEL, color: 'var(--text-muted)' }}>
+              <div className="eyebrow" style={{ marginBottom: 'var(--space-2)' }}>
                 SKIPPED: SHARED HOSTING / CDN ({result.skipped_cdn.length})
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
@@ -180,7 +176,7 @@ export function AsnExpandPanel({ engagement }: Props) {
 
           {result.unmatched.length > 0 && (
             <div style={SECTION}>
-              <div style={{ ...LABEL, color: 'var(--text-muted)' }}>
+              <div className="eyebrow" style={{ marginBottom: 'var(--space-2)' }}>
                 NOT MATCHED: NO KEYWORD HIT ({result.unmatched.length})
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>

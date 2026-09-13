@@ -1,6 +1,6 @@
-import { useState, useRef, useEffect, type CSSProperties } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { toast } from '../toast';
-import { Button, Modal } from './ui';
+import { Button, IconButton, Modal } from './ui';
 import {
   execReportChat, fetchExecOverrides, resetExecOverrides,
   getExecInstructions, setExecInstructions, execReportPreviewUrl,
@@ -111,11 +111,6 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
     finally { setInstrBusy(false); }
   }
 
-  const headBtn: CSSProperties = {
-    background: 'none', border: '1px solid var(--border)', color: 'var(--text-secondary)',
-    fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '4px 9px', borderRadius: 4, cursor: 'pointer',
-  };
-
   // The shared Modal portals to <body>, so the overlay lives in the root stacking context —
   // otherwise its z-index is trapped inside the tab-content stacking context and the z-index:10
   // app banner paints over the top (the "banner cutting into the Scribe" bug), most visibly when
@@ -135,10 +130,10 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
             {engagementName}
           </span>
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-            <Button style={headBtn} title="Edit the global steering instructions" onClick={openInstructions}>⚙ Instructions</Button>
-            <Button style={headBtn} title="Open the report in a new tab" onClick={() => window.open(execReportPreviewUrl(engagementId, reportOpts, bust, sections), '_blank')}>▤ Open</Button>
-            <Button style={{ ...headBtn, color: 'var(--red)', borderColor: 'var(--red)' }} title="Clear all AI edits" onClick={reset}>⟲ Reset</Button>
-            <Button style={{ ...headBtn, fontSize: 'var(--text-md)', padding: '2px 8px' }} title="Close" onClick={onClose}>✕</Button>
+            <Button variant="tool" title="Edit the global steering instructions" onClick={openInstructions}>⚙ Instructions</Button>
+            <Button variant="tool" title="Open the report in a new tab" onClick={() => window.open(execReportPreviewUrl(engagementId, reportOpts, bust, sections), '_blank')}>▤ Open</Button>
+            <Button variant="tool" title="Clear all AI edits" onClick={reset} style={{ color: 'var(--red)', borderColor: 'var(--red)' }}>⟲ Reset</Button>
+            <IconButton title="Close" onClick={onClose}>✕</IconButton>
           </div>
         </div>
 

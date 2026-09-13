@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ChatThread } from '../chatThreads';
 import { threadMatches } from '../chatThreads';
-import { IconButton } from './ui';
+import { IconButton, Chevron } from './ui';
 
 interface Props {
   threads: ChatThread[];
@@ -44,7 +44,7 @@ export function ChatThreadBar({ threads, activeId, onSwitch, onNew, onRename, on
             border: '1px solid var(--border)', background: 'transparent', color: 'var(--text-secondary)',
           }}>
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{active?.name ?? 'New thread'}</span>
-          <span style={{ opacity: 0.6 }}>{open ? '▴' : '▾'}</span>
+          <Chevron open={open} style={{ opacity: 0.6 }} />
         </button>
         <span style={{ fontSize: 'var(--text-2xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>{threads.length}</span>
         <button

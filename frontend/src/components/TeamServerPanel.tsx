@@ -10,7 +10,7 @@ import {
 } from '../api';
 import { toast } from '../toast';
 import { copyText } from '../clipboard';
-import { Button, Alert, Card, Toggle, Modal } from './ui';
+import { Button, Alert, Card, Toggle, Modal, Chevron } from './ui';
 import { severityColor, severityBucket, SEVERITY_ORDER, SEVERITY_LABEL } from '../severity';
 
 // Team Server CLIENT tab. This Hannibal is a client of a remote Command Post: it
@@ -286,7 +286,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           </h2>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',
             color: pillTone, background: `color-mix(in srgb, ${pillTone} 12%, transparent)`,
-            border: `1px solid color-mix(in srgb, ${pillTone} 30%, transparent)`, borderRadius: '999px', padding: 'var(--space-0-5) var(--space-2)' }}>
+            border: `1px solid color-mix(in srgb, ${pillTone} 30%, transparent)`, borderRadius: 'var(--radius-sm)', padding: 'var(--space-0-5) var(--space-2)' }}>
             <span aria-hidden="true" className="stat-dot" style={{ color: pillTone }} />
             <span data-nogreek>{pillText}</span>
           </span>
@@ -297,7 +297,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
             <span title={leadSetsMode ? 'Sync mode is set by your lead for this engagement' : 'Sync mode for this engagement'}
               style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',
                 color: modeTone, background: `color-mix(in srgb, ${modeTone} 12%, transparent)`,
-                border: `1px solid color-mix(in srgb, ${modeTone} 30%, transparent)`, borderRadius: '999px', padding: 'var(--space-0-5) var(--space-2)' }}>
+                border: `1px solid color-mix(in srgb, ${modeTone} 30%, transparent)`, borderRadius: 'var(--radius-sm)', padding: 'var(--space-0-5) var(--space-2)' }}>
               <span data-nogreek>Sync mode: {syncMode === 'manual' ? 'Manual' : 'Auto'}{leadSetsMode ? ' · set by lead' : ''}</span>
             </span>
           )}
@@ -566,11 +566,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
                         padding: '3px 0', cursor: 'pointer',
                         fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase', letterSpacing: '0.06em',
                         color: c, margin: '2px 0 4px' }}>
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4}
-                        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
-                        style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s var(--ease)', flexShrink: 0 }}>
-                        <path d="M9 6l6 6-6 6" />
-                      </svg>
+                      <Chevron open={open} size={10} />
                       <span>{SEVERITY_LABEL[sev]} · {list.length}</span>
                     </button>
                     {open && (
@@ -620,7 +616,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 function StatusItem({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div>
-      <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: 'var(--space-1)' }}>{label}</div>
+      <div className="eyebrow" style={{ marginBottom: 'var(--space-1)' }}>{label}</div>
       <div style={{ fontFamily: MONO, fontSize: 'var(--text-base)', color: 'var(--text-primary)', wordBreak: 'break-all', lineHeight: 1.4 }} data-nogreek>{value}</div>
       {sub && <div style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', wordBreak: 'break-all', marginTop: '2px' }} data-nogreek>{sub}</div>}
     </div>
@@ -634,7 +630,7 @@ function StatCell({ n, k, color, first }: { n: number; k: string; color?: string
     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: 'var(--space-1) var(--space-2-5)',
       borderLeft: first ? undefined : '1px solid var(--border)' }}>
       <span style={{ fontFamily: MONO, fontSize: 'var(--text-md)', fontWeight: 600, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: color || 'var(--text-secondary)' }}>{n}</span>
-      <span style={{ fontFamily: MONO, fontSize: 'var(--text-2xs)', letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{k}</span>
+      <span className="eyebrow">{k}</span>
     </div>
   );
 }
@@ -690,7 +686,7 @@ function OperatorChip({ operator, status }: { operator: string; status: string }
   const color = statusColor(status);
   return (
     <span data-nogreek title={status} style={{ fontFamily: MONO, fontSize: 'var(--text-xs)',
-      color, border: `1px solid ${color}`, borderRadius: '99px', padding: '1px 8px' }}>
+      color, border: `1px solid ${color}`, borderRadius: 'var(--radius-sm)', padding: '1px 8px' }}>
       {operator}
     </span>
   );
@@ -700,7 +696,7 @@ function StatusBadge({ status }: { status: string }) {
   const color = statusColor(status);
   return (
     <span data-nogreek style={{ fontFamily: MONO, fontSize: 'var(--text-xs)', textTransform: 'uppercase',
-      letterSpacing: '0.06em', color, border: `1px solid ${color}`, borderRadius: '99px', padding: '1px 8px' }}>
+      letterSpacing: '0.06em', color, border: `1px solid ${color}`, borderRadius: 'var(--radius-sm)', padding: '1px 8px' }}>
       {status.replace('_', ' ')}
     </span>
   );
@@ -770,8 +766,7 @@ function LabeledTextarea({ label, value, onChange, placeholder }: {
 // can navigate by heading; margin/weight reset keeps it visually a muted mono label.
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
-    <h3 style={{ margin: '0 0 var(--space-2)', fontWeight: 400, fontFamily: MONO, fontSize: 'var(--text-sm)',
-      color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+    <h3 className="eyebrow" style={{ margin: '0 0 var(--space-2)' }}>
       {children}
     </h3>
   );

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentials, mitreUrl,
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
-import { Button, Toggle } from './ui';
+import { Button, Toggle, IconButton, Chevron } from './ui';
 import SubtabIcon, { catIconName } from './SubtabIcon';
 import { UtilityIcon } from './TabIcons';
 import { safeHref } from '../safeUrl';
@@ -292,8 +292,8 @@ export function ToolsPanel({ engagement }: Props) {
                   style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 28px 7px 10px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)' }}
                 />
                 {query && (
-                  <button onMouseDown={e => { e.preventDefault(); setQuery(''); setShowSug(false); }}
-                    style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--text-md)', lineHeight: 1 }}>✕</button>
+                  <IconButton title="Clear" onMouseDown={e => e.preventDefault()} onClick={() => { setQuery(''); setShowSug(false); }}
+                    style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)' }}>✕</IconButton>
                 )}
                 {showSug && suggestions.length > 0 && (
                   <div style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 5, background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, boxShadow: 'var(--shadow)', maxHeight: 240, overflowY: 'auto' }}>
@@ -349,7 +349,7 @@ export function ToolsPanel({ engagement }: Props) {
                         color: enabledInCat === catTools.length ? 'var(--green)' : enabledInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
                         {enabledInCat}/{catTools.length}
                       </span>
-                      <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginLeft: 6 }}>{isOpen ? '▾' : '▸'}</span>
+                      <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 6 }} />
                     </div>
                     {isOpen && (
                       <div style={{ background: 'var(--bg-black)', padding: '6px 12px 10px 12px' }}>
@@ -384,8 +384,8 @@ export function ToolsPanel({ engagement }: Props) {
                     style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 28px 7px 10px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', boxSizing: 'border-box' }}
                   />
                   {apiQuery && (
-                    <button onMouseDown={e => { e.preventDefault(); setApiQuery(''); }}
-                      style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--text-md)', lineHeight: 1 }}>✕</button>
+                    <IconButton title="Clear" onMouseDown={e => e.preventDefault()} onClick={() => setApiQuery('')}
+                      style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)' }}>✕</IconButton>
                   )}
                 </div>
                 <Button variant="primary" style={{ flexShrink: 0, fontSize: 'var(--text-sm)', padding: '7px 12px' }}
@@ -427,7 +427,7 @@ export function ToolsPanel({ engagement }: Props) {
                         color: confInCat === svcs.length ? 'var(--green)' : confInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
                         {confInCat}/{svcs.length}
                       </span>
-                      {!apiQuery && <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginLeft: 6 }}>{isOpen ? '▾' : '▸'}</span>}
+                      {!apiQuery && <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 6 }} />}
                     </button>
                     {isOpen && (
                       <div style={{ background: 'var(--bg-black)', padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -1,5 +1,5 @@
 import { useState, useMemo, type CSSProperties } from 'react';
-import { Badge, Button, IconButton } from './ui';
+import { Badge, Button, IconButton, Chevron } from './ui';
 import { severityColor } from '../severity';
 import type { ParseResult, ParseTarget, ParsePort, FindingItem } from '../api';
 
@@ -169,7 +169,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
                 : 'Outside the engagement scope. Check to accept it and add it to scope on commit'}>
                 {r._sel ? 'out of scope → will add' : 'out of scope'}</Badge>}
               <IconButton title={r._open ? 'Collapse' : 'Edit'} onClick={() => patch(i, x => ({ ...x, _open: !x._open }))}>
-                {r._open ? '▾' : '✎'}
+                <Chevron open={r._open} />
               </IconButton>
             </div>
 
