@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, type CSSProperties } from 'react';
 import { Meander } from './Phalanx';
-import { Button, Alert, Modal } from './ui';
+import { Button, Alert, Modal, Input } from './ui';
 import {
   getVaultStatus, unlockVault, recoverVault, changePassphrase, resetVault, type VaultStatus,
 } from '../api';
@@ -398,7 +398,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
 
               <label style={labelStyle}>
                 Recovery code
-                <input
+                <Input
                   type="text"
                   autoFocus
                   value={code}
@@ -446,7 +446,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
 
               <label style={labelStyle}>
                 {view === 'set-new' ? 'New passphrase' : 'Passphrase'}
-                <input
+                <Input
                   type="password"
                   autoFocus
                   value={passphrase}
@@ -466,7 +466,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
               {needsConfirm && (
                 <label style={labelStyle}>
                   Confirm passphrase
-                  <input
+                  <Input
                     type="password"
                     value={confirm}
                     onChange={e => setConfirm(e.target.value)}
@@ -547,7 +547,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
 
             <label style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               Type <strong style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>RESET</strong> to confirm
-              <input
+              <Input
                 type="text"
                 autoFocus
                 value={resetConfirm}

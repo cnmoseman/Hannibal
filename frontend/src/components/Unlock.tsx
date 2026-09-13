@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from 'react';
+import { Input } from './ui';
 
 /**
  * Local-API boot gate. Hannibal's local API authenticates the browser with a
@@ -50,7 +51,7 @@ export function Unlock() {
         <label style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
           textTransform: 'uppercase', letterSpacing: '0.05em' }}>
           Access token
-          <input
+          <Input
             type="password"
             data-nogreek
             autoFocus

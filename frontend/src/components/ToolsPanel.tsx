@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentials, mitreUrl,
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
-import { Button, Toggle, IconButton, Chevron, Disclosure } from './ui';
+import { Button, Toggle, IconButton, Chevron, Disclosure, Input, Select, Textarea } from './ui';
 import SubtabIcon, { catIconName } from './SubtabIcon';
 import { UtilityIcon } from './TabIcons';
 import { safeHref } from '../safeUrl';
@@ -283,13 +283,14 @@ export function ToolsPanel({ engagement }: Props) {
             {/* Search + type-ahead suggestions */}
             <div style={{ position: 'sticky', top: 0, zIndex: 3, background: 'var(--bg-panel)', padding: '10px 12px', borderBottom: '1px solid var(--border)' }}>
               <div style={{ position: 'relative' }}>
-                <input
+                <Input
                   value={query}
                   onChange={e => { setQuery(e.target.value); setShowSug(true); }}
                   onFocus={() => setShowSug(true)}
                   onBlur={() => setTimeout(() => setShowSug(false), 120)}
                   placeholder="Search tools — name, binary, purpose…"
-                  style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 28px 7px 10px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)' }}
+                  surface="elevated"
+                  style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 28px 7px 10px', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)' }}
                 />
                 {query && (
                   <IconButton title="Clear" onMouseDown={e => e.preventDefault()} onClick={() => { setQuery(''); setShowSug(false); }}
@@ -375,11 +376,12 @@ export function ToolsPanel({ engagement }: Props) {
             <div style={{ position: 'sticky', top: 0, zIndex: 3, background: 'var(--bg-panel)', padding: '10px 12px', borderBottom: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <div style={{ position: 'relative', flex: 1 }}>
-                  <input
+                  <Input
                     value={apiQuery}
                     onChange={e => setApiQuery(e.target.value)}
                     placeholder="Search providers — SecurityTrails, Hunter, Censys…"
-                    style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 28px 7px 10px', background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', boxSizing: 'border-box' }}
+                    surface="elevated"
+                    style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 28px 7px 10px', border: '1px solid var(--border)', borderRadius: 6, color: 'var(--text-primary)', boxSizing: 'border-box' }}
                   />
                   {apiQuery && (
                     <IconButton title="Clear" onMouseDown={e => e.preventDefault()} onClick={() => setApiQuery('')}
@@ -455,12 +457,13 @@ export function ToolsPanel({ engagement }: Props) {
                               {svc.fields.map(f => (
                                 <div key={f.key} style={{ flex: '1 1 160px', minWidth: 0 }}>
                                   <label style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 3 }}>{f.label}</label>
-                                  <input
+                                  <Input
                                     type={f.secret ? 'password' : 'text'} autoComplete="off"
                                     value={credDraft[f.key] ?? ''}
                                     onChange={e => setCredDraft(d => ({ ...d, [f.key]: e.target.value }))}
                                     placeholder={svc.configured ? 'leave blank to keep saved' : ''}
-                                    style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '6px 8px', background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)', boxSizing: 'border-box' }}
+                                    surface="black"
+                                    style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '6px 8px', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)', boxSizing: 'border-box' }}
                                   />
                                 </div>
                               ))}
@@ -490,14 +493,15 @@ export function ToolsPanel({ engagement }: Props) {
             <label style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 4 }}>
               Proxy pool
             </label>
-            <textarea
+            <Textarea
               value={proxyText}
               onChange={e => setProxyText(e.target.value)}
               spellCheck={false}
               placeholder={'socks5://127.0.0.1:1080\nhttp://user:pass@proxy2.example:8080'}
               rows={7}
+              surface="black"
               style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '8px 10px',
-                background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 6,
+                border: '1px solid var(--border)', borderRadius: 6,
                 color: 'var(--text-primary)', boxSizing: 'border-box', resize: 'vertical', lineHeight: 1.5 }}
             />
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
@@ -510,15 +514,16 @@ export function ToolsPanel({ engagement }: Props) {
                 <label style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 4 }}>
                   Rotation policy
                 </label>
-                <select
+                <Select
                   value={proxyPolicy}
                   onChange={e => setProxyPolicy(e.target.value)}
+                  surface="elevated"
                   style={{ width: '100%', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', padding: '7px 8px',
-                    background: 'var(--bg-elevated)', border: '1px solid var(--border)', borderRadius: 6,
+                    border: '1px solid var(--border)', borderRadius: 6,
                     color: 'var(--text-primary)', boxSizing: 'border-box' }}>
                   <option value="per-host">Per-Host: Stable Host→Proxy</option>
                   <option value="round-robin">Round-Robin: Rotate Every Request</option>
-                </select>
+                </Select>
               </div>
               <Button variant="primary" style={{ fontSize: 'var(--text-sm)', padding: '8px 14px' }}
                 disabled={proxySaving || !proxyLoaded}
