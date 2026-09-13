@@ -470,6 +470,8 @@ export interface FieldProps {
   size?: 'sm' | 'md';                           // md = global default; sm = --text-sm + ~4px 8px padding
   surface?: 'elevated' | 'black' | 'surface';   // background only — the sole box style this sets
   wrapClassName?: string;                       // class on the wrapping <div> (e.g. "form-group" for outer spacing)
+  wrapStyle?: CSSProperties;                    // style on the wrapping <div> — carry flex/width sizing so the field-group can be a flex item
+  labelPosition?: 'top' | 'left';               // 'top' (default) stacks the label above; 'left' puts it inline beside the control (compact rows)
 }
 
 const _SURFACE_BG: Record<NonNullable<FieldProps['surface']>, string> = {
@@ -490,7 +492,7 @@ function _controlStyle(size: 'sm' | 'md', surface: NonNullable<FieldProps['surfa
 
 // Derive the hint/error ids + the aria-describedby list that links them, and build the
 // shared label + helper-text markup. `id` is the already-resolved control id.
-function _field(id: string, label: ReactNode, hint: ReactNode, error: ReactNode) {
+function _field(id: string, label: ReactNode, hint: ReactNode, error: ReactNode, labelPosition: 'top' | 'left' = 'top') {
   const hintId = hint != null ? `${id}-hint` : undefined;
   const errId = error != null ? `${id}-error` : undefined;
   const describedBy = [hintId, errId].filter(Boolean).join(' ') || undefined;
@@ -498,7 +500,8 @@ function _field(id: string, label: ReactNode, hint: ReactNode, error: ReactNode)
   return {
     describedBy,
     invalid: error != null,
-    labelEl: label != null ? <label htmlFor={id} className="eyebrow">{label}</label> : null,
+    // In 'left' mode the label sits inline beside the control, so drop the block bottom-margin the global `label` rule adds.
+    labelEl: label != null ? <label htmlFor={id} className="eyebrow" style={labelPosition === 'left' ? { marginBottom: 0 } : undefined}>{label}</label> : null,
     helpEl: (
       <>
         {hint != null && <div id={hintId} style={{ ...help, color: 'var(--text-muted)' }}>{hint}</div>}
@@ -508,73 +511,83 @@ function _field(id: string, label: ReactNode, hint: ReactNode, error: ReactNode)
   };
 }
 
+// Wrap the control with its label/help. BARE (no wrapper) when there is nothing to stack and no
+// wrapper styling was requested, so a placeholder-only control stays a direct flex/grid child and
+// its own `style` (flex/width) is preserved — the common toolbar / edit-in-place case. A caller
+// that needs the field-group itself to be a flex item passes `wrapStyle`; `labelPosition='left'`
+// renders an inline label-beside-control row.
+function _wrap(
+  bare: boolean, labelPosition: 'top' | 'left', wrapClassName: string | undefined, wrapStyle: CSSProperties | undefined,
+  labelEl: ReactNode, control: ReactNode, helpEl: ReactNode,
+): ReactNode {
+  if (bare) return control;
+  if (labelPosition === 'left') {
+    return <div className={wrapClassName} style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', ...wrapStyle }}>{labelEl}{control}{helpEl}</div>;
+  }
+  return <div className={wrapClassName} style={wrapStyle}>{labelEl}{control}{helpEl}</div>;
+}
+
 // A labelled <input>. Renders the native element the global CSS styles; adds label/error/
 // hint + a11y only. All native input props (value, onChange, placeholder, type, disabled,
 // autoFocus, name, onKeyDown, ref…) pass through.
 export const Input = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & FieldProps>(
-  function Input({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, id, className, style, ...rest }, ref) {
+  function Input({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, wrapStyle, labelPosition = 'top', id, className, style, ...rest }, ref) {
     const autoId = useId();
     const fieldId = id ?? autoId;
-    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error);
-    return (
-      <div className={wrapClassName}>
-        {labelEl}
-        <input
-          ref={ref} id={fieldId} className={className}
-          aria-invalid={invalid || undefined}
-          aria-describedby={describedBy}
-          style={_controlStyle(size, surface, invalid, style)}
-          {...rest}
-        />
-        {helpEl}
-      </div>
+    const bare = label == null && error == null && hint == null && wrapClassName == null && wrapStyle == null;
+    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error, labelPosition);
+    const control = (
+      <input
+        ref={ref} id={fieldId} className={className}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        style={_controlStyle(size, surface, invalid, style)}
+        {...rest}
+      />
     );
+    return _wrap(bare, labelPosition, wrapClassName, wrapStyle, labelEl, control, helpEl);
   },
 );
 
 // A labelled <select>; `children` are the <option>s. Same wrapper/passthrough as Input.
 export const Select = forwardRef<HTMLSelectElement, Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> & FieldProps>(
-  function Select({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, id, className, style, children, ...rest }, ref) {
+  function Select({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, wrapStyle, labelPosition = 'top', id, className, style, children, ...rest }, ref) {
     const autoId = useId();
     const fieldId = id ?? autoId;
-    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error);
-    return (
-      <div className={wrapClassName}>
-        {labelEl}
-        <select
-          ref={ref} id={fieldId} className={className}
-          aria-invalid={invalid || undefined}
-          aria-describedby={describedBy}
-          style={_controlStyle(size, surface, invalid, style)}
-          {...rest}
-        >
-          {children}
-        </select>
-        {helpEl}
-      </div>
+    const bare = label == null && error == null && hint == null && wrapClassName == null && wrapStyle == null;
+    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error, labelPosition);
+    const control = (
+      <select
+        ref={ref} id={fieldId} className={className}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        style={_controlStyle(size, surface, invalid, style)}
+        {...rest}
+      >
+        {children}
+      </select>
     );
+    return _wrap(bare, labelPosition, wrapClassName, wrapStyle, labelEl, control, helpEl);
   },
 );
 
 // A labelled <textarea>. `rows` and every other native prop pass through; vertical resize +
 // min-height come from the global `textarea` CSS rule.
 export const Textarea = forwardRef<HTMLTextAreaElement, Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'size'> & FieldProps>(
-  function Textarea({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, id, className, style, ...rest }, ref) {
+  function Textarea({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, wrapStyle, labelPosition = 'top', id, className, style, ...rest }, ref) {
     const autoId = useId();
     const fieldId = id ?? autoId;
-    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error);
-    return (
-      <div className={wrapClassName}>
-        {labelEl}
-        <textarea
-          ref={ref} id={fieldId} className={className}
-          aria-invalid={invalid || undefined}
-          aria-describedby={describedBy}
-          style={_controlStyle(size, surface, invalid, style)}
-          {...rest}
-        />
-        {helpEl}
-      </div>
+    const bare = label == null && error == null && hint == null && wrapClassName == null && wrapStyle == null;
+    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error, labelPosition);
+    const control = (
+      <textarea
+        ref={ref} id={fieldId} className={className}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        style={_controlStyle(size, surface, invalid, style)}
+        {...rest}
+      />
     );
+    return _wrap(bare, labelPosition, wrapClassName, wrapStyle, labelEl, control, helpEl);
   },
 );
