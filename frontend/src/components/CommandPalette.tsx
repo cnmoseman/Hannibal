@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
+import { Modal } from './ui';
 
 export interface PaletteAction {
   id: string;
@@ -65,43 +66,59 @@ export function CommandPalette({ open, onClose, actions }: Props) {
   const hasResults = filtered.length > 0;
   const activeId = hasResults ? `palette-opt-${sel}` : undefined;
 
+  // Shared <Modal> owns the backdrop, click-outside, scroll-lock, LIFO stacking and
+  // enter/exit animation. It does NOT intercept Arrow/Enter, so the combobox's roving
+  // keyboard nav on the input below survives untouched. The `.palette` flex-column +
+  // max-height layout is reproduced via `card` so the input stays pinned while the
+  // list scrolls internally (what scrollIntoView relies on).
   return (
-    <div className="palette-backdrop" data-nogreek onMouseDown={onClose}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Command palette" onMouseDown={e => e.stopPropagation()}>
-        <input
-          ref={inputRef}
-          className="palette-input"
-          type="text"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="palette-listbox"
-          aria-activedescendant={activeId}
-          aria-autocomplete="list"
-          aria-label="Type a command or search"
-          placeholder="Type a command or search…"
-          value={q}
-          onChange={e => { setQ(e.target.value); setSel(0); }}
-          onKeyDown={onKey}
-        />
-        <div className="palette-list" id="palette-listbox" role="listbox" aria-label="Commands" ref={listRef}>
-          {filtered.length === 0 && <div className="palette-empty">No matching commands</div>}
-          {filtered.map((a, i) => (
-            <div
-              key={a.id}
-              id={`palette-opt-${i}`}
-              data-idx={i}
-              role="option"
-              aria-selected={i === sel}
-              className={`palette-item${i === sel ? ' active' : ''}`}
-              onMouseEnter={() => setSel(i)}
-              onClick={() => run(a)}
-            >
-              <span className="palette-label">{a.label}</span>
-              {a.hint && <span className="palette-hint">{a.hint}</span>}
-            </div>
-          ))}
-        </div>
+    <Modal
+      dismissable
+      onClose={onClose}
+      ariaLabel="Command palette"
+      align="top"
+      maxWidth={560}
+      accent={false}
+      padding="0"
+      card={{ display: 'flex', flexDirection: 'column', maxHeight: '60vh', overflow: 'hidden',
+        background: 'var(--bg-surface)', borderRadius: 'var(--radius-lg)' }}
+      overlay={{ padding: '14vh 16px 24px',
+        background: 'color-mix(in srgb, var(--bg-black) 55%, transparent)',
+        backdropFilter: 'blur(2px)', WebkitBackdropFilter: 'blur(2px)' }}
+    >
+      <input
+        ref={inputRef}
+        className="palette-input"
+        type="text"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="palette-listbox"
+        aria-activedescendant={activeId}
+        aria-autocomplete="list"
+        aria-label="Type a command or search"
+        placeholder="Type a command or search…"
+        value={q}
+        onChange={e => { setQ(e.target.value); setSel(0); }}
+        onKeyDown={onKey}
+      />
+      <div className="palette-list" id="palette-listbox" role="listbox" aria-label="Commands" data-nogreek ref={listRef}>
+        {filtered.length === 0 && <div className="palette-empty">No matching commands</div>}
+        {filtered.map((a, i) => (
+          <div
+            key={a.id}
+            id={`palette-opt-${i}`}
+            data-idx={i}
+            role="option"
+            aria-selected={i === sel}
+            className={`palette-item${i === sel ? ' active' : ''}`}
+            onMouseEnter={() => setSel(i)}
+            onClick={() => run(a)}
+          >
+            <span className="palette-label">{a.label}</span>
+            {a.hint && <span className="palette-hint">{a.hint}</span>}
+          </div>
+        ))}
       </div>
-    </div>
+    </Modal>
   );
 }

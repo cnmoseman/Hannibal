@@ -561,21 +561,8 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
 }
 .resize-handle:hover::after { background: var(--purple); }
 
-/* Command palette (Ctrl/Cmd+K) */
-.palette-backdrop {
-  position: fixed; inset: 0; z-index: var(--z-modal, 2000);
-  background: color-mix(in srgb, var(--bg-black) 55%, transparent);
-  -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px);
-  display: flex; align-items: flex-start; justify-content: center; padding-top: 14vh;
-  animation: modalBackdropIn var(--t-fast) var(--ease-out) both;
-}
-.palette {
-  width: min(560px, 92vw); max-height: 60vh; display: flex; flex-direction: column;
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); overflow: hidden;
-  box-shadow: 0 4px 16px rgba(0,0,0,0.28), 0 12px 40px rgba(0,0,0,0.18);
-  animation: modalPanelIn 0.18s var(--ease-out) both;
-}
+/* Command palette (Ctrl/Cmd+K) — the overlay/card shell is now the shared <Modal>
+   (with card/overlay overrides in CommandPalette.tsx); only the inner list styling lives here. */
 .palette-input {
   width: 100%; border: none; border-bottom: 1px solid var(--border); border-radius: 0;
   background: transparent; color: var(--text-primary); font-family: var(--font-mono);

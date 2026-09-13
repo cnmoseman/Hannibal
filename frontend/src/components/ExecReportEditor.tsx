@@ -31,6 +31,7 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
   const [instrOpen, setInstrOpen] = useState(false);
   const [instrText, setInstrText] = useState('');
   const [instrBusy, setInstrBusy] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // Hide the global brand watermark while this popout is open (it would otherwise
@@ -87,7 +88,7 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
   }
 
   async function reset() {
-    if (!confirm('Clear all AI edits and revert the Findings Report to its auto-generated form?')) return;
+    setConfirmReset(false);
     try {
       await resetExecOverrides(engagementId);
       setHistory([]);
@@ -132,7 +133,7 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
             <Button variant="tool" title="Edit the global steering instructions" onClick={openInstructions}>⚙ Instructions</Button>
             <Button variant="tool" title="Open the report in a new tab" onClick={() => window.open(execReportPreviewUrl(engagementId, reportOpts, bust, sections), '_blank')}>▤ Open</Button>
-            <Button variant="tool" title="Clear all AI edits" onClick={reset} style={{ color: 'var(--red)', borderColor: 'var(--red)' }}>⟲ Reset</Button>
+            <Button variant="tool" title="Clear all AI edits" onClick={() => setConfirmReset(true)} style={{ color: 'var(--red)', borderColor: 'var(--red)' }}>⟲ Reset</Button>
             <IconButton title="Close" onClick={onClose}>✕</IconButton>
           </div>
         </div>
@@ -181,19 +182,33 @@ export function ExecReportEditor({ engagementId, engagementName, reportOpts, sec
           </div>
         </div>
 
-        {/* Instructions editor overlay */}
+        {/* Instructions editor — stacked shared Modal (mount-to-open via instrOpen). */}
         {instrOpen && (
-          <div onClick={() => setInstrOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.5)' }}>
-            <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="scribe-instr-title" style={{ width: '70%', maxWidth: 820, height: '74%', display: 'flex', flexDirection: 'column', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 8, padding: 14 }}>
-              <div id="scribe-instr-title" style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--purple)', letterSpacing: '0.08em', marginBottom: 8 }}>EXEC REPORT SCRIBE · STEERING INSTRUCTIONS (GLOBAL)</div>
-              <textarea autoFocus value={instrText} onChange={e => setInstrText(e.target.value)}
-                style={{ flex: 1, fontSize: 'var(--text-base)', fontFamily: MONO, resize: 'none', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4, padding: 10, lineHeight: 1.5 }} />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
-                <Button size="sm" onClick={() => setInstrOpen(false)}>Cancel</Button>
-                <Button variant="primary" size="sm" disabled={instrBusy} onClick={saveInstructions}>Save</Button>
-              </div>
+          <Modal onClose={() => setInstrOpen(false)} labelledById="scribe-instr-title" accent={false}
+            maxWidth={820} width="70%" scroll
+            card={{ height: '74%', display: 'flex', flexDirection: 'column' }}>
+            <div id="scribe-instr-title" style={{ fontFamily: MONO, fontSize: 'var(--text-sm)', color: 'var(--purple)', letterSpacing: '0.08em', marginBottom: 8 }}>EXEC REPORT SCRIBE · STEERING INSTRUCTIONS (GLOBAL)</div>
+            <textarea autoFocus value={instrText} onChange={e => setInstrText(e.target.value)}
+              style={{ flex: 1, fontSize: 'var(--text-base)', fontFamily: MONO, resize: 'none', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4, padding: 10, lineHeight: 1.5 }} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
+              <Button size="sm" onClick={() => setInstrOpen(false)}>Cancel</Button>
+              <Button variant="primary" size="sm" disabled={instrBusy} onClick={saveInstructions}>Save</Button>
             </div>
-          </div>
+          </Modal>
+        )}
+
+        {/* Reset confirmation — stacked confirm Modal; Esc dismisses just this layer. */}
+        {confirmReset && (
+          <Modal onClose={() => setConfirmReset(false)} ariaLabel="Confirm reset" align="center"
+            maxWidth={380} accent={false}>
+            <div style={{ fontSize: 'var(--text-base)', lineHeight: 1.5, marginBottom: 14 }}>
+              Clear all AI edits and revert to the generated report?
+            </div>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <Button variant="tool" size="sm" onClick={() => setConfirmReset(false)}>Cancel</Button>
+              <Button variant="primary" size="sm" onClick={reset} style={{ background: 'var(--red)', borderColor: 'var(--red)' }}>Clear edits</Button>
+            </div>
+          </Modal>
         )}
     </Modal>
   );
