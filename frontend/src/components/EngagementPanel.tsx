@@ -12,7 +12,7 @@ import {
   loadTemplates, addTemplate, removeTemplate, type EngTemplate,
 } from '../engagementMeta';
 import { subscribeScans, scanningKey } from '../scanManager';
-import { Button, Chevron, Disclosure, IconButton, Modal, Toggle } from './ui';
+import { Button, Chevron, Disclosure, IconButton, Input, Modal, Select, Textarea, Toggle } from './ui';
 
 type SortKey = 'recent' | 'created' | 'name' | 'type' | 'manual';
 
@@ -95,7 +95,7 @@ function TargetInput({ label, placeholder, items, onAdd, onRemove }: {
     <div style={{ marginBottom: 'var(--space-2-5)' }}>
       <div style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', marginBottom: 'var(--space-1)', textTransform: 'uppercase' }}>{label}</div>
       <div style={{ display: 'flex', gap: 'var(--space-1-5)' }}>
-        <input value={val} onChange={e => setVal(e.target.value)} placeholder={placeholder}
+        <Input value={val} onChange={e => setVal(e.target.value)} placeholder={placeholder}
           style={{ flex: 1, fontSize: 'var(--text-base)' }}
           onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }} />
         <Button variant="secondary" size="sm" onClick={submit} disabled={!val.trim()} style={{ fontSize: 'var(--text-sm)' }}>Add</Button>
@@ -757,15 +757,15 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
         </div>
       </div>
       <div className="eng-controls">
-        <input type="search" className="eng-search" placeholder="Search engagements…"
+        <Input type="search" className="eng-search" placeholder="Search engagements…"
           value={query} onChange={e => setQuery(e.target.value)} />
-        <select className="eng-sort" value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)} title="Sort by">
+        <Select className="eng-sort" value={sortKey} onChange={e => setSortKey(e.target.value as SortKey)} title="Sort by">
           <option value="recent">Recent</option>
           <option value="created">Created</option>
           <option value="name">Name</option>
           <option value="type">Type</option>
           <option value="manual">Manual</option>
-        </select>
+        </Select>
       </div>
       <div className="panel-body">
         {showArchived && (
@@ -967,16 +967,12 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               </div>
 
               {/* Name */}
-              <div className="form-group" style={{ margin: 0 }}>
-                <label>Name *</label>
-                <input value={name} onChange={e => setName(e.target.value)} placeholder="Q3 External Pentest" autoFocus />
-              </div>
+              <Input label="Name *" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+                value={name} onChange={e => setName(e.target.value)} placeholder="Q3 External Pentest" autoFocus />
 
               {/* Description */}
-              <div className="form-group" style={{ margin: 0 }}>
-                <label>Description</label>
-                <input value={description} onChange={e => setDescription(e.target.value)} placeholder="Short summary (optional)" />
-              </div>
+              <Input label="Description" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+                value={description} onChange={e => setDescription(e.target.value)} placeholder="Short summary (optional)" />
 
               {/* Brief */}
               <div className="form-group" style={{ margin: 0 }}>
@@ -984,7 +980,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
                   Engagement Brief / Objectives
                   <span style={{ fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', fontFamily: 'var(--font-mono)', fontWeight: 400 }}>seeds AI context</span>
                 </label>
-                <textarea
+                <Textarea
                   value={brief}
                   onChange={e => setBrief(e.target.value)}
                   placeholder={
@@ -1035,18 +1031,16 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               />
 
               {/* Starting phase */}
-              <div className="form-group" style={{ margin: 0 }}>
-                <label>Starting Phase</label>
-                <select value={phase} onChange={e => setPhase(e.target.value)}>
-                  {/* Keep a matching option for an engagement stored under the retired phase
-                      vocabulary, so editing it shows its real phase instead of silently
-                      snapping to the first option. */}
-                  {phase && !PHASES.some(p => p.value === phase) && (
-                    <option value={phase}>{phase} (legacy)</option>
-                  )}
-                  {PHASES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-                </select>
-              </div>
+              <Select label="Starting Phase" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+                value={phase} onChange={e => setPhase(e.target.value)}>
+                {/* Keep a matching option for an engagement stored under the retired phase
+                    vocabulary, so editing it shows its real phase instead of silently
+                    snapping to the first option. */}
+                {phase && !PHASES.some(p => p.value === phase) && (
+                  <option value={phase}>{phase} (legacy)</option>
+                )}
+                {PHASES.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </Select>
 
               {/* Tools — identical style to ToolsPanel */}
               {availableTools.length > 0 && (
@@ -1169,15 +1163,12 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
             <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
               Save as template
             </div>
-            <div className="form-group" style={{ margin: 0 }}>
-              <label>Template name</label>
-              <input
-                value={tplNameInput}
-                onChange={e => setTplNameInput(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); confirmSaveTemplate(); } }}
-                autoFocus
-              />
-            </div>
+            <Input label="Template name" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+              value={tplNameInput}
+              onChange={e => setTplNameInput(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); confirmSaveTemplate(); } }}
+              autoFocus
+            />
             <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
               <Button variant="secondary" onClick={() => setTplNameModal(false)}>Cancel</Button>
               <Button variant="primary" onClick={confirmSaveTemplate} disabled={!tplNameInput.trim()}>Save Template</Button>

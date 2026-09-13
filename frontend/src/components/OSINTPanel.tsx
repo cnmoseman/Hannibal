@@ -21,7 +21,7 @@ import {
 } from '../api';
 import { SudoModal } from './SudoModal';
 import { mergeBreachEmailSelection, type BreachEmailSeed } from '../breachSelection';
-import { Alert, Button, Card, Chevron, IconButton, Modal, Toggle } from './ui';
+import { Alert, Button, Card, Chevron, IconButton, Input, Modal, Select, Textarea, Toggle } from './ui';
 import { severityColor } from '../severity';
 import { AttributionPanel } from './AttributionPanel';
 import { AsnExpandPanel } from './AsnExpandPanel';
@@ -631,7 +631,7 @@ export function OSINTPanel({ engagement }: Props) {
             Captures the target's web endpoints plus subdomains from the latest scan (gowitness, active).
             Run a Recon scan first so subdomains are available.
           </div>
-          <input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com" disabled={shotsLoading} style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
+          <Input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com" disabled={shotsLoading} style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
           <Button variant="primary" onClick={captureShots} disabled={!target.trim() || shotsLoading} style={{ width: '100%', fontSize: 'var(--text-base)' }}>
             {shotsLoading ? '◌ Capturing… (up to ~3 min)' : '▣ Capture screenshots'}
           </Button>
@@ -717,7 +717,7 @@ export function OSINTPanel({ engagement }: Props) {
     return (<>
       <div style={SECTION}>
         <div style={LABEL}>OSINT CONFIGURATION</div>
-        <input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com, IP, or +1 555 123 4567 (phone)" disabled={running} style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
+        <Input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com, IP, or +1 555 123 4567 (phone)" disabled={running} style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
         <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', marginBottom: 'var(--space-2)' }}>
           No target contact: uses crt.sh, HackerTarget APIs, public DNS only. Active recon is the next step in the chain. Run it from the ACTIVE tab.
         </div>
@@ -984,7 +984,7 @@ export function OSINTPanel({ engagement }: Props) {
             <div style={{ marginBottom: 'var(--space-2-5)', background: 'var(--bg-black)', border: '1px solid var(--purple-dim)', borderRadius: 'var(--radius-xs)', padding: 'var(--space-2-5)' }}>
               <div style={{ ...LABEL, marginBottom: 'var(--space-1-5)' }}>ADJUST & RUN</div>
               <div style={{ display: 'flex', gap: 'var(--space-1-5)', marginBottom: 'var(--space-1-5)', alignItems: 'flex-start' }}>
-                <textarea value={inlineCmd} onChange={e => setInlineCmd(e.target.value)} rows={2} style={{ flex: 1, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)' }} />
+                <Textarea value={inlineCmd} onChange={e => setInlineCmd(e.target.value)} rows={2} style={{ flex: 1, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)' }} />
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
                   <Button variant="primary" size="sm" style={{ fontSize: 'var(--text-xs)' }} disabled={inlineCmdRunning || !inlineCmd.trim()} onClick={() => runInlineCmd()}>{inlineCmdRunning ? '…' : '▶ Run'}</Button>
                   <Button variant="secondary" size="sm" style={{ fontSize: 'var(--text-xs)' }} onClick={() => { inlineCmdAbortRef.current?.abort(); setInlineCmd(null); setInlineCmdOutput([]); setInlineCmdRunning(false); }}>✕</Button>
@@ -1012,7 +1012,7 @@ export function OSINTPanel({ engagement }: Props) {
     return (<>
       <div style={SECTION}>
         <div style={LABEL}>GOOGLE DORK GENERATOR</div>
-        <input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com or IP address" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
+        <Input value={target} onChange={e => setTarget(e.target.value)} placeholder="domain.com or IP address" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2-5)' }} />
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 'var(--space-1-5)' }}>
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{dorkSelected.size}/{Object.keys(dorkCats).length} selected</span>
           <div style={{ display: 'flex', gap: 'var(--space-1-5)' }}>
@@ -1048,17 +1048,17 @@ export function OSINTPanel({ engagement }: Props) {
       {/* Manually log a file/resource found by hand: file, dork used, link, severity */}
       <div style={SECTION}>
         <div style={LABEL}>LOG A FOUND FILE (MANUAL)</div>
-        <input value={mdFile} onChange={e => setMdFile(e.target.value)} placeholder="File / finding (e.g. production.env)" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-1-5)' }} />
-        <input value={mdDork} onChange={e => setMdDork(e.target.value)} placeholder="Dork used (e.g. site:acme.com filetype:env)" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-1-5)', fontFamily: 'var(--font-mono)' }} />
-        <input value={mdLink} onChange={e => setMdLink(e.target.value)} placeholder="Link (https://…)" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-1-5)', fontFamily: 'var(--font-mono)' }} />
+        <Input value={mdFile} onChange={e => setMdFile(e.target.value)} placeholder="File / finding (e.g. production.env)" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-1-5)' }} />
+        <Input value={mdDork} onChange={e => setMdDork(e.target.value)} placeholder="Dork used (e.g. site:acme.com filetype:env)" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-1-5)', fontFamily: 'var(--font-mono)' }} />
+        <Input value={mdLink} onChange={e => setMdLink(e.target.value)} placeholder="Link (https://…)" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-1-5)', fontFamily: 'var(--font-mono)' }} />
         <div style={{ display: 'flex', gap: 'var(--space-1-5)', alignItems: 'center' }}>
-          <select value={mdSeverity} onChange={e => setMdSeverity(e.target.value)} style={{ fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)', padding: 'var(--space-1) var(--space-1-5)', flex: 1 }}>
+          <Select value={mdSeverity} onChange={e => setMdSeverity(e.target.value)} surface="black" style={{ fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 'var(--radius-xs)', padding: 'var(--space-1) var(--space-1-5)', flex: 1 }}>
             <option value="critical">Critical</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
             <option value="info">Info</option>
-          </select>
+          </Select>
           <Button variant="primary" style={{ fontSize: 'var(--text-sm)' }} disabled={!mdFile.trim()} onClick={addManualDork}>+ Add to report</Button>
         </div>
         {mdSaved.length > 0 && (
@@ -1169,7 +1169,7 @@ export function OSINTPanel({ engagement }: Props) {
                         onChange={() => setDorkPicked(p => toggle(p, d.query))} style={{ width: 'auto', marginTop: 'var(--space-0-5)' }} />
                     )}
                     {dorkEditing === d.query ? (
-                      <input autoFocus value={dorkEditText} onChange={e => setDorkEditText(e.target.value)}
+                      <Input autoFocus value={dorkEditText} onChange={e => setDorkEditText(e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') applyDorkEdit(d.query); if (e.key === 'Escape') setDorkEditing(null); }}
                         style={{ fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', flex: 1, padding: 'var(--space-0-5) var(--space-1-5)' }} />
                     ) : (
@@ -1243,7 +1243,7 @@ export function OSINTPanel({ engagement }: Props) {
     return (<>
       <div style={SECTION}>
         <div style={LABEL}>DATA BREACH LOOKUP</div>
-        <input value={breachQuery} onChange={e => setBreachQuery(e.target.value)} placeholder="email / username / domain / name" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2)' }} />
+        <Input value={breachQuery} onChange={e => setBreachQuery(e.target.value)} placeholder="email / username / domain / name" style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2)' }} />
         <div style={{ display: 'flex', gap: 'var(--space-1-5)', marginBottom: 'var(--space-2)' }}>
           {['email', 'username', 'domain', 'name'].map(t => (
             <button key={t} onClick={() => setBreachType(t)} style={{ ...pill(breachType === t), flex: 1, padding: 'var(--space-1) 0', fontSize: 'var(--text-xs)', textTransform: 'uppercase' }}>{t}</button>

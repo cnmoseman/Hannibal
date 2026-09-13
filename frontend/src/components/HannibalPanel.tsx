@@ -4,7 +4,7 @@ import { generateMethodology, getMethodology, submitMethodology, approveMethodol
 import { AutoConfigFields, emptyAuto, autoFromConfig, type AutoCfg, type AutoKind } from './AutoConfigFields';
 import { AutopilotRunner } from './AutopilotRunner';
 import { autoKindFor } from './EngagementPanel';
-import { Alert, Button, Toggle } from './ui';
+import { Alert, Button, Input, Select, Textarea, Toggle } from './ui';
 
 /**
  * ĦΔΠΠΙΒΔŁ — autonomous engagement console.
@@ -174,27 +174,18 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
           </div>
         </Section>
 
-        <div className="form-group" style={{ margin: 0 }}>
-          <label>Engagement Name *</label>
-          <input value={name} onChange={e => setName(e.target.value)} placeholder="Q3 External Web App Test" />
-        </div>
+        <Input label="Engagement Name *" value={name} onChange={e => setName(e.target.value)}
+          placeholder="Q3 External Web App Test" wrapClassName="form-group" wrapStyle={{ margin: 0 }} />
 
-        <div className="form-group" style={{ margin: 0 }}>
-          <label>Objectives / Rules of Engagement</label>
-          <textarea value={objectives} onChange={e => setObjectives(e.target.value)} rows={3}
-            placeholder="Goals, constraints, what's most important to find, OPSEC notes…" />
-        </div>
+        <Textarea label="Objectives / Rules of Engagement" value={objectives} onChange={e => setObjectives(e.target.value)} rows={3}
+          placeholder="Goals, constraints, what's most important to find, OPSEC notes…" wrapClassName="form-group" wrapStyle={{ margin: 0 }} />
 
         <Section title="Scope">
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>{targetLabel} *</label>
-            <textarea value={inScope} onChange={e => setInScope(e.target.value)} rows={3}
-              placeholder={type === 'webapp' ? 'https://app.target.com' : '10.10.10.0/24\ntarget.local'} />
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>Out of scope, one per line</label>
-            <textarea value={outScope} onChange={e => setOutScope(e.target.value)} rows={2} placeholder="admin.target.com&#10;10.10.10.1" />
-          </div>
+          <Textarea label={`${targetLabel} *`} value={inScope} onChange={e => setInScope(e.target.value)} rows={3}
+            placeholder={type === 'webapp' ? 'https://app.target.com' : '10.10.10.0/24\ntarget.local'}
+            wrapClassName="form-group" wrapStyle={{ margin: 0 }} />
+          <Textarea label="Out of scope, one per line" value={outScope} onChange={e => setOutScope(e.target.value)} rows={2}
+            placeholder="admin.target.com&#10;10.10.10.1" wrapClassName="form-group" wrapStyle={{ margin: 0 }} />
         </Section>
 
         {/* Shared auto-config (interchangeable with the new-engagement modal) */}
@@ -204,16 +195,13 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
 
         {/* Bounds (Hannibal-only) */}
         <Section title="Engagement Bounds">
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>Intensity</label>
-            <select value={intensity} onChange={e => setIntensity(e.target.value)}>
-              {INTENSITY.map(i => <option key={i.value} value={i.value}>{i.label}</option>)}
-            </select>
-          </div>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>Max duration (minutes)</label>
-            <input value={maxMinutes} onChange={e => setMaxMinutes(e.target.value.replace(/[^0-9]/g, ''))} placeholder="60" />
-          </div>
+          <Select label="Intensity" value={intensity} onChange={e => setIntensity(e.target.value)}
+            wrapClassName="form-group" wrapStyle={{ margin: 0 }}>
+            {INTENSITY.map(i => <option key={i.value} value={i.value}>{i.label}</option>)}
+          </Select>
+          <Input label="Max duration (minutes)" value={maxMinutes}
+            onChange={e => setMaxMinutes(e.target.value.replace(/[^0-9]/g, ''))} placeholder="60"
+            wrapClassName="form-group" wrapStyle={{ margin: 0 }} />
           <Toggle checked={stopOnCritical} onChange={setStopOnCritical} label="Stop on first critical finding" />
         </Section>
 
@@ -246,7 +234,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
           )}
 
           {(methStatus || busy === 'generate') && (
-            <textarea value={methodology} onChange={e => setMethodology(e.target.value)}
+            <Textarea value={methodology} onChange={e => setMethodology(e.target.value)}
               readOnly={!editable} rows={16} placeholder="Generated methodology will appear here…"
               style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', lineHeight: 1.6, width: '100%',
                        opacity: editable ? 1 : 0.85 }} />

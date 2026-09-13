@@ -6,7 +6,7 @@
  */
 import { useRef, useState } from 'react';
 import { uploadWordlist } from '../api';
-import { Button, Toggle } from './ui';
+import { Button, Input, Toggle } from './ui';
 
 export type AutoKind = 'webapp' | 'pentest' | 'vulnscan';
 
@@ -98,7 +98,7 @@ function WordlistField({ label, path, onPath }: { label: string; path: string; o
     <div className="form-group" style={{ margin: 0 }}>
       <label>{label}</label>
       <div style={{ display: 'flex', gap: 8 }}>
-        <input value={path} onChange={e => onPath(e.target.value)} placeholder="/usr/share/wordlists/rockyou.txt" />
+        <Input value={path} onChange={e => onPath(e.target.value)} placeholder="/usr/share/wordlists/rockyou.txt" />
         <Button disabled={busy}
           style={{ flexShrink: 0, whiteSpace: 'nowrap' }} onClick={() => ref.current?.click()}>
           {busy ? '…' : '⤓ upload'}
@@ -126,23 +126,17 @@ export function AutoConfigFields({ value, onChange, kind }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       {/* Type-specific */}
       {kind === 'webapp' && (
-        <div className="form-group" style={{ margin: 0 }}>
-          <label>Login URL (for authenticated web testing)</label>
-          <input value={value.login_url} onChange={e => set({ login_url: e.target.value })} placeholder="https://app.target.com/login" />
-        </div>
+        <Input label="Login URL (for authenticated web testing)" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+          value={value.login_url} onChange={e => set({ login_url: e.target.value })} placeholder="https://app.target.com/login" />
       )}
       {kind === 'pentest' && (
-        <div className="form-group" style={{ margin: 0 }}>
-          <label>Active Directory domain (optional)</label>
-          <input value={value.ad_domain} onChange={e => set({ ad_domain: e.target.value })} placeholder="corp.target.local" />
-        </div>
+        <Input label="Active Directory domain (optional)" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+          value={value.ad_domain} onChange={e => set({ ad_domain: e.target.value })} placeholder="corp.target.local" />
       )}
       {kind === 'vulnscan' && (
         <>
-          <div className="form-group" style={{ margin: 0 }}>
-            <label>Ports (optional, default top 1000)</label>
-            <input value={value.ports} onChange={e => set({ ports: e.target.value })} placeholder="22,80,443 or 1-65535" />
-          </div>
+          <Input label="Ports (optional, default top 1000)" wrapClassName="form-group" wrapStyle={{ margin: 0 }}
+            value={value.ports} onChange={e => set({ ports: e.target.value })} placeholder="22,80,443 or 1-65535" />
           <Toggle checked={value.authenticated} onChange={c => set({ authenticated: c })} label="Authenticated scan" />
         </>
       )}
@@ -153,9 +147,9 @@ export function AutoConfigFields({ value, onChange, kind }: {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {value.credentials.map(c => (
             <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <input placeholder="username" value={c.username} autoComplete="off"
+              <Input placeholder="username" value={c.username} autoComplete="off"
                 onChange={e => setCred(c.id, 'username', e.target.value)} />
-              <input placeholder="password" type="password" value={c.password} autoComplete="off"
+              <Input placeholder="password" type="password" value={c.password} autoComplete="off"
                 onChange={e => setCred(c.id, 'password', e.target.value)} />
               <Button onClick={() => removeCred(c.id)} disabled={value.credentials.length === 1}
                 title="Remove" style={{ flexShrink: 0, padding: '6px 10px' }}>✕</Button>

@@ -10,7 +10,7 @@ import {
 } from '../api';
 import { toast } from '../toast';
 import { copyText } from '../clipboard';
-import { Button, Alert, Card, Toggle, Modal, Chevron } from './ui';
+import { Button, Alert, Card, Input, Textarea, Toggle, Modal, Chevron } from './ui';
 import { severityColor, severityBucket, SEVERITY_ORDER, SEVERITY_LABEL } from '../severity';
 
 // Team Server CLIENT tab. This Hannibal is a client of a remote Command Post: it
@@ -701,23 +701,19 @@ function StatusBadge({ status }: { status: string }) {
 // Severity colour + 5-bucket grouping (Info its own group) come from the shared severity module,
 // so team findings read identically to the Findings/Report tab.
 
-// Labeled text input — the <label> wraps the <input> so they're programmatically
-// associated (no placeholder-as-label). Label chrome ciphers; the typed value doesn't.
+// Labeled text input — the shared <Input> associates the <label htmlFor> with the
+// control (no placeholder-as-label). Label chrome ciphers; the typed value doesn't.
 function LabeledInput({ label, value, onChange, placeholder }: {
   label: string; value: string; onChange: (v: string) => void; placeholder?: string;
 }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)',
-      fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
-      textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-      {label}
-      <input
-        type="text" value={value} placeholder={placeholder}
-        onChange={e => onChange(e.target.value)} data-nogreek
-        style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
-          textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)' }}
-      />
-    </label>
+    <Input
+      label={label}
+      type="text" value={value} placeholder={placeholder}
+      onChange={e => onChange(e.target.value)} data-nogreek
+      style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
+        textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)' }}
+    />
   );
 }
 
@@ -725,16 +721,13 @@ function LabeledInput({ label, value, onChange, placeholder }: {
 // id, which is the human's name from Settings and can't be changed here.
 function ReadonlyInput({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)',
-      fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
-      textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-      {label}
-      <input type="text" value={value} readOnly disabled tabIndex={-1} data-nogreek aria-label={label}
-        style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
-          textTransform: 'none', letterSpacing: 0, color: 'var(--text-muted)',
-          background: 'var(--bg-elevated)', cursor: 'not-allowed', opacity: 0.7 }} />
-      {hint && <span style={{ textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{hint}</span>}
-    </label>
+    <Input
+      label={label} hint={hint}
+      type="text" value={value} readOnly disabled tabIndex={-1} data-nogreek
+      style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
+        textTransform: 'none', letterSpacing: 0, color: 'var(--text-muted)',
+        background: 'var(--bg-elevated)', cursor: 'not-allowed', opacity: 0.7 }}
+    />
   );
 }
 
@@ -744,17 +737,13 @@ function LabeledTextarea({ label, value, onChange, placeholder }: {
   label: string; value: string; onChange: (v: string) => void; placeholder?: string;
 }) {
   return (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)',
-      fontFamily: MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)',
-      textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-      {label}
-      <textarea
-        value={value} placeholder={placeholder} rows={4}
-        onChange={e => onChange(e.target.value)} data-nogreek spellCheck={false}
-        style={{ fontSize: 'var(--text-sm)', padding: '6px 8px', fontFamily: MONO,
-          textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)', resize: 'vertical' }}
-      />
-    </label>
+    <Textarea
+      label={label}
+      value={value} placeholder={placeholder} rows={4}
+      onChange={e => onChange(e.target.value)} data-nogreek spellCheck={false}
+      style={{ fontSize: 'var(--text-sm)', padding: '6px 8px', fontFamily: MONO,
+        textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)', resize: 'vertical' }}
+    />
   );
 }
 
