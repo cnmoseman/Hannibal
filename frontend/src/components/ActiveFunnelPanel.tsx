@@ -8,7 +8,7 @@ import {
   type AddTargetsResult, type CveDbStatus, type FunnelCommands, type FunnelEstimate, type FunnelNode, type FunnelState, type FuzzShot, type HostScanCommand, type NodeFields, type ShodanData,
 } from '../api';
 import { SudoModal } from './SudoModal';
-import { Button, Chevron, Modal, Toggle } from './ui';
+import { Button, Chevron, Input, Modal, Toggle, isActivationKey } from './ui';
 import { severityColor } from '../severity';
 import { toast, updateToast } from '../toast';
 import { nodeMatchesFilter } from '../funnelFilter';
@@ -852,9 +852,15 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
         const isOpen = open.has(e.id);
         const ok = e.exit_code === 0;
         const unknownExit = e.exit_code == null;
+        const toggle = () => setOpen(s => { const n = new Set(s); n.has(e.id) ? n.delete(e.id) : n.add(e.id); return n; });
         return (
           <div key={e.id} style={{ border: '1px solid var(--border)', borderRadius: 8, marginBottom: 8, overflow: 'hidden', background: 'var(--bg-surface)' }}>
-            <div onClick={() => setOpen(s => { const n = new Set(s); n.has(e.id) ? n.delete(e.id) : n.add(e.id); return n; })}
+            {/* Rows with captured output are interactive: role=button + keyboard toggle (guarded to the
+                header itself so the nested Copy button never triggers it). No output → no role/handler,
+                matching the cursor gate. Nested <button> rules out <Disclosure>; AuditLog precedent. */}
+            <div onClick={toggle}
+              role={e.output ? 'button' : undefined} tabIndex={e.output ? 0 : undefined} aria-expanded={e.output ? isOpen : undefined}
+              onKeyDown={e.output ? (ev => { if (ev.target === ev.currentTarget && isActivationKey(ev.key)) { ev.preventDefault(); toggle(); } }) : undefined}
               style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px', cursor: e.output ? 'pointer' : 'default',
                 borderBottom: isOpen ? '1px solid var(--border)' : 'none', background: 'var(--bg-black)' }}>
               <span data-nogreek style={{ fontFamily: MONO, fontSize: 11, color: 'var(--text-muted)', flex: '0 0 auto' }}>{e.timestamp?.replace('T', ' ').slice(0, 19)}</span>
@@ -2691,12 +2697,6 @@ function TitleServerTech({ n, onFields }: { n: FunnelNode; onFields: (v: string,
     // technologies array doesn't re-run this sync effect on every poll.
   }, [n.title, n.server, (n.technologies ?? []).join(','), editing]);
 
-  const inputStyle = {
-    fontFamily: MONO, fontSize: 'var(--text-sm)', padding: '2px 5px', width: 210, maxWidth: '100%',
-    background: 'var(--bg-surface)', color: 'var(--text-primary)',
-    border: '1px solid var(--border)', borderRadius: 4,
-  } as const;
-
   if (editing) {
     const save = () => {
       onFields(n.value, { title, server, technologies: tech.split(',').map(t => t.trim()).filter(Boolean) });
@@ -2705,9 +2705,9 @@ function TitleServerTech({ n, onFields }: { n: FunnelNode; onFields: (v: string,
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
         onKeyDown={e => { if (e.key === 'Escape') setEditing(false); }}>
-        <input autoFocus value={title} placeholder="title" onChange={e => setTitle(e.target.value)} style={inputStyle} />
-        <input value={server} placeholder="server" onChange={e => setServer(e.target.value)} style={inputStyle} />
-        <input value={tech} placeholder="tech, comma, separated" onChange={e => setTech(e.target.value)} style={inputStyle} />
+        <Input surface="surface" size="sm" autoFocus value={title} placeholder="title" onChange={e => setTitle(e.target.value)} style={{ width: 210, maxWidth: '100%', padding: '2px 5px' }} />
+        <Input surface="surface" size="sm" value={server} placeholder="server" onChange={e => setServer(e.target.value)} style={{ width: 210, maxWidth: '100%', padding: '2px 5px' }} />
+        <Input surface="surface" size="sm" value={tech} placeholder="tech, comma, separated" onChange={e => setTech(e.target.value)} style={{ width: 210, maxWidth: '100%', padding: '2px 5px' }} />
         <div style={{ display: 'flex', gap: 6 }}>
           <Button variant="secondary" size="sm" onClick={save}>Save</Button>
           <Button variant="secondary" size="sm" onClick={() => setEditing(false)}>Cancel</Button>

@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentials, mitreUrl,
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
-import { Button, Toggle, IconButton, Chevron } from './ui';
+import { Button, Toggle, IconButton, Chevron, Disclosure } from './ui';
 import SubtabIcon, { catIconName } from './SubtabIcon';
 import { UtilityIcon } from './TabIcons';
 import { safeHref } from '../safeUrl';
@@ -332,38 +332,36 @@ export function ToolsPanel({ engagement }: Props) {
                 const isOpen = openCategory === cat;
                 return (
                   <div key={cat} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <div
-                      role="button" tabIndex={0} aria-expanded={isOpen}
-                      onClick={() => setOpenCategory(isOpen ? null : cat)}
-                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenCategory(isOpen ? null : cat); } }}
-                      style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: 'pointer',
+                    <Disclosure
+                      open={isOpen}
+                      onToggle={() => setOpenCategory(isOpen ? null : cat)}
+                      summaryStyle={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: 'pointer',
                                background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                      regionStyle={{ background: 'var(--bg-black)', padding: '6px 12px 10px 12px' }}
+                      summary={<>
+                        <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', width: 18, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}>
+                          <SubtabIcon name={catIconName(cat)} size={17} />
+                        </span>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
+                          {cat}
+                        </span>
+                        <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)',
+                          color: enabledInCat === catTools.length ? 'var(--green)' : enabledInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
+                          {enabledInCat}/{catTools.length}
+                        </span>
+                        <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 6 }} />
+                      </>}
                     >
-                      <span style={{ color: isOpen ? 'var(--purple-bright)' : 'var(--text-muted)', width: 18, display: 'inline-flex', justifyContent: 'center', flexShrink: 0 }}>
-                        <SubtabIcon name={catIconName(cat)} size={17} />
-                      </span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>
-                        {cat}
-                      </span>
-                      <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)',
-                        color: enabledInCat === catTools.length ? 'var(--green)' : enabledInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
-                        {enabledInCat}/{catTools.length}
-                      </span>
-                      <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 6 }} />
-                    </div>
-                    {isOpen && (
-                      <div style={{ background: 'var(--bg-black)', padding: '6px 12px 10px 12px' }}>
-                        <div style={{ display: 'flex', gap: 6, marginBottom: 8, paddingLeft: 6 }}>
-                          <Button variant="secondary" size="sm" style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
-                            onClick={e => { e.stopPropagation(); toggleCategory(cat, true); }}>Enable all</Button>
-                          <Button variant="secondary" size="sm" style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
-                            onClick={e => { e.stopPropagation(); toggleCategory(cat, false); }}>Disable all</Button>
-                        </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                          {catTools.sort((a, b) => a.name.localeCompare(b.name)).map(renderRow)}
-                        </div>
+                      <div style={{ display: 'flex', gap: 6, marginBottom: 8, paddingLeft: 6 }}>
+                        <Button variant="secondary" size="sm" style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
+                          onClick={e => { e.stopPropagation(); toggleCategory(cat, true); }}>Enable all</Button>
+                        <Button variant="secondary" size="sm" style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
+                          onClick={e => { e.stopPropagation(); toggleCategory(cat, false); }}>Disable all</Button>
                       </div>
-                    )}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        {catTools.sort((a, b) => a.name.localeCompare(b.name)).map(renderRow)}
+                      </div>
+                    </Disclosure>
                   </div>
                 );
               })
@@ -419,18 +417,21 @@ export function ToolsPanel({ engagement }: Props) {
                 const isOpen = !!apiQuery || openApiCat === cat;
                 return (
                   <div key={cat} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <button type="button" aria-expanded={isOpen} onClick={() => !apiQuery && setOpenApiCat(isOpen ? null : cat)}
-                      style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: apiQuery ? 'default' : 'pointer',
-                               background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>{cat}</span>
-                      <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)',
-                        color: confInCat === svcs.length ? 'var(--green)' : confInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
-                        {confInCat}/{svcs.length}
-                      </span>
-                      {!apiQuery && <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 6 }} />}
-                    </button>
-                    {isOpen && (
-                      <div style={{ background: 'var(--bg-black)', padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <Disclosure
+                      open={isOpen}
+                      onToggle={() => !apiQuery && setOpenApiCat(isOpen ? null : cat)}
+                      summaryStyle={{ display: 'flex', alignItems: 'center', gap: 10, padding: '11px 16px', cursor: apiQuery ? 'default' : 'pointer',
+                               background: isOpen ? 'rgba(var(--purple-rgb),0.06)' : 'transparent' }}
+                      regionStyle={{ background: 'var(--bg-black)', padding: '8px 12px 12px', display: 'flex', flexDirection: 'column', gap: 8 }}
+                      summary={<>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: isOpen ? 'var(--text-primary)' : 'var(--text-secondary)', flex: 1 }}>{cat}</span>
+                        <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)',
+                          color: confInCat === svcs.length ? 'var(--green)' : confInCat === 0 ? 'var(--text-muted)' : 'var(--yellow)' }}>
+                          {confInCat}/{svcs.length}
+                        </span>
+                        {!apiQuery && <Chevron open={isOpen} color="var(--text-muted)" style={{ marginLeft: 6 }} />}
+                      </>}
+                    >
                         {svcs.map(svc => (
                           <div key={svc.id} style={{
                             padding: '10px 12px', background: 'var(--bg-surface)', borderRadius: 6,
@@ -466,8 +467,7 @@ export function ToolsPanel({ engagement }: Props) {
                             </div>
                           </div>
                         ))}
-                      </div>
-                    )}
+                    </Disclosure>
                   </div>
                 );
               })

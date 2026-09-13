@@ -3,7 +3,7 @@
 // docs/handoff / memory project_design_system_uniformity): Button/Card/StatTile/Alert/
 // Badge/IconButton. Buttons wrap the existing .btn-* CSS (drop-in, identical look); the
 // rest are token-based (--space-*/--text-*/--radius-*). Migrate panels onto these.
-import { forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode } from 'react';
+import { forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type InputHTMLAttributes, type MouseEvent, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { disclosureRegionId } from './disclosure';
 
@@ -450,3 +450,131 @@ export function Toggle({ checked, onChange, label, description, disabled = false
     </label>
   );
 }
+
+// ---- Form controls -------------------------------------------------------------------
+// Input / Select / Textarea are thin label+error+a11y wrappers around the SAME native
+// element the global stylesheet (`input, select, textarea` in index.css) already styles —
+// so they are true drop-ins: the box (bg-elevated fill, 1px --border, --radius-sm, --font-
+// mono 12px, 8px 11px padding, width:100%, the purple focus ring) still comes from the CSS,
+// NOT from here. These add only what CSS can't: a linked <label>, error/hint helper text
+// with the aria wiring, a compact `sm` size, and the background split (`surface`) — the ONE
+// box property they own, to converge the ad-hoc elevated/black/surface backgrounds panels
+// set by hand. The label look is the shared `.eyebrow` token (uppercase mono muted 0.08em),
+// the dominant field-label idiom (AutoConfigFields/HannibalPanel/AttributionPanel); the
+// global `label` rule adds display:block + the 4px gap. Every native prop + className/style
+// + ref pass straight through to the control, so per-site style tweaks still work verbatim.
+export interface FieldProps {
+  label?: ReactNode;                            // <label htmlFor={id}> above the control
+  error?: ReactNode;                            // red helper below; sets aria-invalid + a red border
+  hint?: ReactNode;                             // muted helper below (existing muted sub-labels)
+  size?: 'sm' | 'md';                           // md = global default; sm = --text-sm + ~4px 8px padding
+  surface?: 'elevated' | 'black' | 'surface';   // background only — the sole box style this sets
+  wrapClassName?: string;                       // class on the wrapping <div> (e.g. "form-group" for outer spacing)
+}
+
+const _SURFACE_BG: Record<NonNullable<FieldProps['surface']>, string> = {
+  elevated: 'var(--bg-elevated)', black: 'var(--bg-black)', surface: 'var(--bg-surface)',
+};
+
+// The style the primitive puts on the native control: background (its one box property),
+// the compact `sm` size, and a red border when invalid. Caller `style` is spread LAST so
+// per-site fontSize/padding/width tweaks still win verbatim.
+function _controlStyle(size: 'sm' | 'md', surface: NonNullable<FieldProps['surface']>, invalid: boolean, style?: CSSProperties): CSSProperties {
+  return {
+    background: _SURFACE_BG[surface],
+    ...(size === 'sm' ? { fontSize: 'var(--text-sm)', padding: '4px 8px' } : null),
+    ...(invalid ? { borderColor: 'var(--red)' } : null),
+    ...style,
+  };
+}
+
+// Derive the hint/error ids + the aria-describedby list that links them, and build the
+// shared label + helper-text markup. `id` is the already-resolved control id.
+function _field(id: string, label: ReactNode, hint: ReactNode, error: ReactNode) {
+  const hintId = hint != null ? `${id}-hint` : undefined;
+  const errId = error != null ? `${id}-error` : undefined;
+  const describedBy = [hintId, errId].filter(Boolean).join(' ') || undefined;
+  const help: CSSProperties = { fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', marginTop: 'var(--space-1)', lineHeight: 'var(--leading-normal)' };
+  return {
+    describedBy,
+    invalid: error != null,
+    labelEl: label != null ? <label htmlFor={id} className="eyebrow">{label}</label> : null,
+    helpEl: (
+      <>
+        {hint != null && <div id={hintId} style={{ ...help, color: 'var(--text-muted)' }}>{hint}</div>}
+        {error != null && <div id={errId} role="alert" style={{ ...help, color: 'var(--red)' }}>{error}</div>}
+      </>
+    ),
+  };
+}
+
+// A labelled <input>. Renders the native element the global CSS styles; adds label/error/
+// hint + a11y only. All native input props (value, onChange, placeholder, type, disabled,
+// autoFocus, name, onKeyDown, ref…) pass through.
+export const Input = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & FieldProps>(
+  function Input({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, id, className, style, ...rest }, ref) {
+    const autoId = useId();
+    const fieldId = id ?? autoId;
+    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error);
+    return (
+      <div className={wrapClassName}>
+        {labelEl}
+        <input
+          ref={ref} id={fieldId} className={className}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          style={_controlStyle(size, surface, invalid, style)}
+          {...rest}
+        />
+        {helpEl}
+      </div>
+    );
+  },
+);
+
+// A labelled <select>; `children` are the <option>s. Same wrapper/passthrough as Input.
+export const Select = forwardRef<HTMLSelectElement, Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> & FieldProps>(
+  function Select({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, id, className, style, children, ...rest }, ref) {
+    const autoId = useId();
+    const fieldId = id ?? autoId;
+    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error);
+    return (
+      <div className={wrapClassName}>
+        {labelEl}
+        <select
+          ref={ref} id={fieldId} className={className}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          style={_controlStyle(size, surface, invalid, style)}
+          {...rest}
+        >
+          {children}
+        </select>
+        {helpEl}
+      </div>
+    );
+  },
+);
+
+// A labelled <textarea>. `rows` and every other native prop pass through; vertical resize +
+// min-height come from the global `textarea` CSS rule.
+export const Textarea = forwardRef<HTMLTextAreaElement, Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'size'> & FieldProps>(
+  function Textarea({ label, error, hint, size = 'md', surface = 'elevated', wrapClassName, id, className, style, ...rest }, ref) {
+    const autoId = useId();
+    const fieldId = id ?? autoId;
+    const { describedBy, invalid, labelEl, helpEl } = _field(fieldId, label, hint, error);
+    return (
+      <div className={wrapClassName}>
+        {labelEl}
+        <textarea
+          ref={ref} id={fieldId} className={className}
+          aria-invalid={invalid || undefined}
+          aria-describedby={describedBy}
+          style={_controlStyle(size, surface, invalid, style)}
+          {...rest}
+        />
+        {helpEl}
+      </div>
+    );
+  },
+);

@@ -7,7 +7,7 @@ import { emitAppEvent } from '../appEvents';
 import { FRIEZE_CHOICE_KEY, FRIEZE_OPTIONS } from './Phalanx';
 import { INTRO_CHOICE_KEY, INTRO_OPTIONS } from './Splash';
 import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, regenerateRecoveryCode, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
-import { Alert, Button, Chevron, Toggle } from './ui';
+import { Alert, Button, Chevron, Input, Select, Toggle } from './ui';
 import { DoctorPanel } from './DoctorPanel';
 import SubtabIcon, { type SubIconName } from './SubtabIcon';
 import { toast } from '../toast';
@@ -333,15 +333,6 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
     }
   }
 
-  const inputStyle: React.CSSProperties = {
-    width: '100%', padding: '6px 8px', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)',
-    background: 'var(--bg-black)', color: 'var(--text-primary)',
-    border: '1px solid var(--border)', borderRadius: 4, boxSizing: 'border-box',
-  };
-  const llmLabelStyle: React.CSSProperties = {
-    fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)',
-    letterSpacing: '0.08em', marginBottom: 5, display: 'block', textTransform: 'uppercase',
-  };
   const justSaved = llmSavedAt > 0 && Date.now() - llmSavedAt < 4000;
   // "Local" = an OpenAI-compatible endpoint on this host (Ollama). Everything else —
   // cloud APIs and claude_code (sends to Anthropic) — leaves the machine.
@@ -526,14 +517,17 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
               background: 'var(--purple)',
             }} />
             Current accent
-            <select
-              defaultValue={(() => { try { return localStorage.getItem(INTRO_CHOICE_KEY) ?? 'cinematic'; } catch { return 'cinematic'; } })()}
-              onChange={e => { try { localStorage.setItem(INTRO_CHOICE_KEY, e.target.value); } catch { /* ignore */ } }}
-              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
-              title="Pick which landing→tool intro plays (applies on the next replay/refresh)"
-            >
-              {INTRO_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
+            <div style={{ marginLeft: 'auto' }}>
+              <Select
+                size="sm"
+                defaultValue={(() => { try { return localStorage.getItem(INTRO_CHOICE_KEY) ?? 'cinematic'; } catch { return 'cinematic'; } })()}
+                onChange={e => { try { localStorage.setItem(INTRO_CHOICE_KEY, e.target.value); } catch { /* ignore */ } }}
+                style={{ width: 'auto' }}
+                title="Pick which landing→tool intro plays (applies on the next replay/refresh)"
+              >
+                {INTRO_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </Select>
+            </div>
             <Button
               variant="secondary"
               size="sm"
@@ -549,15 +543,18 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Header frieze</span>
-            <select
-              defaultValue={(() => { try { return localStorage.getItem(FRIEZE_CHOICE_KEY) ?? 'auto'; } catch { return 'auto'; } })()}
-              onChange={e => { try { localStorage.setItem(FRIEZE_CHOICE_KEY, e.target.value); } catch { /* ignore */ } }}
-              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
-              title="Pick a fixed ornament or let it rotate each visit (applies on the next refresh)"
-            >
-              <option value="auto">Auto (rotate)</option>
-              {FRIEZE_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-            </select>
+            <div style={{ marginLeft: 'auto' }}>
+              <Select
+                size="sm"
+                defaultValue={(() => { try { return localStorage.getItem(FRIEZE_CHOICE_KEY) ?? 'auto'; } catch { return 'auto'; } })()}
+                onChange={e => { try { localStorage.setItem(FRIEZE_CHOICE_KEY, e.target.value); } catch { /* ignore */ } }}
+                style={{ width: 'auto' }}
+                title="Pick a fixed ornament or let it rotate each visit (applies on the next refresh)"
+              >
+                <option value="auto">Auto (rotate)</option>
+                {FRIEZE_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+              </Select>
+            </div>
           </div>
 
           {/* Completion sound — a soft ping when a command, scan, chat reply, or Surus run finishes */}
@@ -638,37 +635,44 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Time format</span>
-            <select
-              defaultValue={getHourFormat()}
-              onChange={e => setHourFormat(e.target.value === '24' ? '24' : '12')}
-              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
-              title="12-hour (am/pm) or 24-hour clock"
-            >
-              <option value="12">12-hour (am/pm)</option>
-              <option value="24">24-hour</option>
-            </select>
-            <select
+            <div style={{ marginLeft: 'auto' }}>
+              <Select
+                size="sm"
+                defaultValue={getHourFormat()}
+                onChange={e => setHourFormat(e.target.value === '24' ? '24' : '12')}
+                style={{ width: 'auto' }}
+                title="12-hour (am/pm) or 24-hour clock"
+              >
+                <option value="12">12-hour (am/pm)</option>
+                <option value="24">24-hour</option>
+              </Select>
+            </div>
+            <Select
+              size="sm"
               defaultValue={getTimeZone()}
               onChange={e => setTimeZone(e.target.value)}
-              style={{ width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
+              style={{ width: 'auto' }}
               title="Timezone for all timestamps (audit log + reports)"
             >
               {TIMEZONES.map(z => <option key={z.id} value={z.id}>{z.label}</option>)}
-            </select>
+            </Select>
           </div>
           <div style={{
             display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 12,
             fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Date format</span>
-            <select
-              defaultValue={getDateFormat()}
-              onChange={e => setDateFormat(e.target.value as DateFormat)}
-              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
-              title="How dates are shown in the audit log, timestamps across the app, and copied rows"
-            >
-              {DATE_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
-            </select>
+            <div style={{ marginLeft: 'auto' }}>
+              <Select
+                size="sm"
+                defaultValue={getDateFormat()}
+                onChange={e => setDateFormat(e.target.value as DateFormat)}
+                style={{ width: 'auto' }}
+                title="How dates are shown in the audit log, timestamps across the app, and copied rows"
+              >
+                {DATE_FORMATS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
+              </Select>
+            </div>
           </div>
         </section>
 
@@ -693,14 +697,17 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             fontSize: 'var(--text-sm)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)',
           }}>
             <span style={{ textTransform: 'uppercase', letterSpacing: '0.05em' }}>Entries per page</span>
-            <select
-              defaultValue={String(getAuditPageSize())}
-              onChange={e => setAuditPageSize(parseInt(e.target.value, 10))}
-              style={{ marginLeft: 'auto', width: 'auto', fontSize: 'var(--text-sm)', padding: '4px 8px' }}
-              title="Rows loaded per page in the audit log (and per Load more)"
-            >
-              {AUDIT_PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
-            </select>
+            <div style={{ marginLeft: 'auto' }}>
+              <Select
+                size="sm"
+                defaultValue={String(getAuditPageSize())}
+                onChange={e => setAuditPageSize(parseInt(e.target.value, 10))}
+                style={{ width: 'auto' }}
+                title="Rows loaded per page in the audit log (and per Load more)"
+              >
+                {AUDIT_PAGE_SIZES.map(n => <option key={n} value={n}>{n}</option>)}
+              </Select>
+            </div>
           </div>
         </section>
           </>)}
@@ -730,16 +737,15 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div>
-                <label style={llmLabelStyle}>Provider</label>
-                <select
-                  value={llmDraft.provider}
-                  onChange={e => switchProvider(e.target.value)}
-                  style={inputStyle}
-                >
-                  {PROVIDERS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
-                </select>
-              </div>
+              <Select
+                label="Provider"
+                surface="black"
+                value={llmDraft.provider}
+                onChange={e => switchProvider(e.target.value)}
+                style={{ padding: '6px 8px' }}
+              >
+                {PROVIDERS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+              </Select>
 
               {!isLocalLLM && (
                 <Alert tone="warning">
@@ -749,13 +755,14 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
               )}
 
               <div>
-                <label style={llmLabelStyle}>Model</label>
-                <input
+                <Input
+                  label="Model"
+                  surface="black"
                   type="text"
                   value={llmDraft.model}
                   onChange={e => updateDraft('model', e.target.value)}
                   placeholder={currentProvider.defaultModel}
-                  style={inputStyle}
+                  style={{ padding: '6px 8px' }}
                 />
                 {llmDraft.provider === 'anthropic' && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, fontFamily: 'var(--font-mono)' }}>
@@ -771,13 +778,14 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
 
               {currentProvider.needsBaseUrl && (
                 <div>
-                  <label style={llmLabelStyle}>Base URL</label>
-                  <input
+                  <Input
+                    label="Base URL"
+                    surface="black"
                     type="text"
                     value={llmDraft.base_url ?? ''}
                     onChange={e => updateDraft('base_url', e.target.value)}
                     placeholder="http://localhost:11434/v1"
-                    style={inputStyle}
+                    style={{ padding: '6px 8px' }}
                   />
                   <Toggle
                     checked={!llmDraft.verify_ssl}
@@ -807,40 +815,37 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                 <code style={{ fontFamily: 'var(--font-mono)' }}> AWS_SECRET_ACCESS_KEY</code>), a shared profile, or an
                 instance role. Model is a Bedrock model id or inference-profile id/ARN.
               </div>
-              <div>
-                <label style={llmLabelStyle}>AWS region</label>
-                <input
-                  type="text"
-                  value={llmDraft.aws_region ?? ''}
-                  onChange={e => updateDraft('aws_region', e.target.value)}
-                  placeholder="us-east-1 (falls back to AWS_REGION)"
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label style={llmLabelStyle}>AWS profile <span style={{ textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-xs)' }}>(optional)</span></label>
-                <input
-                  type="text"
-                  value={llmDraft.aws_profile ?? ''}
-                  onChange={e => updateDraft('aws_profile', e.target.value)}
-                  placeholder="leave blank to use the default credential chain"
-                  style={inputStyle}
-                />
-              </div>
+              <Input
+                label="AWS region"
+                surface="black"
+                type="text"
+                value={llmDraft.aws_region ?? ''}
+                onChange={e => updateDraft('aws_region', e.target.value)}
+                placeholder="us-east-1 (falls back to AWS_REGION)"
+                style={{ padding: '6px 8px' }}
+              />
+              <Input
+                label={<>AWS profile <span style={{ textTransform: 'none', letterSpacing: 0, fontSize: 'var(--text-xs)' }}>(optional)</span></>}
+                surface="black"
+                type="text"
+                value={llmDraft.aws_profile ?? ''}
+                onChange={e => updateDraft('aws_profile', e.target.value)}
+                placeholder="leave blank to use the default credential chain"
+                style={{ padding: '6px 8px' }}
+              />
               </>) : (<>
-              <div>
-                <label style={llmLabelStyle}>API key env var</label>
-                <input
-                  type="text"
-                  value={llmDraft.api_key_env}
-                  onChange={e => updateDraft('api_key_env', e.target.value)}
-                  placeholder={currentProvider.defaultEnv}
-                  style={inputStyle}
-                />
-              </div>
+              <Input
+                label="API key env var"
+                surface="black"
+                type="text"
+                value={llmDraft.api_key_env}
+                onChange={e => updateDraft('api_key_env', e.target.value)}
+                placeholder={currentProvider.defaultEnv}
+                style={{ padding: '6px 8px' }}
+              />
 
-              <div>
-                <label style={llmLabelStyle}>
+              <Input
+                label={<>
                   API key &nbsp;
                   <span style={{
                     color: llm?.api_key_set ? 'var(--green)' : 'var(--text-muted)',
@@ -848,22 +853,22 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                   }}>
                     {llm?.api_key_set ? '✓ currently set' : 'not set in environment'}
                   </span>
-                </label>
-                <input
-                  type="password"
-                  value={llmDraft.api_key}
-                  onChange={e => updateDraft('api_key', e.target.value)}
-                  placeholder={llm?.api_key_set ? 'leave blank to keep current' : 'sk-ant-…'}
-                  style={inputStyle}
-                  autoComplete="off"
-                />
-              </div>
+                </>}
+                surface="black"
+                type="password"
+                value={llmDraft.api_key}
+                onChange={e => updateDraft('api_key', e.target.value)}
+                placeholder={llm?.api_key_set ? 'leave blank to keep current' : 'sk-ant-…'}
+                style={{ padding: '6px 8px' }}
+                autoComplete="off"
+              />
               </>)}
 
               <div style={{ display: 'flex', gap: 10 }}>
                 <div style={{ flex: 1 }} title={TEMPERATURE_HELP}>
-                  <label style={llmLabelStyle}>Temperature</label>
-                  <input
+                  <Input
+                    label="Temperature"
+                    surface="black"
                     type="number"
                     step="0.05"
                     min="0"
@@ -871,12 +876,13 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                     title={TEMPERATURE_HELP}
                     value={llmDraft.temperature}
                     onChange={e => updateDraft('temperature', parseFloat(e.target.value) || 0)}
-                    style={inputStyle}
+                    style={{ padding: '6px 8px' }}
                   />
                 </div>
                 <div style={{ flex: 1 }} title={MAX_TOKENS_HELP}>
-                  <label style={llmLabelStyle}>Max tokens</label>
-                  <input
+                  <Input
+                    label="Max tokens"
+                    surface="black"
                     type="number"
                     step="1"
                     min="256"
@@ -884,7 +890,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
                     title={MAX_TOKENS_HELP}
                     value={llmDraft.max_tokens}
                     onChange={e => updateDraft('max_tokens', parseInt(e.target.value) || 4096)}
-                    style={inputStyle}
+                    style={{ padding: '6px 8px' }}
                   />
                 </div>
               </div>
@@ -1017,8 +1023,8 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>Loading…</div>
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <input type="text" value={operatorDraft} onChange={e => setOperatorDraft(e.target.value)}
-                placeholder="operator" style={{ ...inputStyle, maxWidth: 280 }} />
+              <Input type="text" value={operatorDraft} onChange={e => setOperatorDraft(e.target.value)}
+                surface="black" placeholder="operator" style={{ padding: '6px 8px', width: 280, maxWidth: '100%' }} />
               <Button variant="primary" onClick={saveOperator} disabled={operatorSaving} style={{ minWidth: 90 }}>
                 {operatorSaving ? 'Saving…' : 'Save'}
               </Button>
