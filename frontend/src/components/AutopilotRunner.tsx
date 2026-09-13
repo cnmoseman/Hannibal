@@ -4,7 +4,7 @@ import {
   autopilotPreview, autopilotStart, autopilotReportUrl,
   type AutopilotPreview,
 } from '../api';
-import { Alert, Button } from './ui';
+import { Alert, Button, Input } from './ui';
 import { severityColor } from '../severity';
 import { parseWireFrame } from '../wireEvent';
 
@@ -208,7 +208,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
                 <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
                   ⚔ Speak the oath to march on <code style={{ color: 'var(--text-primary)' }}>{preview.target}</code>. Type <code style={{ color: 'var(--purple-bright)' }}>{preview.auth_phrase}</code> to authorize.
                 </div>
-                <input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder={preview.auth_phrase} />
+                <Input value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder={preview.auth_phrase} />
                 <Button variant="primary" onClick={handleStart} disabled={!phraseOk || loading}
                   style={{ alignSelf: 'flex-start', padding: '8px 16px', fontSize: 'var(--text-base)' }}>
                   {loading ? <><span className="spinner on-current" aria-hidden="true" style={{ marginRight: 6 }} />Starting…</> : '▶ Authorize'}

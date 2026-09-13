@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import type { PostureData } from '../api';
-import { Badge, Button, Chevron, Disclosure } from './ui';
+import { Badge, Button, Chevron, Disclosure, Input } from './ui';
 import { copyText } from '../clipboard';
 
 type ToolbarProps = {
@@ -199,9 +199,9 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
       >
           {/* Toolbar + Search */}
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-            <input value={search} onChange={e => setSearch(e.target.value)}
-              placeholder="Filter posture data…" spellCheck={false}
-              style={{ ...MONO, fontSize: 'var(--text-sm)', padding: '5px 8px', background: 'var(--bg-black)', color: 'var(--text-primary)',
+            <Input value={search} onChange={e => setSearch(e.target.value)}
+              placeholder="Filter posture data…" spellCheck={false} surface="black"
+              style={{ ...MONO, fontSize: 'var(--text-sm)', padding: '5px 8px', color: 'var(--text-primary)',
                 border: '1px solid var(--border)', borderRadius: 4, outline: 'none', flex: 1, boxSizing: 'border-box' }} />
             {toolbar && <>
               <Button variant="tool" onClick={() => { copyText(postureToText(posture), 'Posture copied').then(ok => { if (ok) { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); } }); }}>{tbCopied ? '✓ COPIED' : 'COPY'}</Button>

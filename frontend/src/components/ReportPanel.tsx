@@ -10,7 +10,7 @@ import { FindingsTriage } from './FindingsTriage';
 import { ExecReportEditor } from './ExecReportEditor';
 import SubtabIcon from './SubtabIcon';
 import TabIcon from './TabIcons';
-import { Button, Card, IconButton, Toggle } from './ui';
+import { Button, Card, IconButton, Input, Select, Toggle } from './ui';
 import { toast } from '../toast';
 import { formatTs, useTimePrefVersion } from '../time';
 
@@ -155,18 +155,21 @@ export function ReportPanel({ engagement }: Props) {
             </label>
           ))}
         </div>
-        <div className="form-group" style={{ margin:'0 0 12px' }}>
-          <label>Report title (defaults to the engagement name)</label>
-          <input value={reportTitle} onChange={e => setReportTitle(e.target.value)} placeholder={engagement.name} />
-        </div>
+        <Input label="Report title (defaults to the engagement name)"
+          wrapClassName="form-group" wrapStyle={{ margin:'0 0 12px' }}
+          value={reportTitle} onChange={e => setReportTitle(e.target.value)} placeholder={engagement.name} />
         <div style={{ display:'grid', gridTemplateColumns:'auto 1fr', gap:'8px 10px', alignItems:'center', marginBottom:14 }}>
-          <span style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>Classification</span>
-          <select value={reportClass} onChange={e => setReportClass(e.target.value)} title="Classification stamped on the title page + every page footer" style={{ fontSize:'var(--text-base)' }}>
+          {/* label-left fields flattened into the shared grid (display:contents) so both controls
+              stay column-aligned; the one-off mono sub-labels converge on the shared .eyebrow. */}
+          <Select label="Classification" labelPosition="left" wrapStyle={{ display:'contents' }}
+            value={reportClass} onChange={e => setReportClass(e.target.value)}
+            title="Classification stamped on the title page + every page footer" style={{ fontSize:'var(--text-base)' }}>
             <option>PUBLIC</option><option>INTERNAL</option><option>CONFIDENTIAL</option>
             <option>HIGHLY CONFIDENTIAL</option>
-          </select>
-          <span style={{ fontSize:'var(--text-sm)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>Prepared for</span>
-          <input value={preparedFor} onChange={e => setPreparedFor(e.target.value)} placeholder="Client / recipient" style={{ fontSize:'var(--text-base)' }} />
+          </Select>
+          <Input label="Prepared for" labelPosition="left" wrapStyle={{ display:'contents' }}
+            value={preparedFor} onChange={e => setPreparedFor(e.target.value)}
+            placeholder="Client / recipient" style={{ fontSize:'var(--text-base)' }} />
         </div>
         <Toggle checked={findingsRedact} onChange={setFindingsRedact} label="Redact secrets" description="masks passwords, hashes & keys in the export" style={{ marginBottom:14 }} />
         <div style={{ display:'flex', gap:6, alignItems:'center', marginTop:12 }}>

@@ -6,7 +6,7 @@ import {
   type Finding, type FindingsRollup, type DefectDojoSettings,
 } from '../api';
 import { toast } from '../toast';
-import { Button, StatTile, Alert, Chevron } from './ui';
+import { Button, StatTile, Alert, Chevron, Input, Select, Textarea } from './ui';
 import { severityColor, severityBucket, SEVERITY_ORDER } from '../severity';
 
 // Findings triage — the operator surface for the findings-bridge. Collect (derive + reconcile
@@ -203,18 +203,18 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
         <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 12, marginBottom: 12,
           display: 'grid', gap: 8, background: 'var(--bg-surface)' }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <input autoFocus placeholder="Finding title" value={mf.title}
+            <Input autoFocus placeholder="Finding title" value={mf.title}
               onChange={e => setMf({ ...mf, title: e.target.value })}
               style={{ flex: '2 1 220px', padding: '6px 8px', fontSize: 'var(--text-base)' }} />
-            <select value={mf.severity} onChange={e => setMf({ ...mf, severity: e.target.value })}
+            <Select value={mf.severity} onChange={e => setMf({ ...mf, severity: e.target.value })}
               style={{ flex: '0 0 auto', padding: '6px 8px', fontSize: 'var(--text-base)', fontFamily: MONO }}>
               {SEVERITY_ORDER.map(s => <option key={s} value={s}>{s[0].toUpperCase() + s.slice(1)}</option>)}
-            </select>
-            <input placeholder="Asset (host / URL)" value={mf.asset}
+            </Select>
+            <Input placeholder="Asset (host / URL)" value={mf.asset}
               onChange={e => setMf({ ...mf, asset: e.target.value })}
               style={{ flex: '1 1 160px', padding: '6px 8px', fontSize: 'var(--text-base)', fontFamily: MONO }} />
           </div>
-          <textarea placeholder="Description (optional)" value={mf.description}
+          <Textarea placeholder="Description (optional)" value={mf.description}
             onChange={e => setMf({ ...mf, description: e.target.value })}
             style={{ padding: '6px 8px', fontSize: 'var(--text-base)', minHeight: 56, resize: 'vertical' }} />
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>

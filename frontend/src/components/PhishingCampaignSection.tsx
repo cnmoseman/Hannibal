@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { PhishingConfig, PhishingCampaign } from '../types';
 import { launchPhishingCampaign, syncPhishingResults } from '../api';
 import { toast } from '../toast';
-import { Button } from './ui';
+import { Button, Input } from './ui';
 
 /** Engagement types cleared for phishing (mirrors safeguards.phishing_gate). */
 const ALLOWED_TYPES = new Set(['pentest', 'red_team']);
@@ -96,15 +96,16 @@ export function PhishingCampaignSection({ engType, value, onChange, engagementId
       {value.authorized && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
           {REQUIRED.map(f => (
-            <div className="form-group" style={{ margin: 0 }} key={f.key}>
-              <label style={{ fontSize: 'var(--text-sm)' }}>{f.label} *</label>
-              <input
-                value={String((value as Record<string, unknown>)[f.key] ?? '')}
-                onChange={e => set(f.key as keyof PhishingConfig, e.target.value)}
-                placeholder={f.placeholder}
-                style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)' }}
-              />
-            </div>
+            <Input
+              key={f.key}
+              label={`${f.label} *`}
+              wrapClassName="form-group"
+              wrapStyle={{ margin: 0 }}
+              value={String((value as Record<string, unknown>)[f.key] ?? '')}
+              onChange={e => set(f.key as keyof PhishingConfig, e.target.value)}
+              placeholder={f.placeholder}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)' }}
+            />
           ))}
         </div>
       )}
@@ -114,7 +115,7 @@ export function PhishingCampaignSection({ engType, value, onChange, engagementId
         engagementId ? (
           <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
             <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
-              <input value={campaignName} onChange={e => setCampaignName(e.target.value)}
+              <Input value={campaignName} onChange={e => setCampaignName(e.target.value)}
                 placeholder="Campaign name (e.g. Q3 awareness)" disabled={busy}
                 style={{ flex: 1, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)' }} />
               <Button variant="primary" size="sm" onClick={handleLaunch}

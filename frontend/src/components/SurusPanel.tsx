@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Engagement } from '../types';
 import { surusRunStart, autopilotReportUrl, openSurusReport } from '../api';
-import { Button } from './ui';
+import { Button, Input } from './ui';
 import TabIcon from './TabIcons';
 import { chime } from '../chime';
 import { parseWireFrame } from '../wireEvent';
@@ -144,7 +144,7 @@ export function SurusPanel({ engagement }: Props) {
 
       {/* target */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input value={target} disabled={running} onChange={e => setTarget(e.target.value)}
+        <Input value={target} disabled={running} onChange={e => setTarget(e.target.value)}
           placeholder="in-scope target (host or URL)" onKeyDown={e => { if (e.key === 'Enter') start(); }}
           style={{ flex: 1, minWidth: 220, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', padding: '6px 10px' }} />
         {running && <Button onClick={halt}>Halt</Button>}
@@ -160,7 +160,7 @@ export function SurusPanel({ engagement }: Props) {
               : <><span style={{ display: 'inline-flex', verticalAlign: '-2px', marginRight: 4 }}><TabIcon name="mars" size={12} /></span>Set a target above, then type <code style={{ color: 'var(--purple-bright)' }}>{AUTH_PHRASE}</code> to authorize.</>}
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input value={phrase} onChange={e => setPhrase(e.target.value)}
+            <Input value={phrase} onChange={e => setPhrase(e.target.value)}
               placeholder={AUTH_PHRASE} onKeyDown={e => { if (e.key === 'Enter') start(); }}
               style={{ flex: 1, minWidth: 220, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', padding: '6px 10px' }} />
             <Button variant="danger" onClick={start} disabled={!target.trim() || !phraseOk}>Launch Surus</Button>

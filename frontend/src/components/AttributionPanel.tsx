@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type ChangeEvent } from 'react';
 import type { Engagement } from '../types';
 import { runAttribution, verifyManyOwnership, type AttrCandidate, type Cluster } from '../api';
-import { Badge, Button, Chevron, Toggle } from './ui';
+import { Badge, Button, Chevron, Input, Textarea, Toggle } from './ui';
 import { safeHref } from '../safeUrl';
 
 interface Props {
@@ -286,8 +286,6 @@ export function AttributionPanel({ engagement }: Props) {
     e.target.value = '';                       // allow re-uploading the same file
   }
 
-  const labelStyle = { marginBottom: 4, display: 'block' as const };
-
   // "+ seed" on a result row appends the domain to the seed box for a follow-up hop.
   const onSeed = (d: string) =>
     setSeeds(s => (s.split(/\s+/).includes(d) ? s : `${s}\n${d}`.trim()));
@@ -301,24 +299,16 @@ export function AttributionPanel({ engagement }: Props) {
       </div>
 
       {/* identity inputs */}
-      <div>
-        <label className="eyebrow" style={labelStyle}>Company / owner name</label>
-        <input value={owner} onChange={e => setOwner(e.target.value)} placeholder="Test Inc."
-          style={{ width: '100%' }} />
-      </div>
-      <div>
-        <label className="eyebrow" style={labelStyle}>Seed domain(s), one per line</label>
-        <textarea value={seeds} onChange={e => setSeeds(e.target.value)} rows={2}
-          placeholder="test.com" style={{ width: '100%' }} />
-      </div>
+      <Input label="Company / owner name" value={owner} onChange={e => setOwner(e.target.value)}
+        placeholder="Test Inc." style={{ width: '100%' }} />
+      <Textarea label="Seed domain(s), one per line" value={seeds} onChange={e => setSeeds(e.target.value)}
+        rows={2} placeholder="test.com" style={{ width: '100%' }} />
 
       {/* candidate list to verify (paste or upload) */}
-      <div>
-        <label className="eyebrow" style={labelStyle}>Verify domains against the owner above</label>
-        <textarea value={vDomains} onChange={e => setVDomains(e.target.value)} rows={3}
-          placeholder={'hello.com\nexample.net\n…  (paste one per line, or upload a .txt)'}
-          style={{ width: '100%' }} />
-      </div>
+      <Textarea label="Verify domains against the owner above" value={vDomains}
+        onChange={e => setVDomains(e.target.value)} rows={3}
+        placeholder={'hello.com\nexample.net\n…  (paste one per line, or upload a .txt)'}
+        style={{ width: '100%' }} />
 
       {/* one action bar: discover, verify, AI toggle, upload */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
