@@ -957,7 +957,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
 </div>
 <footer class="foot">Refreshes Every 8 Seconds</footer>
 <script>
-const SC={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+const SC={critical:'var(--red)',high:'var(--red)',medium:'var(--yellow)',low:'var(--green)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 // esc escapes & < > " AND ' — so a value is safe in HTML text and in either
 // single- or double-quoted attributes (the operators tab interpolates ids into
 // single-quoted onclick handlers). Operator ids are also charset-validated
@@ -1441,7 +1441,7 @@ async function exportDecon(){
 }
 // ── asset triage grid: search/filter -> multi-select -> bulk assign ───────────
 let ASSETS=[], ASSET_SEL=new Set();
-const SEVBG={critical:'var(--red)',high:'var(--orange)',medium:'var(--yellow)',low:'var(--text-muted)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+const SEVBG={critical:'var(--red)',high:'var(--red)',medium:'var(--yellow)',low:'var(--green)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
 async function loadAssets(){
   const tb=document.getElementById('asset_rows');
   if(!ENG){tb.innerHTML='<tr><td colspan="7" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
@@ -1653,10 +1653,10 @@ function _amOther(extra, handled){
   return Object.keys(extra).filter(k=>!handled.has(k))
     .map(k=>_kvrow(String(k), esc(_amFmtV(extra[k])))).filter(Boolean).join('');
 }
-// Findings severity buckets — mirrors the HC Report/Team format (4 buckets, info→low); colours come
-// from the shared SEVBG map (no separate copy to drift).
-const _FBUCKETS=['critical','high','medium','low'];
-function _fbucket(s){ s=String(s||'info').toLowerCase(); return (s==='critical'||s==='high'||s==='medium')?s:'low'; }
+// Findings severity buckets — mirrors the HC Report/Team format (5 buckets, info its own group);
+// colours come from the shared SEVBG map (no separate copy to drift).
+const _FBUCKETS=['critical','high','medium','low','info'];
+function _fbucket(s){ s=String(s||'info').toLowerCase(); return (s==='critical'||s==='high'||s==='medium'||s==='low')?s:'info'; }
 function _CHEV(cls){ return `<svg class="${cls}" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`; }
 function renderAssetDetail(d){
   const h=d.host||{};
