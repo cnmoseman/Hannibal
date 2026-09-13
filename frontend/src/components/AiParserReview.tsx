@@ -1,5 +1,5 @@
 import { useState, useMemo, type CSSProperties } from 'react';
-import { Alert, Badge, Button, IconButton, Chevron } from './ui';
+import { Alert, Badge, Button, IconButton, Chevron, Input, Select } from './ui';
 import { severityColor } from '../severity';
 import type { ParseResult, ParseTarget, ParsePort, FindingItem } from '../api';
 
@@ -9,10 +9,11 @@ import type { ParseResult, ParseTarget, ParsePort, FindingItem } from '../api';
 
 const MONO: CSSProperties = { fontFamily: 'var(--font-mono)' };
 const SECTION: CSSProperties = { background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 6, padding: 12 };
-const LABEL: CSSProperties = { fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--purple)', marginBottom: 8, letterSpacing: '0.08em' };
 const CARD: CSSProperties = { background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, padding: '8px 10px' };
+// The compact control look (radius 4 / 3px-6px / text-sm) the shared Input/Select carry via
+// `style`; the bg-black background is passed through the primitive's `surface` prop instead.
 const INPUT: CSSProperties = {
-  background: 'var(--bg-black)', border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)',
+  border: '1px solid var(--border)', borderRadius: 4, color: 'var(--text-primary)',
   fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', padding: '3px 6px', minWidth: 0,
 };
 const SEVERITIES = ['critical', 'high', 'medium', 'low', 'info'];
@@ -157,8 +158,8 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
               <input type="checkbox" checked={r._sel} aria-label={`Move ${r.name}`}
                 onChange={e => patch(i, x => ({ ...x, _sel: e.target.checked }))} />
               <span style={{ width: 8, height: 8, borderRadius: '50%', background: severityColor(r.severity), flexShrink: 0 }} />
-              <input value={r.name} onChange={e => patch(i, x => ({ ...x, name: e.target.value, id: e.target.value }))}
-                aria-label="host / asset" style={{ ...INPUT, flex: 1, textDecoration: r._sel ? 'none' : 'line-through' }} />
+              <Input value={r.name} onChange={e => patch(i, x => ({ ...x, name: e.target.value, id: e.target.value }))}
+                aria-label="host / asset" surface="black" style={{ ...INPUT, flex: 1, textDecoration: r._sel ? 'none' : 'line-through' }} />
               <Badge color="var(--text-muted)">{r.type}</Badge>
               {(r.ports?.length ?? 0) > 0 && <Badge color="var(--text-muted)">{r.ports!.length}p</Badge>}
               {(r.findings?.length ?? 0) > 0 && <Badge color="var(--yellow)">{r.findings!.length}f</Badge>}
@@ -174,30 +175,24 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
             {r._open && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <label style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>type
-                    <select value={r.type} onChange={e => patch(i, x => ({ ...x, type: e.target.value }))} style={{ ...INPUT, marginLeft: 6 }}>
-                      {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                  </label>
-                  <label style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>severity
-                    <select value={r.severity} onChange={e => patch(i, x => ({ ...x, severity: e.target.value }))} style={{ ...INPUT, marginLeft: 6 }}>
-                      {SEVERITIES.map(s => <option key={s} value={s}>{s}</option>)}
-                    </select>
-                  </label>
-                  <label style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--text-muted)', flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>tags
-                    <input value={(r.tags || []).join(', ')} onChange={e => patch(i, x => ({ ...x, tags: e.target.value.split(',').map(s => s.trim()).filter(Boolean) }))}
-                      style={{ ...INPUT, flex: 1 }} />
-                  </label>
+                  <Select label="type" labelPosition="left" surface="black" value={r.type}
+                    onChange={e => patch(i, x => ({ ...x, type: e.target.value }))} style={INPUT}>
+                    {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  </Select>
+                  <Select label="severity" labelPosition="left" surface="black" value={r.severity}
+                    onChange={e => patch(i, x => ({ ...x, severity: e.target.value }))} style={INPUT}>
+                    {SEVERITIES.map(s => <option key={s} value={s}>{s}</option>)}
+                  </Select>
+                  <Input label="tags" labelPosition="left" surface="black" wrapStyle={{ flex: 1 }}
+                    value={(r.tags || []).join(', ')} onChange={e => patch(i, x => ({ ...x, tags: e.target.value.split(',').map(s => s.trim()).filter(Boolean) }))}
+                    style={{ ...INPUT, flex: 1 }} />
                 </div>
 
                 {r.type !== 'cloud-resource' && (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 6 }}>
                     {EDIT_DATA_FIELDS.map(f => (
-                      <label key={f} style={{ ...MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        {f}
-                        <input value={asStr(r.data?.[f])} placeholder="—"
-                          onChange={e => setData(i, f, e.target.value)} style={INPUT} />
-                      </label>
+                      <Input key={f} label={f} surface="black" value={asStr(r.data?.[f])} placeholder="—"
+                        onChange={e => setData(i, f, e.target.value)} style={INPUT} />
                     ))}
                   </div>
                 )}
@@ -211,13 +206,13 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
                     </div>
                     {(r.ports || []).map((p, pi) => (
                       <div key={pi} style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                        <input value={p.port || ''} onChange={e => setPort(i, pi, 'port', e.target.value)} aria-label="port" style={{ ...INPUT, width: 60 }} />
-                        <select value={p.proto} onChange={e => setPort(i, pi, 'proto', e.target.value)} style={{ ...INPUT, width: 66 }}>
+                        <Input value={p.port || ''} onChange={e => setPort(i, pi, 'port', e.target.value)} aria-label="port" surface="black" style={{ ...INPUT, width: 60 }} />
+                        <Select value={p.proto} onChange={e => setPort(i, pi, 'proto', e.target.value)} surface="black" style={{ ...INPUT, width: 66 }}>
                           <option value="tcp">tcp</option><option value="udp">udp</option>
-                        </select>
-                        <input value={p.service} placeholder="service" onChange={e => setPort(i, pi, 'service', e.target.value)} style={{ ...INPUT, flex: 1 }} />
-                        <input value={p.product} placeholder="product" onChange={e => setPort(i, pi, 'product', e.target.value)} style={{ ...INPUT, flex: 1 }} />
-                        <input value={p.version} placeholder="version" onChange={e => setPort(i, pi, 'version', e.target.value)} style={{ ...INPUT, width: 80 }} />
+                        </Select>
+                        <Input value={p.service} placeholder="service" onChange={e => setPort(i, pi, 'service', e.target.value)} surface="black" style={{ ...INPUT, flex: 1 }} />
+                        <Input value={p.product} placeholder="product" onChange={e => setPort(i, pi, 'product', e.target.value)} surface="black" style={{ ...INPUT, flex: 1 }} />
+                        <Input value={p.version} placeholder="version" onChange={e => setPort(i, pi, 'version', e.target.value)} surface="black" style={{ ...INPUT, width: 80 }} />
                         <IconButton title="Remove port" onClick={() => patch(i, x => ({ ...x, ports: (x.ports || []).filter((_, k) => k !== pi) }))}>✕</IconButton>
                       </div>
                     ))}
@@ -233,18 +228,18 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
                   {(r.findings || []).map((f, fi) => (
                     <div key={fi} style={{ border: '1px solid var(--border)', borderRadius: 4, padding: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                        <input value={f.title} placeholder="title" onChange={e => setFinding(i, fi, 'title', e.target.value)} style={{ ...INPUT, flex: 1 }} />
-                        <select value={f.severity} onChange={e => setFinding(i, fi, 'severity', e.target.value)} style={{ ...INPUT, width: 90 }}>
+                        <Input value={f.title} placeholder="title" onChange={e => setFinding(i, fi, 'title', e.target.value)} surface="black" style={{ ...INPUT, flex: 1 }} />
+                        <Select value={f.severity} onChange={e => setFinding(i, fi, 'severity', e.target.value)} surface="black" style={{ ...INPUT, width: 90 }}>
                           {SEVERITIES.map(s => <option key={s} value={s}>{s}</option>)}
-                        </select>
+                        </Select>
                         <IconButton title="Remove finding" onClick={() => patch(i, x => ({ ...x, findings: (x.findings || []).filter((_, k) => k !== fi) }))}>✕</IconButton>
                       </div>
                       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                        <input value={f.cvss ?? ''} placeholder="cvss" onChange={e => setFinding(i, fi, 'cvss', e.target.value)} style={{ ...INPUT, width: 70 }} />
-                        <input value={(f.cve_ids || []).join(', ')} placeholder="CVE-…, CVE-…" onChange={e => setFinding(i, fi, 'cve_ids', e.target.value)} style={{ ...INPUT, flex: 1 }} />
-                        <input value={f.category ?? ''} placeholder="category" onChange={e => setFinding(i, fi, 'category', e.target.value)} style={{ ...INPUT, width: 120 }} />
+                        <Input value={f.cvss ?? ''} placeholder="cvss" onChange={e => setFinding(i, fi, 'cvss', e.target.value)} surface="black" style={{ ...INPUT, width: 70 }} />
+                        <Input value={(f.cve_ids || []).join(', ')} placeholder="CVE-…, CVE-…" onChange={e => setFinding(i, fi, 'cve_ids', e.target.value)} surface="black" style={{ ...INPUT, flex: 1 }} />
+                        <Input value={f.category ?? ''} placeholder="category" onChange={e => setFinding(i, fi, 'category', e.target.value)} surface="black" style={{ ...INPUT, width: 120 }} />
                       </div>
-                      <input value={f.description ?? ''} placeholder="description" onChange={e => setFinding(i, fi, 'description', e.target.value)} style={INPUT} />
+                      <Input value={f.description ?? ''} placeholder="description" onChange={e => setFinding(i, fi, 'description', e.target.value)} surface="black" style={INPUT} />
                     </div>
                   ))}
                 </div>

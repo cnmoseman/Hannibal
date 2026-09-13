@@ -6,7 +6,7 @@ import { prefillChat } from '../chatPrefill';
 import { PostureSection } from './PostureSection';
 import { VirtualList } from './VirtualList';
 import { AiParserReview } from './AiParserReview';
-import { Badge, Button, IconButton, Toggle } from './ui';
+import { Badge, Button, IconButton, Input, Select, Toggle } from './ui';
 import { copyText } from '../clipboard';
 import { severityColor, SEVERITY_ORDER } from '../severity';
 
@@ -637,14 +637,14 @@ export function ParserPanel({ engagement }: Props) {
           {/* Toolbar — search · sort · export (actions grouped, away from filters) */}
           {result.target_count > 0 && (
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-              <input type="search" value={search} onChange={e => setSearch(e.target.value)}
+              <Input type="search" value={search} onChange={e => setSearch(e.target.value)}
                 aria-label="Search targets by name or domain"
                 placeholder="Search targets by name / domain…"
                 style={{ flex: '1 1 200px', minWidth: 0, fontSize: 'var(--text-md)' }} />
-              <select value={sortBy} onChange={e => setSortBy(e.target.value as SortKey)}
-                style={{ flexShrink: 0, width: 'auto', fontSize: 'var(--text-base)', background: 'var(--bg-black)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4, padding: '6px 8px' }}>
+              <Select value={sortBy} onChange={e => setSortBy(e.target.value as SortKey)} surface="black"
+                style={{ flexShrink: 0, width: 'auto', fontSize: 'var(--text-base)', color: 'var(--text-primary)', border: '1px solid var(--border)', borderRadius: 4, padding: '6px 8px' }}>
                 {(['score', 'severity', 'name'] as SortKey[]).map(k => <option key={k} value={k}>Sort: {SORT_LABELS[k]}</option>)}
-              </select>
+              </Select>
               <span style={{ display: 'inline-flex', gap: 6, marginLeft: 'auto' }}>
                 <Button size="sm" onClick={copyNames}>{copied ? '✓ COPIED' : 'COPY'}</Button>
                 <Button size="sm" onClick={downloadNames}>⭳ .TXT</Button>
