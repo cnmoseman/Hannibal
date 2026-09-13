@@ -456,8 +456,8 @@ export function ToolsPanel({ engagement }: Props) {
                             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                               {svc.fields.map(f => (
                                 <div key={f.key} style={{ flex: '1 1 160px', minWidth: 0 }}>
-                                  <label style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 3 }}>{f.label}</label>
                                   <Input
+                                    label={f.label}
                                     type={f.secret ? 'password' : 'text'} autoComplete="off"
                                     value={credDraft[f.key] ?? ''}
                                     onChange={e => setCredDraft(d => ({ ...d, [f.key]: e.target.value }))}
@@ -490,10 +490,8 @@ export function ToolsPanel({ engagement }: Props) {
               calls (Shodan/Censys/NVD) always go direct and never use this pool.
             </div>
 
-            <label style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 4 }}>
-              Proxy pool
-            </label>
             <Textarea
+              label="Proxy pool"
               value={proxyText}
               onChange={e => setProxyText(e.target.value)}
               spellCheck={false}
@@ -511,10 +509,8 @@ export function ToolsPanel({ engagement }: Props) {
 
             <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
               <div style={{ minWidth: 180 }}>
-                <label style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', display: 'block', marginBottom: 4 }}>
-                  Rotation policy
-                </label>
                 <Select
+                  label="Rotation policy"
                   value={proxyPolicy}
                   onChange={e => setProxyPolicy(e.target.value)}
                   surface="elevated"

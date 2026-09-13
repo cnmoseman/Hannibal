@@ -711,8 +711,7 @@ function LabeledInput({ label, value, onChange, placeholder }: {
       label={label}
       type="text" value={value} placeholder={placeholder}
       onChange={e => onChange(e.target.value)} data-nogreek
-      style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
-        textTransform: 'none', letterSpacing: 0, color: 'var(--text-primary)' }}
+      style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO, color: 'var(--text-primary)' }}
     />
   );
 }
@@ -725,8 +724,7 @@ function ReadonlyInput({ label, value, hint }: { label: string; value: string; h
       label={label} hint={hint}
       type="text" value={value} readOnly disabled tabIndex={-1} data-nogreek
       style={{ fontSize: 'var(--text-base)', padding: '6px 8px', fontFamily: MONO,
-        textTransform: 'none', letterSpacing: 0, color: 'var(--text-muted)',
-        background: 'var(--bg-elevated)', cursor: 'not-allowed', opacity: 0.7 }}
+        color: 'var(--text-muted)', cursor: 'not-allowed', opacity: 0.7 }}
     />
   );
 }

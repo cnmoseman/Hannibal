@@ -976,11 +976,8 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
 
               {/* Brief */}
               <div className="form-group" style={{ margin: 0 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1-5)' }}>
-                  Engagement Brief / Objectives
-                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', fontFamily: 'var(--font-mono)', fontWeight: 400 }}>seeds AI context</span>
-                </label>
                 <Textarea
+                  label={<>Engagement Brief / Objectives <span style={{ fontSize: 'var(--text-xs)', color: 'var(--purple-bright)', fontFamily: 'var(--font-mono)', fontWeight: 400, textTransform: 'none', letterSpacing: 'normal' }}>seeds AI context</span></>}
                   value={brief}
                   onChange={e => setBrief(e.target.value)}
                   placeholder={
