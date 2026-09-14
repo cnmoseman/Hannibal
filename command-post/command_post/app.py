@@ -2953,6 +2953,161 @@ def create_app() -> FastAPI:
         # they disclose engagement activity volume to any caller.
         return JSONResponse({"status": "ok"})
 
+    @app.get("/v1/health")
+    async def health(request: Request,
+                     lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead-only, read-only, in-process operational health rollup. Reports ONLY
+        signals already visible inside this process: it opens no container socket,
+        starts no child job, and makes no outbound network call (no mirror flush, no
+        S3 HEAD, no management_state). The DB liveness probe is a read-only SELECT 1;
+        everything else is a local attribute read. It never leaks secret VALUES -
+        configuration problems are reported by env-var NAME only."""
+        checks: list[dict] = []
+
+        # 1. database - postgres when a DSN is configured, else the in-memory twin.
+        if config.database_url():
+            db_check = {"key": "database", "label": "Database", "value": "postgres",
+                        "critical": True}
+            try:
+                await run_in_threadpool(store._all, "SELECT 1")
+                db_check["status"] = "ok"
+                db_check["detail"] = "PostgreSQL reachable (SELECT 1 ok)"
+            except Exception:
+                db_check["status"] = "bad"
+                db_check["detail"] = "PostgreSQL ping failed"
+        else:
+            db_check = {"key": "database", "label": "Database", "value": "in-memory",
+                        "status": "ok",
+                        "detail": "In-memory store (no database configured)"}
+        checks.append(db_check)
+
+        # 2. config - any app secret still blank or a known dev default? Report the
+        # env-var NAMES only (insecure_config_problems never returns a secret value).
+        problems = config.insecure_config_problems()
+        checks.append({
+            "key": "config", "label": "Configuration",
+            "status": "ok" if not problems else "bad",
+            "detail": ("All app secrets set to non-defaults" if not problems
+                       else str(len(problems)) + " secret(s) at a blank or dev-default value"),
+            "problems": problems,
+            "critical": True,
+        })
+
+        # 3. encryption - at-rest blob encryption opt-in + DEK actually loaded. Marked
+        # critical: with encryption ENABLED but the DEK unloaded, stored blobs cannot be
+        # decrypted - a data-availability outage, not a soft degradation (see rollup).
+        enc = config.blob_encryption_config()
+        if not enc.enabled:
+            checks.append({"key": "encryption", "label": "At-rest encryption",
+                           "status": "off", "detail": "Disabled (pass-through)"})
+        elif getattr(store, "_dek", None) is not None:
+            checks.append({"key": "encryption", "label": "At-rest encryption",
+                           "status": "ok", "detail": "Enabled, DEK loaded",
+                           "critical": True})
+        else:
+            checks.append({"key": "encryption", "label": "At-rest encryption",
+                           "status": "bad", "detail": "Enabled but DEK not loaded",
+                           "critical": True})
+
+        # 4. audit_chain - self-consistency verdict (mirrors the get_metrics pattern:
+        # True -> ok, False -> bad, None / raise -> unknown). store.audit is a PROPERTY
+        # that reads the ENTIRE audit_chain table, and verify_chain re-hashes every row;
+        # defer BOTH off the event loop (via the lambda) so a large Postgres chain can't
+        # block concurrent dashboard polls / pushes.
+        try:
+            v = await run_in_threadpool(lambda: audit.verify_chain(store.audit))
+        except Exception:
+            v = None
+        if v is True:
+            checks.append({"key": "audit_chain", "label": "Audit chain",
+                           "status": "ok", "detail": "Hash chain verified",
+                           "critical": True})
+        elif v is False:
+            checks.append({"key": "audit_chain", "label": "Audit chain",
+                           "status": "bad", "detail": "Hash chain broken",
+                           "critical": True})
+        else:
+            checks.append({"key": "audit_chain", "label": "Audit chain",
+                           "status": "unknown", "detail": "Chain verification unavailable",
+                           "critical": True})
+
+        # 5. mirror - off-box audit mirror. Report the LOCAL spool depth only; never
+        # flush() or management_state() (those reach the backend over the network).
+        if mirror is None:
+            checks.append({"key": "mirror", "label": "Audit mirror",
+                           "status": "off", "detail": "Not configured"})
+        else:
+            try:
+                pending = len(mirror._spool.pending())
+                checks.append({"key": "mirror", "label": "Audit mirror",
+                               "status": "ok", "pending": pending,
+                               "detail": "Enabled, " + str(pending) + " pending"})
+            except Exception:
+                # A spool we can't read is a real mirror problem, not a healthy one -
+                # surface it as a warning rather than a green "-1 pending".
+                checks.append({"key": "mirror", "label": "Audit mirror",
+                               "status": "warn", "pending": -1,
+                               "detail": "Enabled, spool depth unreadable"})
+
+        # 6. notifier - optional server-push fan-out (default off).
+        notifier = getattr(request.app.state, "notifier", None)
+        notifier_on = bool(notifier is not None and getattr(notifier, "enabled", False))
+        checks.append({"key": "notifier", "label": "Notifier",
+                       "status": "ok" if notifier_on else "off",
+                       "detail": "Enabled" if notifier_on else "Disabled"})
+
+        # 7. ca_bundle - BEST-EFFORT, in-process x509 parse of the pinned step-ca roots.
+        # Never shells out. The CP is installer-driven and portable, so tolerate an older
+        # `cryptography`: fall back to the naive not_valid_after when the tz-aware accessor
+        # (>= 42) is absent, and on genuine failure report the exception TYPE so CA-expiry
+        # monitoring degrades to a NAMED "unavailable" rather than disappearing silently.
+        try:
+            from cryptography import x509
+            parsed = list(x509.load_pem_x509_certificates(config.load_stepca_roots()))
+
+            def _not_after(cert):
+                na = getattr(cert, "not_valid_after_utc", None)  # cryptography >= 42
+                if na is not None:
+                    return na
+                return cert.not_valid_after.replace(tzinfo=timezone.utc)
+
+            soonest = min(_not_after(c) for c in parsed)
+            days_left = int((soonest - datetime.now(timezone.utc)).total_seconds() // 86400)
+            checks.append({"key": "ca_bundle", "label": "CA bundle",
+                           "status": "ok" if days_left > 30 else "warn",
+                           "days_left": days_left,
+                           "detail": "Pinned CA roots expire in " + str(days_left) + " day(s)"})
+        except Exception as exc:
+            checks.append({"key": "ca_bundle", "label": "CA bundle",
+                           "status": "unknown",
+                           "detail": "unavailable (" + type(exc).__name__ + ")"})
+
+        # Rollup driven by each check's OWN declared criticality, not a separate allowlist
+        # of key names (which is exactly what let a critical check be forgotten). A check
+        # is "critical" when its failure means the CP cannot safely serve: DB down,
+        # insecure config, a broken audit chain, or at-rest encryption enabled while the
+        # DEK is unavailable (stored blobs undecryptable). Any critical check "bad" ->
+        # unhealthy; otherwise any warn/bad -> degraded; else healthy.
+        if any(c["status"] == "bad" and c.get("critical") for c in checks):
+            overall = "unhealthy"
+        elif any(c["status"] in ("warn", "bad") for c in checks):
+            overall = "degraded"
+        else:
+            overall = "healthy"
+
+        return JSONResponse({
+            "status": overall,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "checks": checks,
+            "runbook": {
+                "command": "ssh ubuntu@<cp-host> 'cd command-post && make doctor'",
+                "diagnose_command":
+                    "ssh ubuntu@<cp-host> 'cd command-post && make doctor-check'",
+                "note": ("Full self-heal (pull/rebuild/restart) - run on the CP host; "
+                         "the app holds no container socket by design."),
+            },
+        })
+
     return app
 
 

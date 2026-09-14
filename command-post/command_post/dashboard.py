@@ -836,6 +836,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="12" r="1.6"/></g><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="1.6"/><path d="M12 3.6v4.8M12 15.6v4.8M3.6 12h4.8M15.6 12h4.8M6.1 6.1 9.5 9.5M14.5 14.5 17.9 17.9M17.9 6.1 14.5 9.5M9.5 14.5 6.1 17.9"/></svg></span>Coverage</button>
       <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/></g><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/><path d="M7.5 20.5h9M8.6 20.5 9.1 17.5h5.8l.5 3"/></svg></span>Audit</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M8.5 6.5h7v6h-7Z"/></g><path d="M12 21V4"/><path d="M12 4 10.9 6h2.2Z"/><path d="M8 6.5h8"/><path d="M8.5 6.5v6h7v-6"/><path d="M10 9h4M10 11h3"/><path d="M8.5 12.5 9.5 14M15.5 12.5 14.5 14M12 12.5V14"/></svg></span>Operators</button>
+      <button class="tab" id="tab-health" role="tab" aria-selected="false" onclick="showTab('health')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/></g><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/><path d="M3.5 13h4l1.5-2.8 2.2 5 1.6-3.1 1 1.4h4.2"/></svg></span>Health</button>
     </nav>
     <div id="picker" class="eng-picker" style="display:none">
       <button type="button" id="picker-btn" class="eng-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Switch active engagement" onclick="togglePicker()">
@@ -946,6 +947,14 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     </div>
     <div id="audit_msg" class="opmsg"></div>
     <div id="audit_body"><div class="opempty">Loading&hellip;</div></div>
+  </div>
+  <div id="health" hidden>
+    <div class="audit-head">
+      <h2>App Health</h2>
+      <p class="audit-sub">Live status of this Command Post box &mdash; database, config, encryption, audit chain, mirror, notifier, and CA bundle &mdash; with the doctor runbook to self-heal on the host.</p>
+    </div>
+    <div id="health_msg" class="opmsg"></div>
+    <div id="health_body"><div class="opempty">Loading&hellip;</div></div>
   </div>
 </main>
 <div id="cp_settings" class="modal-ov" hidden onclick="if(event.target===this)closeSettings()">
@@ -1222,7 +1231,9 @@ async function _reloadRosterKeepingSelection(){
   else if(TAB==='assets') loadAssets();
   else if(TAB==='coverage') loadCoverage();
   else if(TAB==='audit') loadAudit();
-  if(ENG) _tabLoaded[TAB]={eng:ENG,ts:Date.now()};
+  // Only stamp an engagement-scoped tab we just reloaded — never a global tab (health),
+  // which this roster reload does not refetch.
+  if(ENG && !_GLOBAL_TABS[TAB]) _tabLoaded[TAB]={eng:ENG,ts:Date.now()};
 }
 // Lead archives / unarchives a whole engagement (gap #2: e.g. one deleted on HC). Hides its
 // card + findings + assets from the active roster; nothing is deleted, and "Show archived"
@@ -1285,13 +1296,17 @@ async function refresh(){
   }catch(e){if(seq===SEQ){document.getElementById('livetext').textContent='Offline';var _lv=document.querySelector('.live');if(_lv){_lv.classList.add('off');_lv.classList.remove('paused');}}}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
-const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit'};
+const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',health:'health'};
 let TAB='overview';
 // Per-tab record of {engagement, time} of the last on-demand load, so switching back
 // within _TAB_TTL skips the network round-trip (over the SSH tunnel to the box) and shows
 // the already-rendered panel instantly. Panels are never blanked on switch, so even a
 // stale tab shows its previous content while a fresh load (when due) lands.
 let _tabLoaded={}, _TAB_TTL=15000;
+// Tabs whose data is box-GLOBAL, not engagement-scoped. Their freshness cache must be
+// keyed by a constant (not ENG) so switching engagement doesn't needlessly re-fetch them.
+const _GLOBAL_TABS={health:1};
+function _tabEngKey(name){ return _GLOBAL_TABS[name] ? '*' : ENG; }
 function showTab(name){
   TAB=name;
   syncEmpties();
@@ -1305,15 +1320,17 @@ function showTab(name){
   const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit') && ENGS.length>=1;
   pk.style.display=pkShow?'':'none';
   if(!pkShow) closePicker();
-  // Instant switch: skip the reload while this tab's data is still fresh for this engagement.
-  const t=_tabLoaded[name];
-  if(t && t.eng===ENG && (Date.now()-t.ts)<_TAB_TTL) return;
+  // Instant switch: skip the reload while this tab's data is still fresh. Global tabs
+  // (health) key their freshness on '*' so an engagement switch never invalidates them.
+  const _k=_tabEngKey(name), t=_tabLoaded[name];
+  if(t && t.eng===_k && (Date.now()-t.ts)<_TAB_TTL) return;
   if(name==='operators'){ loadOperators(); loadAssignments(); loadSyncMode(); }
   else if(name==='assets'){ loadAssets(); }
   else if(name==='coverage'){ loadCoverage(); }
   else if(name==='audit'){ loadAudit(); }
+  else if(name==='health'){ loadHealth(); }   // GLOBAL box health -- not engagement-scoped; no ENG required
   else return;   // overview refreshes via the 8s poll — nothing to fetch on switch
-  _tabLoaded[name]={eng:ENG,ts:Date.now()};
+  _tabLoaded[name]={eng:_k,ts:Date.now()};
 }
 // Manual refresh: force-reload whatever the lead is currently viewing so they never have to
 // reload the whole browser to pull the latest push. Reloads the ACTIVE tab (bypassing the
@@ -1329,7 +1346,10 @@ async function refreshActive(){
     else if(TAB==='operators'){ await loadOperators(); await loadAssignments(); await loadSyncMode(); }
     else if(TAB==='coverage'){ await loadCoverage(); }
     else if(TAB==='audit'){ await loadAudit(); }
-    if(ENG) _tabLoaded[TAB]={eng:ENG,ts:Date.now()};   // mark the just-loaded tab fresh so a quick switch-away-and-back skips a redundant refetch
+    else if(TAB==='health'){ await loadHealth(); }   // GLOBAL box health -- reload it too, else Refresh silently no-ops on the Health tab
+    // Mark the just-loaded tab fresh so a quick switch-away-and-back skips a redundant refetch.
+    // Only stamp a tab we actually reloaded: global tabs key on '*'; engagement tabs need an ENG.
+    const _k=_tabEngKey(TAB); if(_k) _tabLoaded[TAB]={eng:_k,ts:Date.now()};
   }catch(e){}
   if(btn){btn.disabled=false;btn.classList.remove('spin');}
 }
@@ -2032,6 +2052,74 @@ async function loadAudit(){
     if(ah)ah.style.display='';el.innerHTML=auditSummary(ops)+ops.map(auditOp).join('');
   }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load the audit log</div>'+esc(e.message)+'</div>';if(ah)ah.style.display='none';}
 }
+
+// -- health tab: GLOBAL box health from GET /v1/health (no engagement) + doctor runbook --
+function copyText(t){ if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(t).catch(function(){}); }
+function _healthCls(st){
+  const s=String(st||'').toLowerCase();
+  if(s==='ok') return {c:'ok',col:'var(--green)',ic:_AICHECK};
+  if(s==='warn') return {c:'local',col:'var(--yellow)',ic:'&#8943;'};
+  if(s==='bad') return {c:'bad',col:'var(--red)',ic:_AICROSS};
+  return {c:'empty',col:'var(--text-muted)',ic:'&#8943;'};   // off / unknown -> neutral
+}
+function healthSummary(d){
+  const st=String(d.status||'unknown').toLowerCase();
+  const bad=(st==='unhealthy'), warn=(st==='degraded');
+  const lead=bad
+    ? `<span class="as-bad">${_AICROSS}</span><span><b>${GK(st)}</b> &middot; one or more critical checks failed</span>`
+    : (warn
+      ? `<span class="as-local">${_AICHECK}</span><span><b>${GK(st)}</b> &middot; degraded &mdash; see checks below</span>`
+      : `<span class="as-ok">${_AICHECK}</span><span><b>${GK(st)}</b> &middot; all checks passing</span>`);
+  const gen=d.generated_at?`<div class="as-metrics"><span class="m">${esc(_auditTime(d.generated_at))}</span></div>`:'';
+  return `<div class="audit-summary ${bad?'alarm':''}"><div class="as-lead">${lead}</div>${gen}</div>`;
+}
+function healthChecks(d){
+  const checks=d.checks||[];
+  if(!checks.length) return '<div class="opempty">No checks reported.</div>';
+  return checks.map(function(c){
+    const m=_healthCls(c.status);
+    const meta=[];
+    if(c.days_left!=null) meta.push('<span><b>'+n(c.days_left)+'</b> days left</span>');
+    if(c.pending!=null) meta.push('<span><b>'+n(c.pending)+'</b> pending</span>');
+    const probs=(c.problems&&c.problems.length)
+      ? `<div class="audit-op-warn">${c.problems.map(function(x){return esc(x);}).join(' &middot; ')}</div>`
+      : '';
+    return `<section class="audit-op ${m.c==='bad'?'tampered':(m.c==='local'?'localonly':'')}">`
+      +`<div class="audit-op-head">`
+        +`<span class="audit-op-badge ${m.c}">${m.ic}</span>`
+        +`<span class="audit-op-id">${esc(c.label||c.key||'')}</span>`
+        +`<span class="opbadge" style="color:${m.col};border-color:${m.col}">${GK(String(c.status||''))}</span>`
+        +`<span class="audit-op-meta">${meta.join('')}</span>`
+      +`</div>`
+      +`<div class="audit-op-note" style="color:var(--text-secondary)">${esc(c.detail||'')}</div>${probs}`
+    +`</section>`;
+  }).join('');
+}
+function _healthCmdRow(cmd){
+  return `<div class="hlth-cmd-row" style="display:flex;gap:10px;align-items:flex-start;margin:8px 0;">`
+    +`<code class="mono hlth-cmd" style="flex:1;font-family:var(--font-mono);font-size:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:6px;padding:7px 10px;word-break:break-all;color:var(--text-primary);">${esc(cmd)}</code>`
+    +`<button class="ghost" style="background:transparent;color:var(--text-secondary);border:1px solid var(--border);border-radius:6px;padding:7px 12px;cursor:pointer;flex:none;" onclick="copyText(this.parentNode.querySelector('.hlth-cmd').textContent)">Copy</button></div>`;
+}
+function healthRunbook(rb){
+  rb=rb||{};
+  const host=location.hostname||'<cp-host>';
+  const cmd=String(rb.command||'').split('<cp-host>').join(host);
+  const dcmd=String(rb.diagnose_command||'').split('<cp-host>').join(host);
+  const note=String(rb.note||'');
+  let out='<section class="audit-op"><div class="audit-op-head"><span class="audit-op-id">Doctor runbook</span></div><div style="padding:12px 18px">';
+  if(cmd) out+='<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:3px">Self-heal</div>'+_healthCmdRow(cmd);
+  if(dcmd) out+='<div style="font-size:11.5px;color:var(--text-muted);margin:12px 0 3px">Diagnose</div>'+_healthCmdRow(dcmd);
+  out+=`<div class="audit-op-note" style="border:0;padding:8px 0 0;color:var(--text-secondary)">${note?esc(note)+' &middot; ':''}Runs on the CP host &mdash; the app cannot self-heal (it holds no Docker socket by design).</div>`;
+  return out+'</div></section>';
+}
+async function loadHealth(){
+  const el=document.getElementById('health_body'), msg=document.getElementById('health_msg'); msg.className='opmsg'; msg.textContent='';
+  try{
+    const d=await opApi('GET','/v1/health');
+    el.innerHTML=healthSummary(d)+healthChecks(d)+healthRunbook(d.runbook);
+  }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load health</div>'+esc(e.message)+'</div>';}
+}
+
 function renderCovBoard(m){
   const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];
   const ca=cov.assigned_assets||0,ta=cov.total_assets||0,pct=ta?Math.round(ca/ta*100):0;
