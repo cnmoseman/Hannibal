@@ -134,7 +134,7 @@ export function HannibalPanel({ engagement }: { engagement: Engagement | null })
       <div style={{ maxWidth: 720, margin: '0 auto', padding: '24px 24px 60px', display: 'flex', flexDirection: 'column', gap: 22 }}>
 
         <div>
-          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>
+          <div style={{ fontFamily: 'var(--font-sans)', fontSize: 16, color: 'var(--purple-bright)', letterSpacing: '0.06em' }}>
             ⚔ ĦΔΠΠΙΒΔŁ · Autonomous Engagement
           </div>
           <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: 6, lineHeight: 1.5 }}>

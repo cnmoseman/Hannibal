@@ -933,7 +933,7 @@ export function EngagementPanel({ activeId, onSelect, onUpdate, onCollapse }: Pr
               padding: 'var(--space-4) var(--space-5)', borderBottom: '1px solid var(--border)',
               display: 'flex', alignItems: 'center', gap: 'var(--space-2-5)', flexShrink: 0,
             }}>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--purple-bright)', flex: 1 }}>
+              <span style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', color: 'var(--purple-bright)', flex: 1 }}>
                 ◈ {isEdit ? 'Edit Engagement' : 'New Engagement'}
               </span>
               <IconButton title="Close" onClick={closeModal} disabled={loading || generatingMemory}

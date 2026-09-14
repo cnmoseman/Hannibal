@@ -281,7 +281,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
       {/* ── Command Post header (Layout A): status pill + grouped toolbar ── */}
       <Card padding="var(--space-4)">
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0, fontWeight: 400, fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--purple-bright)', letterSpacing: '0.02em' }}>
+          <h2 style={{ margin: 0, fontWeight: 400, fontFamily: 'var(--font-sans)', fontSize: 'var(--text-md)', color: 'var(--purple-bright)', letterSpacing: '0.02em' }}>
             Command Post
           </h2>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',
@@ -384,7 +384,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 
       {editing && (
         <Modal onClose={() => setEditing(false)} ariaLabel="Command Post connection setup" maxWidth={600} scroll>
-          <h3 style={{ margin: '0 0 var(--space-1)', fontFamily: MONO, fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Connect to the Command Post</h3>
+          <h3 style={{ margin: '0 0 var(--space-1)', fontFamily: 'var(--font-sans)', fontSize: 'var(--text-md)', color: 'var(--text-primary)', letterSpacing: '0.02em' }}>Connect to the Command Post</h3>
           <p style={{ margin: '0 0 var(--space-4)', fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
             Enrol with the one-time token your lead gave you. Your key is generated here and never leaves this machine.
           </p>

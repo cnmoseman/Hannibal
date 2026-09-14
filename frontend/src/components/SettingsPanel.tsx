@@ -140,7 +140,7 @@ function VaultRecoveryCard() {
 
   return (
     <section style={{ background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 20, marginBottom: 16 }}>
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)', fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em' }}>
+      <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)', fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em' }}>
         Recovery code
       </div>
       <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
@@ -377,7 +377,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           borderRadius: 8, padding: 20, marginBottom: 16,
         }}>
           <div style={{
-            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
             fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
           }}>
             Appearance
@@ -430,7 +430,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           borderRadius: 8, padding: 20, marginBottom: 16,
         }}>
           <div style={{
-            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
             fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
           }}>
             Theme Color

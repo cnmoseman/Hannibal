@@ -992,7 +992,7 @@ button:active { transform: scale(0.97); }
   padding: 24px;
 }
 .chat-welcome-title {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: 17px;
   letter-spacing: 0.01em;
   color: var(--text-primary);
@@ -1958,7 +1958,7 @@ body.af-codex-open .center-watermark { display: none; }
 }
 
 .splash-tagline {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: clamp(13px, 2.3vw, 19px);
   letter-spacing: 0.36em;
   text-indent: 0.36em;                          /* balance the trailing tracking */
@@ -2167,7 +2167,7 @@ body.af-codex-open .center-watermark { display: none; }
 .splash.boot { animation: bootFlicker 2.8s ease-out both; }
 
 .splash-boot {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: clamp(15px, 2.4vw, 21px);
   line-height: 1.95;
   letter-spacing: 0.03em;

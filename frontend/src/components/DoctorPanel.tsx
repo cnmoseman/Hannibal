@@ -35,7 +35,7 @@ const sectionStyle: React.CSSProperties = {
   borderRadius: 8, padding: 20, marginBottom: 16,
 };
 const headingStyle: React.CSSProperties = {
-  fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', fontWeight: 600, color: 'var(--text-primary)',
+  fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', fontWeight: 600, color: 'var(--text-primary)',
   marginBottom: 8, letterSpacing: '0.02em',
 };
 const descStyle: React.CSSProperties = {
@@ -307,7 +307,7 @@ export function DoctorPanel() {
           maxWidth={460}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
+            <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--text-lg)', fontWeight: 700, color: 'var(--text-primary)' }}>
               Update &amp; verify on this server?
             </div>
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)', lineHeight: 'var(--leading-normal)' }}>

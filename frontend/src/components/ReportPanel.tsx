@@ -126,7 +126,7 @@ export function ReportPanel({ engagement }: Props) {
       <div id="report-panel-reports" role="tabpanel" aria-labelledby="report-tab-reports" style={{ display:'contents' }}>
       {/* ── Findings Report — the client deliverable. Pick sections, generate, then edit with AI Scribe. ── */}
       <div>
-        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
+        <div style={{ fontFamily:'var(--font-sans)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
           ▤ Findings Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
@@ -191,7 +191,7 @@ export function ReportPanel({ engagement }: Props) {
 
       {/* ── Technical Report — the full internal deliverable + offline bundle. ── */}
       <div>
-        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
+        <div style={{ fontFamily:'var(--font-sans)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
           ≡ Technical Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
@@ -210,7 +210,7 @@ export function ReportPanel({ engagement }: Props) {
 
       {/* ── Surus Report — standalone deliverable, only the loud offensive-scan findings. ── */}
       <div>
-        <div style={{ fontFamily:'var(--font-mono)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)', display:'flex', alignItems:'center', gap:6 }}>
+        <div style={{ fontFamily:'var(--font-sans)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)', display:'flex', alignItems:'center', gap:6 }}>
           <TabIcon name="mars" size={15} />Surus Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
