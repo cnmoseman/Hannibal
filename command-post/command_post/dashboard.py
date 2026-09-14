@@ -159,6 +159,9 @@ _PAGE = r"""<!doctype html>
     --accent-text:color-mix(in srgb, var(--bronze) 70%, var(--text-primary));
     --red:#ff453a; --orange:#ff9f0a; --yellow:#ffd60a; --green:#30d158; --blue:#0a84ff;
     --purple:#bf5af0; --cyan:#64d2ff;
+    /* Finding-severity "Colorblind-Safe" (Okabe-Ito) — five distinct hues, mirrors HC
+       severity.ts for HC<->CP parity (a Critical reads identically in both). AA-verified per mode. */
+    --sev-critical:#ea5f56; --sev-high:#f0902f; --sev-medium:#e0c24e; --sev-low:#34c39a; --sev-info:#56a8e6;
     --radius-sm:7px; --radius:11px; --radius-lg:16px;
     --shadow-sm:0 1px 2px rgba(0,0,0,0.32); --shadow:0 6px 22px rgba(0,0,0,0.36);
     --ease-out:cubic-bezier(0.23,1,0.32,1);
@@ -171,6 +174,7 @@ _PAGE = r"""<!doctype html>
     --border:rgba(0,0,0,0.10); --border-hover:rgba(0,0,0,0.22);
     --text-primary:#1d1d1f; --text-secondary:#57575c; --text-muted:#636368;
     --green:#248a3d; --red:#d70015; --yellow:#a85800; --orange:#c2410c; --blue:#0066cc;
+    --sev-critical:#cc1b28; --sev-high:#b45000; --sev-medium:#8a7000; --sev-low:#00795a; --sev-info:#0063a6;
     --shadow-sm:0 1px 2px rgba(0,0,0,0.06); --shadow:0 6px 22px rgba(0,0,0,0.10);
   }
   html[data-mode="beige"] {
@@ -178,6 +182,7 @@ _PAGE = r"""<!doctype html>
     --border:rgba(74,52,28,0.20); --border-hover:rgba(74,52,28,0.36);
     --text-primary:#2a2014; --text-secondary:#5a4632; --text-muted:#6c5740;
     --green:#2f661e; --red:#a8301f; --yellow:#946400; --orange:#b5480f; --blue:#2b6ca3;
+    --sev-critical:#b3281c; --sev-high:#984a00; --sev-medium:#745f00; --sev-low:#0a6a4e; --sev-info:#1a5c8c;
     --shadow-sm:0 1px 2px rgba(74,52,28,0.10); --shadow:0 6px 22px rgba(74,52,28,0.14);
   }
   html{color-scheme:dark;}
@@ -701,7 +706,9 @@ _PAGE = r"""<!doctype html>
   .arch-toggle.on{color:var(--accent-text);border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
     background:var(--bronze-bg);}
   .settings-card{max-width:520px;}
-  .settings-card>h2{font-family:var(--font-mono);font-size:16px;letter-spacing:0.06em;
+  /* Sans (not mono) so the greekified title renders with even glyph widths — IBM Plex
+     Mono's Greek (e.g. narrow Ι, wide Π) is not monospaced, which made "SETTΙΠGS" look uneven. */
+  .settings-card>h2{font-family:var(--font-sans);font-size:16px;letter-spacing:0.06em;
     color:var(--accent-text);margin:0 0 16px;font-weight:600;padding-bottom:12px;
     border-bottom:1px solid color-mix(in srgb,var(--bronze) 32%,transparent);}
   .sgroup{margin-bottom:18px;}
@@ -966,7 +973,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
 </div>
 <footer class="foot">Refreshes Every 8 Seconds</footer>
 <script>
-const SC={critical:'var(--red)',high:'var(--red)',medium:'var(--yellow)',low:'var(--green)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+const SC={critical:'var(--sev-critical)',high:'var(--sev-high)',medium:'var(--sev-medium)',low:'var(--sev-low)',info:'var(--sev-info)',unknown:'var(--text-muted)'};
 // esc escapes & < > " AND ' — so a value is safe in HTML text and in either
 // single- or double-quoted attributes (the operators tab interpolates ids into
 // single-quoted onclick handlers). Operator ids are also charset-validated
@@ -1461,7 +1468,7 @@ async function exportDecon(){
 }
 // ── asset triage grid: search/filter -> multi-select -> bulk assign ───────────
 let ASSETS=[], ASSET_SEL=new Set();
-const SEVBG={critical:'var(--red)',high:'var(--red)',medium:'var(--yellow)',low:'var(--green)',info:'var(--text-muted)',unknown:'var(--text-muted)'};
+const SEVBG={critical:'var(--sev-critical)',high:'var(--sev-high)',medium:'var(--sev-medium)',low:'var(--sev-low)',info:'var(--sev-info)',unknown:'var(--text-muted)'};
 async function loadAssets(){
   const tb=document.getElementById('asset_rows');
   if(!ENG){tb.innerHTML='<tr><td colspan="7" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
@@ -1589,7 +1596,9 @@ function tag(label,color){
   return color
     ? `<span class="tag" style="color:${color};background:transparent;border-color:color-mix(in srgb,${color} 45%,transparent)">${esc(label)}</span>`
     : `<span class="tag tag-n">${esc(label)}</span>`; }
-function _sevTag(sev){ const c=SEVBG[sev]; return c&&c!=='var(--text-muted)'?tag(String(sev),c):tag(String(sev)); }
+// Colour a tag for any of the five real severities; only unknown/unrecognised stays neutral.
+// (Explicit unknown test, not a --text-muted string sentinel: info now has its own --sev-info hue.)
+function _sevTag(sev){ const c=SEVBG[sev]; return (c&&sev!=='unknown')?tag(String(sev),c):tag(String(sev)); }
 // Security grade keeps a meaningful hue (A green … F red), same restraint as HC's CVE colors.
 function _gradeHue(g){ return ({A:'var(--green)',B:'var(--green)',C:'var(--yellow)',D:'var(--orange)',E:'var(--red)',F:'var(--red)'})[String(g||'').toUpperCase()[0]]||null; }
 // ── funnel data: render the loud recon blobs the HC pushes under host.extra as READABLE

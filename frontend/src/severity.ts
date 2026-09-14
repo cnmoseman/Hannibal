@@ -1,8 +1,12 @@
 // Single source of truth for finding-severity colour + grouping across every HC surface.
 //
-// Palette ("Red-High / Green-Low"): critical & high = red, medium = amber, low = green, info = muted.
-// Chosen so a finding reads the same hue wherever it appears (Findings/Report, Team, Active funnel,
-// Parser, AI parser review). NOTE: critical and high deliberately share red.
+// Palette "Colorblind-Safe" (Okabe-Ito derived): five DISTINCT hues — critical = red,
+// high = orange, medium = gold, low = bluish-green, info = blue — spaced by lightness as
+// well as hue so they survive deuteranopia/protanopia. Each is a dedicated --sev-* token (defined
+// per mode in styles/index.css, AA-verified against the Badge/StatTile color-mix formulas), so
+// a finding reads the same hue wherever it appears (Findings/Report, Team, Active funnel,
+// Parser, AI parser review) and matches the CP dashboard for HC<->CP parity. Critical and High
+// are now separately coloured (they used to share red).
 //
 // Findings group into FIVE collapsible severity buckets — Info is its own group (not folded into Low).
 //
@@ -17,8 +21,8 @@ export const SEVERITY_LABEL: Record<string, string> = {
 };
 
 const SEV_COLOR: Record<string, string> = {
-  critical: 'var(--red)', high: 'var(--red)', medium: 'var(--yellow)',
-  low: 'var(--green)', info: 'var(--text-muted)',
+  critical: 'var(--sev-critical)', high: 'var(--sev-high)', medium: 'var(--sev-medium)',
+  low: 'var(--sev-low)', info: 'var(--sev-info)',
 };
 
 /** Theme-var colour for a severity; unknown/blank → muted. */

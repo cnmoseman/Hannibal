@@ -335,9 +335,9 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 
         {configured && (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--space-4)', marginTop: 'var(--space-4)' }}>
-            <StatusItem label="Operator" value={cfg.operator_id || '—'} />
-            <StatusItem label="Engagement" value={engagement ? engagement.name : 'none selected'} sub={engagement && engagement.id !== engagement.name ? engagement.id : undefined} />
-            <StatusItem label="Endpoint" value={cfg.base_url || '—'} />
+            <StatusItem label="OPERATOR" value={cfg.operator_id || '—'} />
+            <StatusItem label="ENGAGEMENT" value={engagement ? engagement.name : 'none selected'} sub={engagement && engagement.id !== engagement.name ? engagement.id : undefined} />
+            <StatusItem label="ENDPOINT" value={cfg.base_url || '—'} />
           </div>
         )}
 
@@ -362,11 +362,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
         {syncStatus && (
           <div style={{ marginTop: 'var(--space-3)' }}>
             <div style={{ display: 'flex', alignItems: 'stretch', flexWrap: 'wrap', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
-              <StatCell first n={syncStatus.read} k="Read" color="var(--green)" />
-              <StatCell n={syncStatus.pushed} k="Pushed" />
-              <StatCell n={syncStatus.delta?.new ?? 0} k="New" color={(syncStatus.delta?.new ?? 0) ? 'var(--green)' : undefined} />
-              <StatCell n={syncStatus.delta?.updated ?? 0} k="Updated" color={(syncStatus.delta?.updated ?? 0) ? 'var(--orange)' : undefined} />
-              <StatCell n={syncStatus.replayed} k="Current" color="var(--green)" />
+              <StatCell first n={syncStatus.read} k="READ" color="var(--green)" />
+              <StatCell n={syncStatus.pushed} k="PUSHED" />
+              <StatCell n={syncStatus.delta?.new ?? 0} k="NEW" color={(syncStatus.delta?.new ?? 0) ? 'var(--green)' : undefined} />
+              <StatCell n={syncStatus.delta?.updated ?? 0} k="UPDATED" color={(syncStatus.delta?.updated ?? 0) ? 'var(--orange)' : undefined} />
+              <StatCell n={syncStatus.replayed} k="CURRENT" color="var(--green)" />
               {syncStatus.last_push_at && (
                 <div style={{ marginLeft: 'auto', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: 'var(--space-1) var(--space-3)', borderLeft: '1px solid var(--border)', fontFamily: MONO, fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }} data-nogreek>
                   last push {syncStatus.last_push_at.slice(0, 16).replace('T', ' ')}
@@ -436,7 +436,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
 
       {/* My Assignments — pulled from the Command Post (lead-directed work) */}
       <div>
-        <SectionLabel>My Assignments</SectionLabel>
+        <SectionLabel>MY ASSIGNMENTS</SectionLabel>
         <Card padding="var(--space-4)">
           {assignments.length === 0 ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
@@ -468,7 +468,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
       {/* Team Coverage — the deconfliction map: who's on what across ALL operators in
           this engagement, collisions flagged, so nobody double-works a target. */}
       <div>
-        <SectionLabel>Team Coverage</SectionLabel>
+        <SectionLabel>TEAM COVERAGE</SectionLabel>
         <Card padding="var(--space-4)">
           {!engagement ? (
             <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
@@ -513,7 +513,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
           own findings or reports. reported_by chips attribute each finding to its author(s). */}
       <div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginBottom: 'var(--space-2)' }}>
-          <SectionLabel>Team Findings</SectionLabel>
+          <SectionLabel>TEAM FINDINGS</SectionLabel>
           <span style={{ flex: 1 }} />
           {engagement && teamHasWithdrawn && (
             <Toggle checked={showWithdrawn} onChange={setShowWithdrawn} label="Show withdrawn" />

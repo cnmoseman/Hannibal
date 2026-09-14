@@ -266,13 +266,13 @@ export function ToolsPanel({ engagement }: Props) {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       <div className="tab-bar" role="tablist" style={{ flexShrink: 0, borderBottom: '1px solid var(--border)', position: 'relative', zIndex: 1, paddingTop: 12 }}>
         <button type="button" role="tab" aria-selected={tab === 'tools'} aria-controls="toolspanel-subpanel" className={`tab${tab === 'tools' ? ' active' : ''}`} onClick={() => setTab('tools')}>
-          <span className="tab-ico"><UtilityIcon name="toolbox" /></span> Tools {!loading && <span style={{ fontSize: 'var(--text-2xs)', opacity: 0.7, marginLeft: 4, lineHeight: 1, alignSelf: 'center' }}>{totalEnabled}/{tools.length}</span>}
+          <span className="tab-ico"><UtilityIcon name="toolbox" /></span> TOOLS {!loading && <span style={{ fontSize: 'var(--text-2xs)', opacity: 0.7, marginLeft: 4, lineHeight: 1, alignSelf: 'center' }}>{totalEnabled}/{tools.length}</span>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'apis'} aria-controls="toolspanel-subpanel" className={`tab${tab === 'apis' ? ' active' : ''}`} onClick={() => setTab('apis')}>
-          <span className="tab-ico"><UtilityIcon name="apis" /></span> APIs {apiServices && <span style={{ fontSize: 'var(--text-2xs)', opacity: 0.7, marginLeft: 4, lineHeight: 1, alignSelf: 'center' }}>{apiConfigured}/{apiServices.length}</span>}
+          <span className="tab-ico"><UtilityIcon name="apis" /></span> APIS {apiServices && <span style={{ fontSize: 'var(--text-2xs)', opacity: 0.7, marginLeft: 4, lineHeight: 1, alignSelf: 'center' }}>{apiConfigured}/{apiServices.length}</span>}
         </button>
         <button type="button" role="tab" aria-selected={tab === 'proxy'} aria-controls="toolspanel-subpanel" className={`tab${tab === 'proxy' ? ' active' : ''}`} onClick={() => setTab('proxy')}>
-          <span className="tab-ico"><UtilityIcon name="proxy" /></span> Proxy {proxyCount !== null && <span style={{ fontSize: 'var(--text-2xs)', opacity: 0.7, marginLeft: 4, lineHeight: 1, alignSelf: 'center' }}>{proxyCount}</span>}
+          <span className="tab-ico"><UtilityIcon name="proxy" /></span> PROXY {proxyCount !== null && <span style={{ fontSize: 'var(--text-2xs)', opacity: 0.7, marginLeft: 4, lineHeight: 1, alignSelf: 'center' }}>{proxyCount}</span>}
         </button>
       </div>
 

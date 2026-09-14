@@ -101,7 +101,15 @@ export function StatTile({ value, label, color = 'var(--text-primary)', valueSiz
       padding: 'var(--space-1-5) var(--space-2)',
       border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', ...style,
     }}>
-      <div style={{ fontSize: valueSize, fontWeight: 700, lineHeight: 'var(--leading-tight)', color, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
+      <div style={{ fontSize: valueSize, fontWeight: 700, lineHeight: 'var(--leading-tight)', color, fontVariantNumeric: 'tabular-nums',
+        // Consistent value-row height + vertical centering so tiles of mixed value size (a
+        // big count vs a shorter word like the "posture" tile) share one baseline in a row.
+        // The floor is the DEFAULT valueSize (--text-xl) line box; this keeps a row aligned as
+        // long as no tile overrides valueSize LARGER than --text-xl (current call sites use the
+        // default and --text-md). A larger override would still not clip (minHeight is a floor),
+        // it would just make that one tile taller — align a row of larger tiles by giving them
+        // all the same valueSize.
+        minHeight: 'calc(var(--text-xl) * var(--leading-tight))', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{value}</div>
       <div className="eyebrow" style={{ marginTop: 'var(--space-0-5)' }}>{label}</div>
     </div>
   );

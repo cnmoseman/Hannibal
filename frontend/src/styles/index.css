@@ -33,6 +33,17 @@
   --yellow: #ffd60a;
   --orange: #ff9f0a;   /* Apple system orange (dark) — warning/stale/paused states */
   --blue: #0a84ff;
+  /* Finding-severity scale — "Colorblind-Safe" (Okabe-Ito derived: five hues spaced by
+     lightness as well as hue, so they survive deuteranopia/protanopia). Dedicated tokens
+     so severity is decoupled from the generic --red/--orange semantics (KEV chips, danger
+     states). Single source of truth for HC is severity.ts; the CP dashboard mirrors these
+     values for HC<->CP parity. Verified against the Badge/StatTile color-mix formulas:
+     every reading surface AA+, filled Critical ~4:1 like --red. */
+  --sev-critical: #ea5f56;
+  --sev-high:     #f0902f;
+  --sev-medium:   #e0c24e;
+  --sev-low:      #34c39a;
+  --sev-info:     #56a8e6;
   /* Shape / elevation / motion tokens */
   --radius-xs: 4px;
   --radius-sm: 7px;
@@ -109,6 +120,13 @@
   --yellow: #a85800;
   --orange: #c2410c;   /* AA ~5.5:1 on light panel — distinct from the dark-amber --yellow */
   --blue: #0066cc;
+  /* Severity — Colorblind-Safe (light): text-safe darks so the RAW token is AA as ~10px text
+     (FindingsTriage group header) on the darker of the two grounds it can sit on, --bg-panel. */
+  --sev-critical: #cc1b28;
+  --sev-high:     #b45000;
+  --sev-medium:   #8a7000;
+  --sev-low:      #00795a;
+  --sev-info:     #0063a6;
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.06);
   --shadow: 0 6px 22px rgba(0,0,0,0.10);
   --shadow-lg: 0 20px 56px rgba(0,0,0,0.16);
@@ -132,6 +150,12 @@
   --yellow: #946400;
   --orange: #b5480f;         /* burnt terracotta — AA ~5.1:1 on parchment */
   --blue: #2b6ca3;
+  /* Severity — Colorblind-Safe (beige): deepened to hold AA as raw text on --bg-panel parchment. */
+  --sev-critical: #b3281c;
+  --sev-high:     #984a00;
+  --sev-medium:   #745f00;
+  --sev-low:      #0a6a4e;
+  --sev-info:     #1a5c8c;
   --shadow-sm: 0 1px 2px rgba(74,52,28,0.10);
   --shadow: 0 6px 22px rgba(74,52,28,0.14);
   --shadow-lg: 0 20px 56px rgba(74,52,28,0.20);

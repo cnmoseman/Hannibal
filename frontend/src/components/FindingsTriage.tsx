@@ -148,7 +148,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
   return (
     <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 'var(--space-4)', marginBottom: 'var(--space-4)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap', marginBottom: 'var(--space-2-5)' }}>
-        <div style={{ fontFamily: MONO, fontSize: 'var(--text-md)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+        <div style={{ fontFamily: 'var(--font-sans)', fontSize: 'var(--text-md)', fontWeight: 600, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
           FINDINGS <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>· Promote to reports</span>
         </div>
         <Button variant="primary" size="sm" disabled={busy} onClick={collect} style={{ minWidth: 140, marginLeft: 'auto' }}>

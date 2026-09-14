@@ -191,11 +191,11 @@ type CveBand = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'none';
 const CVE_BANDS: readonly string[] = ['critical', 'high', 'medium', 'low', 'info'];
 // Worst-first order (the distribution bar + worst-band colour + explorer sort all use it).
 const CVE_WORST_ORDER: CveBand[] = ['critical', 'high', 'medium', 'low', 'info', 'none'];
-// Band → the app's own severity-ish tokens (rebind with the active theme). 'none'/ungraded
-// stays muted so an un-scored set never masquerades as critical.
+// Band → colour. Delegates to the shared severityColor() so a CVE band reads the SAME
+// Command Ember hue as the equivalent finding severity everywhere else (single source of
+// truth). Only 'none'/ungraded stays muted, so an un-scored set never masquerades as critical.
 function bandColor(b: CveBand): string {
-  return b === 'critical' ? 'var(--red)' : b === 'high' ? 'var(--orange)'
-    : b === 'medium' ? 'var(--yellow)' : b === 'low' ? 'var(--green)' : 'var(--text-muted)';
+  return b === 'none' ? 'var(--text-muted)' : severityColor(b);
 }
 function bandFromCvss(c: number | null): CveBand {
   if (c == null) return 'none';
