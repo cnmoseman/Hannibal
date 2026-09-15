@@ -793,7 +793,7 @@ _PAGE = r"""<!doctype html>
   .cp-watermark{display:none;}
   /* (1) faint war-elephant watermark, bottom-right, behind content */
   body.cp-brand .cp-watermark{display:block;position:fixed;right:-4%;bottom:-8%;
-    width:min(74vh,780px);height:min(74vh,780px);background:var(--bronze);opacity:0.08;
+    width:min(112vh,1180px);height:min(112vh,1180px);background:var(--bronze);opacity:0.08;
     pointer-events:none;z-index:0;
     -webkit-mask:var(--cp-elephant) center/contain no-repeat;mask:var(--cp-elephant) center/contain no-repeat;}
   body.cp-brand main.wrap{position:relative;z-index:1;}
