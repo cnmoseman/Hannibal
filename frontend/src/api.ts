@@ -1769,7 +1769,9 @@ function currentReportTheme(): Record<string, string> {
     bg: g('--bg-black'), panel: g('--bg-panel'), surface: g('--bg-surface'),
     border: g('--border'), purple: g('--purple'), purple_bright: g('--purple-bright'),
     text: g('--text-primary'), muted: g('--text-muted'), green: g('--green'),
-    red: g('--red'), yellow: g('--yellow'), blue: g('--blue'),
+    red: g('--red'), orange: g('--orange'), yellow: g('--yellow'), blue: g('--blue'),
+    sev_critical: g('--sev-critical'), sev_high: g('--sev-high'), sev_medium: g('--sev-medium'),
+    sev_low: g('--sev-low'), sev_info: g('--sev-info'),
   };
 }
 

@@ -41,8 +41,8 @@ MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB — RoadRecon .db dumps run lar
 MAX_FILES = 50
 
 # Severity → theme color var + which severities lead the report (open by default).
-_SEV_VAR = {"critical": "--red", "high": "--yellow", "medium": "--blue",
-            "low": "--muted", "info": "--muted"}
+_SEV_VAR = {"critical": "--sev-critical", "high": "--sev-high", "medium": "--sev-medium",
+            "low": "--sev-low", "info": "--sev-info"}
 _SEV_ORDER = ["critical", "high", "medium", "low", "info"]
 _SEV_OPEN = {"critical", "high"}
 # Tags worth highlighting in red on the report (high-signal indicators). Any tag

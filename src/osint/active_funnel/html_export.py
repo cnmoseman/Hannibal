@@ -319,10 +319,10 @@ _TEMPLATE = """<!doctype html>
      grading cap, or the enrichment step wasn't run) is neutral+dashed, NOT red, so nothing
      un-assessed masquerades as critical. Severity classes (below) override this. */
   .cve .cvechip { background:rgba(154,144,130,.08); border:1px dashed var(--line); color:var(--mut); }
-  .cve .cvechip.sev-critical { background:rgba(217,83,79,.22); border:1px solid rgba(217,83,79,.6); color:#f0908c; }
-  .cve .cvechip.sev-high { background:rgba(210,120,58,.16); border:1px solid rgba(210,120,58,.48); color:#e08a4c; }
-  .cve .cvechip.sev-medium { background:rgba(214,162,74,.15); border:1px solid rgba(214,162,74,.42); color:var(--yel); }
-  .cve .cvechip.sev-low { background:rgba(154,144,130,.13); border:1px solid rgba(154,144,130,.38); color:var(--sub); }
+  .cve .cvechip.sev-critical { background:rgba(234,95,86,.22); border:1px solid rgba(234,95,86,.6); color:#ea5f56; }
+  .cve .cvechip.sev-high { background:rgba(240,144,47,.16); border:1px solid rgba(240,144,47,.48); color:#f0902f; }
+  .cve .cvechip.sev-medium { background:rgba(224,194,78,.15); border:1px solid rgba(224,194,78,.42); color:#e0c24e; }
+  .cve .cvechip.sev-low { background:rgba(52,195,154,.14); border:1px solid rgba(52,195,154,.4); color:#34c39a; }
   .cvechip .kev { margin-left:5px; font-size:8px; font-weight:700; letter-spacing:.05em;
     padding:0 3px; border-radius:2px; background:var(--red); color:#fff; vertical-align:1px; }
   .prio { min-width:78px; }
@@ -426,10 +426,10 @@ _TEMPLATE = """<!doctype html>
     </div>
     <p class="lead" style="margin:6px 0 4px">CVE severity, by CVSS base score. CVEs are listed <b>worst-first</b>; un-graded ones sit at the end — run <b>CVE severity</b> to grade them.</p>
     <div class="swrow">
-      <span><i class="sw" style="background:#f0908c"></i>critical &#8805;9</span>
-      <span><i class="sw" style="background:#e08a4c"></i>high &#8805;7</span>
-      <span><i class="sw" style="background:var(--yel)"></i>medium &#8805;4</span>
-      <span><i class="sw" style="background:var(--sub)"></i>low &lt;4</span>
+      <span><i class="sw" style="background:#ea5f56"></i>critical &#8805;9</span>
+      <span><i class="sw" style="background:#f0902f"></i>high &#8805;7</span>
+      <span><i class="sw" style="background:#e0c24e"></i>medium &#8805;4</span>
+      <span><i class="sw" style="background:#34c39a"></i>low &lt;4</span>
       <span><i class="sw" style="background:rgba(154,144,130,.15);border-style:dashed"></i>not graded</span>
       <span><b class="kev" style="margin:0">KEV</b>on CISA's Known-Exploited list</span>
     </div>

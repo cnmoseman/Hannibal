@@ -71,6 +71,11 @@ _DEFAULT_THEME = {
     "bg": "#0a0a0a", "panel": "#111111", "surface": "#1a1a1a", "border": "#2a2a2a",
     "purple": "#c08a3e", "purple_bright": "#e0b063", "text": "#f0f0f0", "muted": "#888888",
     "green": "#22c55e", "red": "#ef4444", "orange": "#ff9f0a", "yellow": "#eab308", "blue": "#3b82f6",
+    # Finding-severity scale ("Colorblind-Safe", dark values — matches the app --sev-* tokens).
+    # Listed here so the sanitizer's key allowlist admits forwarded sev values, and so the dark
+    # default fallback suits the dark default background.
+    "sev_critical": "#ea5f56", "sev_high": "#f0902f", "sev_medium": "#e0c24e",
+    "sev_low": "#34c39a", "sev_info": "#56a8e6",
 }
 
 # Theme values arrive from URL query params (attacker-controllable) and are spliced
@@ -108,6 +113,7 @@ def _report_root_css(theme: dict | None) -> str:
         # to hard-set it). Defined here so the full report works without that block.
         f"--purple-dim:color-mix(in srgb,{t['purple']} 72%,{t['muted']});"
         f"--green:{t['green']};--red:{t['red']};--orange:{t['orange']};--yellow:{t['yellow']};--blue:{t['blue']};"
+        f"--sev-critical:{t['sev_critical']};--sev-high:{t['sev_high']};--sev-medium:{t['sev_medium']};--sev-low:{t['sev_low']};--sev-info:{t['sev_info']};"
         "--mono:'IBM Plex Mono','Fira Code','Cascadia Code',Consolas,monospace;"
         "--sans:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;}"
     )
@@ -194,6 +200,7 @@ _REPORT_THEME_CSS = """
   --bg:#ffffff;--panel:#ffffff;--surface:#faf6ef;--border:#e6ddcd;
   --purple:#c08a3e;--purple-bright:#a9742f;--purple-dim:#8a5e22;--text:#1c1813;--muted:#7a6f5d;
   --green:#15803d;--red:#c0352f;--orange:#c2410c;--yellow:#b45309;--blue:#2563eb;
+  --sev-critical:#cc1b28;--sev-high:#b45000;--sev-medium:#8a7000;--sev-low:#00795a;--sev-info:#0063a6;
 }
 """
 
@@ -225,9 +232,9 @@ a.card:hover{border-color:var(--purple);transform:translateY(-1px)}
 .sevtile .n{font-family:var(--mono);font-size:15px;font-weight:600}
 .sevtile .l{font-size:10px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .sevtile.z{opacity:.35}
-.sevtile.crit .n{color:var(--red)}.sevtile.high .n{color:var(--orange)}
-.sevtile.med .n{color:var(--yellow)}
-.sevtile.low .n{color:var(--muted)}
+.sevtile.crit .n{color:var(--sev-critical)}.sevtile.high .n{color:var(--sev-high)}
+.sevtile.med .n{color:var(--sev-medium)}
+.sevtile.low .n{color:var(--sev-low)}
 .sevtile.kev .n{color:var(--red)}
 .sevtile.clean .n{color:var(--green)}
 .toc{position:fixed;top:70px;left:16px;width:214px;max-height:calc(100vh - 92px);overflow-y:auto;
@@ -245,9 +252,9 @@ a.card:hover{border-color:var(--purple);transform:translateY(-1px)}
 .toc a.active{color:var(--purple-bright);border-left-color:var(--purple);background:var(--surface)}
 .toc a .tc{margin-left:auto;font-size:9px;color:var(--muted)}
 .toc a .dot{width:6px;height:6px;border-radius:50%;flex:none;background:var(--border)}
-.toc a .dot.crit{background:var(--red)}.toc a .dot.high{background:var(--orange)}
-.toc a .dot.med{background:var(--yellow)}
-.toc a .dot.low{background:var(--muted)}
+.toc a .dot.crit{background:var(--sev-critical)}.toc a .dot.high{background:var(--sev-high)}
+.toc a .dot.med{background:var(--sev-medium)}
+.toc a .dot.low{background:var(--sev-low)}
 .toc-toggle{display:none}
 @media (max-width:1439px){
   .toc{display:none;top:56px;box-shadow:0 8px 30px rgba(0,0,0,.28)}
@@ -1632,8 +1639,8 @@ def _manual_dork_body(manual_findings: list[dict]) -> tuple[str, int]:
     return _table(["severity", "file / finding", "dork used", "link"], rows), len(entries)
 
 
-_SEV_COLOR = {"critical": "var(--red)", "high": "var(--orange)",
-              "medium": "var(--yellow)", "low": "var(--muted)"}
+_SEV_COLOR = {"critical": "var(--sev-critical)", "high": "var(--sev-high)",
+              "medium": "var(--sev-medium)", "low": "var(--sev-low)"}
 
 
 def _dork_verified_body(verified_findings: list[dict]) -> tuple[str, int]:
@@ -1682,14 +1689,14 @@ def rewrite_screenshot_urls(html_str: str, eng_id: str) -> str:
     return html_str.replace(f"/api/osint/screenshot/{eng_id}/", "screenshots/")
 
 
-_FIND_SEV_COLOR = {"critical": "var(--red)", "high": "var(--orange)", "medium": "var(--yellow)",
-                   "low": "var(--muted)", "info": "var(--muted)"}
+_FIND_SEV_COLOR = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
+                   "low": "var(--sev-low)", "info": "var(--sev-info)"}
 
 # Rating-badge colours with HARD fallbacks so the CVSS/severity chip renders identically in
 # the exec (bronze) and full (dark) reports, whichever CSS var set is in scope.
-_RATING_COLOR = {"critical": "var(--red, #d64550)", "high": "var(--orange, #e8843c)",
-                 "medium": "var(--yellow, #d6a642)", "low": "var(--muted, #888)",
-                 "info": "var(--muted, #888)"}
+_RATING_COLOR = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)",
+                 "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)",
+                 "info": "var(--sev-info, #0063a6)"}
 
 
 def _finding_cve_meta(f: dict) -> tuple[str, object, str]:
@@ -1839,8 +1846,8 @@ def _surus_section_html(engagement_id: str, items: list[dict] | None = None) -> 
     items = _surus_findings(engagement_id) if items is None else items
     if not items:
         return 0, ""
-    sev_color = {"critical": "var(--red)", "high": "var(--orange)", "medium": "var(--yellow)",
-                 "low": "var(--muted)", "info": "var(--muted)"}
+    sev_color = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
+                 "low": "var(--sev-low)", "info": "var(--sev-info)"}
     nuclei = [f for f in items if f.get("source") == "surus-nuclei"]
     cves = [f for f in items if f.get("source") == "surus-cve"]
     paths = [f for f in items if f.get("source") == "surus-path"]
@@ -2310,7 +2317,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         from src.scoring.persist import load_surface
         _surf = load_surface(eng.get("id", ""))
         if _surf["assets"]:
-            _bandcol = {"critical": "#c0392b", "high": "#e67e22", "medium": "#f1c40f", "low": "#7f8c8d"}
+            _bandcol = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)", "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)"}
             note = (f"<div class='dim' style='margin-bottom:6px'>Attack-surface score "
                     f"<b>{_surf['report_score']}</b>/100 (mean of the top-5 assets). Per-asset score = "
                     f"summed, capped Sensitivity + Exposure + Hygiene signals; top signals shown.</div>")
@@ -2332,7 +2339,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         from src.scoring.persist import load_ranking
         _ia = load_ranking(eng.get("id", ""))
         if _ia.get("targets"):
-            _tiercol = {"critical": "#c0392b", "high": "#e67e22", "medium": "#f1c40f", "low": "#7f8c8d"}
+            _tiercol = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)", "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)"}
             note = ("<div class='dim' style='margin-bottom:6px'>Ranked by what a red-team operator "
                     "should hit first for initial access (screenshot + recon evidence).</div>")
             if _ia.get("analysis_mode") == "metadata_only" and _ia.get("warning"):
@@ -2355,7 +2362,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # name; rows are ranked high-priority first so the juicy targets surface at the top.
     if subs:
         _PRANK = {"high": 0, "medium": 1, "low": 2}
-        _PCOL = {"high": "var(--yellow)", "medium": "var(--blue)", "low": "var(--muted)"}
+        _PCOL = {"high": "var(--sev-high)", "medium": "var(--sev-medium)", "low": "var(--sev-low)"}
         ordered = sorted(subs.items(), key=lambda kv: (_PRANK.get(infer_role(kv[0])[1], 1), kv[0]))
         srows = []
         for host, e in ordered:
@@ -2468,8 +2475,8 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
 
     # Nuclei findings (vulnerabilities / misconfigurations) — severity-coloured
     if a["nuclei"]:
-        sev_color = {"critical": "var(--red)", "high": "var(--orange)", "medium": "var(--yellow)",
-                     "low": "var(--muted)", "info": "var(--muted)"}
+        sev_color = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
+                     "low": "var(--sev-low)", "info": "var(--sev-info)"}
         sev_counts: dict[str, int] = {}
         for f in a["nuclei"]:
             sev_counts[f.get("severity", "info")] = sev_counts.get(f.get("severity", "info"), 0) + 1
@@ -2494,8 +2501,8 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         note = ("<div class='dim' style='margin-bottom:6px'>Real CVE lookup for the "
                 "fingerprinted product/version (NVD / Exploit-DB) — validate applicability.</div>")
         if REPORT_DEDUPE:
-            sev_color = {"critical": "var(--red)", "high": "var(--orange)", "medium": "var(--yellow)",
-                         "low": "var(--muted)", "info": "var(--muted)"}
+            sev_color = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
+                         "low": "var(--sev-low)", "info": "var(--sev-info)"}
             cve_body, cve_count = _cve_grouped_body(a["cves"], sev_color)
             body = note + cve_body
         else:
@@ -2721,7 +2728,9 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # AbuseIPDB reputation
     if a["abuseipdb"]:
         def _ab_color(score: int) -> str:
-            return "#c0392b" if score >= 50 else ("#e67e22" if score >= 25 else "#7f8c8d")
+            # Score-heat ramp (abuse 0-100), a separate scale from severity — use the
+            # generic theme tokens (matches the app's scoreColor), not the --sev-* set.
+            return "var(--red)" if score >= 50 else ("var(--orange)" if score >= 25 else "var(--muted)")
         body = "".join(
             "<div class='block srow'>"
             f"<h3 style='margin-top:0;color:{_ab_color(int(ab.get('abuse_score') or 0))}'>"
@@ -2741,11 +2750,11 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     if s3_buckets:
         def _perm_color(perms: list[str]) -> str:
             if "public-write" in perms or "full-control" in perms:
-                return "#c0392b"   # world-writable / full control → critical
+                return "var(--sev-critical, #cc1b28)"   # world-writable / full control → critical
             if "public-read" in perms:
-                return "#e67e22"   # world-readable → high
+                return "var(--sev-high, #b45000)"   # world-readable → high
             if "auth-read" in perms:
-                return "#f1c40f"   # any-AWS-account → medium
+                return "var(--sev-medium, #8a7000)"   # any-AWS-account → medium
             return "#7f8c8d"       # exists but locked down
         open_n = sum(1 for b in s3_buckets if b.get("open"))
         note = (f"<div class='dim' style='margin-bottom:6px'>Candidate buckets that exist. "
@@ -2771,7 +2780,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     ce_finds = [f for bundle in a["cloud_enum"] for f in (bundle.get("findings") or [])]
     if ce_finds:
         def _ce_color(f: dict) -> str:
-            return "#c0392b" if f.get("access") == "public" else "#7f8c8d"  # public→critical, else protected
+            return "var(--sev-critical, #cc1b28)" if f.get("access") == "public" else "#7f8c8d"  # public→critical, else protected
         open_n = sum(1 for f in ce_finds if f.get("access") == "public")
         note = (f"<div class='dim' style='margin-bottom:6px'>Cloud assets found by name across "
                 f"AWS, Azure &amp; GCP. <b style='color:var(--red)'>{open_n} are publicly accessible</b>. "
@@ -2985,8 +2994,8 @@ _SURUS_REPORT_CSS = """
 .sevtile .n{font-family:var(--mono);font-size:16px;font-weight:600}
 .sevtile .l{font-size:10px;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
 .sevtile.z{opacity:.32}
-.sevtile.crit .n{color:var(--red)}.sevtile.high .n{color:var(--orange)}
-.sevtile.med .n{color:var(--yellow)}.sevtile.low .n{color:var(--muted)}
+.sevtile.crit .n{color:var(--sev-critical)}.sevtile.high .n{color:var(--sev-high)}
+.sevtile.med .n{color:var(--sev-medium)}.sevtile.low .n{color:var(--sev-low)}
 .sevtile.clean .n{color:var(--green)}
 .rtoolbar{position:fixed;top:16px;right:20px;display:flex;gap:8px;z-index:5}
 .rtoolbar a{font-family:var(--mono);font-size:11px;cursor:pointer;padding:6px 12px;border-radius:5px;

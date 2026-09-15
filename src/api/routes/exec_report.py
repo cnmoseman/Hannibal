@@ -744,8 +744,8 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # distribution + posture band + the top items. Per-finding detail lives in the Full report.
     # (_promoted was already loaded above to feed the Executive Summary.)
     if _promoted:
-        _sevc = {"critical": "var(--red, #d64550)", "high": "#e8843c",
-                 "medium": "var(--yellow, #d6a642)", "low": "var(--text-muted, #888)"}
+        _sevc = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)",
+                 "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)"}
         roll = findings_store.severity_rollup(_promoted)
         c = roll["counts"]
         strip = "<div style='display:flex;gap:10px;margin:6px 0 12px'>" + "".join(
@@ -800,8 +800,8 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
         _active_prom = [f for f in _promoted if (f.get("source") or "").startswith("funnel")]
         if _active_prom:
             from src import findings_store as _fs
-            _sc = {"critical": "var(--red, #d64550)", "high": "#e8843c",
-                   "medium": "var(--yellow, #d6a642)", "low": "var(--text-muted, #888)"}
+            _sc = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)",
+                   "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)"}
             _ac = _fs.severity_rollup(_active_prom)["counts"]
             abody += "<div style='display:flex;gap:10px;margin:4px 0 12px'>" + "".join(
                 "<div style='flex:1;text-align:center;padding:8px;border:1px solid var(--border);border-radius:6px'>"
