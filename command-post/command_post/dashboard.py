@@ -2142,7 +2142,6 @@ async function loadAudit(){
 
 // -- box health (GET /v1/health, no engagement) + doctor runbook. Rendered inside the Settings
 //    "Health" sub-tab (not a top-nav tab); loadHealth() caches its payload for _TAB_TTL. --
-function copyText(t){ if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(t).catch(function(){}); }
 function _healthCls(st){
   const s=String(st||'').toLowerCase();
   if(s==='ok') return {c:'ok',col:'var(--green)',ic:_AICHECK};
@@ -2183,22 +2182,15 @@ function healthChecks(d){
     +`</section>`;
   }).join('');
 }
-function _healthCmdRow(cmd){
-  return `<div class="hlth-cmd-row" style="display:flex;gap:10px;align-items:flex-start;margin:8px 0;">`
-    +`<code class="mono hlth-cmd" style="flex:1;font-family:var(--font-mono);font-size:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:6px;padding:7px 10px;word-break:break-all;color:var(--text-primary);">${esc(cmd)}</code>`
-    +`<button class="ghost" style="background:transparent;color:var(--text-secondary);border:1px solid var(--border);border-radius:6px;padding:7px 12px;cursor:pointer;flex:none;" onclick="copyText(this.parentNode.querySelector('.hlth-cmd').textContent)">Copy</button></div>`;
-}
 function healthRunbook(rb){
   rb=rb||{};
-  const host=location.hostname||'<cp-host>';
-  const cmd=String(rb.command||'').split('<cp-host>').join(host);
-  const dcmd=String(rb.diagnose_command||'').split('<cp-host>').join(host);
   const note=String(rb.note||'');
-  let out='<section class="audit-op"><div class="audit-op-head"><span class="audit-op-id">Doctor runbook</span></div><div style="padding:12px 18px">';
-  if(cmd) out+='<div style="font-size:11.5px;color:var(--text-muted);margin-bottom:3px">Self-heal</div>'+_healthCmdRow(cmd);
-  if(dcmd) out+='<div style="font-size:11.5px;color:var(--text-muted);margin:12px 0 3px">Diagnose</div>'+_healthCmdRow(dcmd);
-  out+=`<div class="audit-op-note" style="border:0;padding:8px 0 0;color:var(--text-secondary)">${note?esc(note)+' &middot; ':''}Runs on the CP host &mdash; the app cannot self-heal (it holds no Docker socket by design).</div>`;
-  return out+'</div></section>';
+  const codeStyle='font-family:var(--font-mono);font-size:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:5px;padding:2px 6px;color:var(--text-primary);white-space:nowrap;';
+  return '<section class="audit-op"><div class="audit-op-head"><span class="audit-op-id">Doctor runbook</span></div>'
+    +'<div class="audit-op-note" style="border:0;padding:12px 18px;color:var(--text-secondary);line-height:1.65">'
+    +(note?esc(note)+' ':'')
+    +'To update and self-heal this Command Post, run <code style="'+codeStyle+'">scripts/cp-doctor.sh</code> on the box it runs on. It pulls the latest code, rebuilds, restarts, re-resolves nginx, and re-verifies. Add <code style="'+codeStyle+'">--check</code> to diagnose only, changing nothing. The app never runs this itself; it holds no Docker socket by design.'
+    +'</div></section>';
 }
 let _healthData=null,_healthAt=0;
 function _renderHealthBody(d){
