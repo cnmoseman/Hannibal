@@ -3108,6 +3108,140 @@ def create_app() -> FastAPI:
             },
         })
 
+    # ------------------------------------------------------------------ #
+    # Report deliverables (Tier-1) — reuse HC's EXACT vendored renderers.
+    #
+    # The builders live under report_engine/ (vendored HC modules + shims);
+    # importing ``report_engine`` puts its internal ``src`` package on
+    # sys.path so the builders' unmodified ``from src... import ...`` lines
+    # resolve. report_engine.adapter bridges the CP store onto the HC
+    # finding-row shape via a per-request contextvar binding.
+    #
+    # All routes are lead-gated, read-only, and never touch Chromium (no
+    # PDF on the CP request path — pdf_export is a 503 stub here). The
+    # synchronous HTML build is pushed to a threadpool so it never blocks
+    # the event loop; the contextvar binding is set before the await so
+    # anyio copies it into the worker thread.
+    #
+    # Route order matters: the literal /report/sections and the two
+    # /report/surus/* paths are declared BEFORE the /report/{engagement_id}
+    # catch-all so the path param never swallows them.
+    def _report_theme_params(params: dict) -> dict:
+        """Remaining query keys after the known controls are popped are theme
+        color overrides — passed straight to the builder, which sanitizes every
+        value through the vendored _SAFE_THEME_VALUE (rejects url()/@import/
+        expression()/javascript:/…). We do NOT pre-validate here; the builder is
+        the single sanitization chokepoint, byte-identical to HC."""
+        params.pop("_bust", None)   # AI-editor live-preview cache-buster; ignore
+        params.pop("format", None)  # server-side PDF — unsupported on CP
+        params.pop("fmt", None)
+        return params
+
+    @app.get("/report/sections")
+    async def report_sections(lead: str = Depends(require_lead)) -> JSONResponse:
+        """Section catalogues for the report pickers (data-independent). ``findings``
+        = the client Findings/Exec section list; ``groups`` = the Technical catalogue.
+        Declared before /report/{engagement_id} so the literal path wins."""
+        import report_engine  # noqa: F401 — side effect: src.* on sys.path
+        from src.api.routes.exec_report import exec_report_section_catalogue
+        from src.api.routes.report_full import report_section_catalogue
+        return JSONResponse({"findings": exec_report_section_catalogue(),
+                             "groups": report_section_catalogue()})
+
+    @app.get("/report/surus/status/{engagement_id}")
+    async def report_surus_status(engagement_id: str,
+                                  lead: str = Depends(require_lead)) -> JSONResponse:
+        """Whether a Surus (overt offensive) pass has produced anything for this
+        engagement — drives the Surus-report gating in the dashboard. True when a
+        finding from a surus-* source is present. Declared before the surus render
+        route so ``status`` is not swallowed by the path param."""
+        import report_engine  # noqa: F401
+        from report_engine import adapter
+
+        def _status() -> bool:
+            with adapter.report_context(store, engagement_id, True):
+                items = adapter.map_findings(store, engagement_id)
+            return any((f.get("source") or "") in adapter.SURUS_SOURCES for f in items)
+
+        has_run = await run_in_threadpool(_status)
+        return JSONResponse({"has_run": has_run})
+
+    @app.get("/report/surus/{engagement_id}", response_class=HTMLResponse)
+    async def report_surus(engagement_id: str, request: Request,
+                           lead: str = Depends(require_lead)) -> HTMLResponse:
+        """Standalone Surus deliverable — only the overt offensive pass's findings,
+        rendered by HC's exact _build_surus_report_html. Read-only, no Chromium."""
+        import report_engine  # noqa: F401
+        from report_engine import adapter
+        from src.api.routes.report_full import _build_surus_report_html
+        params = dict(request.query_params)
+        want_print = params.pop("print", "") in ("1", "true", "yes")
+        redact = params.pop("redact", "1") not in ("0", "false", "no")
+        theme = _report_theme_params(params)
+
+        def _render() -> str:
+            # Fetch + render together, entirely off the event loop (single --workers 1),
+            # mirroring the /v1/health convention. report_context binds the contextvar in
+            # this worker thread so the vendored shims resolve CP data.
+            if engagement_id not in store.list_engagements():
+                raise HTTPException(status_code=404, detail="Engagement not found")
+            eng = adapter.build_eng(engagement_id, store)
+            with adapter.report_context(store, engagement_id, redact):
+                return _build_surus_report_html(eng, theme=theme,
+                                                want_print=want_print, redact=redact)
+
+        page = await run_in_threadpool(_render)
+        return HTMLResponse(page)
+
+    @app.get("/report/{engagement_id}", response_class=HTMLResponse)
+    async def report_render(engagement_id: str, request: Request,
+                            lead: str = Depends(require_lead)) -> HTMLResponse:
+        """Technical (default) or Executive/Findings (``style=exec``) deliverable,
+        rendered by HC's exact builders. Query params carry the live dashboard theme
+        (sev_* + accent) so HC/CP palette parity holds; the builder sanitizes them.
+        Read-only, threadpooled, no Chromium (PDF unsupported on CP)."""
+        import report_engine  # noqa: F401
+        from report_engine import adapter
+        from src.api.routes.report_full import _build_report_html
+        from src.api.routes.exec_report import _build_exec_report_html
+        params = dict(request.query_params)
+        want_print = params.pop("print", "") in ("1", "true", "yes")
+        style = params.pop("style", "")
+        classification = params.pop("classification", "Confidential")
+        prepared_for = params.pop("prepared_for", "")
+        report_title = params.pop("title", "")
+        tz = params.pop("tz", "UTC")
+        hour = params.pop("hour", "24")
+        sections_param = params.pop("sections", "")
+        include = ({s for s in (x.strip() for x in sections_param.split(",")) if s}
+                   if sections_param else None)
+        # Redact secrets before export (default ON). Popped BEFORE theme=params so it
+        # is never mistaken for a theme color key. Only 0/false/no opts out to raw.
+        redact = params.pop("redact", "1") not in ("0", "false", "no")
+        theme = _report_theme_params(params)
+
+        def _render() -> str:
+            # Gather CP data AND render together, entirely off the event loop (single
+            # --workers 1), mirroring the /v1/health convention. report_context binds the
+            # contextvar in this worker thread so the vendored shims resolve CP data.
+            if engagement_id not in store.list_engagements():
+                raise HTTPException(status_code=404, detail="Engagement not found")
+            eng = adapter.build_eng(engagement_id, store)
+            with adapter.report_context(store, engagement_id, redact):
+                findings = adapter.map_findings(store, engagement_id)
+                if style in ("exec", "executive"):
+                    return _build_exec_report_html(
+                        eng, [], findings, theme=theme, want_print=want_print,
+                        classification=classification, prepared_for=prepared_for,
+                        report_title=report_title, overrides={}, include=include, redact=redact)
+                commands = adapter.build_commands(store, engagement_id)
+                return _build_report_html(
+                    eng, [], findings, commands=commands, theme=theme,
+                    want_print=want_print, tz=tz, hour=hour, include=include, redact=redact)
+
+        page = await run_in_threadpool(_render)
+        return HTMLResponse(page)
+
     return app
 
 

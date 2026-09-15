@@ -448,6 +448,35 @@ _PAGE = r"""<!doctype html>
   .opact{display:flex;gap:6px;flex-wrap:wrap;align-items:center;}
   .opact input{width:130px;}
   .opempty{color:var(--text-muted);padding:16px 8px;}
+  /* Report tab */
+  .rep-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start;}
+  .rep-card{display:flex;flex-direction:column;gap:12px;}
+  .rep-card h2{margin:0;}
+  .rep-desc{font-size:12.5px;color:var(--text-secondary);line-height:1.6;}
+  .rep-sec-head{display:flex;justify-content:space-between;align-items:center;font-size:11px;
+    text-transform:uppercase;letter-spacing:0.06em;color:var(--text-muted);font-weight:600;}
+  .rep-dim{color:var(--text-muted);font-weight:500;letter-spacing:0;text-transform:none;}
+  .rep-allbtn{background:transparent;color:var(--text-secondary);border:1px solid var(--border);
+    border-radius:6px;padding:4px 10px;font-size:11px;cursor:pointer;font-family:var(--font-sans);text-transform:none;letter-spacing:0;}
+  .rep-allbtn:hover{border-color:var(--accent-text);color:var(--accent-text);}
+  .rep-secgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:5px 12px;
+    max-height:230px;overflow:auto;background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:10px 12px;}
+  .rep-secitem{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);cursor:pointer;min-width:0;}
+  .rep-secitem span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .rep-secitem input{accent-color:var(--bronze);flex:none;}
+  .rep-field{display:flex;flex-direction:column;gap:4px;font-size:11px;text-transform:uppercase;
+    letter-spacing:0.06em;color:var(--text-muted);}
+  .rep-field input,.rep-field select{background:var(--bg-surface);border:1px solid var(--border);border-radius:7px;
+    color:var(--text-primary);font-family:var(--font-sans);font-size:13px;padding:7px 9px;text-transform:none;letter-spacing:0;}
+  .rep-field input:focus,.rep-field select:focus{outline:none;border-color:var(--accent-text);}
+  .rep-toggle{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;}
+  .rep-toggle input{accent-color:var(--bronze);margin-top:2px;flex:none;}
+  .rep-toggle em{display:block;font-style:normal;font-size:11px;color:var(--text-muted);margin-top:1px;}
+  .rep-open{margin-top:auto;background:var(--bronze);color:#161618;border:0;border-radius:8px;font-weight:600;
+    font-size:13px;padding:10px 14px;cursor:pointer;font-family:var(--font-sans);}
+  .rep-open:hover{background:var(--bronze-bright);}
+  .rep-open:disabled{opacity:0.45;cursor:default;background:var(--bg-surface);color:var(--text-muted);border:1px solid var(--border);}
+  .rep-hint{font-size:11px;color:var(--text-muted);font-family:var(--font-mono);}
   /* Audit tab */
   .audit-head{margin:2px 0 18px;}
   .audit-head h2{font-size:15px;color:var(--text-primary);margin:0 0 5px;font-weight:600;letter-spacing:-0.01em;}
@@ -844,6 +873,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/></g><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/><path d="M7.5 20.5h9M8.6 20.5 9.1 17.5h5.8l.5 3"/></svg></span>Audit</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M8.5 6.5h7v6h-7Z"/></g><path d="M12 21V4"/><path d="M12 4 10.9 6h2.2Z"/><path d="M8 6.5h8"/><path d="M8.5 6.5v6h7v-6"/><path d="M10 9h4M10 11h3"/><path d="M8.5 12.5 9.5 14M15.5 12.5 14.5 14M12 12.5V14"/></svg></span>Operators</button>
       <button class="tab" id="tab-health" role="tab" aria-selected="false" onclick="showTab('health')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/></g><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/><path d="M3.5 13h4l1.5-2.8 2.2 5 1.6-3.1 1 1.4h4.2"/></svg></span>Health</button>
+      <button class="tab" id="tab-report" role="tab" aria-selected="false" onclick="showTab('report')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M6.5 3.5H13l4.5 4.5V19.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></g><path d="M6.5 3.5H13l4.5 4.5V19.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M13 3.5V8.5h4.5"/><path d="M9 12.5h6M9 15h6M9 17.5h3.5"/></svg></span>Report</button>
     </nav>
     <div id="picker" class="eng-picker" style="display:none">
       <button type="button" id="picker-btn" class="eng-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Switch active engagement" onclick="togglePicker()">
@@ -888,12 +918,6 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <tbody id="asset_rows"><tr><td colspan="7" class="opempty">Loading&hellip;</td></tr></tbody>
       </table>
     </section>
-  </div>
-  <div id="asset_modal" class="modal-ov" hidden onclick="if(event.target===this)closeAssetDetail()">
-    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="am_title">
-      <button class="modal-x" onclick="closeAssetDetail()" aria-label="Close">&times;</button>
-      <div id="asset_modal_body"></div>
-    </div>
   </div>
   <div id="operators" hidden>
     <div id="operators_empty" class="empty" hidden></div>
@@ -963,7 +987,52 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <div id="health_msg" class="opmsg"></div>
     <div id="health_body"><div class="opempty">Loading&hellip;</div></div>
   </div>
+  <div id="report" hidden>
+    <div class="audit-head">
+      <h2>Report Deliverables</h2>
+      <p class="audit-sub">Client-facing and internal reports for the selected engagement, rendered by Hannibal&rsquo;s own report engine. Each opens in a new tab &mdash; use the browser to Save as PDF. Reports follow this dashboard&rsquo;s live palette.</p>
+    </div>
+    <div id="report_msg" class="opmsg"></div>
+    <div id="report_body" class="rep-grid">
+      <!-- Findings Report — the client deliverable. Pick sections, set cover details, open. -->
+      <div class="panel rep-card">
+        <h2>Findings Report</h2>
+        <div class="rep-desc">The client deliverable. Choose the sections to include (all selected = the full report), set the cover details, then open it.</div>
+        <div class="rep-sec-head"><span>Sections <span id="rep_sel_count" class="rep-dim"></span></span>
+          <button type="button" class="ghost rep-allbtn" id="rep_toggle_all" onclick="repToggleAll()">Select all</button></div>
+        <div id="rep_sections" class="rep-secgrid"><div class="opempty">Loading&hellip;</div></div>
+        <label class="rep-field"><span>Report title</span><input id="rep_title" type="text" placeholder="defaults to the engagement name"></label>
+        <label class="rep-field"><span>Classification</span><select id="rep_class"><option>Confidential</option><option>Internal</option><option>Public</option><option>Secret</option></select></label>
+        <label class="rep-field"><span>Prepared for</span><input id="rep_prepared" type="text" placeholder="client / recipient"></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_findings_redact" checked><span>Redact secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <button type="button" class="rep-open" onclick="openReport('exec')">Open Findings Report</button>
+      </div>
+      <!-- Technical Report — the full internal deliverable. -->
+      <div class="panel rep-card">
+        <h2>Technical Report</h2>
+        <div class="rep-desc">The complete internal report: header, promoted findings, commands run, and per-asset detail.</div>
+        <label class="rep-toggle"><input type="checkbox" id="rep_tech_redact" checked><span>Redact secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <button type="button" class="rep-open" onclick="openReport('')">Open Technical Report</button>
+      </div>
+      <!-- Surus Report — standalone, only the loud offensive-scan findings; unlocks once a Surus pass has run. -->
+      <div class="panel rep-card">
+        <h2>Surus Report</h2>
+        <div class="rep-desc">A focused report scoped to the <strong>Surus</strong> offensive pass only: web vulnerabilities (Nuclei), correlated CVEs, and exposed paths.</div>
+        <label class="rep-toggle"><input type="checkbox" id="rep_surus_redact" checked><span>Redact secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <button type="button" class="rep-open" id="rep_surus_btn" disabled onclick="openSurus()">Open Surus Report</button>
+        <span id="rep_surus_hint" class="rep-hint">Run Surus first: this report unlocks once a Surus pass has run.</span>
+      </div>
+    </div>
+  </div>
 </main>
+<!-- Asset codex modal: a BODY-level sibling of <header> (not inside <main>), so its z-index:50 wins
+     over the header's stacking context instead of being trapped under it (main.wrap is z-index:1). -->
+<div id="asset_modal" class="modal-ov" hidden onclick="if(event.target===this)closeAssetDetail()">
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="am_title">
+    <button class="modal-x" onclick="closeAssetDetail()" aria-label="Close">&times;</button>
+    <div id="asset_modal_body"></div>
+  </div>
+</div>
 <div id="cp_settings" class="modal-ov" hidden onclick="if(event.target===this)closeSettings()">
   <div class="modal-card settings-card" role="dialog" aria-modal="true">
     <button class="modal-x" onclick="closeSettings()" aria-label="Close">&times;</button>
@@ -1303,7 +1372,7 @@ async function refresh(){
   }catch(e){if(seq===SEQ){document.getElementById('livetext').textContent='Offline';var _lv=document.querySelector('.live');if(_lv){_lv.classList.add('off');_lv.classList.remove('paused');}}}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
-const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',health:'health'};
+const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',health:'health',report:'report'};
 let TAB='overview';
 // Per-tab record of {engagement, time} of the last on-demand load, so switching back
 // within _TAB_TTL skips the network round-trip (over the SSH tunnel to the box) and shows
@@ -1324,7 +1393,7 @@ function showTab(name){
   }
   // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
-  const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit') && ENGS.length>=1;
+  const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit'||name==='report') && ENGS.length>=1;
   pk.style.display=pkShow?'':'none';
   if(!pkShow) closePicker();
   // Instant switch: skip the reload while this tab's data is still fresh. Global tabs
@@ -1336,6 +1405,7 @@ function showTab(name){
   else if(name==='coverage'){ loadCoverage(); }
   else if(name==='audit'){ loadAudit(); }
   else if(name==='health'){ loadHealth(); }   // GLOBAL box health -- not engagement-scoped; no ENG required
+  else if(name==='report'){ loadReport(); }   // engagement-scoped deliverables (sections catalogue + surus gate)
   else return;   // overview refreshes via the 8s poll — nothing to fetch on switch
   _tabLoaded[name]={eng:_k,ts:Date.now()};
 }
@@ -1354,6 +1424,7 @@ async function refreshActive(){
     else if(TAB==='coverage'){ await loadCoverage(); }
     else if(TAB==='audit'){ await loadAudit(); }
     else if(TAB==='health'){ await loadHealth(); }   // GLOBAL box health -- reload it too, else Refresh silently no-ops on the Health tab
+    else if(TAB==='report'){ await loadReport(); }   // re-fetch the sections catalogue + re-poll the Surus gate for the current engagement
     // Mark the just-loaded tab fresh so a quick switch-away-and-back skips a redundant refetch.
     // Only stamp a tab we actually reloaded: global tabs key on '*'; engagement tabs need an ENG.
     const _k=_tabEngKey(TAB); if(_k) _tabLoaded[TAB]={eng:_k,ts:Date.now()};
@@ -2129,6 +2200,103 @@ async function loadHealth(){
   }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load health</div>'+esc(e.message)+'</div>';}
 }
 
+// -- report tab: per-engagement deliverables. Reuses HC's exact renderers via the
+//    lead-gated /report/* routes; each report opens in a new tab. State is held in
+//    the DOM (checkboxes / inputs), so there's nothing to persist. --
+let _repSections=[];   // [{id,label}] Findings-report section catalogue (data-independent)
+// Mirror HC's currentReportTheme(): read this dashboard's live CSS vars and forward them as
+// the report theme so HC/CP palette parity holds (esp. the --sev-* Colorblind-Safe scale +
+// the bronze accent). The builder re-validates every value through _SAFE_THEME_VALUE, so a
+// junk/injected var can never reach the report CSS.
+function currentReportTheme(){
+  const cs=getComputedStyle(document.documentElement);
+  const g=v=>cs.getPropertyValue(v).trim();
+  const map={bg:'--bg-black',panel:'--bg-panel',surface:'--bg-surface',border:'--border',
+    purple:'--bronze',purple_bright:'--bronze-bright',text:'--text-primary',muted:'--text-muted',
+    green:'--green',red:'--red',orange:'--orange',yellow:'--yellow',blue:'--blue',
+    sev_critical:'--sev-critical',sev_high:'--sev-high',sev_medium:'--sev-medium',
+    sev_low:'--sev-low',sev_info:'--sev-info'};
+  const out={};
+  for(const k in map){ const val=g(map[k]); if(val) out[k]=val; }
+  return out;
+}
+function _repSelected(){
+  return _repSections.filter(s=>{const c=document.getElementById('repsec_'+s.id);return c&&c.checked;});
+}
+function _repSyncCount(){
+  const sel=_repSelected().length, tot=_repSections.length;
+  const c=document.getElementById('rep_sel_count'); if(c) c.textContent='· '+sel+'/'+tot;
+  const b=document.getElementById('rep_toggle_all'); if(b) b.textContent=(sel===tot&&tot>0)?'Clear all':'Select all';
+}
+function repToggleAll(){
+  const on=_repSelected().length!==_repSections.length;   // if not all on -> select all; else clear
+  _repSections.forEach(s=>{const c=document.getElementById('repsec_'+s.id);if(c)c.checked=on;});
+  _repSyncCount();
+}
+function _repParams(redact){
+  // Base params: live theme + redact flag. Only 0/false/no opts out server-side; we send an
+  // explicit 0 when the toggle is off so the default-ON never masks an intentional raw export.
+  const p=currentReportTheme();
+  p.redact = redact ? '1' : '0';
+  return new URLSearchParams(p);
+}
+function openReport(style){
+  if(!ENG){ const m=document.getElementById('report_msg'); if(m){m.className='opmsg err';m.textContent='Select an engagement first.';} return; }
+  if(style==='exec'){
+    const redact=document.getElementById('rep_findings_redact').checked;
+    const p=_repParams(redact);
+    p.set('style','exec');
+    const title=(document.getElementById('rep_title').value||'').trim();
+    const prep=(document.getElementById('rep_prepared').value||'').trim();
+    const cls=document.getElementById('rep_class').value||'Confidential';
+    if(title) p.set('title',title);
+    if(prep) p.set('prepared_for',prep);
+    p.set('classification',cls);
+    // Section picker: empty/absent = all sections. Only send when a strict subset is chosen.
+    const sel=_repSelected();
+    if(sel.length && sel.length!==_repSections.length) p.set('sections',sel.map(s=>s.id).join(','));
+    window.open('/report/'+encodeURIComponent(ENG)+'?'+p.toString(),'_blank');
+  }else{
+    const redact=document.getElementById('rep_tech_redact').checked;
+    window.open('/report/'+encodeURIComponent(ENG)+'?'+_repParams(redact).toString(),'_blank');
+  }
+}
+function openSurus(){
+  if(!ENG) return;
+  const redact=document.getElementById('rep_surus_redact').checked;
+  window.open('/report/surus/'+encodeURIComponent(ENG)+'?'+_repParams(redact).toString(),'_blank');
+}
+async function loadReport(){
+  const msg=document.getElementById('report_msg'); msg.className='opmsg'; msg.textContent='';
+  const grid=document.getElementById('rep_sections');
+  if(!ENG){ if(grid) grid.innerHTML='<div class="opempty">'+NOENG_INNER+'</div>'; return; }
+  // 1. Section catalogue (data-independent; fetch once, then reuse).
+  try{
+    if(!_repSections.length){
+      const d=await opApi('GET','/report/sections');
+      _repSections=(d&&d.findings)||[];
+    }
+    // Render the section checklist ONCE — it is state held in the DOM. Re-rendering on
+    // every loadReport() (Refresh, or a tab-return after the TTL) would reset every box to
+    // checked and silently discard the lead's deselection. Only (re)build when it has not
+    // been populated yet (first load, or a prior fetch failure left it without checkboxes).
+    if(grid && !grid.querySelector('input[type=checkbox]')){
+      grid.innerHTML = _repSections.length
+        ? _repSections.map(s=>`<label class="rep-secitem"><input type="checkbox" id="repsec_${esc(s.id)}" checked onchange="_repSyncCount()"><span>${esc(s.label||s.id)}</span></label>`).join('')
+        : '<div class="opempty">No sections.</div>';
+    }
+    _repSyncCount();
+  }catch(e){ msg.className='opmsg err'; msg.textContent=e.message; }
+  // 2. Surus gate: enable its button only once a Surus pass has produced findings.
+  const btn=document.getElementById('rep_surus_btn'), hint=document.getElementById('rep_surus_hint');
+  try{
+    const s=await opApi('GET','/report/surus/status/'+encodeURIComponent(ENG));
+    const has=!!(s&&s.has_run);
+    if(btn) btn.disabled=!has;
+    if(hint) hint.textContent = has ? 'opens in a new tab · Save as PDF' : 'Run Surus first: this report unlocks once a Surus pass has run.';
+  }catch(e){ if(btn) btn.disabled=true; }
+}
+
 function renderCovBoard(m){
   const cov=m.coverage||{},byOp=cov.by_operator||[],gaps=cov.unassigned_priority||[];
   const ca=cov.assigned_assets||0,ta=cov.total_assets||0,pct=ta?Math.round(ca/ta*100):0;
@@ -2457,9 +2625,10 @@ setInterval(async()=>{try{if(!ENG)await loadEngagements();}catch(e){}await refre
 // Greek-cipher the chrome tab labels so they match the wordmark (aria-label keeps them readable to AT).
 if(document.body.classList.contains('cp-brand')){
   document.querySelectorAll('.tabs .tab').forEach(function(t){
+    var ico=t.querySelector('.tab-ico');   // preserve the duotone icon span — GK() below only reskins the label text
     var lbl=t.textContent.trim();
     if(!t.getAttribute('aria-label'))t.setAttribute('aria-label',lbl);
-    t.innerHTML=GK(lbl);
+    t.innerHTML=(ico?ico.outerHTML:'')+GK(lbl);
   });
 }
 /* Random glitch burst on the COMMΔΠD POST wordmark — mirrors the HC banner logo: a 430ms
