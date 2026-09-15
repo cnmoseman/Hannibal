@@ -740,12 +740,21 @@ _PAGE = r"""<!doctype html>
     font-size:10px;padding:1px 7px;border-radius:5px;cursor:pointer;}
   .arch-toggle.on{color:var(--accent-text);border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
     background:var(--bronze-bg);}
-  .settings-card{max-width:520px;}
-  /* Sans (not mono) so the greekified title renders with even glyph widths — IBM Plex
-     Mono's Greek (e.g. narrow Ι, wide Π) is not monospaced, which made "SETTΙΠGS" look uneven. */
-  .settings-card>h2{font-family:var(--font-sans);font-size:16px;letter-spacing:0.06em;
-    color:var(--accent-text);margin:0 0 16px;font-weight:600;padding-bottom:12px;
-    border-bottom:1px solid color-mix(in srgb,var(--bronze) 32%,transparent);}
+  /* Full-screen Settings view (mimics HC SettingsPanel): a title row, a horizontal sub-tab
+     bar, and a scrolling content pane. Reuses the .tab/.tab-ico chrome for the sub-tabs. */
+  .settings-ov{position:fixed;inset:0;z-index:60;background:var(--bg-black);display:flex;flex-direction:column;}
+  .settings-ov[hidden]{display:none;}
+  .settings-panel{flex:1;min-height:0;width:100%;max-width:1000px;margin:0 auto;
+    display:flex;flex-direction:column;padding:22px 24px 0;}
+  .settings-top{display:flex;align-items:center;gap:12px;flex-shrink:0;margin-bottom:14px;}
+  .settings-top h2{font-family:var(--font-sans);font-size:18px;letter-spacing:0.06em;
+    color:var(--text-primary);margin:0;font-weight:600;}
+  .settings-top .modal-x{position:static;margin-left:auto;}
+  .stabs{display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0;
+    border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:20px;}
+  .settings-content{flex:1;min-height:0;overflow-y:auto;padding-bottom:36px;}
+  .settings-content .sgroup{max-width:760px;}
+  @media(max-width:640px){.settings-panel{padding:16px 12px 0;}}
   .sgroup{margin-bottom:18px;}
   .sgroup-h{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
     font-weight:600;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);}
@@ -787,7 +796,7 @@ _PAGE = r"""<!doctype html>
   .acct-msg.err{color:var(--danger,#c0392b);}
   .notif-main{font-weight:500;color:var(--text-primary);}
   .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
-  @media(max-width:560px){.settings-card{margin:10px;max-width:none;}.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
+  @media(max-width:560px){.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
   /* ===== CP BRANDING LAYER — ideas 1/3/4/5/7. Gated by body.cp-brand (dashboard.CP_BRAND).
      Inert without that class; remove this block + the splash/watermark DOM + brand_assets.py to fully revert. ===== */
   .cp-watermark{display:none;}
@@ -878,7 +887,6 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <button class="tab" id="tab-coverage" role="tab" aria-selected="false" onclick="showTab('coverage')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="12" r="1.6"/></g><circle cx="12" cy="12" r="8.4"/><circle cx="12" cy="12" r="1.6"/><path d="M12 3.6v4.8M12 15.6v4.8M3.6 12h4.8M15.6 12h4.8M6.1 6.1 9.5 9.5M14.5 14.5 17.9 17.9M17.9 6.1 14.5 9.5M9.5 14.5 6.1 17.9"/></svg></span>Coverage</button>
       <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/></g><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/><path d="M7.5 20.5h9M8.6 20.5 9.1 17.5h5.8l.5 3"/></svg></span>Audit</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M8.5 6.5h7v6h-7Z"/></g><path d="M12 21V4"/><path d="M12 4 10.9 6h2.2Z"/><path d="M8 6.5h8"/><path d="M8.5 6.5v6h7v-6"/><path d="M10 9h4M10 11h3"/><path d="M8.5 12.5 9.5 14M15.5 12.5 14.5 14M12 12.5V14"/></svg></span>Operators</button>
-      <button class="tab" id="tab-health" role="tab" aria-selected="false" onclick="showTab('health')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/></g><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/><path d="M3.5 13h4l1.5-2.8 2.2 5 1.6-3.1 1 1.4h4.2"/></svg></span>Health</button>
       <button class="tab" id="tab-report" role="tab" aria-selected="false" onclick="showTab('report')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M7.2 4.8C4.3 9 4.5 16 8.5 20H15.5C19.5 16 19.7 9 16.8 4.8 14.6 6 9.4 6 7.2 4.8Z"/></g><path d="M8.5 20C4.5 16 4.3 9 7.2 4.8"/><path d="M15.5 20C19.5 16 19.7 9 16.8 4.8"/><path d="M7.2 4.8C9.4 6 14.6 6 16.8 4.8"/><path d="M8.5 20H15.5"/><path d="M9.6 18.4 10 6.6M12 18.4 12 6.1M14.4 18.4 14 6.6"/></svg></span>Report</button>
     </nav>
     <div id="picker" class="eng-picker" style="display:none">
@@ -985,14 +993,6 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <div id="audit_msg" class="opmsg"></div>
     <div id="audit_body"><div class="opempty">Loading&hellip;</div></div>
   </div>
-  <div id="health" hidden>
-    <div class="audit-head">
-      <h2>App Health</h2>
-      <p class="audit-sub">Live status of this Command Post box &mdash; database, config, encryption, audit chain, mirror, notifier, and CA bundle &mdash; with the doctor runbook to self-heal on the host.</p>
-    </div>
-    <div id="health_msg" class="opmsg"></div>
-    <div id="health_body"><div class="opempty">Loading&hellip;</div></div>
-  </div>
   <div id="report" hidden>
     <div class="audit-head">
       <h2>Report Deliverables</h2>
@@ -1040,11 +1040,14 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <div id="asset_modal_body"></div>
   </div>
 </div>
-<div id="cp_settings" class="modal-ov" hidden onclick="if(event.target===this)closeSettings()">
-  <div class="modal-card settings-card" role="dialog" aria-modal="true">
-    <button class="modal-x" onclick="closeSettings()" aria-label="Close">&times;</button>
-    <h2 id="settings_title"></h2>
-    <div id="settings_body"></div>
+<div id="cp_settings" class="settings-ov" hidden onclick="if(event.target===this)closeSettings()">
+  <div class="settings-panel" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="settings-top">
+      <h2 id="settings_title"></h2>
+      <button class="modal-x" onclick="closeSettings()" aria-label="Close settings">&times;</button>
+    </div>
+    <div id="settings_subtabs" class="stabs" role="tablist" aria-label="Settings sections"></div>
+    <div id="settings_body" class="settings-content"></div>
   </div>
 </div>
 <footer class="foot">Refreshes Every 8 Seconds</footer>
@@ -1379,7 +1382,7 @@ async function refresh(){
   }catch(e){if(seq===SEQ){document.getElementById('livetext').textContent='Offline';var _lv=document.querySelector('.live');if(_lv){_lv.classList.add('off');_lv.classList.remove('paused');}}}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
-const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',health:'health',report:'report'};
+const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',report:'report'};
 let TAB='overview';
 // Per-tab record of {engagement, time} of the last on-demand load, so switching back
 // within _TAB_TTL skips the network round-trip (over the SSH tunnel to the box) and shows
@@ -1388,7 +1391,8 @@ let TAB='overview';
 let _tabLoaded={}, _TAB_TTL=15000;
 // Tabs whose data is box-GLOBAL, not engagement-scoped. Their freshness cache must be
 // keyed by a constant (not ENG) so switching engagement doesn't needlessly re-fetch them.
-const _GLOBAL_TABS={health:1};
+// (Health moved into the Settings view, so no main tab is global right now.)
+const _GLOBAL_TABS={};
 function _tabEngKey(name){ return _GLOBAL_TABS[name] ? '*' : ENG; }
 function showTab(name){
   TAB=name;
@@ -1403,15 +1407,15 @@ function showTab(name){
   const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit'||name==='report') && ENGS.length>=1;
   pk.style.display=pkShow?'':'none';
   if(!pkShow) closePicker();
-  // Instant switch: skip the reload while this tab's data is still fresh. Global tabs
-  // (health) key their freshness on '*' so an engagement switch never invalidates them.
+  // Instant switch: skip the reload while this tab's data is still fresh. A box-GLOBAL tab (if
+  // any is ever added to _GLOBAL_TABS) keys its freshness on '*' so an engagement switch never
+  // invalidates it; there are none right now (box health moved into the Settings overlay).
   const _k=_tabEngKey(name), t=_tabLoaded[name];
   if(t && t.eng===_k && (Date.now()-t.ts)<_TAB_TTL) return;
   if(name==='operators'){ loadOperators(); loadAssignments(); loadSyncMode(); }
   else if(name==='assets'){ loadAssets(); }
   else if(name==='coverage'){ loadCoverage(); }
   else if(name==='audit'){ loadAudit(); }
-  else if(name==='health'){ loadHealth(); }   // GLOBAL box health -- not engagement-scoped; no ENG required
   else if(name==='report'){ loadReport(); }   // engagement-scoped deliverables (sections catalogue + surus gate)
   else return;   // overview refreshes via the 8s poll — nothing to fetch on switch
   _tabLoaded[name]={eng:_k,ts:Date.now()};
@@ -1424,13 +1428,14 @@ async function refreshActive(){
   const btn=document.getElementById('refresh-btn');
   if(btn){btn.disabled=true;btn.classList.add('spin');}
   try{
+    // Note: box health lives in the Settings overlay (its own in-panel Refresh button), so the
+    // header Refresh here only ever reloads the active engagement tab behind that overlay.
     if(!ENG) await loadEngagements();
     if(TAB==='overview'){ await refresh(); }
     else if(TAB==='assets'){ await loadAssets(); }
     else if(TAB==='operators'){ await loadOperators(); await loadAssignments(); await loadSyncMode(); }
     else if(TAB==='coverage'){ await loadCoverage(); }
     else if(TAB==='audit'){ await loadAudit(); }
-    else if(TAB==='health'){ await loadHealth(); }   // GLOBAL box health -- reload it too, else Refresh silently no-ops on the Health tab
     else if(TAB==='report'){ await loadReport(); }   // re-fetch the sections catalogue + re-poll the Surus gate for the current engagement
     // Mark the just-loaded tab fresh so a quick switch-away-and-back skips a redundant refetch.
     // Only stamp a tab we actually reloaded: global tabs key on '*'; engagement tabs need an ENG.
@@ -2140,7 +2145,8 @@ async function loadAudit(){
   }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load the audit log</div>'+esc(e.message)+'</div>';if(ah)ah.style.display='none';}
 }
 
-// -- health tab: GLOBAL box health from GET /v1/health (no engagement) + doctor runbook --
+// -- box health (GET /v1/health, no engagement) + doctor runbook. Rendered inside the Settings
+//    "Health" sub-tab (not a top-nav tab); loadHealth() caches its payload for _TAB_TTL. --
 function copyText(t){ if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(t).catch(function(){}); }
 function _healthCls(st){
   const s=String(st||'').toLowerCase();
@@ -2199,12 +2205,28 @@ function healthRunbook(rb){
   out+=`<div class="audit-op-note" style="border:0;padding:8px 0 0;color:var(--text-secondary)">${note?esc(note)+' &middot; ':''}Runs on the CP host &mdash; the app cannot self-heal (it holds no Docker socket by design).</div>`;
   return out+'</div></section>';
 }
-async function loadHealth(){
-  const el=document.getElementById('health_body'), msg=document.getElementById('health_msg'); msg.className='opmsg'; msg.textContent='';
+let _healthData=null,_healthAt=0;
+function _renderHealthBody(d){
+  const el=document.getElementById('health_body'); if(!el) return;
+  el.innerHTML=healthSummary(d)+healthChecks(d)+healthRunbook(d.runbook);
+}
+async function loadHealth(force){
+  const el=document.getElementById('health_body'), msg=document.getElementById('health_msg');
+  if(!el) return;   // Health sub-tab not currently rendered
+  if(msg){msg.className='opmsg';msg.textContent='';}
+  // Cache the last box-health payload: re-opening / re-rendering the Health sub-tab within the
+  // tab TTL repaints from cache instead of re-hitting GET /v1/health over the SSH tunnel. The
+  // in-panel Refresh button passes force=true to bypass the cache.
+  if(!force && _healthData && (Date.now()-_healthAt)<_TAB_TTL){ _renderHealthBody(_healthData); return; }
   try{
     const d=await opApi('GET','/v1/health');
-    el.innerHTML=healthSummary(d)+healthChecks(d)+healthRunbook(d.runbook);
-  }catch(e){msg.className='opmsg err';msg.textContent=e.message;el.innerHTML='<div class="empty"><div class="big">Could not load health</div>'+esc(e.message)+'</div>';}
+    _healthData=d; _healthAt=Date.now(); _renderHealthBody(d);
+  }catch(e){
+    // Drop the cache so a later re-render re-fetches (and re-surfaces the error) rather than
+    // silently repainting a now-stale last-good payload as if the box were still up.
+    _healthData=null; _healthAt=0;
+    if(msg){msg.className='opmsg err';msg.textContent=e.message;}el.innerHTML='<div class="empty"><div class="big">Could not load health</div>'+esc(e.message)+'</div>';
+  }
 }
 
 // -- report tab: per-engagement deliverables. Reuses HC's exact renderers via the
@@ -2525,64 +2547,101 @@ function toggleSettings(){
   const el=document.getElementById('cp_settings');
   if(el.hidden){renderSettingsPanel();el.hidden=false;}else el.hidden=true;}
 function closeSettings(){document.getElementById('cp_settings').hidden=true;}
+// Settings sub-tabs — mirrors HC's SettingsPanel: a horizontal bar switches which section
+// card(s) render below. Each entry is [id, label, icon-svg]. Icons are the same engraved-duotone
+// glyphs HC uses (SubtabIcon.tsx): Appearance = the contrast disc, Time & Locale = the clock,
+// Health = the medicus cross (HC's system-health emblem). Notifications and Lead account have no
+// HC settings icon, so they use matching bell / user glyphs in the same 15px/1.7 language.
+// Health is folded in here (was a top nav tab).
+const _SET_SUBS=[
+  ['appearance','Appearance','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5a8.5 8.5 0 0 0 0 17z"/></g><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V20.5"/></svg>'],
+  ['locale','Time & Locale','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="12" r="8.5"/></g><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.6 2.2"/></svg>'],
+  ['notifications','Notifications','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M6.5 16.5c1-1.1 1.5-2.4 1.5-4.5 0-2.8 1.8-5 4-5s4 2.2 4 5c0 2.1.5 3.4 1.5 4.5Z"/></g><path d="M6.5 16.5c1-1.1 1.5-2.4 1.5-4.5 0-2.8 1.8-5 4-5s4 2.2 4 5c0 2.1.5 3.4 1.5 4.5H6.5Z"/><path d="M10.2 19.4a2 2 0 0 0 3.6 0"/></svg>'],
+  ['account','Lead account','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="8" r="3.6"/></g><circle cx="12" cy="8" r="3.6"/><path d="M5.5 20c0.6-3.4 3.2-5.2 6.5-5.2s5.9 1.8 6.5 5.2"/></svg>'],
+  ['health','Health','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M9.8 3.4h4.4v6h6v4.4h-6v6H9.8v-6h-6V9.4h6z"/></g><path d="M9.8 3.4h4.4v6h6v4.4h-6v6H9.8v-6h-6V9.4h6z"/></svg>'],
+];
+let _setSub='appearance';
+function _pickSetSub(id){ _setSub=id; renderSettingsPanel(); }
 function renderSettingsPanel(){
-  const cur=_getMode(),accent=_getAccent(),beige=_isBeigeUnlocked();
-  const modes=['light','beige','dark'];
-  // Appearance-mode icons ported from HC SettingsPanel: sun (Light), scroll (Beige), moon (Dark), padlock (locked Beige).
-  const _msvg='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
-  const MSVG={
-    light:_msvg+'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2 12h2M20 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg>',
-    beige:_msvg+'<path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>',
-    dark:_msvg+'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>'};
-  const _lockSvg=_msvg+'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
-  const mBtns=modes.map(m=>{
-    if(m==='beige'&&!beige)return `<button class="mode-btn locked" disabled title="Locked. An old war-code opens this mode.">${_lockSvg}Beige</button>`;
-    return `<button class="mode-btn${m===cur?' active':''}" onclick="_pickMode('${m}')">${MSVG[m]}${m[0].toUpperCase()+m.slice(1)}</button>`;
+  // Cipher chrome labels only when branded (matches the top-nav greekify gate); plain uppercase
+  // otherwise, so the sub-tab bar never shows greek while the Latin nav does.
+  const _brand=document.body.classList.contains('cp-brand');
+  const _ch=s=>_brand?GK(s):esc(String(s).toUpperCase());
+  if(!_SET_SUBS.some(s=>s[0]===_setSub)) _setSub='appearance';   // guard an unknown sub-tab id
+  // Sub-tab bar (reuses the .tab/.tab-ico chrome). aria-label keeps the readable Latin name so a
+  // screen reader never announces the cipher.
+  document.getElementById('settings_subtabs').innerHTML=_SET_SUBS.map(function(s){
+    const on=s[0]===_setSub;
+    return `<button class="tab${on?' active':''}" role="tab" aria-selected="${on}" aria-label="${esc(s[1])}" id="settab-${s[0]}" onclick="_pickSetSub('${s[0]}')"><span class="tab-ico">${s[2]}</span>${_ch(s[1])}</button>`;
   }).join('');
-  // theme grid: one row per hue x three shades (dark/normal/light), matches HC SettingsPanel
-  let grid='<div class="theme-head"><span class="theme-hlabel"></span><span>Dark</span><span>Normal</span><span>Light</span></div>';
-  for(const h of _HUE_DATA){
-    grid+=`<div class="theme-row"><span class="theme-hlabel">${h[1]}</span>`;
-    for(const shade of ['dark','normal','light']){
-      const id=h[0]+'-'+shade, si=_SHADES.indexOf(shade), s=h[2+si];
-      const lbl=shade==='normal'?h[1]:(shade[0].toUpperCase()+shade.slice(1)+' '+h[1]);
-      grid+=`<button class="tsw${id===accent?' active':''}" style="background:${s[0]}" onclick="_pickAccent('${id}')" title="${lbl}" aria-label="${lbl}"></button>`;
+  // Build ONLY the active sub-tab's section (its inputs/option-lists aren't computed otherwise).
+  let body='';
+  if(_setSub==='appearance'){
+    const cur=_getMode(),accent=_getAccent(),beige=_isBeigeUnlocked();
+    // Appearance-mode icons ported from HC SettingsPanel: sun (Light), scroll (Beige), moon (Dark), padlock (locked Beige).
+    const _msvg='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+    const MSVG={
+      light:_msvg+'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2 12h2M20 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg>',
+      beige:_msvg+'<path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/></svg>',
+      dark:_msvg+'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>'};
+    const _lockSvg=_msvg+'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>';
+    const mBtns=['light','beige','dark'].map(m=>{
+      if(m==='beige'&&!beige)return `<button class="mode-btn locked" disabled title="Locked. An old war-code opens this mode.">${_lockSvg}Beige</button>`;
+      return `<button class="mode-btn${m===cur?' active':''}" onclick="_pickMode('${m}')">${MSVG[m]}${m[0].toUpperCase()+m.slice(1)}</button>`;
+    }).join('');
+    // theme grid: one row per hue x three shades (dark/normal/light), matches HC SettingsPanel
+    let grid='<div class="theme-head"><span class="theme-hlabel"></span><span>Dark</span><span>Normal</span><span>Light</span></div>';
+    for(const h of _HUE_DATA){
+      grid+=`<div class="theme-row"><span class="theme-hlabel">${h[1]}</span>`;
+      for(const shade of ['dark','normal','light']){
+        const id=h[0]+'-'+shade, si=_SHADES.indexOf(shade), s=h[2+si];
+        const lbl=shade==='normal'?h[1]:(shade[0].toUpperCase()+shade.slice(1)+' '+h[1]);
+        grid+=`<button class="tsw${id===accent?' active':''}" style="background:${s[0]}" onclick="_pickAccent('${id}')" title="${lbl}" aria-label="${lbl}"></button>`;
+      }
+      grid+='</div>';
     }
-    grid+='</div>';
-  }
-  // time
-  const dfmt=_getDateFmt(),tfmt=_getTimeFmt();
-  const dOpts=[['iso','YYYY-MM-DD'],['us','MM/DD/YYYY'],['eu','DD/MM/YYYY'],['us-long','Mon DD, YYYY'],['eu-long','DD Mon YYYY']];
-  const dSel=dOpts.map(o=>`<option value="${o[0]}"${o[0]===dfmt?' selected':''}>${o[1]}</option>`).join('');
-  const tSel=`<option value="24"${tfmt==='24'?' selected':''}>24-hour</option><option value="12"${tfmt==='12'?' selected':''}>12-hour</option>`;
-  const ztz=_getTz();
-  const zSel=_TZ.map(z=>`<option value="${z[0]}"${z[0]===ztz?' selected':''}>${z[1]}</option>`).join('');
-  // notifications
-  const nOn=_notifOn(),nDenied=('Notification' in window)&&Notification.permission==='denied';
-  const nEvents=[['findings','New findings pushed'],['kev','KEV detected'],['operators','Operator joined'],['coverage','Coverage changed']];
-  let nHtml='';
-  if(nDenied){nHtml='<div class="notif-denied">Notifications blocked by browser. Allow in site settings to enable.</div>';}
-  else{
-    nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable desktop notifications</label></div>`;
-    nHtml+=nEvents.map(e=>`<div class="notif-row" style="padding-left:22px;opacity:${nOn?1:0.4}"><input type="checkbox" id="notif_${e[0]}" ${_notifPref(e[0])?'checked':''} ${nOn?'':'disabled'} onchange="_setNotifPref('${e[0]}',this.checked)"><label for="notif_${e[0]}">${e[1]}</label></div>`).join('');
-  }
-  document.getElementById('settings_body').innerHTML=
-    `<div class="sgroup"><div class="sgroup-h">${GK('Appearance')}</div>
+    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Appearance')}</div>
       <div class="srow"><label>Mode</label><div class="mode-btns">${mBtns}</div></div>
-      <div class="srow" style="align-items:start"><label style="padding-top:4px">Accent</label><div class="theme-grid">${grid}</div></div></div>`
-    +`<div class="sgroup"><div class="sgroup-h">${GK('Time & Locale')}</div>
+      <div class="srow" style="align-items:start"><label style="padding-top:4px">Accent</label><div class="theme-grid">${grid}</div></div></div>`;
+  } else if(_setSub==='locale'){
+    const dfmt=_getDateFmt(),tfmt=_getTimeFmt();
+    const dOpts=[['iso','YYYY-MM-DD'],['us','MM/DD/YYYY'],['eu','DD/MM/YYYY'],['us-long','Mon DD, YYYY'],['eu-long','DD Mon YYYY']];
+    const dSel=dOpts.map(o=>`<option value="${o[0]}"${o[0]===dfmt?' selected':''}>${o[1]}</option>`).join('');
+    const tSel=`<option value="24"${tfmt==='24'?' selected':''}>24-hour</option><option value="12"${tfmt==='12'?' selected':''}>12-hour</option>`;
+    const ztz=_getTz();
+    const zSel=_TZ.map(z=>`<option value="${z[0]}"${z[0]===ztz?' selected':''}>${z[1]}</option>`).join('');
+    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Time & Locale')}</div>
       <div class="srow"><label>Date format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
       <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div>
-      <div class="srow"><label>Timezone</label><select onchange="_setTz(this.value);_refreshTimestamps()">${zSel}</select></div></div>`
-    +`<div class="sgroup"><div class="sgroup-h">${GK('Notifications')}</div>${nHtml}</div>`
-    +`<div class="sgroup"><div class="sgroup-h">${GK('Lead account')}</div>
+      <div class="srow"><label>Timezone</label><select onchange="_setTz(this.value);_refreshTimestamps()">${zSel}</select></div></div>`;
+  } else if(_setSub==='notifications'){
+    const nOn=_notifOn(),nDenied=('Notification' in window)&&Notification.permission==='denied';
+    const nEvents=[['findings','New findings pushed'],['kev','KEV detected'],['operators','Operator joined'],['coverage','Coverage changed']];
+    let nHtml='';
+    if(nDenied){nHtml='<div class="notif-denied">Notifications blocked by browser. Allow in site settings to enable.</div>';}
+    else{
+      nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable desktop notifications</label></div>`;
+      nHtml+=nEvents.map(e=>`<div class="notif-row" style="padding-left:22px;opacity:${nOn?1:0.4}"><input type="checkbox" id="notif_${e[0]}" ${_notifPref(e[0])?'checked':''} ${nOn?'':'disabled'} onchange="_setNotifPref('${e[0]}',this.checked)"><label for="notif_${e[0]}">${e[1]}</label></div>`).join('');
+    }
+    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Notifications')}</div>${nHtml}</div>`;
+  } else if(_setSub==='account'){
+    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Lead account')}</div>
       <div class="srow"><label>New username</label><input id="acct_user" type="text" placeholder="(blank = keep)" autocomplete="username"></div>
       <div class="srow"><label>New password</label><input id="acct_pw" type="password" placeholder="(blank = keep)" autocomplete="new-password"></div>
       <div class="srow"><label>Confirm</label><input id="acct_pw2" type="password" autocomplete="new-password"></div>
       <div class="srow"><label>Current password</label><input id="acct_cur" type="password" autocomplete="current-password"></div>
       <div class="srow"><label></label><button class="acct-save" onclick="_submitAccount()">Save account</button></div>
       <div class="srow"><label></label><span id="acct_msg" class="acct-msg"></span></div></div>`;
-  document.getElementById('settings_title').innerHTML=GK('Settings');
+  } else {   // health
+    body=`<div class="audit-head" style="margin:2px 0 16px"><h2>App Health<button onclick="loadHealth(true)" title="Re-pull box health now" style="float:right;background:transparent;color:var(--text-secondary);border:1px solid var(--border);border-radius:6px;padding:3px 11px;font-size:11px;cursor:pointer;font-family:var(--font-sans)">Refresh</button></h2>
+      <p class="audit-sub">Live status of this Command Post box: database, config, encryption, audit chain, mirror, notifier, and CA bundle, with the doctor runbook to self-heal on the host.</p></div>
+      <div id="health_msg" class="opmsg"></div>
+      <div id="health_body"><div class="opempty">Loading&hellip;</div></div>`;
+  }
+  document.getElementById('settings_body').innerHTML=body;
+  document.getElementById('settings_title').innerHTML=_ch('Settings');
+  // The Health section pulls live box status (lead-gated /v1/health) once it's shown.
+  if(_setSub==='health') loadHealth();
 }
 function _pickMode(m){_saveMode(m);_applyMode(m);renderSettingsPanel();}
 function _pickAccent(id){_saveAccent(id);const t=_THEMES.find(x=>x.id===id);if(t)_applyAccent(t);renderSettingsPanel();}
