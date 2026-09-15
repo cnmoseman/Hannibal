@@ -889,7 +889,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <svg class="eng-picker-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
       </button>
       <div id="picker-menu" class="eng-picker-menu" role="listbox" aria-label="Active engagement" hidden>
-        <div class="eng-menu-head"><span class="eng-picker-mark" aria-hidden="true">&#9672;</span>Engagements<button type="button" id="arch-toggle" class="arch-toggle" aria-pressed="false" onclick="toggleShowArchived()" title="Show archived engagements">Show archived</button></div>
+        <div class="eng-menu-head"><span class="eng-picker-mark" aria-hidden="true">&#9672;</span>Engagements<button type="button" id="arch-toggle" class="arch-toggle" aria-pressed="false" onclick="toggleShowArchived()" title="Show archived engagements">Show Archived</button></div>
         <div id="picker-list" class="eng-picker-list"></div>
       </div>
     </div>
@@ -920,7 +920,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <table class="optable asset-table">
         <thead><tr>
           <th class="c-sel"><input type="checkbox" id="asset_all" onclick="toggleAllAssets(this)" title="Select all shown" aria-label="Select all shown assets"></th>
-          <th>Asset</th><th class="c-prio">Prio</th><th>Type</th><th>CVEs</th><th class="c-sev">Sev</th><th>On it</th>
+          <th>Asset</th><th class="c-prio">Prio</th><th>Type</th><th>CVEs</th><th class="c-sev">Sev</th><th>On It</th>
         </tr></thead>
         <tbody id="asset_rows"><tr><td colspan="7" class="opempty">Loading&hellip;</td></tr></tbody>
       </table>
@@ -929,11 +929,11 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
   <div id="operators" hidden>
     <div id="operators_empty" class="empty" hidden></div>
     <section class="opcard">
-      <h2>Invite an operator</h2>
+      <h2>Invite an Operator</h2>
       <div class="oprow">
         <label>Operator ID<input id="op_id" placeholder="e.g. dana" autocomplete="off"></label>
-        <label>Engagements (comma-separated)<input id="op_engs" placeholder="Cannae, Zama"></label>
-        <button id="op_issue" onclick="opIssue()">Issue join token</button>
+        <label>Engagements (Comma-Separated)<input id="op_engs" placeholder="Cannae, Zama"></label>
+        <button id="op_issue" onclick="opIssue()">Issue Join Token</button>
       </div>
       <div id="op_msg" class="opmsg"></div>
       <div id="op_token" class="optoken"></div>
@@ -945,7 +945,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <tbody id="op_roster"><tr><td colspan="4" class="opempty">Loading&hellip;</td></tr></tbody></table>
     </section>
     <section class="opcard">
-      <h2>Assign work</h2>
+      <h2>Assign Work</h2>
       <div class="oprow">
         <label>Operator<input id="as_op" placeholder="operator id"></label>
         <label>Engagement<input id="as_eng" placeholder="eng-1"></label>
@@ -959,7 +959,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <tbody id="as_list"><tr><td colspan="4" class="opempty">No assignments yet.</td></tr></tbody></table>
     </section>
     <section class="opcard">
-      <h2>Sync mode</h2>
+      <h2>Sync Mode</h2>
       <div class="decon-sub">Per-engagement, LEAD WINS: sets how every enrolled operator&rsquo;s Hannibal syncs this engagement. <b>Auto</b> pushes findings and pulls team data automatically; <b>Manual</b> leaves it to each operator&rsquo;s push/pull buttons. An operator can still hard-disable sync locally.</div>
       <div class="oprow">
         <span id="sync_eng_label" class="sync-eng"></span>
@@ -999,26 +999,26 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <h2>Findings Report</h2>
         <div class="rep-desc">The client deliverable. Choose the sections to include (all selected = the full report), set the cover details, then open it.</div>
         <div class="rep-sec-head"><span>Sections <span id="rep_sel_count" class="rep-dim"></span></span>
-          <button type="button" class="ghost rep-allbtn" id="rep_toggle_all" onclick="repToggleAll()">Select all</button></div>
+          <button type="button" class="ghost rep-allbtn" id="rep_toggle_all" onclick="repToggleAll()">Select All</button></div>
         <div id="rep_sections" class="rep-secgrid"><div class="opempty">Loading&hellip;</div></div>
-        <label class="rep-field"><span>Report title</span><input id="rep_title" type="text" placeholder="defaults to the engagement name"></label>
+        <label class="rep-field"><span>Report Title</span><input id="rep_title" type="text" placeholder="defaults to the engagement name"></label>
         <label class="rep-field"><span>Classification</span><select id="rep_class"><option>Confidential</option><option>Internal</option><option>Public</option><option>Secret</option></select></label>
-        <label class="rep-field"><span>Prepared for</span><input id="rep_prepared" type="text" placeholder="client / recipient"></label>
-        <label class="rep-toggle"><input type="checkbox" id="rep_findings_redact" checked><span>Redact secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <label class="rep-field"><span>Prepared For</span><input id="rep_prepared" type="text" placeholder="client / recipient"></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_findings_redact" checked><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
         <button type="button" class="rep-open" onclick="openReport('exec')">Open Findings Report</button>
       </div>
       <!-- Technical Report — the full internal deliverable. -->
       <div class="panel rep-card">
         <h2>Technical Report</h2>
         <div class="rep-desc">The complete internal report: header, promoted findings, commands run, and per-asset detail.</div>
-        <label class="rep-toggle"><input type="checkbox" id="rep_tech_redact" checked><span>Redact secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_tech_redact" checked><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
         <button type="button" class="rep-open" onclick="openReport('')">Open Technical Report</button>
       </div>
       <!-- Surus Report — standalone, only the loud offensive-scan findings; unlocks once a Surus pass has run. -->
       <div class="panel rep-card">
         <h2>Surus Report</h2>
         <div class="rep-desc">A focused report scoped to the <strong>Surus</strong> offensive pass only: web vulnerabilities (Nuclei), correlated CVEs, and exposed paths.</div>
-        <label class="rep-toggle"><input type="checkbox" id="rep_surus_redact" checked><span>Redact secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_surus_redact" checked><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
         <button type="button" class="rep-open" id="rep_surus_btn" disabled onclick="openSurus()">Open Surus Report</button>
         <span id="rep_surus_hint" class="rep-hint">Run Surus first: this report unlocks once a Surus pass has run.</span>
       </div>
@@ -1099,10 +1099,10 @@ function render(m){
     <div class="board-lead">
       <div class="lead-n">${n(k.findings)}</div>
       <div><div class="lead-l">${GK('Findings')}</div>
-        <div class="lead-sub">across ${n(k.assets)} asset${k.assets===1?'':'s'} &middot; ${n(opCount)} operator${opCount===1?'':'s'}</div></div>
+        <div class="lead-sub">Across ${n(k.assets)} Asset${k.assets===1?'':'s'} &middot; ${n(opCount)} Operator${opCount===1?'':'s'}</div></div>
     </div>
     <div class="board-tier">
-      <div class="tier-label act">${GK('Act now')}</div>
+      <div class="tier-label act">${GK('Act Now')}</div>
       <div class="tier-stats">
         ${stat(k.critical_high,'Priority C+H',k.critical_high>0?'var(--orange)':null)}
         ${stat(k.kev,'Known-Exploited',k.kev>0?'var(--red)':null,k.kev>0?'KEV':'')}
@@ -1125,24 +1125,24 @@ function render(m){
 
   // top assets (blast radius) — badged with the operators assigned to each
   const assets=(m.top_assets||[]);
-  const assetPanel=`<div class="panel col-6">${H2('Top Assets','by finding count · operators badged')}${assets.length?assetBars(assets):'<span class="muted">—</span>'}</div>`;
+  const assetPanel=`<div class="panel col-6">${H2('Top Assets','By Finding Count · Operators Badged')}${assets.length?assetBars(assets):'<span class="muted">—</span>'}</div>`;
 
   // tool mix
   const tools=(m.by_tool||[]).map(t=>({label:t.tool,count:t.count}));
-  const toolPanel=`<div class="panel col-6">${H2('Findings by Tool','source coverage')}${tools.length?bars(tools,{mono:true}):'<span class="muted">—</span>'}</div>`;
+  const toolPanel=`<div class="panel col-6">${H2('Findings by Tool','Source Coverage')}${tools.length?bars(tools,{mono:true}):'<span class="muted">—</span>'}</div>`;
 
   // command tempo
   const cm=m.commands||{total:0,ok:0,blocked:0,by_agent:[]};
   const tempoMeter=donut([{count:cm.ok,color:'var(--green)'},{count:cm.blocked,color:'var(--red)'}],cm.total,'Cmds');
   const agents=(cm.by_agent||[]).map(a=>({label:a.agent,count:a.count,color:'var(--bronze)'}));
-  const cmdPanel=`<div class="panel col-6">${H2('Command Tempo',`${n(cm.ok)} ok &middot; ${n(cm.blocked)} blocked/failed`)}
+  const cmdPanel=`<div class="panel col-6">${H2('Command Tempo',`${n(cm.ok)} Ok &middot; ${n(cm.blocked)} Blocked/Failed`)}
     <div class="tempo"><div class="meter">${tempoMeter}</div><div style="flex:1;min-width:180px">${agents.length?bars(agents):'<span class="muted">no commands pushed</span>'}</div></div></div>`;
 
   // exploitability + CVE
   const cve=m.cve||{count:0,kev:0,top:[]};
   const ex=m.exploitability||{exploitable:0,not_exploitable:0,unassessed:0};
   const cveChips=(cve.top||[]).map(c=>`<span class="chip ${c.kev?'kev':''}" title="${c.kev?'CISA KEV':''}"><b>${esc(c.id)}</b>${c.kev?' KEV':''}</span>`).join('')||'<span class="muted">no CVEs</span>';
-  const cvePanel=`<div class="panel col-8">${H2('Exploitability & CVEs',`${n(cve.count)} CVEs &middot; ${n(cve.kev)} known-exploited`)}
+  const cvePanel=`<div class="panel col-8">${H2('Exploitability & CVEs',`${n(cve.count)} CVEs &middot; ${n(cve.kev)} Known-Exploited`)}
     <div class="exrow">
       <div class="exstat ex-yes"><div class="n">${n(ex.exploitable)}</div><div class="l">${GK('Exploitable')}</div></div>
       <div class="exstat ex-no"><div class="n">${n(ex.not_exploitable)}</div><div class="l">${GK('Not Exploitable')}</div></div>
@@ -1153,15 +1153,15 @@ function render(m){
   // timeline
   const tl=m.timeline||[];const tmax=Math.max(1,...tl.map(d=>Math.max(d.findings,d.commands)));
   const spark=tl.length?`<div class="spark">`+tl.map(d=>`<div class="col" title="${esc(d.day)}: ${d.findings} findings, ${d.commands} commands"><div class="f" style="height:${d.findings/tmax*56}px"></div><div class="c" style="height:${d.commands/tmax*56}px"></div><div class="d">${esc((d.day||'').slice(5))}</div></div>`).join('')+`</div>`:'<span class="muted">—</span>';
-  const tlPanel=`<div class="panel col-6">${H2('Discovery Timeline',`<i style="display:inline-block;width:8px;height:8px;background:var(--bronze);border-radius:2px"></i> findings &nbsp;<i style="display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px"></i> commands`)}${spark}</div>`;
+  const tlPanel=`<div class="panel col-6">${H2('Discovery Timeline',`<i style="display:inline-block;width:8px;height:8px;background:var(--bronze);border-radius:2px"></i> Findings &nbsp;<i style="display:inline-block;width:8px;height:8px;background:var(--blue);border-radius:2px"></i> Commands`)}${spark}</div>`;
 
   // operators
   const ops=(m.operators||[]).map(o=>({label:o.id,count:o.findings,color:'var(--bronze)'}));
-  const opPanel=`<div class="panel col-8">${H2('Operators','findings contributed')}${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
+  const opPanel=`<div class="panel col-8">${H2('Operators','Findings Contributed')}${ops.length?bars(ops.map(o=>({label:o.label,count:o.count,color:'var(--bronze)'}))):'<span class="muted">—</span>'}</div>`;
 
   // coverage — who's on what, plus the unassigned priority gaps a lead triages
   const cov=m.coverage||{by_operator:[],unassigned_priority:[],assigned_assets:0,total_assets:0};
-  const covHint=`who&rsquo;s on what &middot; ${n(cov.assigned_assets)}/${n(cov.total_assets)} assets covered`;
+  const covHint=`Who&rsquo;s on What &middot; ${n(cov.assigned_assets)}/${n(cov.total_assets)} Assets Covered`;
   const ST={assigned:'var(--text-muted)',in_progress:'var(--blue)',done:'var(--green)'};
   const covRows=(cov.by_operator||[]).map(o=>{
     const chips=(o.targets||[]).map(t=>{const col=ST[t.status]||'var(--text-secondary)';
@@ -1173,7 +1173,7 @@ function render(m){
     return `<span class="covgap" style="border-color:${c}"><i style="background:${c}"></i>${esc(a.asset)} <b class="num">${n(a.count)}</b></span>`;}).join('');
   const covInner=(covRows||gaps)
     ? `${covRows?`<div class="covlist">${covRows}</div>`:'<div class="muted">No operators assigned yet. Assign work in the Operators tab.</div>'}`
-      +`${gaps?`<div class="covgaps"><div class="covgaps-h">${GK('Unassigned priority')}<span class="hint">critical &amp; high with no operator</span></div><div class="covgapwrap">${gaps}</div></div>`:''}`
+      +`${gaps?`<div class="covgaps"><div class="covgaps-h">${GK('Unassigned Priority')}<span class="hint">Critical &amp; High with No Operator</span></div><div class="covgapwrap">${gaps}</div></div>`:''}`
     : '<span class="muted">No assignments yet, and no unassigned critical/high assets.</span>';
   const covPanel=`<div class="panel col-12">${H2('Coverage',covHint)}${covInner}</div>`;
 
@@ -1182,15 +1182,15 @@ function render(m){
   const st=m.audit_state, ok=m.audit_ok;
   let iCls,iIco,iLbl,iSub;
   if(st==='TAMPERED'||(st==null&&ok===false)){
-    iCls='bad';iIco='&#10007;';iLbl='Tamper detected';iSub='chain or mirror diverged';
+    iCls='bad';iIco='&#10007;';iLbl='Tamper Detected';iSub='Chain or Mirror Diverged';
   }else if(st==='LOCAL_ONLY'){
-    iCls='local';iIco='&#8943;';iLbl='Local only';iSub='mirror pending, not yet reconciled';
+    iCls='local';iIco='&#8943;';iLbl='Local Only';iSub='Mirror Pending, Not Yet Reconciled';
   }else if(st==='VERIFIED'){
-    iCls='ok';iIco='&#10003;';iLbl='Chain verified';iSub='reconciled with off-box mirror';
+    iCls='ok';iIco='&#10003;';iLbl='Chain Verified';iSub='Reconciled with Off-Box Mirror';
   }else{ // no mirror configured: keyless self-consistency only — green is RESERVED for the
          // reconciled (off-box) path, so this never renders as a verified green badge.
     iCls='local';iIco=(ok===null?'&#8943;':'&#10003;');
-    iLbl=(ok===null?'Not verified':'Self-consistent');iSub='hash-chained, self-consistency only';
+    iLbl=(ok===null?'Not Verified':'Self-Consistent');iSub='Hash-Chained, Self-Consistency Only';
   }
   const integ=`<div class="panel col-4">${H2('Audit Integrity')}<div class="integrity ${iCls}"><div class="badge">${iIco}</div><div class="t"><b>${GK(iLbl)}</b>${GK(iSub)}</div></div></div>`;
 
@@ -1782,7 +1782,7 @@ function renderAssetDetail(d){
     _kvrow('OS', h.os?esc(String(h.os)):''),
     _kvrow('Login panel', h.login_panel?tag('yes'):''),
     _kvrow('WAF / CDN', h.waf?tag(String(h.waf)):''),
-    _kvrow('Priority', `<b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; ${_sevTag(d.worst)} &middot; ${esc(d.count)} finding(s)`),
+    _kvrow('Priority', `<b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; ${_sevTag(d.worst)} &middot; ${esc(d.count)} Finding(s)`),
   ].join('')||_AM_DASH;
   // 2. Tech — neutral tags (like the HC funnel row)
   const tech=(d.tech||[]).map(t=>tag(String(t))).join('')||_AM_DASH;
@@ -1799,7 +1799,7 @@ function renderAssetDetail(d){
   const webPorts=_amWebPorts(ex.ports);
   if(webPorts) handled.add('ports');   // shown as "Web services" in the Ports box
   const portsInner=(nmapTbl||webPorts)
-    ? nmapTbl+(webPorts?`<div class="bento-sub">Web services</div>${webPorts}`:'')
+    ? nmapTbl+(webPorts?`<div class="bento-sub">Web Services</div>${webPorts}`:'')
     : _AM_DASH;
   // 4. CVEs — asset findings' CVEs + KEV + host version_cves + shodan vulns (incl. operator-added),
   //    all deduped into one colored view so a manually-added host CVE shows here too.
@@ -1824,8 +1824,8 @@ function renderAssetDetail(d){
       _kv('Remediation', f.remediation?esc(f.remediation):''),
       _kv('Evidence', f.evidence?`<span class="mono">${esc(String(f.evidence))}</span>`:''),
       _kv('Command', f.command?`<span class="mono">${esc(String(f.command))}</span>`:''),
-      _kv('Reported by', (f.reported_by&&f.reported_by.length)?f.reported_by.map(esc).join(', '):''),
-      _kv('Last seen', f.last_seen?esc(f.last_seen):''),
+      _kv('Reported By', (f.reported_by&&f.reported_by.length)?f.reported_by.map(esc).join(', '):''),
+      _kv('Last Seen', f.last_seen?esc(f.last_seen):''),
     ].join('');
     const wd=f.fingerprint?`<button class="am-wd" type="button" title="Withdraw this finding from the Command Post" data-wd="${esc(f.fingerprint)}">Withdraw</button>`:'';
     const asset=f.endpoint?`<span class="fasset">${esc(f.endpoint)}</span>`:'';
@@ -1878,7 +1878,7 @@ function renderAssetDetail(d){
   // lets an attacker smuggle a script-bearing value past it and out of the src attribute.
   const shot=(h.shot&&/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(String(h.shot)))
     ?`<img src="${h.shot}" alt="host screenshot" loading="lazy" style="max-width:100%;border-radius:6px;border:1px solid var(--border);display:block">`
-    :(h.screenshot?'<div class="am-row">Captured on operator host</div>':_AM_DASH);
+    :(h.screenshot?'<div class="am-row">Captured on Operator Host</div>':_AM_DASH);
   // 10. Coverage
   const ops=(d.operators||[]).map(o=>tag(String(o))).join('')||_AM_DASH;
   // 11. Funnel data — the loud recon blobs the HC pushes under host.extra, rendered as READABLE
@@ -1899,15 +1899,15 @@ function renderAssetDetail(d){
   // Every extra key not surfaced above (unrendered like scalar `port`, empty/malformed, or unknown).
   const otherInner=_amOther(ex, handled);
   const funnelBoxes=[
-    scoringInner?_amBox('Priority scoring', `<div class="bento-scroll">${scoringInner}</div>`):'',
-    scanFindingsInner?_amBox('Scanner findings', `<div class="bento-scroll">${scanFindingsInner}</div>`):'',
-    contentInner?_amBox('Content discovery', `<div class="bento-scroll">${contentInner}</div>`):'',
-    hostScriptsInner?_amBox('Host scripts', `<div class="bento-scroll">${hostScriptsInner}</div>`):'',
-    otherInner?_amBox('Other signals', `<div class="bento-scroll">${otherInner}</div>`):'',
-    scansInner?_amBox('Scan output', `<div class="bento-scroll">${scansInner}</div>`, true):'',
+    scoringInner?_amBox('Priority Scoring', `<div class="bento-scroll">${scoringInner}</div>`):'',
+    scanFindingsInner?_amBox('Scanner Findings', `<div class="bento-scroll">${scanFindingsInner}</div>`):'',
+    contentInner?_amBox('Content Discovery', `<div class="bento-scroll">${contentInner}</div>`):'',
+    hostScriptsInner?_amBox('Host Scripts', `<div class="bento-scroll">${hostScriptsInner}</div>`):'',
+    otherInner?_amBox('Other Signals', `<div class="bento-scroll">${otherInner}</div>`):'',
+    scansInner?_amBox('Scan Output', `<div class="bento-scroll">${scansInner}</div>`, true):'',
   ].filter(Boolean).join('');
   return `<h2 id="am_title">${esc(d.asset)}</h2>
-    <div class="am-meta">priority <b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; worst ${_sevTag(d.worst)} &middot; ${esc(d.count)} finding(s)</div>
+    <div class="am-meta">Priority <b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; Worst ${_sevTag(d.worst)} &middot; ${esc(d.count)} Finding(s)</div>
     <div class="bento-grid">
       ${_amBox('Overview', overview)}
       ${_amBox('Tech', tech)}
@@ -2037,7 +2037,7 @@ function auditRow(e){
   const out=e.output||'';
   const trunc=(e.output_full_len!=null && e.output_full_len>out.length);
   const outBlock=out
-    ? `<details class="audit-out"><summary>output${trunc?` <span class="audit-out-trunc">(truncated &middot; ${n(e.output_full_len)} chars)</span>`:''}</summary><pre>${esc(out)}</pre></details>`
+    ? `<details class="audit-out"><summary>Output${trunc?` <span class="audit-out-trunc">(truncated &middot; ${n(e.output_full_len)} chars)</span>`:''}</summary><pre>${esc(out)}</pre></details>`
     : '';
   return `<tr><td class="c-seq">${n(e.seq)}</td>`
     +`<td class="c-time">${esc(_auditTime(e.ts))}</td>`
@@ -2063,7 +2063,7 @@ function auditOp(o){
   // as a lone green "Verified", even when the keyless chain + off-box mirror reconciled.
   const sig=o.signed;
   const state=tampered?'bad':(sig==='invalid'?'bad':((local||selfonly||sig==='degraded')?'local':(v===null?'empty':'ok')));
-  const label=tampered?'Tampered':(sig==='invalid'?'Signature invalid':(local?'Local only':(sig==='degraded'?'Signature stripped':(selfonly?'Self-consistent':(v===null?'Empty':'Verified')))));
+  const label=tampered?'Tampered':(sig==='invalid'?'Signature Invalid':(local?'Local Only':(sig==='degraded'?'Signature Stripped':(selfonly?'Self-Consistent':(v===null?'Empty':'Verified')))));
   const icon=tampered?_AICROSS:(sig==='invalid'?_AICROSS:((local||sig==='degraded')?'&#8943;':(v===null?'':_AICHECK)));
   // On the good paths, a small pill states the signature verdict alongside the chain badge:
   // green "Signed" = origin proven end-to-end; muted "Unsigned" = rollout (chain + mirror
@@ -2071,7 +2071,7 @@ function auditOp(o){
   const sigPill=sig==='signed'
     ? `<span class="sigchip ok" title="Batch-tip signature verifies against the operator's mTLS leaf key, anchored off-box to the step-ca CA: proof of origin against a store-write attacker.">Signed</span>`
     : (sig==='signed_local'
-      ? `<span class="sigchip local" title="Batch-tip signature verifies, but the trust anchor is not proven off-box (no mirror, or the mirror was unreachable). Origin is verified against the presented key, not against a store-write attacker.">Signed&middot;local</span>`
+      ? `<span class="sigchip local" title="Batch-tip signature verifies, but the trust anchor is not proven off-box (no mirror, or the mirror was unreachable). Origin is verified against the presented key, not against a store-write attacker.">Signed&middot;Local</span>`
       : (sig==='unsigned'
         ? `<span class="sigchip muted" title="No batch-tip signature (rollout): the chain and off-box mirror still hold, but origin is not cryptographically proven.">Unsigned</span>`
         : ''));
@@ -2186,7 +2186,7 @@ function healthRunbook(rb){
   rb=rb||{};
   const note=String(rb.note||'');
   const codeStyle='font-family:var(--font-mono);font-size:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:5px;padding:2px 6px;color:var(--text-primary);white-space:nowrap;';
-  return '<section class="audit-op"><div class="audit-op-head"><span class="audit-op-id">Doctor runbook</span></div>'
+  return '<section class="audit-op"><div class="audit-op-head"><span class="audit-op-id">Doctor Runbook</span></div>'
     +'<div class="audit-op-note" style="border:0;padding:12px 18px;color:var(--text-secondary);line-height:1.65">'
     +(note?esc(note)+' ':'')
     +'To update and self-heal this Command Post, run <code style="'+codeStyle+'">scripts/cp-doctor.sh</code> on the box it runs on. It pulls the latest code, rebuilds, restarts, re-resolves nginx, and re-verifies. Add <code style="'+codeStyle+'">--check</code> to diagnose only, changing nothing. The app never runs this itself; it holds no Docker socket by design.'
@@ -2242,7 +2242,7 @@ function _repSelected(){
 function _repSyncCount(){
   const sel=_repSelected().length, tot=_repSections.length;
   const c=document.getElementById('rep_sel_count'); if(c) c.textContent='· '+sel+'/'+tot;
-  const b=document.getElementById('rep_toggle_all'); if(b) b.textContent=(sel===tot&&tot>0)?'Clear all':'Select all';
+  const b=document.getElementById('rep_toggle_all'); if(b) b.textContent=(sel===tot&&tot>0)?'Clear All':'Select All';
 }
 function repToggleAll(){
   const on=_repSelected().length!==_repSections.length;   // if not all on -> select all; else clear
@@ -2371,10 +2371,10 @@ function renderCovPanels(m){
     else{const b=_COV_BEST[r.asset.toLowerCase()]||'assigned';
       if(b==='done')sD++; else if(b==='in_progress')sW++; else sA++;}
   }
-  const gridSub=`${n(sU)} uncovered \xb7 ${n(sA)} assigned \xb7 ${n(sW)} active \xb7 ${n(sD)} done`;
+  const gridSub=`${n(sU)} Uncovered\xb7 ${n(sA)} Assigned\xb7 ${n(sW)} Active\xb7 ${n(sD)} Done`;
   document.getElementById('cov_panels').innerHTML=
     `<div class="panel col-7">${H2('Operator Progress',`${n(byOp.length)} operator${byOp.length===1?'':'s'}`)}${opHtml}</div>`
-    +`<div class="panel col-5">${H2('Priority Gaps','critical & high with no operator')}${gapHtml}</div>`
+    +`<div class="panel col-5">${H2('Priority Gaps','Critical & High with No Operator')}${gapHtml}</div>`
     +`<div class="panel col-12">${H2('All Assets',gridSub)}
       <div class="asset-tools"><input id="cov_q" class="asset-search" placeholder="Filter… e.g. uncovered, critical, operator name" oninput="renderCovGrid()" autocomplete="off">
         <span class="asset-count" id="cov_count"></span></div>
@@ -2542,7 +2542,7 @@ const _SET_SUBS=[
   ['appearance','Appearance','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5a8.5 8.5 0 0 0 0 17z"/></g><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5V20.5"/></svg>'],
   ['locale','Time & Locale','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="12" r="8.5"/></g><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.6 2.2"/></svg>'],
   ['notifications','Notifications','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M6.5 16.5c1-1.1 1.5-2.4 1.5-4.5 0-2.8 1.8-5 4-5s4 2.2 4 5c0 2.1.5 3.4 1.5 4.5Z"/></g><path d="M6.5 16.5c1-1.1 1.5-2.4 1.5-4.5 0-2.8 1.8-5 4-5s4 2.2 4 5c0 2.1.5 3.4 1.5 4.5H6.5Z"/><path d="M10.2 19.4a2 2 0 0 0 3.6 0"/></svg>'],
-  ['account','Lead account','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="8" r="3.6"/></g><circle cx="12" cy="8" r="3.6"/><path d="M5.5 20c0.6-3.4 3.2-5.2 6.5-5.2s5.9 1.8 6.5 5.2"/></svg>'],
+  ['account','Lead Account','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><circle cx="12" cy="8" r="3.6"/></g><circle cx="12" cy="8" r="3.6"/><path d="M5.5 20c0.6-3.4 3.2-5.2 6.5-5.2s5.9 1.8 6.5 5.2"/></svg>'],
   ['health','Health','<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M9.8 3.4h4.4v6h6v4.4h-6v6H9.8v-6h-6V9.4h6z"/></g><path d="M9.8 3.4h4.4v6h6v4.4h-6v6H9.8v-6h-6V9.4h6z"/></svg>'],
 ];
 let _setSub='appearance';
@@ -2596,26 +2596,26 @@ function renderSettingsPanel(){
     const ztz=_getTz();
     const zSel=_TZ.map(z=>`<option value="${z[0]}"${z[0]===ztz?' selected':''}>${z[1]}</option>`).join('');
     body=`<div class="sgroup"><div class="sgroup-h">${_ch('Time & Locale')}</div>
-      <div class="srow"><label>Date format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
+      <div class="srow"><label>Date Format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
       <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div>
       <div class="srow"><label>Timezone</label><select onchange="_setTz(this.value);_refreshTimestamps()">${zSel}</select></div></div>`;
   } else if(_setSub==='notifications'){
     const nOn=_notifOn(),nDenied=('Notification' in window)&&Notification.permission==='denied';
-    const nEvents=[['findings','New findings pushed'],['kev','KEV detected'],['operators','Operator joined'],['coverage','Coverage changed']];
+    const nEvents=[['findings','New Findings Pushed'],['kev','KEV Detected'],['operators','Operator Joined'],['coverage','Coverage Changed']];
     let nHtml='';
     if(nDenied){nHtml='<div class="notif-denied">Notifications blocked by browser. Allow in site settings to enable.</div>';}
     else{
-      nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable desktop notifications</label></div>`;
+      nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable Desktop Notifications</label></div>`;
       nHtml+=nEvents.map(e=>`<div class="notif-row" style="padding-left:22px;opacity:${nOn?1:0.4}"><input type="checkbox" id="notif_${e[0]}" ${_notifPref(e[0])?'checked':''} ${nOn?'':'disabled'} onchange="_setNotifPref('${e[0]}',this.checked)"><label for="notif_${e[0]}">${e[1]}</label></div>`).join('');
     }
     body=`<div class="sgroup"><div class="sgroup-h">${_ch('Notifications')}</div>${nHtml}</div>`;
   } else if(_setSub==='account'){
-    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Lead account')}</div>
-      <div class="srow"><label>New username</label><input id="acct_user" type="text" placeholder="(blank = keep)" autocomplete="username"></div>
-      <div class="srow"><label>New password</label><input id="acct_pw" type="password" placeholder="(blank = keep)" autocomplete="new-password"></div>
+    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Lead Account')}</div>
+      <div class="srow"><label>New Username</label><input id="acct_user" type="text" placeholder="(blank = keep)" autocomplete="username"></div>
+      <div class="srow"><label>New Password</label><input id="acct_pw" type="password" placeholder="(blank = keep)" autocomplete="new-password"></div>
       <div class="srow"><label>Confirm</label><input id="acct_pw2" type="password" autocomplete="new-password"></div>
-      <div class="srow"><label>Current password</label><input id="acct_cur" type="password" autocomplete="current-password"></div>
-      <div class="srow"><label></label><button class="acct-save" onclick="_submitAccount()">Save account</button></div>
+      <div class="srow"><label>Current Password</label><input id="acct_cur" type="password" autocomplete="current-password"></div>
+      <div class="srow"><label></label><button class="acct-save" onclick="_submitAccount()">Save Account</button></div>
       <div class="srow"><label></label><span id="acct_msg" class="acct-msg"></span></div></div>`;
   } else {   // health
     body=`<div class="audit-head" style="margin:2px 0 16px"><h2>App Health<button onclick="loadHealth(true)" title="Re-pull box health now" style="float:right;background:transparent;color:var(--text-secondary);border:1px solid var(--border);border-radius:6px;padding:3px 11px;font-size:11px;cursor:pointer;font-family:var(--font-sans)">Refresh</button></h2>

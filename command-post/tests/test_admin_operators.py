@@ -87,7 +87,7 @@ def test_dashboard_hosts_operators_tab(monkeypatch):
     assert c.get("/").status_code == 401                       # dashboard needs a login
     r = c.get("/", auth=_LEAD)                                  # the lead login works
     assert r.status_code == 200
-    assert "Invite an operator" in r.text and "/admin/operators" in r.text
+    assert "Invite an Operator" in r.text and "/admin/operators" in r.text
     assert 'onclick="showTab(\'operators\')"' in r.text
     # the deconfliction panel offers a CSV download wired to the lead export endpoint
     assert 'onclick="exportDecon()"' in r.text
