@@ -744,7 +744,7 @@ _PAGE = r"""<!doctype html>
      rendered as a normal in-page panel — the whole page scrolls like the other tabs, not a modal.
      Reuses the .tab/.tab-ico chrome for the sub-tabs. */
   .stabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border);
-    padding-bottom:8px;margin-bottom:20px;}
+    padding:8px 0;margin-bottom:20px;}
   .settings-content .sgroup{max-width:760px;}
   /* The gear behaves as the Settings tab; give it the same active treatment as a nav tab. */
   .cp-gear.active{color:var(--accent-text);background:var(--bronze-bg);}
