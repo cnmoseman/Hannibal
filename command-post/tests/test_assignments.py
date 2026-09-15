@@ -466,8 +466,9 @@ def test_coverage_tab_empty_engagement(monkeypatch):
 # ── dashboard settings: structural tests ─────────────────────────────────────
 
 def test_dashboard_settings_panel_structure():
-    """The rendered dashboard contains the full settings system: gear button,
-    modal, theme engine, mode CSS, time formatting, and notifications."""
+    """The rendered dashboard contains the full settings system: the gear as a nav tab,
+    the in-page settings panel with its sub-tab bar, theme engine, mode CSS, time formatting,
+    and notifications."""
     import sys
     sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parent.parent))
     from command_post.dashboard import render
@@ -477,11 +478,17 @@ def test_dashboard_settings_panel_structure():
     assert 'html[data-mode="beige"]' in html
     assert "color-scheme:dark" in html
     assert "color-scheme:light" in html
-    # settings UI elements
+    # settings UI elements — the gear is a nav tab; the panel is an in-page tab panel with sub-tabs
     assert "cp-gear" in html
-    assert 'id="cp_settings"' in html
+    assert 'id="tab-settings"' in html
+    assert "showTab('settings')" in html
+    assert 'id="cp_settings_panel"' in html
+    assert 'id="settings_subtabs"' in html
     assert 'id="settings_body"' in html
-    assert "cp_settings" in html and "hidden" in html
+    assert ".cp-gear.active" in html          # gear gets the active treatment as a tab
+    # the old modal/overlay must stay gone (gear-as-tab, not an overlay)
+    assert "settings-ov" not in html
+    assert "toggleSettings" not in html and "closeSettings" not in html
     # theme engine
     assert "_HUE_DATA" in html
     assert "_applyAccent" in html

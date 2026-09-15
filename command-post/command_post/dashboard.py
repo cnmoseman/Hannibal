@@ -740,21 +740,14 @@ _PAGE = r"""<!doctype html>
     font-size:10px;padding:1px 7px;border-radius:5px;cursor:pointer;}
   .arch-toggle.on{color:var(--accent-text);border-color:color-mix(in srgb,var(--bronze) 55%,var(--border));
     background:var(--bronze-bg);}
-  /* Full-screen Settings view (mimics HC SettingsPanel): a title row, a horizontal sub-tab
-     bar, and a scrolling content pane. Reuses the .tab/.tab-ico chrome for the sub-tabs. */
-  .settings-ov{position:fixed;inset:0;z-index:60;background:var(--bg-black);display:flex;flex-direction:column;}
-  .settings-ov[hidden]{display:none;}
-  .settings-panel{flex:1;min-height:0;width:100%;max-width:1000px;margin:0 auto;
-    display:flex;flex-direction:column;padding:22px 24px 0;}
-  .settings-top{display:flex;align-items:center;gap:12px;flex-shrink:0;margin-bottom:14px;}
-  .settings-top h2{font-family:var(--font-sans);font-size:18px;letter-spacing:0.06em;
-    color:var(--text-primary);margin:0;font-weight:600;}
-  .settings-top .modal-x{position:static;margin-left:auto;}
-  .stabs{display:flex;gap:4px;flex-wrap:wrap;flex-shrink:0;
-    border-bottom:1px solid var(--border);padding-bottom:8px;margin-bottom:20px;}
-  .settings-content{flex:1;min-height:0;overflow-y:auto;padding-bottom:36px;}
+  /* Settings tab (mimics HC SettingsPanel): a horizontal sub-tab bar over the active section,
+     rendered as a normal in-page panel — the whole page scrolls like the other tabs, not a modal.
+     Reuses the .tab/.tab-ico chrome for the sub-tabs. */
+  .stabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border);
+    padding-bottom:8px;margin-bottom:20px;}
   .settings-content .sgroup{max-width:760px;}
-  @media(max-width:640px){.settings-panel{padding:16px 12px 0;}}
+  /* The gear behaves as the Settings tab; give it the same active treatment as a nav tab. */
+  .cp-gear.active{color:var(--accent-text);background:var(--bronze-bg);}
   .sgroup{margin-bottom:18px;}
   .sgroup-h{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
     font-weight:600;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);}
@@ -903,7 +896,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <button class="cp-refresh" id="refresh-btn" onclick="refreshActive()" title="Refresh data" aria-label="Refresh data">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
     </button>
-    <button class="cp-gear" onclick="toggleSettings()" title="Settings" aria-label="Settings">
+    <button class="cp-gear" id="tab-settings" aria-pressed="false" onclick="showTab('settings')" title="Settings" aria-label="Settings">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
     </button>
     <div class="live" role="status" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="livetext">Live</span></div>
@@ -1031,6 +1024,11 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       </div>
     </div>
   </div>
+  <!-- Settings — a normal tab panel (like HC): a horizontal sub-tab bar over the active section. -->
+  <div id="cp_settings_panel" hidden>
+    <div id="settings_subtabs" class="stabs" role="tablist" aria-label="Settings sections"></div>
+    <div id="settings_body" class="settings-content"></div>
+  </div>
 </main>
 <!-- Asset codex modal: a BODY-level sibling of <header> (not inside <main>), so its z-index:50 wins
      over the header's stacking context instead of being trapped under it (main.wrap is z-index:1). -->
@@ -1038,16 +1036,6 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="am_title">
     <button class="modal-x" onclick="closeAssetDetail()" aria-label="Close">&times;</button>
     <div id="asset_modal_body"></div>
-  </div>
-</div>
-<div id="cp_settings" class="settings-ov" hidden onclick="if(event.target===this)closeSettings()">
-  <div class="settings-panel" role="dialog" aria-modal="true" aria-label="Settings">
-    <div class="settings-top">
-      <h2 id="settings_title"></h2>
-      <button class="modal-x" onclick="closeSettings()" aria-label="Close settings">&times;</button>
-    </div>
-    <div id="settings_subtabs" class="stabs" role="tablist" aria-label="Settings sections"></div>
-    <div id="settings_body" class="settings-content"></div>
   </div>
 </div>
 <footer class="foot">Refreshes Every 8 Seconds</footer>
@@ -1382,7 +1370,7 @@ async function refresh(){
   }catch(e){if(seq===SEQ){document.getElementById('livetext').textContent='Offline';var _lv=document.querySelector('.live');if(_lv){_lv.classList.add('off');_lv.classList.remove('paused');}}}
 }
 // ── tabs + operator management (one lead login gates the whole surface) ───────
-const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',report:'report'};
+const _PANELS={overview:'app',assets:'assets',operators:'operators',coverage:'coverage',audit:'audit',report:'report',settings:'cp_settings_panel'};
 let TAB='overview';
 // Per-tab record of {engagement, time} of the last on-demand load, so switching back
 // within _TAB_TTL skips the network round-trip (over the SSH tunnel to the box) and shows
@@ -1400,16 +1388,23 @@ function showTab(name){
   for(const n in _PANELS){
     document.getElementById(_PANELS[n]).hidden=(n!==name);
     const b=document.getElementById('tab-'+n);
-    if(b){b.classList.toggle('active',n===name);b.setAttribute('aria-selected',n===name);}
+    // Real tabs (inside the nav tablist) use aria-selected; the Settings gear is a button that
+    // lives outside the tablist, so it reflects state with aria-pressed instead (valid ARIA).
+    if(b){b.classList.toggle('active',n===name);
+      if(b.getAttribute('role')==='tab') b.setAttribute('aria-selected',n===name?'true':'false');
+      else b.setAttribute('aria-pressed',n===name?'true':'false');}
   }
   // The engagement picker is meaningful on the engagement-scoped views (overview, assets).
   const pk=document.getElementById('picker');
   const pkShow=(name==='overview'||name==='assets'||name==='coverage'||name==='audit'||name==='report') && ENGS.length>=1;
   pk.style.display=pkShow?'':'none';
   if(!pkShow) closePicker();
+  // Settings is a client-side tab (theme/time/notif/account are local; only its Health sub-tab
+  // fetches). Render it every switch and skip the engagement-tab loader/TTL machinery below.
+  if(name==='settings'){ renderSettingsPanel(); return; }
   // Instant switch: skip the reload while this tab's data is still fresh. A box-GLOBAL tab (if
   // any is ever added to _GLOBAL_TABS) keys its freshness on '*' so an engagement switch never
-  // invalidates it; there are none right now (box health moved into the Settings overlay).
+  // invalidates it; there are none right now (box health moved into the Settings tab).
   const _k=_tabEngKey(name), t=_tabLoaded[name];
   if(t && t.eng===_k && (Date.now()-t.ts)<_TAB_TTL) return;
   if(name==='operators'){ loadOperators(); loadAssignments(); loadSyncMode(); }
@@ -1428,8 +1423,8 @@ async function refreshActive(){
   const btn=document.getElementById('refresh-btn');
   if(btn){btn.disabled=true;btn.classList.add('spin');}
   try{
-    // Note: box health lives in the Settings overlay (its own in-panel Refresh button), so the
-    // header Refresh here only ever reloads the active engagement tab behind that overlay.
+    // On the Settings tab, only the Health sub-tab has server data; force a fresh box-health pull.
+    if(TAB==='settings'){ if(_setSub==='health') await loadHealth(true); if(btn){btn.disabled=false;btn.classList.remove('spin');} return; }
     if(!ENG) await loadEngagements();
     if(TAB==='overview'){ await refresh(); }
     else if(TAB==='assets'){ await loadAssets(); }
@@ -1927,7 +1922,7 @@ function renderAssetDetail(d){
       ${_amBox(`Findings (${(d.findings||[]).length})`, findsInner, true)}
     </div>`;
 }
-document.addEventListener('keydown',e=>{ if(e.key==='Escape'){closeAssetDetail();closeSettings();} });
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){closeAssetDetail();} });
 async function loadAssignments(){
   const tb=document.getElementById('as_list');
   try{
@@ -2468,7 +2463,7 @@ function _loadMode(){_applyMode(_getMode());}
 const _KONAMI=[38,38,40,40,37,39,37,39,66,65];let _kIdx=0;
 function _isBeigeUnlocked(){try{return localStorage.getItem('cp.beige')==='1';}catch(e){return false;}}
 function _unlockBeige(){try{localStorage.setItem('cp.beige','1');}catch(e){}
-  const b=document.getElementById('cp_settings');if(!b.hidden)renderSettingsPanel();}
+  const b=document.getElementById('cp_settings_panel');if(b&&!b.hidden)renderSettingsPanel();}
 document.addEventListener('keydown',function(e){
   if(e.keyCode===_KONAMI[_kIdx]){_kIdx++;if(_kIdx===_KONAMI.length){_kIdx=0;_unlockBeige();}}
   else _kIdx=e.keyCode===_KONAMI[0]?1:0;
@@ -2542,11 +2537,9 @@ function _checkNotif(m){
   const nD=(m.coverage||{}).assigned_assets||0,pD=(_PREV_METRICS.coverage||{}).assigned_assets||0;
   if(_notifPref('coverage')&&nD>pD)
     _sendNotif('Coverage Update','Asset coverage increased to '+nD);}
-// ── settings panel ──────────────────────────────────────────────────────────
-function toggleSettings(){
-  const el=document.getElementById('cp_settings');
-  if(el.hidden){renderSettingsPanel();el.hidden=false;}else el.hidden=true;}
-function closeSettings(){document.getElementById('cp_settings').hidden=true;}
+// ── settings tab ─────────────────────────────────────────────────────────────
+// Settings is a normal tab now (showTab('settings') shows #cp_settings_panel and calls
+// renderSettingsPanel); there is no overlay to toggle/close.
 // Settings sub-tabs — mirrors HC's SettingsPanel: a horizontal bar switches which section
 // card(s) render below. Each entry is [id, label, icon-svg]. Icons are the same engraved-duotone
 // glyphs HC uses (SubtabIcon.tsx): Appearance = the contrast disc, Time & Locale = the clock,
@@ -2592,7 +2585,7 @@ function renderSettingsPanel(){
     // theme grid: one row per hue x three shades (dark/normal/light), matches HC SettingsPanel
     let grid='<div class="theme-head"><span class="theme-hlabel"></span><span>Dark</span><span>Normal</span><span>Light</span></div>';
     for(const h of _HUE_DATA){
-      grid+=`<div class="theme-row"><span class="theme-hlabel">${h[1]}</span>`;
+      grid+=`<div class="theme-row"><span class="theme-hlabel">${_ch(h[1])}</span>`;
       for(const shade of ['dark','normal','light']){
         const id=h[0]+'-'+shade, si=_SHADES.indexOf(shade), s=h[2+si];
         const lbl=shade==='normal'?h[1]:(shade[0].toUpperCase()+shade.slice(1)+' '+h[1]);
@@ -2639,7 +2632,6 @@ function renderSettingsPanel(){
       <div id="health_body"><div class="opempty">Loading&hellip;</div></div>`;
   }
   document.getElementById('settings_body').innerHTML=body;
-  document.getElementById('settings_title').innerHTML=_ch('Settings');
   // The Health section pulls live box status (lead-gated /v1/health) once it's shown.
   if(_setSub==='health') loadHealth();
 }
