@@ -449,7 +449,10 @@ _PAGE = r"""<!doctype html>
   .opact input{width:130px;}
   .opempty{color:var(--text-muted);padding:16px 8px;}
   /* Report tab */
-  .rep-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start;}
+  /* Findings takes the left 2/3; Technical (top) and Surus (bottom) stack in the right 1/3. */
+  .rep-grid{display:grid;grid-template-columns:2fr 1fr;gap:16px;align-items:start;}
+  .rep-main{grid-column:1;grid-row:1 / span 2;}
+  @media (max-width:820px){.rep-grid{grid-template-columns:1fr;}.rep-main{grid-column:auto;grid-row:auto;}}
   .rep-card{display:flex;flex-direction:column;gap:12px;}
   .rep-card h2{margin:0;}
   .rep-desc{font-size:12.5px;color:var(--text-secondary);line-height:1.6;}
@@ -873,7 +876,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <button class="tab" id="tab-audit" role="tab" aria-selected="false" onclick="showTab('audit')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/></g><path d="M12 3.5c2.6 3.2 4.2 5.2 4.2 8.1a4.2 4.2 0 0 1-8.4 0c0-1.6.7-2.8 1.6-3.8.7 1 .3 2.3-.1 2.9C11.6 8 12 6 12 3.5Z"/><path d="M7.5 20.5h9M8.6 20.5 9.1 17.5h5.8l.5 3"/></svg></span>Audit</button>
       <button class="tab" id="tab-operators" role="tab" aria-selected="false" onclick="showTab('operators')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M8.5 6.5h7v6h-7Z"/></g><path d="M12 21V4"/><path d="M12 4 10.9 6h2.2Z"/><path d="M8 6.5h8"/><path d="M8.5 6.5v6h7v-6"/><path d="M10 9h4M10 11h3"/><path d="M8.5 12.5 9.5 14M15.5 12.5 14.5 14M12 12.5V14"/></svg></span>Operators</button>
       <button class="tab" id="tab-health" role="tab" aria-selected="false" onclick="showTab('health')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/></g><path d="M12 20.3 4.4 12.6a4.6 4.6 0 0 1 6.5-6.5l1.1 1.1 1.1-1.1a4.6 4.6 0 0 1 6.5 6.5Z"/><path d="M3.5 13h4l1.5-2.8 2.2 5 1.6-3.1 1 1.4h4.2"/></svg></span>Health</button>
-      <button class="tab" id="tab-report" role="tab" aria-selected="false" onclick="showTab('report')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M6.5 3.5H13l4.5 4.5V19.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/></g><path d="M6.5 3.5H13l4.5 4.5V19.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M13 3.5V8.5h4.5"/><path d="M9 12.5h6M9 15h6M9 17.5h3.5"/></svg></span>Report</button>
+      <button class="tab" id="tab-report" role="tab" aria-selected="false" onclick="showTab('report')"><span class="tab-ico"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g fill="currentColor" fill-opacity="0.22" stroke="none"><path d="M7.2 4.8C4.3 9 4.5 16 8.5 20H15.5C19.5 16 19.7 9 16.8 4.8 14.6 6 9.4 6 7.2 4.8Z"/></g><path d="M8.5 20C4.5 16 4.3 9 7.2 4.8"/><path d="M15.5 20C19.5 16 19.7 9 16.8 4.8"/><path d="M7.2 4.8C9.4 6 14.6 6 16.8 4.8"/><path d="M8.5 20H15.5"/><path d="M9.6 18.4 10 6.6M12 18.4 12 6.1M14.4 18.4 14 6.6"/></svg></span>Report</button>
     </nav>
     <div id="picker" class="eng-picker" style="display:none">
       <button type="button" id="picker-btn" class="eng-picker-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="Switch active engagement" onclick="togglePicker()">
@@ -990,12 +993,13 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
   <div id="report" hidden>
     <div class="audit-head">
       <h2>Report Deliverables</h2>
-      <p class="audit-sub">Client-facing and internal reports for the selected engagement, rendered by Hannibal&rsquo;s own report engine. Each opens in a new tab &mdash; use the browser to Save as PDF. Reports follow this dashboard&rsquo;s live palette.</p>
+      <p class="audit-sub">Client-facing and internal reports for the selected engagement, built by Hannibal&rsquo;s own report engine. Each one opens in a new tab, so save it as a PDF from your browser. The reports use this dashboard&rsquo;s live palette.</p>
     </div>
     <div id="report_msg" class="opmsg"></div>
     <div id="report_body" class="rep-grid">
-      <!-- Findings Report — the client deliverable. Pick sections, set cover details, open. -->
-      <div class="panel rep-card">
+      <!-- Findings Report — the client deliverable. Pick sections, set cover details, open.
+           rep-main: spans the left 2/3; Technical + Surus stack in the right 1/3. -->
+      <div class="panel rep-card rep-main">
         <h2>Findings Report</h2>
         <div class="rep-desc">The client deliverable. Choose the sections to include (all selected = the full report), set the cover details, then open it.</div>
         <div class="rep-sec-head"><span>Sections <span id="rep_sel_count" class="rep-dim"></span></span>
