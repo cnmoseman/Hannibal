@@ -504,7 +504,10 @@ _PAGE = r"""<!doctype html>
   .audit-op-head{display:flex;align-items:center;gap:11px;padding:13px 18px;border-bottom:1px solid var(--border);}
   .audit-op.tampered .audit-op-head{background:color-mix(in srgb,var(--red) 8%,transparent);
     border-bottom-color:rgba(255,69,58,0.28);}
-  .audit-op-badge{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;flex:none;}
+  /* padding:0 guards the fixed 26x26 box: the off/unknown state's class name is `empty`, which
+     also matches the global empty-state rule `.empty{padding:60px 20px}` and, under border-box,
+     would otherwise blow the badge out to ~41x121. Base rule wins on source order. */
+  .audit-op-badge{width:26px;height:26px;padding:0;border-radius:7px;display:grid;place-items:center;flex:none;}
   .audit-op-badge.ok{background:rgba(48,209,88,0.13);border:1px solid rgba(48,209,88,0.4);color:var(--green);}
   .audit-op-badge.bad{background:rgba(255,69,58,0.13);border:1px solid rgba(255,69,58,0.4);color:var(--red);}
   .audit-op-badge.empty{background:var(--bg-surface);border:1px solid var(--border);color:var(--text-muted);}
