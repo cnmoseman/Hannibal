@@ -792,7 +792,7 @@ _PAGE = r"""<!doctype html>
      Inert without that class; remove this block + the splash/watermark DOM + brand_assets.py to fully revert. ===== */
   .cp-watermark{display:none;}
   /* (1) faint war-elephant watermark, bottom-right, behind content */
-  body.cp-brand .cp-watermark{display:block;position:fixed;right:-4%;bottom:-8%;
+  body.cp-brand .cp-watermark{display:block;position:fixed;right:-13%;bottom:-18%;
     width:min(112vh,1180px);height:min(112vh,1180px);background:var(--bronze);opacity:0.08;
     pointer-events:none;z-index:0;
     -webkit-mask:var(--cp-elephant) center/contain no-repeat;mask:var(--cp-elephant) center/contain no-repeat;}
