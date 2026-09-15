@@ -519,9 +519,9 @@ def test_dashboard_light_mode_overrides_neutral_palette():
     from command_post.dashboard import render
     html = render()
     # light mode key values from the HC
-    assert "--bg-black:#f2f2f6" in html
-    assert "--bg-panel:#fbfbfd" in html
-    assert "--text-primary:#1d1d1f" in html
+    assert "--bg-black:#f2f1ee" in html
+    assert "--bg-panel:#f8f7f4" in html
+    assert "--text-primary:#1e1d1b" in html
 
 
 def test_dashboard_beige_mode_parchment_palette():

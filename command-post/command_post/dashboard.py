@@ -152,9 +152,9 @@ _PAGE = r"""<!doctype html>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
 <style>
   :root {
-    --bg-black:#161618; --bg-panel:#1c1c1e; --bg-surface:#242427; --bg-elevated:#2c2c2f;
+    --bg-black:#171615; --bg-panel:#1d1c1b; --bg-surface:#252423; --bg-elevated:#2d2c2a;
     --border:rgba(255,255,255,0.10); --border-hover:rgba(255,255,255,0.20);
-    --text-primary:#f5f5f7; --text-secondary:#a1a1a6; --text-muted:#909096;
+    --text-primary:#f4f2ef; --text-secondary:#a5a29e; --text-muted:#93908c;
     --bronze:#c08a3e; --bronze-bright:#e0b063; --bronze-dim:#8a5e22; --bronze-bg:rgba(192,138,62,0.14);
     --accent-text:color-mix(in srgb, var(--bronze) 70%, var(--text-primary));
     --red:#ff453a; --orange:#ff9f0a; --yellow:#ffd60a; --green:#30d158; --blue:#0a84ff;
@@ -170,9 +170,9 @@ _PAGE = r"""<!doctype html>
     --font-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif;
   }
   html[data-mode="light"] {
-    --bg-black:#f2f2f6; --bg-panel:#fbfbfd; --bg-surface:#ffffff; --bg-elevated:#ffffff;
-    --border:rgba(0,0,0,0.10); --border-hover:rgba(0,0,0,0.22);
-    --text-primary:#1d1d1f; --text-secondary:#57575c; --text-muted:#636368;
+    --bg-black:#f2f1ee; --bg-panel:#f8f7f4; --bg-surface:#fcfbf9; --bg-elevated:#ffffff;
+    --border:rgba(30,29,27,0.10); --border-hover:rgba(30,29,27,0.22);
+    --text-primary:#1e1d1b; --text-secondary:#5a5854; --text-muted:#6d6b66;
     --green:#248a3d; --red:#d70015; --yellow:#a85800; --orange:#c2410c; --blue:#0066cc;
     --sev-critical:#cc1b28; --sev-high:#b45000; --sev-medium:#8a7000; --sev-low:#00795a; --sev-info:#0063a6;
     --shadow-sm:0 1px 2px rgba(0,0,0,0.06); --shadow:0 6px 22px rgba(0,0,0,0.10);
