@@ -217,6 +217,16 @@ for host in tree.findall('.//host'):
 --script-help=<name>         # show script docs
 ```
 
+**Pair `--script` with `-sV` — always, unless you already know why not.** Most NSE
+scripts key off the service identified by version detection (`portrule = shortport.http`,
+`shortport.ssl`, `shortport.port_or_service(...)`), so without `-sV` nmap falls back to
+the `nmap-services` well-known-port guess. HTTP on 8080 / 8443 / 8000 or SSL on a
+non-443 port then silently fails to trigger `http-*` / `ssl-*` scripts. With `-sV` the
+service is fingerprinted by probe response and the right scripts fire. The exception is
+scripts with a hard-coded port rule (e.g. `smb-vuln-ms17-010` locked to 445,
+`dns-zone-transfer` to 53) — those run either way. When in doubt, add `-sV`; the extra
+few seconds buys much higher script fidelity.
+
 **Script categories:**
 
 | Category | Risk | What it does |

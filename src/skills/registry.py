@@ -37,6 +37,46 @@ _observer: Optional[Observer] = None
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
+# Query-intent hints for perspective-aware ranking. A query naming these verbs is
+# clearly asking for one side; boost matching-perspective skills by +2 so the
+# right lineage wins the top-K when red and blue skills cover the same technique.
+_RED_INTENT = frozenset({
+    "attack", "attacks", "attacking", "exploit", "exploits", "exploiting",
+    "bypass", "bypasses", "bypassing", "evade", "evasion", "abuse", "abusing",
+    "compromise", "compromising", "pentest", "offensive", "pwn", "hack",
+    "hacking", "crack", "cracking", "brute", "phish", "phishing",
+    "escape", "escaping", "escalate", "escalation", "privesc",
+    "exfil", "exfiltrate", "exfiltration", "steal", "stealing",
+    "inject", "injection", "spoof", "spoofing", "poison", "poisoning",
+    "sniff", "sniffing", "hijack", "hijacking", "rce", "redteam",
+})
+_BLUE_INTENT = frozenset({
+    "detect", "detection", "detecting", "hunt", "hunts", "hunting",
+    "monitor", "monitoring", "defend", "defensive", "defence", "defense",
+    "audit", "auditing", "review", "reviewing", "investigate", "investigation",
+    "forensic", "forensics", "blue", "siem", "ioc", "iocs",
+})
+# Query words that indicate the user IS looking for curriculum/reference material.
+# Without one of these, curriculum/reference skills get a small penalty so operational
+# skills win task-shaped queries like "exploit buffer overflow".
+_LEARNING_INTENT = frozenset({
+    "learn", "learning", "teach", "teaching", "study", "studying", "training",
+    "curriculum", "syllabus", "course", "class", "lesson", "onboard", "onboarding",
+    "beginner", "tutorial", "guide", "overview", "understand", "understanding",
+    "cve", "cwe", "case", "history", "background", "theory",
+})
+
+
+def _query_perspective(q_tokens: set[str]) -> Optional[str]:
+    """Infer whether a query is red-oriented, blue-oriented, or neutral."""
+    red = any(t in _RED_INTENT for t in q_tokens)
+    blue = any(t in _BLUE_INTENT for t in q_tokens)
+    if red and not blue:
+        return "red"
+    if blue and not red:
+        return "blue"
+    return None
+
 
 # ---- Load / reload --------------------------------------------------------
 def load_index(index_path: str | Path) -> None:
@@ -123,8 +163,14 @@ def _tokenize(text: str) -> list[str]:
     return _TOKEN_RE.findall((text or "").lower())
 
 
-def _score(skill: dict, q_tokens: set[str], q_raw: str) -> int:
-    """Heuristic ranking — higher = more relevant. 0 = no match."""
+def _score(skill: dict, q_tokens: set[str], q_raw: str,
+           q_perspective: Optional[str] = None) -> int:
+    """Heuristic ranking — higher = more relevant. 0 = no match.
+
+    When q_perspective is set (query has clear red or blue intent), the matching
+    perspective earns +2 so the right lineage wins ties. Neutral queries get no
+    perspective boost — the keyword score alone decides.
+    """
     if not q_tokens:
         return 0
     score = 0
@@ -153,6 +199,25 @@ def _score(skill: dict, q_tokens: set[str], q_raw: str) -> int:
     if len(q_raw) > 3 and q_raw.lower() in summary:
         score += 2
 
+    # Perspective match: boost same-side skills, mildly penalize opposite-side.
+    if q_perspective and score > 0:
+        skill_persp = skill.get("perspective")
+        if skill_persp == q_perspective:
+            score += 2
+        elif skill_persp and skill_persp != "tool" and skill_persp != "reference":
+            score -= 1
+
+    # Role-aware ranking: curriculum/reference skills lose out to operational
+    # siblings unless the query is explicitly about learning. This fixes the
+    # collision where a "how do I exploit X" query surfaces a CWE reference or
+    # a course syllabus ahead of the operational playbook.
+    if score > 0:
+        role = skill.get("role")
+        if role in ("curriculum", "reference"):
+            asking_to_learn = any(t in _LEARNING_INTENT for t in q_tokens)
+            if not asking_to_learn:
+                score -= 2
+
     return score
 
 
@@ -161,9 +226,10 @@ def search(query: str, limit: int = 5) -> list[dict]:
     with _lock:
         q_tokens = set(_tokenize(query))
         q_raw = (query or "").strip()
+        q_persp = _query_perspective(q_tokens)
         scored: list[tuple[int, dict]] = []
         for s in _skills.values():
-            sc = _score(s, q_tokens, q_raw)
+            sc = _score(s, q_tokens, q_raw, q_persp)
             if sc > 0:
                 scored.append((sc, s))
         scored.sort(key=lambda x: (-x[0], x[1]["id"]))

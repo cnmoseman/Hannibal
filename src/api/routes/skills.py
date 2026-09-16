@@ -24,6 +24,8 @@ class SkillEntry(BaseModel):
     keywords: list[str]
     tools: list[str]
     difficulty: str
+    perspective: str = "reference"
+    role: str = "operational"
 
 
 class SkillDetail(SkillEntry):
@@ -48,6 +50,8 @@ def _to_entry(d: dict) -> dict:
         "keywords": d.get("keywords", []),
         "tools": d.get("tools", []),
         "difficulty": d.get("difficulty", "intermediate"),
+        "perspective": d.get("perspective", "reference"),
+        "role": d.get("role", "operational"),
     }
 
 
