@@ -36,6 +36,7 @@ NO_MATCH = "no_match"          # data present, none of it referenced the org
 W_EMAIL = 0.85         # contact email on a company domain — very strong, redaction-proof
 W_NS_DIRECT = 0.80     # nameserver on a company domain (ns1.test.com)
 W_NS_INDIRECT = 0.70   # nameserver apex separately registered to the org
+W_AS_OWNER = 0.65      # candidate's IP is on an AS whose RIPE-DB org matches the target
 W_ORG = 0.55           # registrant/admin/tech org name matches (most-redacted field)
 W_REGISTRAR = 0.15     # same brand-protection registrar — weak corroboration
 W_DISCOVERY = 0.0      # provenance-only: a keyless-discovery signal explains WHY a domain
@@ -215,6 +216,38 @@ async def _default_rdap(domain: str) -> dict:
     return await rdap_lookup(domain)
 
 
+# ── AS-owner lookup (registry-grade "who owns this candidate's netblock") ──
+# Returns {asn, as_name, descr, source_server} or {} — verify() emits a Signal
+# when as_name/descr matches the target org. Injected so unit tests skip it.
+AsOwner = Callable[[str], Awaitable[dict]]
+
+
+async def _default_as_owner(domain: str) -> dict:
+    """Resolve `domain` → first A → ASN (Team Cymru) → RIPE-DB aut-num org.
+
+    Best-effort: any failure returns {} so the verify pipeline never breaks on
+    an AS lookup timeout. Talks only to Cloudflare DoH / Team Cymru / RIPE-DB.
+    """
+    try:
+        from src.osint import http_client, passive
+        from src.osint.asn_orgname import asn_org_lookup, source_server as _srv
+        async with http_client.async_client() as client:
+            ips = await passive._doh(client, domain, "A")
+            if not ips:
+                return {}
+            info = await passive._asn_for_ip(client, ips[0])
+        asn = str((info or {}).get("asn") or "").strip()
+        if not asn:
+            return {}
+        rec = await asn_org_lookup(asn)
+        if not rec:
+            return {}
+        return {"asn": rec.get("asn", asn), "as_name": rec.get("as_name", ""),
+                "descr": rec.get("descr", ""), "source_server": _srv()}
+    except Exception:
+        return {}
+
+
 # ── WHOIS fallback ────────────────────────────────────────────────────────────
 # RDAP is often MORE GDPR-redacted than the registrar's WHOIS (and some ccTLDs serve no
 # RDAP at all), so an org/contact visible in `whois` can be absent from RDAP. When an RDAP
@@ -339,19 +372,24 @@ async def verify(domain: str, identity: CompanyIdentity, *,
                  rdap: Optional[Rdap] = None,
                  whois: Optional[Whois] = None,
                  ns_rdap: Optional[Rdap] = None,
+                 as_owner: Optional[AsOwner] = None,
                  record_out: Optional[dict] = None) -> tuple[str, list[Signal]]:
     """Directed check: does `domain`'s OWN registration point back to `identity`?
     Returns (verdict, signals). RDAP/WHOIS I/O is injectable for offline tests; when a
     `whois` fetcher is given, a redacted/empty RDAP record falls back to WHOIS. Pass a dict
-    as `record_out` to receive the fetched record (so an AI judge can reuse it, no re-fetch)."""
+    as `record_out` to receive the fetched record (so an AI judge can reuse it, no re-fetch).
+
+    When `as_owner` is supplied (or `None` = skip), also checks whether the resolved IP's
+    owning-AS registry-name matches the target org — a registry-grade network-ownership
+    signal separate from the domain-registration signals above. Streaming callers set it
+    to `_default_as_owner`; direct unit tests pass `None` to keep the check offline."""
     rdap = rdap or _default_rdap
     ns_rdap = ns_rdap or rdap
     rec = await _lookup(domain, rdap=rdap, whois=whois)
     if record_out is not None:
         record_out.clear()
         record_out.update(rec)
-    if not _has_checkable(rec):
-        return NEEDS_REVIEW, []          # no usable public data (RDAP or WHOIS) → manual review
+    checkable = _has_checkable(rec)
 
     server = rec.get("source_server") or rec.get("source") or "rdap"
     signals: list[Signal] = []
@@ -362,6 +400,28 @@ async def verify(domain: str, identity: CompanyIdentity, *,
         if key not in seen:
             seen.add(key)
             signals.append(Signal(source, evidence, weight, src_server))
+
+    if not checkable:
+        # Domain-side data unusable — but the AS-owner check is a separate axis of evidence
+        # (registry ownership of the netblock) that CAN still fire when everything else is
+        # redacted. Skip the domain checks, run just the AS-owner check, decide from that.
+        if as_owner is not None:
+            try:
+                as_rec = await as_owner(domain)
+            except Exception:
+                as_rec = {}
+            if as_rec and as_rec.get("asn"):
+                if record_out is not None:
+                    record_out["as_owner"] = as_rec
+                blob = _norm_org(f"{as_rec.get('as_name','')} {as_rec.get('descr','')}")
+                for nm in identity.norm_names:
+                    if nm and nm in blob:
+                        label = as_rec.get("as_name") or as_rec.get("descr") or ""
+                        add("as_owner",
+                            f"AS{as_rec['asn']} '{label}' registered to the org (RIR/IRR)",
+                            W_AS_OWNER, as_rec.get("source_server", "rir"))
+                        break
+        return (VERIFIED, signals) if signals else (NEEDS_REVIEW, [])
 
     # 1. contact-email domain on a company domain (strongest, survives GDPR)
     for em in _contact_emails(rec):
@@ -400,6 +460,28 @@ async def verify(domain: str, identity: CompanyIdentity, *,
     if reg and _norm_org(reg) in identity.registrars:
         add("registrar", f"registrar '{reg}' matches the org's known registrar", W_REGISTRAR)
 
+    # 5. AS-owner name — the org registered as owner of the candidate's IP netblock,
+    # per RIPE-DB / RADb / APNIC / ARIN / LACNIC / AFRINIC. Authoritative for network
+    # ownership even when domain-side registration is fully privacy-redacted. Optional:
+    # only runs when the caller wires an `as_owner` fetcher.
+    if as_owner is not None:
+        try:
+            as_rec = await as_owner(domain)
+        except Exception:
+            as_rec = {}
+        if as_rec and as_rec.get("asn"):
+            # Stash into record_out so the AI judge can see the AS-ownership context.
+            if record_out is not None:
+                record_out["as_owner"] = as_rec
+            blob = _norm_org(f"{as_rec.get('as_name','')} {as_rec.get('descr','')}")
+            for nm in identity.norm_names:
+                if nm and nm in blob:
+                    label = as_rec.get("as_name") or as_rec.get("descr") or ""
+                    add("as_owner",
+                        f"AS{as_rec['asn']} '{label}' registered to the org (RIR/IRR)",
+                        W_AS_OWNER, as_rec.get("source_server", "rir"))
+                    break
+
     if signals:
         return VERIFIED, signals
     # We got past the checkable guard above, so the data was present — nothing matched.
@@ -437,17 +519,20 @@ async def _identity_from(owner_name: Optional[str], seeds, *, rdap: Rdap,
 
 async def verify_domain(domain: str, owner_name: str, owned_domains,
                         *, rdap: Optional[Rdap] = None, whois: Optional[Whois] = None,
+                        as_owner: Optional[AsOwner] = None,
                         ai: bool = False, ai_invoke=None) -> Candidate:
     """Standalone 'is this one domain theirs?' — derive the identity from the owner name AND
     the seed domains' own registration, then verify (RDAP with a WHOIS fallback). When `ai`
     is set, the agentic web judge runs and BECOMES the primary verdict (the deterministic
-    signals stay attached for audit)."""
+    signals stay attached for audit). `as_owner=None` skips the AS-owner check (offline
+    tests); pass `_default_as_owner` (or any callable) to enable it."""
     rdap = rdap or _default_rdap
     whois = whois if whois is not None else _default_whois
     identity, _terms = await _identity_from(owner_name, owned_domains, rdap=rdap, whois=whois)
     rec_out: dict = {}
     dom = registrable_domain(domain)
-    verdict, signals = await verify(dom, identity, rdap=rdap, whois=whois, record_out=rec_out)
+    verdict, signals = await verify(dom, identity, rdap=rdap, whois=whois,
+                                     as_owner=as_owner, record_out=rec_out)
     cand = Candidate(domain=dom, signals=signals, verdict=verdict)
     if ai:
         await _apply_ai_judge(cand, identity, dict(rec_out), ai_invoke)
@@ -511,17 +596,31 @@ def rank(candidates: list[Candidate]) -> list[Candidate]:
     return sorted(merged.values(), key=lambda c: (order.get(c.verdict, 3), -c.score))
 
 
+OrgToAsns = Callable[[str], Awaitable[list]]
+PtrSweep = Callable[[str], Awaitable[dict]]
+
+
 async def attribute(owner_name: Optional[str] = None, seeds=(), *,
                     rdap: Optional[Rdap] = None,
                     whois: Optional[Whois] = None,
                     reverse_whois: Optional[ReverseWhois] = None,
                     wx_key: Optional[str] = None,
                     active_favicon: bool = False,
+                    as_owner: Optional[AsOwner] = None,
+                    org_to_asns: Optional[OrgToAsns] = None,
+                    ptr_sweep: bool = False,
+                    ptr_sweeper: Optional[PtrSweep] = None,
                     ai: bool = False, ai_invoke=None) -> AsyncIterator[dict]:
     """Discover candidate owned-domains from a company name and/or seed domain(s), verify
-    each, and stream events: {type: candidate|info|ranking}. Discovery uses reverse-WHOIS
-    (WhoisXML, key-gated); verification always runs on whatever candidates surface, with a
-    WHOIS fallback when RDAP is redacted."""
+    each, and stream events: {type: candidate|info|ranking|asn_candidate}. Discovery uses
+    reverse-WHOIS (WhoisXML, key-gated) PLUS a keyless AS-name search against RIPE-DB — each
+    matching aut-num is emitted as an `asn_candidate` for the operator to feed into Scope
+    Expansion. Verification always runs on whatever candidates surface, with a WHOIS
+    fallback when RDAP is redacted.
+
+    When `ptr_sweep=True`, each STRONG-match asn_candidate is also PTR-swept (small
+    prefixes only, bounded) and any registrable domains discovered are folded into the
+    candidate set for verification. Adds seconds-to-minutes depending on the AS's size."""
     rdap = rdap or _default_rdap
     whois = whois if whois is not None else _default_whois
     seeds = [registrable_domain(s) for s in seeds if s]
@@ -578,17 +677,69 @@ async def attribute(owner_name: Optional[str] = None, seeds=(), *,
                "(cert-SAN / same-NS / ASN co-tenancy) still ran; verification also runs on "
                "any candidates you supply directly."}
 
+    # Keyless AS-name discovery — search RIR/IRR aut-num objects for the org name.
+    # Emits an `asn_candidate` event per matching AS so the operator can pull the AS's
+    # prefixes through Scope Expansion. Never touches engagement scope itself.
+    if org_to_asns is None:
+        from src.osint.asn_orgname import org_to_asns as _default_org_to_asns
+        org_to_asns = _default_org_to_asns
+    asn_pivot_terms = [owner_name] if owner_name else []
+    for t in terms:
+        if t and t not in asn_pivot_terms:
+            asn_pivot_terms.append(t)
+    seen_asns: set[str] = set()
+    strong_asns: list[str] = []       # queued for optional PTR-sweep discovery
+    for term in asn_pivot_terms:
+        try:
+            hits = await org_to_asns(term)
+        except Exception as exc:
+            yield {"type": "info", "message": f"AS-name search failed for '{term}': {exc}"}
+            continue
+        for h in hits:
+            asn = str(h.get("asn") or "")
+            if not asn or asn in seen_asns:
+                continue
+            seen_asns.add(asn)
+            yield {"type": "asn_candidate", **h, "pivot_term": term}
+            if h.get("match_quality") == "strong":
+                strong_asns.append(asn)
+
+    # Optional PTR-sweep of the strong-match ASNs. Each host with a PTR contributes its
+    # registrable_domain to the discovered set — a keyless, passive way to surface owned
+    # domains that reverse-WHOIS misses (private/aged domains, subsidiary brands whose
+    # WHOIS is unlinked). Bounded by the sweeper's own caps.
+    if ptr_sweep and strong_asns:
+        if ptr_sweeper is None:
+            from src.osint.ptr_sweep import sweep_asn_default
+            ptr_sweeper = sweep_asn_default
+        for asn in strong_asns:
+            try:
+                res = await ptr_sweeper(asn)
+            except Exception as exc:
+                yield {"type": "info", "message": f"PTR-sweep AS{asn} failed: {exc}"}
+                continue
+            added = 0
+            for apex in (res.get("domains") or []):
+                normd = registrable_domain(apex)
+                if normd and normd not in identity.domains and normd not in discovered:
+                    discovered.add(normd)
+                    added += 1
+            n_ips = len(res.get("ips") or [])
+            yield {"type": "info", "message":
+                   f"PTR-sweep AS{asn}: {n_ips} PTR hit(s) across "
+                   f"{len(res.get('swept_prefixes') or [])} prefix(es) → {added} new candidate(s)"}
+
     yield {"type": "info", "message": f"{len(discovered)} candidate domain(s) to verify"}
     async for ev in _verify_stream(discovered, identity, rdap=rdap, whois=whois,
                                    ai=ai, ai_invoke=ai_invoke,
-                                   discovery_signals=disc_signals):
+                                   discovery_signals=disc_signals, as_owner=as_owner):
         yield ev
 
 
 async def _verify_stream(domains, identity: CompanyIdentity, *, rdap: Rdap,
                          whois: Optional[Whois], ai: bool, ai_invoke,
                          discovery_signals: Optional[dict[str, list[Signal]]] = None,
-                         ) -> AsyncIterator[dict]:
+                         as_owner: Optional[AsOwner] = None) -> AsyncIterator[dict]:
     """Verify each domain against `identity`, stream a 'candidate' event per host, then — when
     the AI judge is on — run the agentic web judge per candidate as the PRIMARY verdict and
     re-emit each updated candidate live. Ends with the final ranked list. Shared by discovery
@@ -603,10 +754,16 @@ async def _verify_stream(domains, identity: CompanyIdentity, *, rdap: Rdap,
     # Phase 1: RDAP / WHOIS verification — bounded concurrent.
     rdap_sem = asyncio.Semaphore(8)
 
+    # Wire the AS-owner check by default — production callers get it automatically;
+    # tests that don't want the network can pass `as_owner=<no-op>` via the callers
+    # (attribute / verify_many) once we expose the knob there.
+    _as_owner = as_owner if as_owner is not None else _default_as_owner
+
     async def _verify_one(domain: str):
         async with rdap_sem:
             rec_out: dict = {}
-            verdict, signals = await verify(domain, identity, rdap=rdap, whois=whois, record_out=rec_out)
+            verdict, signals = await verify(domain, identity, rdap=rdap, whois=whois,
+                                             as_owner=_as_owner, record_out=rec_out)
             # Attach any keyless-discovery provenance AFTER verify() computed the verdict from
             # registration data — the weight-0.0 signals show why the apex surfaced but never
             # flip a needs_review/no_match into verified. Reuse verify()'s (source,evidence)
@@ -674,6 +831,7 @@ async def _verify_stream(domains, identity: CompanyIdentity, *, rdap: Rdap,
 
 async def verify_many(candidates, owner_name: Optional[str] = None, seeds=(), *,
                       rdap: Optional[Rdap] = None, whois: Optional[Whois] = None,
+                      as_owner: Optional[AsOwner] = None,
                       ai: bool = False, ai_invoke=None) -> AsyncIterator[dict]:
     """Verify an explicit LIST of candidate domains (pasted or uploaded from a .txt) against
     the identity built from the owner name + seed domains. Streams the same events as
@@ -685,5 +843,5 @@ async def verify_many(candidates, owner_name: Optional[str] = None, seeds=(), *,
     identity, _terms = await _identity_from(owner_name, seeds, rdap=rdap, whois=whois)
     yield {"type": "info", "message": f"verifying {len({c for c in cands if c})} domain(s)"}
     async for ev in _verify_stream(cands, identity, rdap=rdap, whois=whois,
-                                   ai=ai, ai_invoke=ai_invoke):
+                                   ai=ai, ai_invoke=ai_invoke, as_owner=as_owner):
         yield ev

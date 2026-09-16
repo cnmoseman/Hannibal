@@ -1276,12 +1276,25 @@ export interface Cluster {
   shared: ClusterSignal[];       // the signals they have in common
   confidence: number;            // 0..1
 }
+// Emitted per aut-num object matched by an org-name search against RIPE-DB (with
+// RADb/APNIC/ARIN/LACNIC/AFRINIC mirrors). Not a scope change — the operator can
+// pipe strong-match ASNs into Scope Expansion to pull their announced CIDRs.
+export interface AttrAsnCandidate {
+  asn: string;
+  as_name: string;
+  descr: string;
+  org_handle: string;
+  source: string;                // 'RIPE' | 'RADB' | 'APNIC' | 'ARIN' | 'LACNIC' | 'AFRINIC'
+  match_quality: 'strong' | 'weak';
+  pivot_term: string;            // the org-name term that produced this hit
+}
 
 /** Discover + verify candidate owned-domains from an owner name and/or seed domains.
  *  Streams SSE events {type: start|info|candidate|ranking|cluster|error|done}. Returns a cancel fn.
  *  Never modifies engagement scope — output is candidates for review. */
 export function runAttribution(
-  payload: { owner?: string; seeds?: string[]; engagement_id?: string; ai?: boolean },
+  payload: { owner?: string; seeds?: string[]; engagement_id?: string;
+             ai?: boolean; ptr_sweep?: boolean },
   onEvent: (event: Record<string, unknown>) => void,
 ): () => void {
   const controller = new AbortController();

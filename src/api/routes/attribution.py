@@ -29,6 +29,7 @@ class AttributeRequest(BaseModel):
     engagement_id: str = ""      # for the audit trail (optional)
     ai: bool = False             # run the agentic web judge as the PRIMARY verdict
     active_favicon: bool = False # opt-in: also run the ACTIVE favicon-hash discovery feeder
+    ptr_sweep: bool = False      # PTR-sweep strong-match ASNs for extra candidates
 
 
 class VerifyRequest(BaseModel):
@@ -59,7 +60,8 @@ async def run_attribution(req: AttributeRequest):
         try:
             with audit_context(req.engagement_id or "attribution", "attribution"):
                 async for ev in attribution.attribute(owner_name=owner, seeds=seeds, ai=req.ai,
-                                                       active_favicon=req.active_favicon):
+                                                       active_favicon=req.active_favicon,
+                                                       ptr_sweep=req.ptr_sweep):
                     yield f"data: {json.dumps(ev)}\n\n"
         except Exception as exc:                       # never break the stream mid-flight
             log.warning("attribution stream failed: %s", exc)

@@ -19,11 +19,20 @@ def _sse_events(text: str) -> list[dict]:
             if line.startswith("data: ")]
 
 
+async def _noop_as(domain):
+    return {}
+
+
+async def _noop_org_asns(name):
+    return []
+
+
 def test_verify_endpoint(monkeypatch):
     async def rdap(domain):
         return {"domain": domain, "found": True, "source_server": "rdap.verisign.com",
                 "contacts": {"registrant": {"email": "dnsadmin@test.com"}}, "nameservers": []}
     monkeypatch.setattr(A, "_default_rdap", rdap)
+    monkeypatch.setattr(A, "_default_as_owner", _noop_as)
 
     r = _client().post("/api/attribution/verify",
                        json={"domain": "hello.com", "owner": "Test Inc.",
@@ -40,6 +49,8 @@ def test_attribute_stream_no_key_emits_info(monkeypatch):
         return {"domain": domain, "found": True, "registrant": {}, "emails": [],
                 "contacts": {}, "nameservers": []}
     monkeypatch.setattr(A, "_default_rdap", rdap)
+    monkeypatch.setattr(A, "_default_as_owner", _noop_as)
+    monkeypatch.setattr("src.osint.asn_orgname.org_to_asns", _noop_org_asns)
     monkeypatch.setattr("src.osint.passive._api_key", lambda *a: "")
     # Keep the keyless-discovery feeders offline in this route test — the no-key path now runs
     # them; stub the module-level discover so the assertion is deterministic and network-free.

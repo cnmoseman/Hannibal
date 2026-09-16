@@ -92,6 +92,7 @@ _CERT_NOISE_APEXES: frozenset[str] = frozenset({
 # Signal families.
 _FAM_NS = "ns"
 _FAM_ASN = "asn"
+_FAM_PREFIX = "prefix"      # tighter than _FAM_ASN — same /24 = same customer, not same host provider
 _FAM_CERT = "cert"
 
 
@@ -163,6 +164,14 @@ async def _extract(cand: Candidate, client, rec: Optional[dict]) -> set[tuple[st
         org = str(info.get("org") or "")
         if asn and not _is_noise_asn(asn, org):
             _add(values, _FAM_ASN, f"AS{asn.lstrip('AS')} {org}".strip())
+            # Prefix-membership: candidates in the same routed prefix are much more
+            # likely one estate than candidates sharing only an AS (a large AS can
+            # host thousands of unrelated customers). Emitted only when the AS
+            # itself passed the CDN/hosting-noise filter, so shared CDN prefixes
+            # never seed a false cluster.
+            prefix = str(info.get("prefix") or "").strip()
+            if prefix:
+                _add(values, _FAM_PREFIX, prefix)
 
     # 3. Cert SAN co-occurrence via crt.sh. name_value carries every SAN on each matching
     #    cert, so a cert naming both this candidate and another apex surfaces that apex here.

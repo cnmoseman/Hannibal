@@ -19,6 +19,166 @@ def _rdap(**rec):
     return _fn
 
 
+async def _noop_as(domain):
+    """Offline no-op for the AS-owner check — keeps stream tests network-free."""
+    return {}
+
+
+async def _noop_org_asns(name):
+    """Offline no-op for the org→ASNs search — keeps stream tests network-free."""
+    return []
+
+
+def test_verify_emits_as_owner_signal_when_ripe_org_matches():
+    """When the candidate's IP is on an AS whose RIPE-DB descr/as-name matches the target
+    org, verify() adds an `as_owner` signal tagged with the source_server."""
+    async def as_owner(domain):
+        return {"asn": "64500", "as_name": "TEST-CORP",
+                "descr": "Test Incorporated hosting", "source_server": "rest.db.ripe.net"}
+
+    rec = {"contacts": {}, "nameservers": []}          # no domain-side signals
+    verdict, sigs = asyncio.run(A.verify(
+        "hello.com", _identity(),
+        rdap=_rdap(**rec), ns_rdap=_rdap(**rec), as_owner=as_owner))
+    assert verdict == VERIFIED
+    as_sigs = [s for s in sigs if s.source == "as_owner"]
+    assert len(as_sigs) == 1
+    assert as_sigs[0].source_server == "rest.db.ripe.net"
+    assert "AS64500" in as_sigs[0].evidence
+
+
+def test_verify_skips_as_owner_when_no_match():
+    """A non-matching AS descr must NOT emit a signal (would false-verify every domain
+    hosted on a big provider whose descr contains generic words)."""
+    async def as_owner(domain):
+        return {"asn": "64500", "as_name": "AMAZON-02",
+                "descr": "Amazon.com, Inc.", "source_server": "rest.db.ripe.net"}
+
+    rec = {"contacts": {}, "nameservers": []}
+    _verdict, sigs = asyncio.run(A.verify(
+        "hello.com", _identity(),
+        rdap=_rdap(**rec), ns_rdap=_rdap(**rec), as_owner=as_owner))
+    assert [s for s in sigs if s.source == "as_owner"] == []
+
+
+def test_attribute_emits_asn_candidate_events_from_org_name_search():
+    """When org_to_asns returns AS hits, attribute() streams them as `asn_candidate`
+    events so the frontend can render them as scope-expansion suggestions."""
+    async def rdap(domain):
+        return {"domain": domain, "found": True, "source_server": "rdap.x",
+                "registrant": {"org": "Test Inc."}, "emails": [], "contacts": {}, "nameservers": []}
+
+    async def reverse_whois(term, key):
+        return {"domains": [], "term": term}
+
+    async def org_to_asns(name):
+        return [
+            {"asn": "64500", "as_name": "TEST-PROD", "descr": "Test Inc. hosting",
+             "org_handle": "ORG-TEST1-RIPE", "source": "RIPE", "match_quality": "strong"},
+            {"asn": "64501", "as_name": "TEST-CDN", "descr": "Test Inc. edge",
+             "org_handle": "ORG-TEST1-RIPE", "source": "RIPE", "match_quality": "strong"},
+        ]
+
+    async def run():
+        return [ev async for ev in A.attribute(
+            owner_name="Test Inc.", seeds=["test.com"],
+            rdap=rdap, reverse_whois=reverse_whois, wx_key="X",
+            as_owner=_noop_as, org_to_asns=org_to_asns)]
+
+    events = asyncio.run(run())
+    asn_events = [e for e in events if e["type"] == "asn_candidate"]
+    assert [e["asn"] for e in asn_events] == ["64500", "64501"]
+    assert all(e["match_quality"] == "strong" for e in asn_events)
+    assert all(e["pivot_term"] for e in asn_events)
+
+
+def test_attribute_ptr_sweep_folds_discovered_domains_into_candidates():
+    """When ptr_sweep is on, strong-match asn_candidates get PTR-swept and the returned
+    apex domains become additional candidates for verification."""
+    async def rdap(domain):
+        recs = {
+            "test.com": {"found": True, "source_server": "rdap.x",
+                         "registrant": {"org": "Test Inc."},
+                         "emails": ["dnsadmin@test.com"], "contacts": {}, "nameservers": []},
+            # ptr-swept domain we care about verifying:
+            "webhost.com": {"found": True, "source_server": "rdap.x",
+                            "registrant": {"org": "Test Inc."}, "emails": [],
+                            "contacts": {}, "nameservers": []},
+        }
+        r = {"domain": domain, "found": False}
+        r.update(recs.get(domain, {}))
+        return r
+
+    async def reverse_whois(term, key):
+        return {"domains": [], "term": term}
+
+    async def org_to_asns(name):
+        return [{"asn": "64500", "as_name": "TEST-CORP", "descr": "Test Inc. hosting",
+                 "org_handle": "ORG-TEST1-RIPE", "source": "RIPE", "match_quality": "strong"}]
+
+    async def ptr_sweeper(asn):
+        return {"asn": asn, "swept_prefixes": ["10.0.0.0/30"], "skipped_prefixes": [],
+                "ips": [{"ip": "10.0.0.1", "ptr": "web.webhost.com"}],
+                "domains": ["webhost.com"], "lookups_run": 2}
+
+    async def run():
+        return [ev async for ev in A.attribute(
+            owner_name="Test Inc.", seeds=["test.com"],
+            rdap=rdap, reverse_whois=reverse_whois, wx_key="X",
+            as_owner=_noop_as, org_to_asns=org_to_asns,
+            ptr_sweep=True, ptr_sweeper=ptr_sweeper)]
+
+    events = asyncio.run(run())
+    ranking = [e for e in events if e["type"] == "ranking"][0]
+    domains = {c["domain"] for c in ranking["candidates"]}
+    # webhost.com came from the PTR-sweep and was verified end-to-end.
+    assert "webhost.com" in domains
+    verified = [c for c in ranking["candidates"] if c["domain"] == "webhost.com"][0]
+    assert verified["verdict"] == VERIFIED
+
+
+def test_attribute_ptr_sweep_off_by_default():
+    """When ptr_sweep is not passed, no sweep runs (safety default)."""
+    ptr_calls: list[str] = []
+
+    async def rdap(domain):
+        return {"domain": domain, "found": True, "source_server": "rdap.x",
+                "registrant": {"org": "Test Inc."}, "emails": ["a@test.com"],
+                "contacts": {}, "nameservers": []}
+
+    async def reverse_whois(term, key): return {"domains": [], "term": term}
+    async def org_to_asns(name):
+        return [{"asn": "64500", "as_name": "T", "descr": "Test Inc.",
+                 "org_handle": "", "source": "RIPE", "match_quality": "strong"}]
+    async def sweeper(asn):
+        ptr_calls.append(asn)
+        return {"asn": asn, "domains": [], "ips": []}
+
+    asyncio.run(_drain(A.attribute(
+        owner_name="Test Inc.", seeds=["test.com"],
+        rdap=rdap, reverse_whois=reverse_whois, wx_key="X",
+        as_owner=_noop_as, org_to_asns=org_to_asns, ptr_sweeper=sweeper)))
+    assert ptr_calls == []
+
+
+async def _drain(gen):
+    return [x async for x in gen]
+
+
+def test_verify_as_owner_check_never_raises():
+    """If the AS lookup errors, verify() must swallow it and keep the other verdicts intact."""
+    async def flaky(domain):
+        raise RuntimeError("boom")
+
+    rec = {"contacts": {"registrant": {"email": "dnsadmin@test.com"}}, "nameservers": []}
+    verdict, sigs = asyncio.run(A.verify(
+        "hello.com", _identity(),
+        rdap=_rdap(**rec), ns_rdap=_rdap(**rec), as_owner=flaky))
+    assert verdict == VERIFIED   # existing email signal survives
+    assert any(s.source == "contact_email" for s in sigs)
+    assert [s for s in sigs if s.source == "as_owner"] == []
+
+
 def _verify(domain, identity=None, **rec):
     identity = identity or _identity()
     return asyncio.run(A.verify(domain, identity, rdap=_rdap(**rec), ns_rdap=_rdap(**rec)))
@@ -177,7 +337,8 @@ def test_attribute_discovers_and_verifies(monkeypatch):
     async def run():
         events = []
         async for ev in A.attribute(seeds=["test.com"], rdap=rdap,
-                                     reverse_whois=reverse_whois, wx_key="X"):
+                                     reverse_whois=reverse_whois, wx_key="X",
+                                     as_owner=_noop_as, org_to_asns=_noop_org_asns):
             events.append(ev)
         return events
 
@@ -207,7 +368,8 @@ def test_verify_many_verifies_a_list_against_seed_identity():
 
     async def run():
         return [ev async for ev in A.verify_many(["xyz.com", "other.com"], owner_name="",
-                                                 seeds=["abc.com"], rdap=rdap, whois=whois)]
+                                                 seeds=["abc.com"], rdap=rdap, whois=whois,
+                                                 as_owner=_noop_as)]
 
     events = asyncio.run(run())
     ranking = [e for e in events if e["type"] == "ranking"][0]
@@ -231,7 +393,9 @@ def test_attribute_without_key_still_emits_info(monkeypatch):
         return {"raw": "", "parsed": {}}
 
     async def run():
-        return [ev async for ev in A.attribute(seeds=["test.com"], rdap=rdap, whois=whois, wx_key="")]
+        return [ev async for ev in A.attribute(seeds=["test.com"], rdap=rdap, whois=whois,
+                                                wx_key="", as_owner=_noop_as,
+                                                org_to_asns=_noop_org_asns)]
 
     events = asyncio.run(run())
     assert any(e["type"] == "info" and "WhoisXML" in e["message"] for e in events)

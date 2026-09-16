@@ -88,6 +88,45 @@ def test_asn_and_ns_two_families_cluster(monkeypatch):
     assert clusters[0].confidence == 0.8          # 0.5 + 0.10*2 values + 0.10*(2 families - 1)
 
 
+def test_prefix_membership_forms_a_second_edge_alongside_asn(monkeypatch):
+    """When Team Cymru returns a prefix alongside the ASN, candidates in the SAME
+    prefix cluster on TWO independent signals (asn + prefix) — a much tighter edge
+    than 'same AS' alone. Confidence rises to reflect the extra family."""
+    _patch(
+        monkeypatch,
+        doh=_mk_doh(a_map={"a.com": ["1.2.3.4"], "b.com": ["1.2.3.5"]}),
+        asn=_mk_asn({
+            "1.2.3.4": {"asn": "64500", "org": "Metellus Financial", "prefix": "1.2.3.0/24"},
+            "1.2.3.5": {"asn": "64500", "org": "Metellus Financial", "prefix": "1.2.3.0/24"},
+        }),
+    )
+    records = {"a.com": {"nameservers": []}, "b.com": {"nameservers": []}}
+    clusters = _run_cluster([Candidate("a.com", verdict=VERIFIED),
+                             Candidate("b.com", verdict=VERIFIED)], records)
+    assert len(clusters) == 1
+    fams = {s["family"] for s in clusters[0].shared}
+    assert fams == {"asn", "prefix"}
+    assert any(s["value"] == "1.2.3.0/24" for s in clusters[0].shared)
+
+
+def test_prefix_membership_suppressed_when_asn_is_noise(monkeypatch):
+    """Cloudflare-style noise ASN → prefix must NOT be emitted, or every candidate behind
+    Cloudflare would falsely cluster on the same prefix."""
+    _patch(
+        monkeypatch,
+        doh=_mk_doh(a_map={"a.com": ["1.2.3.4"], "b.com": ["1.2.3.5"]}),
+        asn=_mk_asn({
+            "1.2.3.4": {"asn": "13335", "org": "Cloudflare, Inc.", "prefix": "1.2.3.0/24"},
+            "1.2.3.5": {"asn": "13335", "org": "Cloudflare, Inc.", "prefix": "1.2.3.0/24"},
+        }),
+    )
+    records = {"a.com": {"nameservers": []}, "b.com": {"nameservers": []}}
+    clusters = _run_cluster([Candidate("a.com", verdict=VERIFIED),
+                             Candidate("b.com", verdict=VERIFIED)], records)
+    # No cluster: both asn and prefix suppressed → no signals → no edge.
+    assert clusters == []
+
+
 def test_cert_san_apex_edge_clusters(monkeypatch):
     # Certs that name both candidates alongside two shared third-party apexes → a cluster.
     _patch(monkeypatch, crtsh=_mk_crtsh({

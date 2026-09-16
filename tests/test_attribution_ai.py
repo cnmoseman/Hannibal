@@ -41,6 +41,34 @@ def test_parse_verdict_validates_and_clamps():
     assert aj._parse_verdict("no json here") is None
 
 
+# ── record_facts surfaces AS-owner context to the judge ─────────────────────
+def test_record_facts_includes_as_owner_when_present():
+    """When verify() stashes an as_owner sub-record into the RDAP record dict, the
+    judge's prompt shows the AS attribution alongside the domain-side facts. This is
+    what grounds the LLM's verdict in registry-authoritative network ownership."""
+    rec = {
+        "found": True, "source_server": "rdap.example",
+        "contacts": {"registrant": {"org": "Test Inc."}},
+        "emails": ["dnsadmin@test.com"], "nameservers": ["ns1.test.com"],
+        "as_owner": {"asn": "64500", "as_name": "TEST-CORP",
+                     "descr": "Test Inc. hosting", "source_server": "rest.db.ripe.net"},
+    }
+    out = aj._record_facts(rec)
+    assert "AS64500" in out
+    assert "TEST-CORP" in out
+    assert "rest.db.ripe.net" in out
+
+
+def test_record_facts_skips_as_owner_when_absent():
+    rec = {
+        "found": True, "source_server": "rdap.example",
+        "contacts": {"registrant": {"org": "Test Inc."}}, "emails": [], "nameservers": [],
+    }
+    out = aj._record_facts(rec)
+    assert "AS" not in out
+    assert "netblock" not in out
+
+
 # ── the agent loop ────────────────────────────────────────────────────────────
 def _identity():
     return CompanyIdentity.build(["Nordwave"], ["nordwave.com"])

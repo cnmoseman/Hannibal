@@ -1,6 +1,7 @@
-import { useState, useEffect, useRef, type ChangeEvent } from 'react';
+import { useState, useEffect, useRef, type ChangeEvent, type CSSProperties } from 'react';
 import type { Engagement } from '../types';
-import { runAttribution, verifyManyOwnership, type AttrCandidate, type Cluster } from '../api';
+import { runAttribution, verifyManyOwnership,
+         type AttrCandidate, type AttrAsnCandidate, type Cluster } from '../api';
 import { Badge, Button, Chevron, Input, Textarea, Toggle } from './ui';
 import { safeHref } from '../safeUrl';
 
@@ -163,9 +164,9 @@ function ClusterSection({ clusters }: { clusters: Cluster[] }) {
 // the operator switches OSINT sub-tabs (ATTRIB is conditionally rendered, so its useState is
 // otherwise wiped every time you leave and return). Transient run flags aren't persisted.
 interface AttribState {
-  owner: string; seeds: string; vDomains: string; useAi: boolean;
+  owner: string; seeds: string; vDomains: string; useAi: boolean; ptrSweep: boolean;
   candidates: AttrCandidate[]; vResults: AttrCandidate[]; info: string[]; vError: string;
-  clusters: Cluster[]; vClusters: Cluster[];
+  clusters: Cluster[]; vClusters: Cluster[]; asnCandidates: AttrAsnCandidate[];
 }
 const ATTRIB_STORE = new Map<string, AttribState>();
 const seedsFromScope = (e: Engagement | null) => (e?.scope?.domains ?? []).join('\n');
@@ -176,10 +177,13 @@ export function AttributionPanel({ engagement }: Props) {
   const [owner, setOwner] = useState(saved?.owner ?? '');
   const [seeds, setSeeds] = useState(saved?.seeds ?? seedsFromScope(engagement));
   const [useAi, setUseAi] = useState(saved?.useAi ?? false);
+  const [ptrSweep, setPtrSweep] = useState(saved?.ptrSweep ?? false);
   const [running, setRunning] = useState(false);
   const [info, setInfo] = useState<string[]>(saved?.info ?? []);
   const [candidates, setCandidates] = useState<AttrCandidate[]>(saved?.candidates ?? []);
   const [clusters, setClusters] = useState<Cluster[]>(saved?.clusters ?? []);
+  const [asnCandidates, setAsnCandidates] =
+    useState<AttrAsnCandidate[]>(saved?.asnCandidates ?? []);
   const cancelRef = useRef<(() => void) | null>(null);
 
   // verify a list (paste or upload a .txt)
@@ -194,12 +198,14 @@ export function AttributionPanel({ engagement }: Props) {
   // switch (state still holds the OUTGOING values until the restore effect below runs).
   const stateEngRef = useRef(engId);
   const snapRef = useRef<AttribState>();
-  snapRef.current = { owner, seeds, vDomains, useAi, candidates, vResults, info, vError, clusters, vClusters };
+  snapRef.current = { owner, seeds, vDomains, useAi, ptrSweep, candidates, vResults,
+                      info, vError, clusters, vClusters, asnCandidates };
 
   // Persist on every meaningful change, under the engagement the state belongs to.
   useEffect(() => {
     if (stateEngRef.current) ATTRIB_STORE.set(stateEngRef.current, snapRef.current!);
-  }, [owner, seeds, vDomains, useAi, candidates, vResults, info, vError, clusters, vClusters]);
+  }, [owner, seeds, vDomains, useAi, ptrSweep, candidates, vResults, info, vError,
+      clusters, vClusters, asnCandidates]);
 
   // Engagement switched while mounted: restore that engagement's saved work (or a clean slate
   // seeded from its scope). First mount is skipped — useState already lazy-restored above.
@@ -209,9 +215,11 @@ export function AttributionPanel({ engagement }: Props) {
     setOwner(s?.owner ?? '');
     setSeeds(s?.seeds ?? seedsFromScope(engagement));
     setUseAi(s?.useAi ?? false);
+    setPtrSweep(s?.ptrSweep ?? false);
     setInfo(s?.info ?? []);
     setCandidates(s?.candidates ?? []);
     setClusters(s?.clusters ?? []);
+    setAsnCandidates(s?.asnCandidates ?? []);
     setVDomains(s?.vDomains ?? '');
     setVResults(s?.vResults ?? []);
     setVClusters(s?.vClusters ?? []);
@@ -231,11 +239,14 @@ export function AttributionPanel({ engagement }: Props) {
     if (running) { cancelRef.current?.(); setRunning(false); return; }
     setCandidates([]);
     setClusters([]);
+    setAsnCandidates([]);
     setInfo([]);
     setRunning(true);
     const byDomain = new Map<string, AttrCandidate>();
+    const byAsn = new Map<string, AttrAsnCandidate>();
     cancelRef.current = runAttribution(
-      { owner: owner.trim(), seeds: seedList(), engagement_id: engagement?.id, ai: useAi },
+      { owner: owner.trim(), seeds: seedList(), engagement_id: engagement?.id,
+        ai: useAi, ptr_sweep: ptrSweep },
       ev => {
         const t = ev.type as string;
         if (t === 'info') setInfo(prev => [...prev, ev.message as string]);
@@ -244,6 +255,12 @@ export function AttributionPanel({ engagement }: Props) {
           const c = ev as unknown as AttrCandidate;
           byDomain.set(c.domain, c);
           setCandidates([...byDomain.values()]);
+        } else if (t === 'asn_candidate') {
+          const a = ev as unknown as AttrAsnCandidate;
+          if (a.asn && !byAsn.has(a.asn)) {
+            byAsn.set(a.asn, a);
+            setAsnCandidates([...byAsn.values()]);
+          }
         } else if (t === 'ranking') {
           setCandidates((ev.candidates as AttrCandidate[]) ?? [...byDomain.values()]);
         } else if (t === 'cluster') {
@@ -321,6 +338,7 @@ export function AttributionPanel({ engagement }: Props) {
           {vBusy ? 'Halt' : `Verify${domainList().length ? ` ${domainList().length}` : ''}`}
         </Button>
         <Toggle checked={useAi} onChange={setUseAi} label={<>✦ AI judge {useAi ? "(primary + web)" : ""}</>} />
+        <Toggle checked={ptrSweep} onChange={setPtrSweep} label={<>↻ PTR-sweep ASes {ptrSweep ? "(discovery)" : ""}</>} />
         <label className="btn-secondary" style={{ cursor: 'pointer', display: 'inline-flex', alignItems: 'center' }}>
           Upload .txt
           <input type="file" accept=".txt,.csv,.list" onChange={onUpload} style={{ display: 'none' }} />
@@ -344,6 +362,9 @@ export function AttributionPanel({ engagement }: Props) {
         </div>
       )}
       <ClusterSection clusters={vClusters} />
+      {asnCandidates.length > 0 && (
+        <AsnCandidatesSection candidates={asnCandidates} />
+      )}
       {candidates.length > 0 && (
         <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: '4px 10px' }}>
           {candidates.map(c => (
@@ -352,6 +373,75 @@ export function AttributionPanel({ engagement }: Props) {
         </div>
       )}
       <ClusterSection clusters={clusters} />
+    </div>
+  );
+}
+
+
+function AsnCandidatesSection({ candidates }: { candidates: AttrAsnCandidate[] }) {
+  const strong = candidates.filter(a => a.match_quality === 'strong');
+  const weak = candidates.filter(a => a.match_quality === 'weak');
+  const th: CSSProperties = {
+    textAlign: 'left', padding: '5px 8px', borderBottom: '1px solid var(--border)',
+    fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: '0.06em',
+    color: 'var(--text-muted)', fontFamily: MONO,
+  };
+  const td: CSSProperties = {
+    padding: '5px 8px', borderBottom: '1px solid var(--border)',
+    fontSize: 'var(--text-sm)', fontFamily: MONO,
+  };
+  const row = (a: AttrAsnCandidate) => (
+    <tr key={`${a.source}-${a.asn}`}>
+      <td style={{ ...td, color: 'var(--bronze-bright)' }}>AS{a.asn}</td>
+      <td style={td}>{a.as_name || '—'}</td>
+      <td style={{ ...td, color: 'var(--text-secondary)', maxWidth: 260,
+                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          title={a.descr}>{a.descr || '—'}</td>
+      <td style={{ ...td, color: 'var(--text-muted)' }}>{a.source}</td>
+      <td style={{ ...td, color: 'var(--text-muted)' }}>{a.pivot_term}</td>
+    </tr>
+  );
+  return (
+    <div style={{ border: '1px solid var(--border)', borderRadius: 6, padding: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 6 }}>
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-sm)',
+                       color: 'var(--bronze-bright)', letterSpacing: '0.06em' }}>
+          AS CANDIDATES
+        </span>
+        <span style={{ fontFamily: MONO, fontSize: 'var(--text-xs)',
+                       color: 'var(--text-muted)' }}
+              title="aut-num objects whose registered org text matches the pivot term
+(RIPE-DB with RADb/APNIC/ARIN/LACNIC/AFRINIC mirrors). Not scope — feed strong hits
+into Scope Expansion (OSINT → Recon) to pull the AS's announced CIDRs.">
+          {candidates.length} match{candidates.length === 1 ? '' : 'es'}
+          {strong.length > 0 && ` · ${strong.length} strong`}
+        </span>
+      </div>
+      <div style={{ maxHeight: 240, overflowY: 'auto',
+                    border: '1px solid var(--border)', borderRadius: 4 }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={th}>ASN</th>
+              <th style={th}>AS-name</th>
+              <th style={th}>descr</th>
+              <th style={th}>src</th>
+              <th style={th}>pivot</th>
+            </tr>
+          </thead>
+          <tbody>
+            {strong.map(row)}
+            {weak.length > 0 && (
+              <tr><td colSpan={5} style={{ ...td, color: 'var(--text-muted)',
+                                            fontStyle: 'italic',
+                                            background: 'var(--bg-black)' }}>
+                weak matches (org name not in as-name / descr / org-handle)
+              </td></tr>
+            )}
+            {weak.map(row)}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

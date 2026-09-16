@@ -87,8 +87,17 @@ def _record_facts(record: dict) -> str:
     emails = ", ".join((record.get("emails") or [])[:5]) or "none"
     ns = ", ".join((record.get("nameservers") or [])[:6]) or "none"
     server = record.get("source_server") or "rdap"
-    return (f"registrant/contacts: {'; '.join(orgs) or 'redacted/none'}; "
+    base = (f"registrant/contacts: {'; '.join(orgs) or 'redacted/none'}; "
             f"emails: {emails}; nameservers: {ns} [via {server}]")
+    # Network-ownership context — registry data about who owns the AS the candidate's
+    # IP sits on. Grounds the judge with authoritative RIR/IRR evidence separate from
+    # the domain-registration side (which is often GDPR-redacted).
+    as_rec = record.get("as_owner") or {}
+    if as_rec.get("asn"):
+        label = as_rec.get("as_name") or as_rec.get("descr") or ""
+        src = as_rec.get("source_server") or "rir"
+        base += (f"; netblock owner: AS{as_rec['asn']} '{label}' [via {src}]")
+    return base
 
 
 _PROTOCOL = (
