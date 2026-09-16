@@ -31,7 +31,7 @@ def _client(monkeypatch) -> TestClient:
 
 def test_requires_lead_auth(monkeypatch):
     c = _client(monkeypatch)
-    body = {"current_password": "lead-pw", "new_password": "brandnew1"}
+    body = {"current_password": "lead-pw", "new_password": "brandnew-lead-pw"}
     assert c.post("/admin/account", json=body).status_code == 401
     assert c.post("/admin/account", json=body, auth=("alice-lead", "wrong")).status_code == 401
 
@@ -39,18 +39,18 @@ def test_requires_lead_auth(monkeypatch):
 def test_change_password(monkeypatch):
     c = _client(monkeypatch)
     r = c.post("/admin/account",
-               json={"current_password": "lead-pw", "new_password": "brandnew1"}, auth=_AUTH)
+               json={"current_password": "lead-pw", "new_password": "brandnew-lead-pw"}, auth=_AUTH)
     assert r.status_code == 200, r.text
     assert r.json()["renamed"] is False
     # old password no longer authenticates; the new one does
     assert c.get("/admin/operators", auth=("alice-lead", "lead-pw")).status_code == 401
-    assert c.get("/admin/operators", auth=("alice-lead", "brandnew1")).status_code == 200
+    assert c.get("/admin/operators", auth=("alice-lead", "brandnew-lead-pw")).status_code == 200
 
 
 def test_wrong_current_password_rejected(monkeypatch):
     c = _client(monkeypatch)
     r = c.post("/admin/account",
-               json={"current_password": "nope", "new_password": "brandnew1"}, auth=_AUTH)
+               json={"current_password": "nope", "new_password": "brandnew-lead-pw"}, auth=_AUTH)
     assert r.status_code == 403
     # nothing changed: the original password still works
     assert c.get("/admin/operators", auth=_AUTH).status_code == 200
@@ -70,9 +70,9 @@ def test_change_username_and_password(monkeypatch):
     c = _client(monkeypatch)
     r = c.post("/admin/account",
                json={"current_password": "lead-pw", "new_username": "bob-lead",
-                     "new_password": "brandnew1"}, auth=_AUTH)
+                     "new_password": "brandnew-lead-pw"}, auth=_AUTH)
     assert r.status_code == 200, r.text
-    assert c.get("/admin/operators", auth=("bob-lead", "brandnew1")).status_code == 200
+    assert c.get("/admin/operators", auth=("bob-lead", "brandnew-lead-pw")).status_code == 200
 
 
 def test_nothing_to_change_rejected(monkeypatch):
@@ -97,7 +97,7 @@ def test_change_is_audited(monkeypatch):
     before = len(c.app.state.store.audit)
     r = c.post("/admin/account",
                json={"current_password": "lead-pw", "new_username": "bob-lead",
-                     "new_password": "brandnew1"}, auth=_AUTH)
+                     "new_password": "brandnew-lead-pw"}, auth=_AUTH)
     assert r.status_code == 200
     chain = c.app.state.store.audit
     assert len(chain) == before + 1

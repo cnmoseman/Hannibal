@@ -49,7 +49,7 @@ Each event type defaults on (once the main toggle is enabled). Detection works b
 
 The one group that is not browser-local. It changes your **own** lead login for the dashboard, so it posts to the server (`POST /admin/account`) instead of writing `localStorage`.
 
-Enter a **new username**, a **new password** (with a confirmation), or both, then your **current password** to confirm, and Save. Leave a field blank to keep it. The rules: a username is 1 to 64 characters of letters, digits, and `. _ -`; a password is at least 8 characters; a username already taken by another lead is refused.
+Enter a **new username**, a **new password** (with a confirmation), or both, then your **current password** to confirm, and Save. Leave a field blank to keep it. The rules: a username is 1 to 64 characters of letters, digits, and `. _ -`; a password is at least 14 characters; a username already taken by another lead is refused.
 
 A successful change invalidates your current browser session, so the dashboard prompts you to sign in again with the new credentials. This is self-service for the signed-in lead only. It does not add or remove other lead accounts. See [Security model](14-security-model.md) for how lead auth works.
 

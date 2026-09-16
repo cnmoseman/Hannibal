@@ -1901,9 +1901,9 @@ def create_app() -> FastAPI:
                 return JSONResponse({"error": "username already taken"}, 409)
         new_hash = None
         if new_password:
-            if len(new_password) < 8:
+            if len(new_password) < 14:
                 return JSONResponse(
-                    {"error": "new password must be at least 8 characters"}, 400)
+                    {"error": "new password must be at least 14 characters"}, 400)
             new_hash = leads.hash_password(new_password)
         ok = store.update_lead(lead, new_username=(new_username or None),
                                new_password_hash=new_hash)
