@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-from src.osint.asn_expand import expand_scope_from_ips, _is_shared_infra
+from src.osint.asn_expand import (expand_scope_from_ips, extract_he_prefixes,
+                                   extract_irr_prefixes, _is_shared_infra)
 
 
 # Fake IP→ASN table and ASN→prefixes table for deterministic, offline tests.
@@ -71,3 +72,95 @@ def test_shared_infra_matcher():
     assert _is_shared_infra("Cloudflare, Inc.")
     assert _is_shared_infra("Amazon.com, Inc.")
     assert not _is_shared_infra("ACME Test Labs")
+
+
+# ── Hurricane Electric HTML → CIDR extractor ────────────────────────────────
+# Realistic-shape HE snippet: a v4 and v6 prefix table plus incidental prefixes
+# in prose (transit summary, IX participation), a bogus/malformed hit, and a
+# default-route mention that HE surfaces in "top origins" boxes.
+_HE_HTML = """
+<html><body>
+<h2>Prefixes v4</h2>
+<table>
+<tr><td>1.2.3.0/24</td><td>ACME Test Labs</td></tr>
+<tr><td>1.2.4.0/23</td><td>ACME Test Labs</td></tr>
+<tr><td>1.2.3.0/24</td><td>duplicate row from a diff view</td></tr>
+</table>
+<h2>Prefixes v6</h2>
+<table>
+<tr><td>2001:db8::/32</td><td>ACME Test Labs</td></tr>
+</table>
+<p>Transit provider default: 0.0.0.0/0 shown for context.</p>
+<p>Malformed example: 999.0.0.0/8 (should be dropped by validation).</p>
+<p>Peering partner mentioned inline: 5.6.7.0/24.</p>
+</body></html>
+"""
+
+
+def test_he_extractor_pulls_v4_and_v6_and_dedupes():
+    out = extract_he_prefixes(_HE_HTML)
+    # v4 announced + inline peer + v6, in order-preserving, dedupe.
+    assert out == ["1.2.3.0/24", "1.2.4.0/23", "5.6.7.0/24", "2001:db8::/32"]
+
+
+def test_he_extractor_drops_defaults_and_invalid():
+    out = extract_he_prefixes(_HE_HTML)
+    assert "0.0.0.0/0" not in out
+    assert "999.0.0.0/8" not in out       # invalid octet — ipaddress rejects
+    assert "::/0" not in out
+
+
+def test_he_extractor_empty_input():
+    assert extract_he_prefixes("") == []
+    assert extract_he_prefixes("<html>no cidrs here</html>") == []
+
+
+# ── IRR (RIPE-DB search) → CIDR extractor ──────────────────────────────────
+# Real RIPE-DB search.json shape: a list of objects, each with attributes that
+# include the `route`/`route6` and its `origin`. Multi-source: RADb, APNIC, etc.
+_IRR_RESPONSE = {
+    "objects": {
+        "object": [
+            {"type": "route", "source": {"id": "RADB"}, "attributes": {"attribute": [
+                {"name": "route", "value": "1.2.3.0/24"},
+                {"name": "origin", "value": "AS64500"},
+                {"name": "descr", "value": "ACME registered"},
+            ]}},
+            {"type": "route", "source": {"id": "APNIC"}, "attributes": {"attribute": [
+                {"name": "route", "value": "1.2.4.0/23"},
+                {"name": "origin", "value": "AS64500"},
+            ]}},
+            {"type": "route6", "source": {"id": "RIPE"}, "attributes": {"attribute": [
+                {"name": "route6", "value": "2001:db8::/32"},
+                {"name": "origin", "value": "AS64500"},
+            ]}},
+            # Duplicate of first — dedupe.
+            {"type": "route", "source": {"id": "RIPE"}, "attributes": {"attribute": [
+                {"name": "route", "value": "1.2.3.0/24"},
+                {"name": "origin", "value": "AS64500"},
+            ]}},
+            # Non-route attribute — ignore.
+            {"type": "aut-num", "attributes": {"attribute": [
+                {"name": "aut-num", "value": "AS64500"},
+            ]}},
+        ]
+    }
+}
+
+
+def test_irr_extractor_pulls_route_and_route6_and_dedupes():
+    out = extract_irr_prefixes(_IRR_RESPONSE)
+    # Order-preserving, dedupe, v4 + v6 both surface.
+    assert out == ["1.2.3.0/24", "1.2.4.0/23", "2001:db8::/32"]
+
+
+def test_irr_extractor_handles_bad_shapes():
+    assert extract_irr_prefixes(None) == []
+    assert extract_irr_prefixes({}) == []
+    # Missing objects wrapper — degrade cleanly.
+    assert extract_irr_prefixes({"foo": "bar"}) == []
+    # Invalid CIDR value — drop it.
+    bad = {"objects": {"object": [{"attributes": {"attribute": [
+        {"name": "route", "value": "not-a-cidr"},
+    ]}}]}}
+    assert extract_irr_prefixes(bad) == []
