@@ -24,11 +24,11 @@ import { mergeBreachEmailSelection, type BreachEmailSeed } from '../breachSelect
 import { Alert, Button, Card, Chevron, IconButton, Input, Modal, Select, Textarea, Toggle } from './ui';
 import { severityColor } from '../severity';
 import { AttributionPanel } from './AttributionPanel';
-import { AsnExpandPanel } from './AsnExpandPanel';
+import { ScopeExpansionPanel } from './ScopeExpansionPanel';
 import { useAppEvent } from '../appEvents';
 
 interface Props { engagement: Engagement | null; }
-type Tab = 'recon' | 'attrib' | 'asn' | 'screens' | 'dorks' | 'breach';
+type Tab = 'recon' | 'attrib' | 'screens' | 'dorks' | 'breach';
 interface Dork { category: string; query: string; description: string; search_url: string; }
 
 // Data-dense checks that render as structured blocks instead of a text dump.
@@ -539,7 +539,6 @@ export function OSINTPanel({ engagement }: Props) {
   const TABS: Array<{ key: Tab; name: SubIconName; label: string }> = [
     { key: 'recon', name: 'recon', label: 'RECON' },
     { key: 'attrib', name: 'attrib', label: 'ATTRIB' },
-    { key: 'asn', name: 'asn', label: 'ASN' },
     { key: 'screens', name: 'screens', label: 'SCREENS' }, { key: 'dorks', name: 'dorks', label: 'DORKS' },
     { key: 'breach', name: 'breach', label: 'BREACH' },
   ];
@@ -569,7 +568,6 @@ export function OSINTPanel({ engagement }: Props) {
         <div style={{ flex: 1, overflowY: 'auto', padding: 'var(--space-4)', display: 'flex', flexDirection: 'column', gap: 'var(--space-3)', minHeight: 0, position: 'relative', zIndex: 1 }}>
           {tab === 'recon' && renderRecon()}
           {tab === 'attrib' && <AttributionPanel engagement={engagement} />}
-          {tab === 'asn' && <AsnExpandPanel engagement={engagement} />}
           {tab === 'screens' && renderScreens()}
           {tab === 'dorks' && renderDorks()}
           {tab === 'breach' && renderBreach()}
@@ -866,6 +864,8 @@ export function OSINTPanel({ engagement }: Props) {
           )}
         </div>
       </div>
+
+      <ScopeExpansionPanel engagement={engagement} />
 
       {diff && renderDiff()}
 

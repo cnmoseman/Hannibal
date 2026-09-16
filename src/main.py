@@ -41,6 +41,7 @@ from src.api.routes import (
     phishing as phishing_route,
     intel as intel_route,
     active_funnel as active_funnel_route,
+    asn as asn_route,
     attribution as attribution_route,
     surus as surus_route,
     findings as findings_route,
@@ -255,6 +256,7 @@ def create_app() -> FastAPI:
     app.include_router(phishing_route.router)
     app.include_router(intel_route.router)
     app.include_router(active_funnel_route.router)
+    app.include_router(asn_route.router)
     app.include_router(attribution_route.router)
     app.include_router(surus_route.router)
     app.include_router(findings_route.router)
