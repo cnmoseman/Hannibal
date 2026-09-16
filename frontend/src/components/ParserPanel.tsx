@@ -469,7 +469,7 @@ export function ParserPanel({ engagement }: Props) {
           }}>
           Drop recon, scan, identity, or cloud-posture output and Hannibal detects the format by content:
           BloodHound / AzureHound / RoadRecon, Nmap, Nessus, Nuclei, Certipy, PingCastle, Burp / ZAP,
-          ScoutSuite / Prowler / CloudFox, gowitness captures, and more.
+          ScoutSuite / Prowler / CloudFox, gowitness captures, crt.sh CT-log exports, and more.
           Takes <code>.json</code>, <code>.xml</code>, <code>.csv</code>, <code>.db</code>, or <code>.zip</code>. Click to browse.
         </div>
         <input ref={inputRef} type="file" multiple accept=".json,.xml,.zip,.db,.csv" style={{ display: 'none' }}

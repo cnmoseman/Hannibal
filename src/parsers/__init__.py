@@ -19,7 +19,7 @@ from src.parsers.common import Target, load_json, rank
 # `<!DOCTYPE nmaprun>` has no <!ENTITY, so it is unaffected.
 _ZIP_MEMBER_MAX = 256 * 1024 * 1024  # 256 MB decompressed per zip member
 _XML_ENTITY_DECL_RE = re.compile(rb"<!\s*ENTITY", re.IGNORECASE)
-from src.parsers import (azurehound, bloodhound, burp, certipy, cloud, discover, gitleaks,
+from src.parsers import (azurehound, bloodhound, burp, certipy, cloud, crtsh, discover, gitleaks,
                           graph, httpx as httpx_p, masscan, nessus, nmap, nuclei, pingcastle,
                           roadrecon, roadrecon_posture, zap)
 from src.parsers.graph import Graph
@@ -151,7 +151,8 @@ def classify_upload(name: str, raw: bytes) -> str:
     if (bloodhound.is_bloodhound(parsed) or azurehound.is_azurehound(parsed)
             or certipy.is_certipy(parsed) or masscan.is_masscan(parsed)
             or zap.is_zap_json(parsed) or cloud.is_scoutsuite(parsed)
-            or cloud.is_prowler_ocsf(parsed) or cloud.is_cloudfox(parsed)):
+            or cloud.is_prowler_ocsf(parsed) or cloud.is_cloudfox(parsed)
+            or crtsh.is_crtsh(parsed)):
         return "parser"
     from src.integrations.pentesttools import _is_native_export
     if _is_native_export(parsed):
@@ -286,10 +287,13 @@ def _ingest(name: str, raw: bytes, targets: list[Target], stats: dict,
     elif cloud.is_cloudfox(parsed):
         cloud.parse_cloudfox(parsed, targets, stats)
         sources.add("CloudFox")
+    elif crtsh.is_crtsh(parsed):
+        crtsh.parse_crtsh(parsed, targets, stats)
+        sources.add("crt.sh")
     else:
         warnings.append(f"{name}: unrecognized format "
                         f"(BloodHound/AzureHound/Certipy/Masscan/ZAP/ScoutSuite/"
-                        f"Prowler/CloudFox JSON expected)")
+                        f"Prowler/CloudFox/crt.sh JSON expected)")
 
 
 def _merge(targets: list[Target]) -> list[Target]:
