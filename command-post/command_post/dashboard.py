@@ -803,6 +803,18 @@ _PAGE = r"""<!doctype html>
   .na-events{display:flex;flex-wrap:wrap;gap:4px 20px;}
   .na-events .notif-row{margin-bottom:4px;}
   .svr-alerts .acct-save[disabled]{opacity:.5;cursor:default;}
+  .na-reset{color:var(--text-muted);}
+  .na-reset:hover{color:var(--red);border-color:var(--red);}
+  /* guided "how to enable" runbook under an off Health check (encryption / mirror) */
+  .hl-guide{margin:10px 0 2px;font-size:12px;}
+  .hl-guide summary{cursor:pointer;color:var(--accent-text);font-weight:600;font-size:11px;
+    text-transform:uppercase;letter-spacing:0.05em;list-style:none;}
+  .hl-guide summary::-webkit-details-marker{display:none;}
+  .hl-guide summary::before{content:'\25B8 ';color:var(--text-muted);}
+  .hl-guide[open] summary::before{content:'\25BE ';}
+  .hl-guide code{white-space:pre-wrap;}
+  .hl-warn{margin:8px 0 0;font-size:11px;color:var(--yellow);line-height:1.5;}
+  .hl-note{margin:6px 0 2px;font-size:11px;color:var(--text-muted);font-style:italic;}
   @media(max-width:560px){.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
   /* ===== CP BRANDING LAYER — ideas 1/3/4/5/7. Gated by body.cp-brand (dashboard.CP_BRAND).
      Inert without that class; remove this block + the splash/watermark DOM + brand_assets.py to fully revert. ===== */
@@ -2174,6 +2186,31 @@ function healthSummary(d){
   const gen=d.generated_at?`<div class="as-metrics"><span class="m">${esc(_auditTime(d.generated_at))}</span></div>`:'';
   return `<div class="audit-summary ${bad?'alarm':''}"><div class="as-lead">${lead}</div>${gen}</div>`;
 }
+// Guided "how to enable" for the two boot-wired hardening features the app CANNOT toggle itself
+// (it holds no Docker socket and manages no host secrets by design). Rendered only when the check
+// is 'off', as a collapsed runbook the lead runs ON the box, then re-checks via Refresh.
+const _HL_CODE='font-family:var(--font-mono);font-size:12px;background:var(--bg-surface);border:1px solid var(--border);border-radius:5px;padding:2px 6px;color:var(--text-primary);';
+function _hlStep(html){return '<li style="margin:6px 0">'+html+'</li>';}
+function _hlCode(t){return '<code style="'+_HL_CODE+'white-space:pre-wrap;word-break:break-all">'+esc(t)+'</code>';}
+function _healthEnableGuide(key){
+  let steps='',warn='';
+  if(key==='encryption'){
+    steps=_hlStep('Generate a 32-byte key OWNED BY the app UID (10001) so the container can read it — chown needs root/sudo: '+_hlCode('head -c32 /dev/urandom > secrets/cp_dek && chmod 600 secrets/cp_dek && sudo chown 10001 secrets/cp_dek'))
+      +_hlStep('In '+_hlCode('.env')+' set '+_hlCode('CP_BLOB_ENCRYPTION=on')+' and '+_hlCode('CP_DEK_HOST_FILE=./secrets/cp_dek'))
+      +_hlStep('Apply on the box: '+_hlCode('scripts/cp-doctor.sh')+', then press Refresh');
+    warn='Back up the key. If it is lost, already-encrypted data cannot be recovered. With encryption on but no readable key the app fails closed at boot — a persistent "Enabled but DEK not loaded" usually means the key file is not owned by UID 10001.';
+  } else {  // mirror
+    steps=_hlStep('Create an S3 Object-Lock bucket (see '+_hlCode('docs/deploy-aws.md')+'). The box uses its EC2 instance role over IMDS, so no AWS keys are stored')
+      +_hlStep('In '+_hlCode('.env')+' set '+_hlCode('CP_MIRROR_BACKEND=s3')+' and '+_hlCode('CP_MIRROR_BUCKET=your-bucket')+' (region optional)')
+      +_hlStep('Apply on the box: '+_hlCode('scripts/cp-doctor.sh')+', then press Refresh');
+    warn='The mirror is the tamper-evidence anchor: keep the bucket in a separate trust domain (Object-Lock, no delete) so a compromised box cannot rewrite it.';
+  }
+  return '<details class="hl-guide"><summary>How to enable</summary>'
+    +'<ol style="margin:8px 0 4px;padding-left:20px;color:var(--text-secondary);line-height:1.5">'+steps+'</ol>'
+    +'<div class="hl-warn">'+esc(warn)+'</div>'
+    +'<div class="hl-note">The app never runs this itself — it holds no Docker socket by design.</div>'
+    +'</details>';
+}
 function healthChecks(d){
   const checks=d.checks||[];
   if(!checks.length) return '<div class="opempty">No checks reported.</div>';
@@ -2185,6 +2222,8 @@ function healthChecks(d){
     const probs=(c.problems&&c.problems.length)
       ? `<div class="audit-op-warn">${c.problems.map(function(x){return esc(x);}).join(' &middot; ')}</div>`
       : '';
+    const off=String(c.status||'').toLowerCase()==='off';
+    const guide=(off&&(c.key==='encryption'||c.key==='mirror'))?_healthEnableGuide(c.key):'';
     return `<section class="audit-op ${m.c==='bad'?'tampered':(m.c==='local'?'localonly':'')}">`
       +`<div class="audit-op-head">`
         +`<span class="audit-op-badge ${m.c}">${m.ic}</span>`
@@ -2192,7 +2231,7 @@ function healthChecks(d){
         +`<span class="opbadge" style="color:${m.col};border-color:${m.col}">${GK(String(c.status||''))}</span>`
         +`<span class="audit-op-meta">${meta.join('')}</span>`
       +`</div>`
-      +`<div class="audit-op-note" style="color:var(--text-secondary)">${esc(c.detail||'')}</div>${probs}`
+      +`<div class="audit-op-note" style="color:var(--text-secondary)">${esc(c.detail||'')}</div>${probs}${guide}`
     +`</section>`;
   }).join('');
 }

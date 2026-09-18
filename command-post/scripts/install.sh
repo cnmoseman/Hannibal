@@ -108,6 +108,54 @@ else
   fi
 fi
 
+# -- Optional hardening (default OFF; matches a stock box). Runs on BOTH a fresh and a kept .env,
+#    so an already-installed box is hardened by re-running the installer. Under --yes the prompts
+#    take their default (skip). Nothing git-tracked is edited: the DEK mount is always present in
+#    docker-compose.yml and gated by CP_DEK_HOST_FILE, so a `git reset --hard` redeploy can't split
+#    the enable state. The notifier is configured live in the dashboard, not here.
+header "Optional hardening (.env)"
+if grep -q '^CP_BLOB_ENCRYPTION=on' .env; then
+  info "at-rest encryption already enabled — leaving it on."
+else
+  enc="$(ask 'Enable at-rest encryption of the sensitive DB columns? Generates a key you MUST back up (y/N)' 'N')"
+  case "$enc" in
+    [yY]|[yY][eE][sS])
+      mkdir -p secrets
+      created=0
+      if [ ! -s secrets/cp_dek ]; then
+        ( umask 077; head -c32 /dev/urandom > secrets/cp_dek ); chmod 600 secrets/cp_dek; created=1
+      fi
+      # The container runs as UID 10001 and bind-mounts the key read-only, so the host file must be
+      # OWNED by 10001 — a 0600 file owned by the installing user is unreadable to the container.
+      # chown needs root; try directly, then non-interactive sudo. If neither works, do NOT enable:
+      # a fail-closed boot with a misleading error is worse than staying off.
+      if chown 10001 secrets/cp_dek 2>/dev/null || sudo -n chown 10001 secrets/cp_dek 2>/dev/null; then
+        setenv CP_BLOB_ENCRYPTION on
+        setenv CP_DEK_HOST_FILE ./secrets/cp_dek
+        if [ "$created" = 1 ]; then
+          info "generated secrets/cp_dek (32-byte DEK, owned by app UID 10001) — BACK THIS UP; if it is lost, encrypted data cannot be recovered."
+        else
+          info "encryption enabled against the existing secrets/cp_dek."
+        fi
+      else
+        [ "$created" = 1 ] && rm -f secrets/cp_dek
+        error "could not set the DEK owner to the app UID 10001 (needs root). Re-run with sudo, or run 'sudo chown 10001 secrets/cp_dek' then set CP_BLOB_ENCRYPTION=on and CP_DEK_HOST_FILE=./secrets/cp_dek in .env. Leaving encryption OFF for now."
+      fi
+      ;;
+    *) : ;;   # declined -> encryption stays off
+  esac
+fi
+if grep -Eq '^CP_MIRROR_BUCKET=.+' .env; then
+  info "audit mirror already configured — leaving it."
+else
+  bucket="$(ask 'Off-box audit-mirror S3 bucket (blank = skip; needs an Object-Lock bucket + EC2 instance role)' '')"
+  if [ -n "$bucket" ]; then
+    setenv CP_MIRROR_BACKEND s3
+    setenv CP_MIRROR_BUCKET  "$bucket"
+    info "audit mirror -> s3://${bucket} (uses the EC2 instance role over IMDS; no AWS keys are stored in .env)."
+  fi
+fi
+
 port="$(grep '^CP_PUBLIC_PORT=' .env | head -1 | cut -d= -f2)"; port="${port:-8443}"
 
 header "Bringing up the stack (first run builds images; may take a few minutes)"

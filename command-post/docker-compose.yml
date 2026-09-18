@@ -188,14 +188,28 @@ services:
       # legacy plaintext rows are auto-detected on read (no schema change, no migration).
       COMMAND_POST_BLOB_ENCRYPTION: ${CP_BLOB_ENCRYPTION:-off}
       COMMAND_POST_DEK_FILE: ${CP_DEK_FILE:-/run/secrets/cp_dek}
+      # Server-push alerts (notifier). Configured LIVE from the dashboard (Settings -> Notifications,
+      # persisted in cp_settings) and hot-reloaded with no restart. These env vars only SEED the
+      # default when no dashboard config exists; a dashboard "Reset" falls back to them.
+      COMMAND_POST_NOTIFY_WEBHOOK_URL: ${CP_NOTIFY_WEBHOOK_URL:-}
+      COMMAND_POST_NOTIFY_SLACK_URL: ${CP_NOTIFY_SLACK_URL:-}
+      COMMAND_POST_NOTIFY_EVENTS: ${CP_NOTIFY_EVENTS:-}
+      COMMAND_POST_NOTIFY_SMTP_HOST: ${CP_NOTIFY_SMTP_HOST:-}
+      COMMAND_POST_NOTIFY_SMTP_PORT: ${CP_NOTIFY_SMTP_PORT:-}
+      COMMAND_POST_NOTIFY_SMTP_USER: ${CP_NOTIFY_SMTP_USER:-}
+      COMMAND_POST_NOTIFY_SMTP_PASSWORD: ${CP_NOTIFY_SMTP_PASSWORD:-}
+      COMMAND_POST_NOTIFY_SMTP_FROM: ${CP_NOTIFY_SMTP_FROM:-}
+      COMMAND_POST_NOTIFY_SMTP_TO: ${CP_NOTIFY_SMTP_TO:-}
     volumes:
       - certs:/certs:ro
       - mirror-spool:/var/lib/command-post/mirror-spool
-      # DEK for blob encryption. UNCOMMENT this (and set CP_BLOB_ENCRYPTION=on) to enable — the
-      # host file must be a 0600 32-byte key readable by the app UID (10001):
-      #   head -c32 /dev/urandom > secrets/cp_dek && chmod 600 secrets/cp_dek && chown 10001 secrets/cp_dek
-      # Kept commented so the default-off stack still `docker compose up`s with no key file.
-      # - ${CP_DEK_HOST_FILE:-./secrets/cp_dek}:/run/secrets/cp_dek:ro
+      # DEK for at-rest blob encryption. ALWAYS mounted so nothing in this tracked file changes when
+      # encryption is toggled — the .env var alone controls it (a git-tracked mount + a gitignored
+      # flag with divergent lifecycles would break on `git reset --hard` redeploys). Default-off:
+      # CP_DEK_HOST_FILE is blank, so /dev/null (0 bytes) mounts and CP_BLOB_ENCRYPTION=off never
+      # reads it. To enable, set BOTH CP_BLOB_ENCRYPTION=on and CP_DEK_HOST_FILE=./secrets/cp_dek
+      # (a 0600 32-byte key readable by the app UID 10001 — see scripts/install.sh / the Health tab).
+      - ${CP_DEK_HOST_FILE:-/dev/null}:/run/secrets/cp_dek:ro
     # Loopback-only lead/dashboard door. Reachable ON the box (or via an SSH tunnel) for the
     # lead admin API — scripts/mint-operator.sh and revoke-operator.sh default to :8009 — and
     # the dashboard. The 127.0.0.1 host_ip keeps it OFF the internet; nginx :CP_PUBLIC_PORT
