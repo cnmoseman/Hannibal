@@ -743,14 +743,15 @@ _PAGE = r"""<!doctype html>
   /* Settings tab (mimics HC SettingsPanel): a horizontal sub-tab bar over the active section,
      rendered as a normal in-page panel — the whole page scrolls like the other tabs, not a modal.
      Reuses the .tab/.tab-ico chrome for the sub-tabs. */
+  /* Sub-tab strip mirrors the main nav's thickness: the pills sit flush at the top with a
+     ~10px gap to the underline (same as the nav row -> its divider), not the taller padded band
+     it used to be. A small negative top margin tucks it closer under the nav. */
   .stabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border);
-    padding:8px 0;margin-bottom:20px;}
+    padding:0 0 10px;margin:-6px 0 16px;}
   .settings-content .sgroup{max-width:760px;}
   /* The gear behaves as the Settings tab; give it the same active treatment as a nav tab. */
   .cp-gear.active{color:var(--accent-text);background:var(--bronze-bg);}
   .sgroup{margin-bottom:18px;}
-  .sgroup-h{font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--text-muted);
-    font-weight:600;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid var(--border);}
   .srow{display:flex;align-items:center;gap:12px;margin-bottom:9px;font-size:12px;color:var(--text-secondary);}
   .srow label{min-width:90px;font-size:11px;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);}
   .srow select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
@@ -2585,7 +2586,7 @@ function renderSettingsPanel(){
       }
       grid+='</div>';
     }
-    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Appearance')}</div>
+    body=`<div class="sgroup">
       <div class="srow"><label>Mode</label><div class="mode-btns">${mBtns}</div></div>
       <div class="srow" style="align-items:start"><label style="padding-top:4px">Accent</label><div class="theme-grid">${grid}</div></div></div>`;
   } else if(_setSub==='locale'){
@@ -2595,7 +2596,7 @@ function renderSettingsPanel(){
     const tSel=`<option value="24"${tfmt==='24'?' selected':''}>24-hour</option><option value="12"${tfmt==='12'?' selected':''}>12-hour</option>`;
     const ztz=_getTz();
     const zSel=_TZ.map(z=>`<option value="${z[0]}"${z[0]===ztz?' selected':''}>${z[1]}</option>`).join('');
-    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Time & Locale')}</div>
+    body=`<div class="sgroup">
       <div class="srow"><label>Date Format</label><select onchange="_setDateFmt(this.value);_refreshTimestamps()">${dSel}</select></div>
       <div class="srow"><label>Clock</label><select onchange="_setTimeFmt(this.value);_refreshTimestamps()">${tSel}</select></div>
       <div class="srow"><label>Timezone</label><select onchange="_setTz(this.value);_refreshTimestamps()">${zSel}</select></div></div>`;
@@ -2608,9 +2609,9 @@ function renderSettingsPanel(){
       nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable Desktop Notifications</label></div>`;
       nHtml+=nEvents.map(e=>`<div class="notif-row" style="padding-left:22px;opacity:${nOn?1:0.4}"><input type="checkbox" id="notif_${e[0]}" ${_notifPref(e[0])?'checked':''} ${nOn?'':'disabled'} onchange="_setNotifPref('${e[0]}',this.checked)"><label for="notif_${e[0]}">${e[1]}</label></div>`).join('');
     }
-    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Notifications')}</div>${nHtml}</div>`;
+    body=`<div class="sgroup">${nHtml}</div>`;
   } else if(_setSub==='account'){
-    body=`<div class="sgroup"><div class="sgroup-h">${_ch('Lead Account')}</div>
+    body=`<div class="sgroup">
       <div class="srow"><label>New Username</label><input id="acct_user" type="text" placeholder="(blank = keep)" autocomplete="username"></div>
       <div class="srow"><label>New Password</label><input id="acct_pw" type="password" placeholder="(blank = keep)" autocomplete="new-password"></div>
       <div class="srow"><label>Confirm</label><input id="acct_pw2" type="password" autocomplete="new-password"></div>
