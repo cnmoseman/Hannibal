@@ -348,7 +348,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
                     position: 'absolute', top: 8, right: 8, width: 30, height: 30,
                     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                     background: 'var(--bg-elevated)',
-                    color: copied ? 'var(--purple-bright)' : 'var(--text-secondary)',
+                    color: copied ? 'var(--bronze-bright)' : 'var(--text-secondary)',
                     border: '1px solid var(--border)', borderRadius: 6, cursor: 'pointer',
                     userSelect: 'none', padding: 0,
                   }}

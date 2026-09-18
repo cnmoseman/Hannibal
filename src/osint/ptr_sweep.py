@@ -155,20 +155,20 @@ async def _default_resolve_prefixes(asn: str) -> list[str]:
     return await _default_prefixes(asn)
 
 
-async def _default_ptr_lookup(ip: str) -> str:
+async def sweep_asn_default(asn: str, **overrides) -> dict:
+    """Real-network wrapper — resolve_prefixes and ptr_lookup wired to the passive stack.
+
+    One HTTP client is opened for the whole sweep and shared across every PTR lookup
+    (up to `total_lookup_cap` of them), instead of constructing/tearing down a client
+    per IP — so the connection pool and keep-alive are actually reused."""
     from src.osint import http_client, passive
     async with http_client.async_client() as c:
-        return await passive._ptr_lookup(c, ip)
-
-
-async def sweep_asn_default(asn: str, **overrides) -> dict:
-    """Real-network wrapper — resolve_prefixes and ptr_lookup wired to the passive stack."""
-    return await sweep_asn(
-        asn,
-        resolve_prefixes=_default_resolve_prefixes,
-        ptr_lookup=_default_ptr_lookup,
-        **overrides,
-    )
+        return await sweep_asn(
+            asn,
+            resolve_prefixes=_default_resolve_prefixes,
+            ptr_lookup=lambda ip: passive._ptr_lookup(c, ip),
+            **overrides,
+        )
 
 
 __all__ = ["sweep_asn", "sweep_asn_default"]

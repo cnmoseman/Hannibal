@@ -111,17 +111,33 @@ def extract_irr_prefixes(payload: dict | None) -> list[str]:
     return out
 
 
-def extract_he_prefixes(html: str) -> list[str]:
-    """Extract announced CIDRs from a bgp.he.net AS page's raw HTML.
+# Isolate the AS's OWN originated-prefix tables. bgp.he.net also renders CIDRs
+# for peers / IX participation / upstream transit elsewhere on the page; those are
+# not this AS's announcements, so scanning the whole page would fold netblocks the
+# target does not own into Scope Expansion. Prefer HE's `table_prefixes4/6` id
+# anchors; fall back to the table that follows a "Prefixes v4/v6" heading.
+_HE_PREFIX_TABLE_RE = re.compile(
+    r'<table[^>]*id="table_prefixes[46]"[^>]*>(.*?)</table>', re.IGNORECASE | re.DOTALL)
+_HE_PREFIX_HEADING_RE = re.compile(
+    r'Prefixes\s*v[46].*?<table[^>]*>(.*?)</table>', re.IGNORECASE | re.DOTALL)
 
-    Pulls both IPv4 (`X.X.X.X/YY`) and IPv6 (`xxxx::/YY`) matches, validates each
-    with `ipaddress.ip_network`, drops the null / default routes (0.0.0.0/0, ::/0)
-    that HE sometimes surfaces in help text or transit summaries, and returns a
-    dedup-preserving-order list. Pure — no IO, unit-tests without a network.
+
+def extract_he_prefixes(html: str) -> list[str]:
+    """Extract the AS's ANNOUNCED CIDRs from a bgp.he.net AS page's raw HTML.
+
+    Only the originated-prefix tables are scanned — HE renders peer / IX / transit
+    CIDRs elsewhere on the page, and those are not this AS's own announcements, so
+    grepping the whole page pollutes Scope Expansion with netblocks the target does
+    not own. Pulls both IPv4 (`X.X.X.X/YY`) and IPv6 (`xxxx::/YY`) matches from those
+    tables, validates each with `ipaddress.ip_network`, drops the null / default
+    routes (0.0.0.0/0, ::/0), and returns a dedup-preserving-order list. Pure — no
+    IO, unit-tests without a network.
     """
+    regions = _HE_PREFIX_TABLE_RE.findall(html) or _HE_PREFIX_HEADING_RE.findall(html)
+    scoped = "\n".join(regions)
     seen: set[str] = set()
     out: list[str] = []
-    for m in _CIDR_V4_RE.findall(html) + _CIDR_V6_RE.findall(html):
+    for m in _CIDR_V4_RE.findall(scoped) + _CIDR_V6_RE.findall(scoped):
         try:
             net = ipaddress.ip_network(m, strict=False)
         except ValueError:

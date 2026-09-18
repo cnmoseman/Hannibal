@@ -99,8 +99,9 @@ _HE_HTML = """
 
 def test_he_extractor_pulls_v4_and_v6_and_dedupes():
     out = extract_he_prefixes(_HE_HTML)
-    # v4 announced + inline peer + v6, in order-preserving, dedupe.
-    assert out == ["1.2.3.0/24", "1.2.4.0/23", "5.6.7.0/24", "2001:db8::/32"]
+    # Only the announced-prefix tables — v4 then v6, order-preserving, deduped.
+    # The inline peering-partner CIDR (in prose, not a prefix table) is excluded.
+    assert out == ["1.2.3.0/24", "1.2.4.0/23", "2001:db8::/32"]
 
 
 def test_he_extractor_drops_defaults_and_invalid():
@@ -108,6 +109,13 @@ def test_he_extractor_drops_defaults_and_invalid():
     assert "0.0.0.0/0" not in out
     assert "999.0.0.0/8" not in out       # invalid octet — ipaddress rejects
     assert "::/0" not in out
+
+
+def test_he_extractor_excludes_non_announced_prefixes():
+    # Peer / transit CIDRs HE renders OUTSIDE the originated-prefix tables must not
+    # leak into scope candidates (the target does not announce them).
+    out = extract_he_prefixes(_HE_HTML)
+    assert "5.6.7.0/24" not in out        # inline "peering partner" mention
 
 
 def test_he_extractor_empty_input():

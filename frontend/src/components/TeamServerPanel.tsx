@@ -281,7 +281,7 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
       {/* ── Command Post header (Layout A): status pill + grouped toolbar ── */}
       <Card padding="var(--space-4)">
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0, fontWeight: 400, fontFamily: 'var(--font-sans)', fontSize: 'var(--text-md)', color: 'var(--purple-bright)', letterSpacing: '0.02em' }}>
+          <h2 style={{ margin: 0, fontWeight: 400, fontFamily: 'var(--font-sans)', fontSize: 'var(--text-md)', color: 'var(--bronze-bright)', letterSpacing: '0.02em' }}>
             Command Post
           </h2>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1-5)', fontFamily: MONO, fontSize: 'var(--text-xs)',

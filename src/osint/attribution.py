@@ -368,11 +368,40 @@ async def _lookup(domain: str, *, rdap: Rdap, whois: Optional[Whois]) -> dict:
     return wrec if wrec.get("found") else (rec or wrec)
 
 
+async def _check_as_owner(as_owner: Optional[AsOwner], domain: str,
+                          identity: CompanyIdentity, record_out: Optional[dict],
+                          add) -> None:
+    """Optional AS-owner ownership check: is the candidate's IP netblock registered to the
+    org (per RIPE-DB / RADb / APNIC / ARIN / LACNIC / AFRINIC)? Stashes the AS record into
+    `record_out` for the AI judge and adds an `as_owner` Signal on a name match. Shared by
+    the redacted-domain early path and section 5 so the two can never silently diverge."""
+    if as_owner is None:
+        return
+    try:
+        as_rec = await as_owner(domain)
+    except Exception:
+        as_rec = {}
+    if not (as_rec and as_rec.get("asn")):
+        return
+    # Stash into record_out so the AI judge can see the AS-ownership context.
+    if record_out is not None:
+        record_out["as_owner"] = as_rec
+    blob = _norm_org(f"{as_rec.get('as_name','')} {as_rec.get('descr','')}")
+    for nm in identity.norm_names:
+        if nm and nm in blob:
+            label = as_rec.get("as_name") or as_rec.get("descr") or ""
+            add("as_owner",
+                f"AS{as_rec['asn']} '{label}' registered to the org (RIR/IRR)",
+                W_AS_OWNER, as_rec.get("source_server", "rir"))
+            break
+
+
 async def verify(domain: str, identity: CompanyIdentity, *,
                  rdap: Optional[Rdap] = None,
                  whois: Optional[Whois] = None,
                  ns_rdap: Optional[Rdap] = None,
                  as_owner: Optional[AsOwner] = None,
+                 always_check_as_owner: bool = True,
                  record_out: Optional[dict] = None) -> tuple[str, list[Signal]]:
     """Directed check: does `domain`'s OWN registration point back to `identity`?
     Returns (verdict, signals). RDAP/WHOIS I/O is injectable for offline tests; when a
@@ -405,22 +434,7 @@ async def verify(domain: str, identity: CompanyIdentity, *,
         # Domain-side data unusable — but the AS-owner check is a separate axis of evidence
         # (registry ownership of the netblock) that CAN still fire when everything else is
         # redacted. Skip the domain checks, run just the AS-owner check, decide from that.
-        if as_owner is not None:
-            try:
-                as_rec = await as_owner(domain)
-            except Exception:
-                as_rec = {}
-            if as_rec and as_rec.get("asn"):
-                if record_out is not None:
-                    record_out["as_owner"] = as_rec
-                blob = _norm_org(f"{as_rec.get('as_name','')} {as_rec.get('descr','')}")
-                for nm in identity.norm_names:
-                    if nm and nm in blob:
-                        label = as_rec.get("as_name") or as_rec.get("descr") or ""
-                        add("as_owner",
-                            f"AS{as_rec['asn']} '{label}' registered to the org (RIR/IRR)",
-                            W_AS_OWNER, as_rec.get("source_server", "rir"))
-                        break
+        await _check_as_owner(as_owner, domain, identity, record_out, add)
         return (VERIFIED, signals) if signals else (NEEDS_REVIEW, [])
 
     # 1. contact-email domain on a company domain (strongest, survives GDPR)
@@ -463,24 +477,11 @@ async def verify(domain: str, identity: CompanyIdentity, *,
     # 5. AS-owner name — the org registered as owner of the candidate's IP netblock,
     # per RIPE-DB / RADb / APNIC / ARIN / LACNIC / AFRINIC. Authoritative for network
     # ownership even when domain-side registration is fully privacy-redacted. Optional:
-    # only runs when the caller wires an `as_owner` fetcher.
-    if as_owner is not None:
-        try:
-            as_rec = await as_owner(domain)
-        except Exception:
-            as_rec = {}
-        if as_rec and as_rec.get("asn"):
-            # Stash into record_out so the AI judge can see the AS-ownership context.
-            if record_out is not None:
-                record_out["as_owner"] = as_rec
-            blob = _norm_org(f"{as_rec.get('as_name','')} {as_rec.get('descr','')}")
-            for nm in identity.norm_names:
-                if nm and nm in blob:
-                    label = as_rec.get("as_name") or as_rec.get("descr") or ""
-                    add("as_owner",
-                        f"AS{as_rec['asn']} '{label}' registered to the org (RIR/IRR)",
-                        W_AS_OWNER, as_rec.get("source_server", "rir"))
-                    break
+    # only runs when the caller wires an `as_owner` fetcher. When a stronger domain-side
+    # signal already fired AND nothing will consume the AS context (AI judge off), skip the
+    # network round-trip — `always_check_as_owner=False` opts into that fast path.
+    if not signals or always_check_as_owner:
+        await _check_as_owner(as_owner, domain, identity, record_out, add)
 
     if signals:
         return VERIFIED, signals
@@ -763,7 +764,9 @@ async def _verify_stream(domains, identity: CompanyIdentity, *, rdap: Rdap,
         async with rdap_sem:
             rec_out: dict = {}
             verdict, signals = await verify(domain, identity, rdap=rdap, whois=whois,
-                                             as_owner=_as_owner, record_out=rec_out)
+                                             as_owner=_as_owner,
+                                             always_check_as_owner=bool(ai),
+                                             record_out=rec_out)
             # Attach any keyless-discovery provenance AFTER verify() computed the verdict from
             # registration data — the weight-0.0 signals show why the apex surfaced but never
             # flip a needs_review/no_match into verified. Reuse verify()'s (source,evidence)

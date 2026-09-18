@@ -100,7 +100,19 @@ export function ScopeExpansionPanel({ engagement, onScopeUpdated }: Props) {
     if (!engagement || selected.size === 0) return;
     setAddMsg(null); setError(null); setLoading(true);
     try {
-      const existing = new Set(engagement.scope.cidrs || []);
+      // Re-read the engagement's current scope right before merging: another writer
+      // (a second operator, or the active-funnel scope path) may have added a CIDR
+      // since this panel loaded, and a stale client-side snapshot would silently drop
+      // it on the last-writer-wins PATCH below. Falls back to the in-memory copy.
+      let existingCidrs: string[] = engagement.scope.cidrs || [];
+      try {
+        const cur = await fetch(`/api/engagements/${engagement.id}`);
+        if (cur.ok) {
+          const eng = await cur.json();
+          if (Array.isArray(eng?.scope?.cidrs)) existingCidrs = eng.scope.cidrs;
+        }
+      } catch { /* keep the in-memory snapshot */ }
+      const existing = new Set(existingCidrs);
       const merged = Array.from(existing);
       let added = 0;
       selected.forEach(c => { if (!existing.has(c)) { merged.push(c); added++; } });

@@ -99,7 +99,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ ...MONO, fontSize: 19, color: 'var(--text-primary)' }}>{rows.length}</span>
           <span style={{ ...MONO, fontSize: 'var(--text-sm)', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>AI CANDIDATES</span>
-          <Badge color="var(--purple-bright)">AI Parser</Badge>
+          <Badge color="var(--bronze-bright)">AI Parser</Badge>
           <span style={{ marginLeft: 'auto', ...MONO, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
             {selectedCount} selected to move over
           </span>
@@ -201,7 +201,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
                 {r.type !== 'cloud-resource' && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--purple)', letterSpacing: '0.06em' }}>PORTS</span>
+                      <span style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--bronze)', letterSpacing: '0.06em' }}>PORTS</span>
                       <IconButton title="Add port" onClick={() => patch(i, x => ({ ...x, ports: [...(x.ports || []), { port: 0, proto: 'tcp', service: '', product: '', version: '' }] }))}>＋</IconButton>
                     </div>
                     {(r.ports || []).map((p, pi) => (
@@ -222,7 +222,7 @@ export function AiParserReview({ result, onCommit, onCancel, busy, truncations, 
                 {/* Findings */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--purple)', letterSpacing: '0.06em' }}>FINDINGS</span>
+                    <span style={{ ...MONO, fontSize: 'var(--text-xs)', color: 'var(--bronze)', letterSpacing: '0.06em' }}>FINDINGS</span>
                     <IconButton title="Add finding" onClick={() => patch(i, x => ({ ...x, findings: [...(x.findings || []), { asset: x.name, title: '', severity: 'medium', category: 'finding', cvss: null, cve_ids: [], endpoint: '', description: '' }] }))}>＋</IconButton>
                   </div>
                   {(r.findings || []).map((f, fi) => (

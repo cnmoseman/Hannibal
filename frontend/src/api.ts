@@ -890,54 +890,6 @@ export async function seedFunnel(
   return r.json();
 }
 
-// ── ASN scope expansion (active-funnel) ───────────────────────────────────────
-// Grow candidate scope CIDRs from the engagement's known public IPs via their ASes
-// (passive: Team Cymru + RIPEstat). Expansion is read-only review; applyScopeCandidates
-// is the only scope-mutation call and runs only on an explicit operator Add/Deny click.
-export interface AsnCandidate { cidr: string; asn: string; org: string; matched_keyword: string; }
-export interface AsnGroup {
-  asn: string; org: string; cc: string; matched_keyword: string;
-  source_ips: string[]; prefixes: string[];
-}
-export interface AsnExpandResult {
-  asns: AsnGroup[];
-  candidates: AsnCandidate[];
-  skipped_cdn: Array<{ asn: string; org: string }>;
-  unmatched: Array<{ asn: string; org: string }>;
-  keywords: string[];
-  known_ips: string[];
-  existing_cidrs: string[];
-  existing_deny: string[];
-}
-
-export async function asnExpand(
-  engagementId: string, keywords?: string[], onlyIps?: string[],
-): Promise<AsnExpandResult> {
-  const r = await fetch(`${BASE}/active-funnel/${engagementId}/asn-expand`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ keywords: keywords ?? null, only_ips: onlyIps ?? null }),
-  });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    throw new Error(e.detail ?? `asn expand failed: ${r.status}`);
-  }
-  return r.json();
-}
-
-export async function applyScopeCandidates(
-  engagementId: string, body: { add?: string[]; deny?: string[] },
-): Promise<{ cidrs: string[]; ips: string[]; domains: string[]; out_of_scope: string[] }> {
-  const r = await fetch(`${BASE}/active-funnel/${engagementId}/scope-candidates`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ add: body.add ?? [], deny: body.deny ?? [] }),
-  });
-  if (!r.ok) {
-    const e = await r.json().catch(() => ({}));
-    throw new Error(e.detail ?? `scope update failed: ${r.status}`);
-  }
-  return r.json();
-}
-
 // Direct-download URL for the host/subdomain CSV export (opens in Excel or Google Sheets).
 export function funnelCsvUrl(
   engagementId: string,
