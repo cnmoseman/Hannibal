@@ -18,11 +18,11 @@ def test_url_beacon_is_rejected():
 
 
 def test_chained_declaration_injection_is_rejected():
-    css = _css(purple="red;background:url(http://evil/x)")
+    css = _css(bronze="red;background:url(http://evil/x)")
     assert "url(" not in css
     assert "evil" not in css
     assert "background" not in css
-    assert f"--purple:{_DEFAULT_THEME['purple']}" in css
+    assert f"--bronze:{_DEFAULT_THEME['bronze']}" in css
 
 
 def test_import_and_expression_are_rejected():
@@ -35,8 +35,8 @@ def test_import_and_expression_are_rejected():
 
 
 def test_legit_hex_color_renders_unchanged():
-    css = _css(purple="#abc123")
-    assert "--purple:#abc123" in css
+    css = _css(bronze="#abc123")
+    assert "--bronze:#abc123" in css
 
 
 def test_legit_rgba_renders_unchanged():
