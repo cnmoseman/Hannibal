@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / Settings
 
-**What it is.** The dashboard's personalization panel, opened from the **gear** in the sub-bar. It holds four groups: **Appearance** (light/dark/beige mode and a 36-swatch accent palette), **Time & Locale** (date and clock format), **Notifications** (desktop alerts on key changes), and **Lead account** (change your own dashboard username and password). The first three are **browser-local**: stored in `localStorage`, applied instantly, and sent to no server, so switching browsers or machines carries none of them. **Lead account** is the one exception; it changes your server-side login, so it posts to the server.
+**What it is.** The dashboard's personalization panel, opened from the **gear** in the sub-bar. It holds five groups: **Appearance** (light/dark/beige mode and a 36-swatch accent palette), **Time & Locale** (date and clock format), **Notifications** (browser desktop alerts, plus lead-managed **server-push alerts** to Slack / webhook / email), **Lead account** (change your own dashboard username and password), and **Health** (live box status; see [Security model](14-security-model.md)). Appearance, Time & Locale, and the desktop half of Notifications are **browser-local**: stored in `localStorage`, applied instantly, and sent to no server, so switching browsers or machines carries none of them. The **server-push alerts**, **Lead account**, and **Health** groups are the exceptions: they read or write the server.
 
 ## Appearance
 
@@ -31,6 +31,10 @@ Changing either re-renders the visible timestamps immediately (the active tab re
 
 ## Notifications
 
+The Notifications group has two halves: **desktop notifications**, which are browser-local and only reach the machine you're sitting at, and **server-push alerts**, which the Command Post delivers itself and which every lead shares.
+
+### Desktop notifications
+
 Desktop notifications alert the lead to changes without watching the board. A **main toggle** (`cp.notif`, off by default) requests browser permission and enables the feature; four per-event checkboxes then control what fires:
 
 | Event | Fires when | Key |
@@ -44,6 +48,25 @@ Each event type defaults on (once the main toggle is enabled). Detection works b
 
 > [!NOTE]
 > If the browser has **blocked** notifications for the site, the panel shows a "blocked: allow in site settings" message instead of the toggles. The browser's permission is the outer gate; the in-app toggle only works once permission is granted.
+
+### Server-push alerts
+
+Desktop notifications live in one browser; **server-push alerts** are box-wide and delivered by the Command Post itself, so every lead and every device gets them and they keep firing when no dashboard is open. The lead configures them here and they persist on the server (in the `cp_settings` table), separate from the browser-local desktop toggles above. Configuring them takes effect live, with no container restart.
+
+Three backends, in any combination:
+
+- **Webhook**: an `http(s)` URL the box POSTs a JSON `{event, text, payload}` to. Redirects are refused, so a collector that is later compromised can't bounce the request onto an internal target.
+- **Slack**: an incoming-webhook URL; the box POSTs the Slack `{text}` shape.
+- **Email (SMTP)**: host, port (587 by default), optional user and password, a from address, and a recipient. STARTTLS is attempted; a plain relay still works.
+
+The **Events** checkboxes choose which changes fire: findings, KEV, operator-join, assignment, and coverage. Unchecking every box keeps the config but delivers nothing. Alerts are **enabled** the moment any backend is set: a URL, or an SMTP host plus a recipient.
+
+- **Save** persists the config and hot-reloads the notifier.
+- **Send test** delivers a test alert to every configured backend using the values in the form *right now*, so you can verify a URL before saving, and reports per-backend success or the error it hit.
+- **Reset** removes the stored config and reverts to the box's env default (`COMMAND_POST_NOTIFY_*`, off on a stock box).
+
+> [!NOTE]
+> The SMTP password is write-only from the dashboard. The form never shows it back (only whether one is set), and leaving the field blank on a later save keeps the stored one. It rides the same database as the lead password hash; turn on [at-rest encryption](../deploy-aws.md#11-hardening-follow-ups-not-blocking) to cover it in exports.
 
 ## Lead account
 
@@ -62,6 +85,7 @@ Every Appearance, Locale, and Notification setting is a `localStorage` key under
 - **Only Lead account touches the server.** Appearance, locale, and notifications are yours, in your browser, only. Changing your lead username or password is the one action here that reaches the server, and it affects only your own login.
 - **Beige needs the Konami code.** If you can't find Beige in the mode picker, you haven't unlocked it yet.
 - **Notifications need two yeses.** The browser must grant permission *and* the in-app toggle must be on. A blocked browser permission overrides the toggle.
+- **Desktop vs. server-push.** Desktop notifications are yours, in this browser. Server-push alerts are the box's: configured once by the lead, shared across everyone, and firing even with no dashboard open. Use **Send test** to prove a backend works before you rely on it.
 - **Clearing site data resets everything.** Wiping `localStorage` returns the dashboard to dark / bronze-normal / ISO / 24-hour / notifications-off.
 
 ---

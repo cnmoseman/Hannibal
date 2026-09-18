@@ -163,6 +163,8 @@ or a known dev default:
 
 The mirror needs **no AWS keys** — boto3 uses the EC2 **instance role** via IMDS, exactly like the cert-refresh timer (§8). Leaving the `COMMAND_POST_MIRROR_*` keys unset simply disables the mirror (the audit badge falls back to self-consistency only). (`LOCALSTACK_*` is a dev AWS mock — irrelevant on real AWS.) `chmod 600 .env`.
 
+> **The optional hardening is prompted for you.** `scripts/install.sh` asks whether to enable at-rest encryption (§11) and to set an audit-mirror bucket (§9), and writes the `.env` for you — re-run it any time to harden a box that started plain. **Server-push alerts** (Slack / webhook / email) are configured live from the dashboard instead of here (see [Settings](guide/11-settings.md)); the `CP_NOTIFY_*` keys only seed a default when no dashboard config exists.
+
 ## 6. Bring it up (server services only)
 
 ```bash
@@ -354,10 +356,12 @@ cert). After revoking, delete the stale local bundle: `rm -rf ~/operators/<id>`.
   `pgdata` *on the box*; blob encryption is defense-in-depth for anything that **leaves** the box —
   `pg_dump`/snapshot copies and any full-column export. (The off-box audit mirror is NOT affected:
   it carries only chain hashes + metadata, never the `output` field.) It is **opt-in and
-  default-off**; enabling:
-  1. Generate the key: `head -c32 /dev/urandom > secrets/cp_dek && chmod 600 secrets/cp_dek && chown 10001 secrets/cp_dek` (10001 = the app container UID). `secrets/` is git-ignored.
-  2. In `.env` set `CP_BLOB_ENCRYPTION=on`; uncomment the `cp_dek` volume mount in `docker-compose.yml`.
-  3. Recreate the app: `docker compose up -d --build command-post`. It **fails closed** at boot if the flag is on but the DEK is missing or not exactly 32 bytes — it never silently writes plaintext.
+  default-off**. The quickest path is `scripts/install.sh`, which prompts to turn it on and does
+  steps 1–2 for you (it generates the key, sets the owner, and writes the `.env` flags); to do it
+  by hand:
+  1. Generate the key, owned by the app container UID (`10001`) so the container can read it — the `chown` needs root: `head -c32 /dev/urandom > secrets/cp_dek && chmod 600 secrets/cp_dek && sudo chown 10001 secrets/cp_dek`. `secrets/` is git-ignored.
+  2. In `.env` set `CP_BLOB_ENCRYPTION=on` **and** `CP_DEK_HOST_FILE=./secrets/cp_dek`. That is all — the DEK volume mount is always present in `docker-compose.yml` and gated by `CP_DEK_HOST_FILE` (it mounts `/dev/null` when blank), so nothing tracked changes and a `git reset --hard` redeploy can't half-revert the setting.
+  3. Recreate the app: `scripts/cp-doctor.sh` (or `docker compose up -d --build command-post`). It **fails closed** at boot if the flag is on but the DEK is missing, unreadable, or not exactly 32 bytes — it never silently writes plaintext. A stuck "Enabled but DEK not loaded" on the Health tab almost always means the key file is not owned by UID `10001`.
   New rows are encrypted from then on; existing plaintext rows are auto-detected and read back with no migration. **Back the DEK up SEPARATELY from `pgdata`** (and NOT inside the same snapshot) — losing it makes the encrypted rows unrecoverable, and keeping it beside the data buys nothing. **Enabling is a one-way door:** once rows are encrypted, the DEK must remain present to READ them — setting `CP_BLOB_ENCRYPTION=off` (or unmounting the DEK) while encrypted rows exist makes those rows show as undecryptable (empty finding detail / an `[output unavailable]` marker, logged), not plaintext. There is no decrypt-in-place path; keep the DEK mounted.
 - **Backups:** snapshot the `pgdata`, `certs`, `stepca` volumes (losing `stepca`/`certs`
   means re-issuing the CA + every operator cert). If blob encryption is on, store the DEK apart
