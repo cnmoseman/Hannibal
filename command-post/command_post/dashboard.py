@@ -790,6 +790,19 @@ _PAGE = r"""<!doctype html>
   .acct-msg.err{color:var(--danger,#c0392b);}
   .notif-main{font-weight:500;color:var(--text-primary);}
   .notif-denied{font-size:11px;color:var(--text-muted);font-style:italic;}
+  /* server-push alerts (notifier) form */
+  .svr-alerts{border-top:1px solid var(--border);padding-top:16px;margin-top:4px;}
+  .srv-h{font-size:13px;font-weight:600;color:var(--text-primary);margin-bottom:12px;}
+  .srv-sub{display:block;font-size:11px;font-weight:400;color:var(--text-muted);margin-top:2px;
+    text-transform:none;letter-spacing:0;}
+  .na-status{font-size:11px;color:var(--text-secondary);margin-bottom:12px;}
+  .na-on{color:var(--accent-text);font-weight:600;}
+  .na-off{color:var(--text-muted);font-weight:600;}
+  .na-sep{font-size:10px;text-transform:uppercase;letter-spacing:0.08em;color:var(--text-muted);
+    font-weight:600;margin:14px 0 8px;}
+  .na-events{display:flex;flex-wrap:wrap;gap:4px 20px;}
+  .na-events .notif-row{margin-bottom:4px;}
+  .svr-alerts .acct-save[disabled]{opacity:.5;cursor:default;}
   @media(max-width:560px){.srow{flex-wrap:wrap;}.theme-hlabel{width:52px;flex:0 0 52px;}}
   /* ===== CP BRANDING LAYER — ideas 1/3/4/5/7. Gated by body.cp-brand (dashboard.CP_BRAND).
      Inert without that class; remove this block + the splash/watermark DOM + brand_assets.py to fully revert. ===== */
@@ -2609,7 +2622,13 @@ function renderSettingsPanel(){
       nHtml+=`<div class="notif-row"><input type="checkbox" id="notif_main" ${nOn?'checked':''} onchange="_toggleNotif(this.checked)"><label for="notif_main" class="notif-main">Enable Desktop Notifications</label></div>`;
       nHtml+=nEvents.map(e=>`<div class="notif-row" style="padding-left:22px;opacity:${nOn?1:0.4}"><input type="checkbox" id="notif_${e[0]}" ${_notifPref(e[0])?'checked':''} ${nOn?'':'disabled'} onchange="_setNotifPref('${e[0]}',this.checked)"><label for="notif_${e[0]}">${e[1]}</label></div>`).join('');
     }
-    body=`<div class="sgroup">${nHtml}</div>`;
+    // Desktop (per-browser) notifications above; server-push alerts (box-wide, lead-managed)
+    // below — the latter is fetched from /v1/settings/notifier and configured live.
+    body=`<div class="sgroup">${nHtml}</div>
+      <div class="sgroup svr-alerts">
+        <div class="srv-h">Server-Push Alerts<span class="srv-sub">Box-wide &middot; Slack / webhook / email &middot; delivered by this Command Post</span></div>
+        <div id="svr_alerts"><div class="opempty">Loading&hellip;</div></div>
+      </div>`;
   } else if(_setSub==='account'){
     body=`<div class="sgroup">
       <div class="srow"><label>New Username</label><input id="acct_user" type="text" placeholder="(blank = keep)" autocomplete="username"></div>
@@ -2627,6 +2646,83 @@ function renderSettingsPanel(){
   document.getElementById('settings_body').innerHTML=body;
   // The Health section pulls live box status (lead-gated /v1/health) once it's shown.
   if(_setSub==='health') loadHealth();
+  // The server-push alerts form pulls its (masked) config once the Notifications tab is shown.
+  if(_setSub==='notifications') loadNotifierSettings();
+}
+
+// -- server-push alerts (notifier): lead-managed, hot-reloaded. Fetches the masked config from
+//    GET /v1/settings/notifier, PUTs edits (blank password keeps the stored one), and POSTs a
+//    live test. Only the events in event_choices are offered as subscriptions. --
+async function loadNotifierSettings(){
+  const el=document.getElementById('svr_alerts'); if(!el) return;
+  try{ _renderNotifierForm(await opApi('GET','/v1/settings/notifier')); }
+  catch(e){ el.innerHTML='<div class="opmsg err">'+esc(e.message)+'</div>'; }
+}
+function _naField(id,label,val,type,ph){
+  return `<div class="srow"><label>${esc(label)}</label><input id="na_${id}" type="${type||'text'}" value="${esc(val||'')}" placeholder="${esc(ph||'')}" autocomplete="off"></div>`;
+}
+function _renderNotifierForm(d){
+  const el=document.getElementById('svr_alerts'); if(!el) return;
+  const on=d.enabled;
+  const chosen=new Set(d.events||[]);
+  const evs=(d.event_choices||[]).map(function(k){
+    return `<div class="notif-row"><input type="checkbox" id="na_ev_${esc(k)}" ${chosen.has(k)?'checked':''}><label for="na_ev_${esc(k)}">${esc(k)}</label></div>`;
+  }).join('');
+  const status=on
+    ? `<span class="na-on">Enabled</span> &middot; ${d.source==='stored'?('set by '+esc(d.set_by||'lead')):'from env'}`
+    : `<span class="na-off">Disabled</span> &middot; add a Slack/webhook URL or SMTP host+recipient to turn it on`;
+  el.innerHTML=`
+    <div class="na-status">${status}</div>
+    ${_naField('webhook','Webhook URL',d.webhook_url,'text','https://collector/hook (optional)')}
+    ${_naField('slack','Slack URL',d.slack_url,'text','https://hooks.slack.com/services/... (optional)')}
+    <div class="na-sep">SMTP (email)</div>
+    ${_naField('smtp_host','SMTP Host',d.smtp_host,'text','smtp.example.com')}
+    ${_naField('smtp_port','SMTP Port',d.smtp_port,'text','587')}
+    ${_naField('smtp_user','SMTP User',d.smtp_user,'text','')}
+    ${_naField('smtp_password','SMTP Password','','password',d.smtp_password_set?'(set — blank keeps it)':'')}
+    ${_naField('smtp_from','From',d.smtp_from,'text','command-post@example.com')}
+    ${_naField('smtp_to','To',d.smtp_to,'text','ops@example.com')}
+    <div class="na-sep">Events</div>
+    <div class="na-events">${evs}</div>
+    <div class="srow" style="margin-top:12px"><label></label>
+      <button class="acct-save" onclick="saveNotifier()">Save Alerts</button>
+      <button class="acct-save" onclick="testNotifier()" title="Send a test using the values above (no save needed)">Send Test</button>
+      <button class="acct-save na-reset" onclick="resetNotifier()" title="Remove the saved config and revert to the box env default">Reset</button>
+    </div>
+    <div class="srow"><label></label><span id="na_msg" class="acct-msg"></span></div>`;
+}
+function _notifierFormBody(){
+  const body={
+    webhook_url:_naVal('webhook'), slack_url:_naVal('slack'),
+    smtp_host:_naVal('smtp_host'), smtp_port:_naVal('smtp_port')||'587',
+    smtp_user:_naVal('smtp_user'), smtp_from:_naVal('smtp_from'), smtp_to:_naVal('smtp_to'),
+    events:Array.from(document.querySelectorAll('#svr_alerts input[id^="na_ev_"]'))
+              .filter(function(c){return c.checked;}).map(function(c){return c.id.slice('na_ev_'.length);}),
+  };
+  const pw=document.getElementById('na_smtp_password'); if(pw&&pw.value) body.smtp_password=pw.value;
+  return body;
+}
+function _naVal(id){const e=document.getElementById('na_'+id);return e?e.value.trim():'';}
+async function saveNotifier(){
+  const msg=document.getElementById('na_msg'); if(msg){msg.className='acct-msg';msg.textContent='Saving…';}
+  try{ _renderNotifierForm(await opApi('PUT','/v1/settings/notifier',_notifierFormBody()));
+       const m=document.getElementById('na_msg'); if(m){m.className='acct-msg ok';m.textContent='Saved.';} }
+  catch(e){ if(msg){msg.className='acct-msg err';msg.textContent=e.message;} }
+}
+async function testNotifier(){
+  const msg=document.getElementById('na_msg'); if(msg){msg.className='acct-msg';msg.textContent='Sending test…';}
+  // Test the CURRENT form values (merged over the saved config server-side for a blank password),
+  // so a lead can verify edits without saving first.
+  try{ const r=await opApi('POST','/v1/settings/notifier/test',_notifierFormBody());
+       const parts=(r.results||[]).map(function(x){return x.backend+': '+(x.ok?'ok':('FAILED — '+x.detail));});
+       if(msg){msg.className='acct-msg '+(r.ok?'ok':'err');msg.textContent=(r.ok?'Test delivered. ':'Test had failures. ')+(parts.join('  |  ')||'(nothing configured)');} }
+  catch(e){ if(msg){msg.className='acct-msg err';msg.textContent=e.message;} }
+}
+async function resetNotifier(){
+  const msg=document.getElementById('na_msg'); if(msg){msg.className='acct-msg';msg.textContent='Resetting…';}
+  try{ _renderNotifierForm(await opApi('DELETE','/v1/settings/notifier'));
+       const m=document.getElementById('na_msg'); if(m){m.className='acct-msg ok';m.textContent='Reset to env default.';} }
+  catch(e){ if(msg){msg.className='acct-msg err';msg.textContent=e.message;} }
 }
 function _pickMode(m){_saveMode(m);_applyMode(m);renderSettingsPanel();}
 function _pickAccent(id){_saveAccent(id);const t=_THEMES.find(x=>x.id===id);if(t)_applyAccent(t);renderSettingsPanel();}

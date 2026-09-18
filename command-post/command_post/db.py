@@ -1191,6 +1191,34 @@ class PgStore:
             "FROM engagement_sync_policy ORDER BY engagement_id, operator_id")
         return [self._sync_policy_row(r) for r in rows]
 
+    # -- box-wide settings KV (cp_settings; twins MemoryStore; migration 015) --------
+    def get_setting(self, key: str) -> dict | None:
+        """One settings row {key, value(dict), set_by, updated_at} or None when unset."""
+        rows = self._all(
+            "SELECT key, value, set_by, updated_at FROM cp_settings WHERE key = %s", (key,))
+        if not rows:
+            return None
+        r = rows[0]
+        return {"key": r["key"], "value": r["value"], "set_by": r["set_by"] or "",
+                "updated_at": _iso(r["updated_at"])}
+
+    def set_setting(self, key: str, value: dict, *, set_by: str = "") -> dict:
+        """Idempotent upsert of one settings row; a re-set refreshes value/set_by/updated_at."""
+        rows = self._all(
+            "INSERT INTO cp_settings (key, value, set_by) VALUES (%s, %s, %s) "
+            "ON CONFLICT (key) DO UPDATE SET "
+            "  value = EXCLUDED.value, set_by = EXCLUDED.set_by, updated_at = now() "
+            "RETURNING key, value, set_by, updated_at",
+            (key, self._json(dict(value)), set_by or ""))
+        r = rows[0]
+        return {"key": r["key"], "value": r["value"], "set_by": r["set_by"] or "",
+                "updated_at": _iso(r["updated_at"])}
+
+    def delete_setting(self, key: str) -> bool:
+        """Remove a settings row (revert that key to its env default). True if one was removed."""
+        rows = self._all("DELETE FROM cp_settings WHERE key = %s RETURNING key", (key,))
+        return bool(rows)
+
     # -- Phase-2 batch-tip signatures (operator_tip_sig; twins MemoryStore) --------
     _TS_COLS = ("engagement_id, operator_id, seq, entry_hash, alg, sig_b64, "
                 "signer_spki_b64")

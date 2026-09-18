@@ -65,8 +65,11 @@ class Notifier:
 
     async def run(self) -> None:
         """Drain the queue until cancelled, delivering each event off the event loop so a slow
-        webhook/SMTP never parks the loop. Started (and cancelled) by the app lifespan."""
-        self._q = asyncio.Queue()
+        webhook/SMTP never parks the loop. Started (and cancelled) by the app lifespan. A caller
+        (the hot-reload path) may pre-arm `self._q` so `emit` works during the task-swap window;
+        only create a fresh queue when none was pre-set."""
+        if self._q is None:
+            self._q = asyncio.Queue()
         try:
             while True:
                 item = await self._q.get()
@@ -97,13 +100,15 @@ class Notifier:
         return f"Command Post: {event}" + (f" ({detail})" if detail else "")
 
     @staticmethod
-    def _post_json(url: str, body: dict) -> None:
+    def _post_json(url: str, body: dict) -> str | None:
         # http/https only, and never follow a redirect (see _NoRedirect) so a compromised
-        # collector can't bounce us onto an internal/metadata endpoint.
+        # collector can't bounce us onto an internal/metadata endpoint. Returns None on success
+        # or a short error string on failure, so the drain path can log it and the `probe`
+        # test path can report it to the lead — the delivery itself still never raises.
         scheme = urllib.parse.urlsplit(url).scheme.lower()
         if scheme not in ("http", "https"):
             _log.warning("notifier webhook URL rejected (scheme %r not http/https)", scheme)
-            return
+            return f"URL scheme {scheme or '(none)'!r} not http/https"
         data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             url, data=data, headers={"Content-Type": "application/json"}, method="POST")
@@ -111,10 +116,13 @@ class Notifier:
         try:
             with opener.open(req, timeout=_HTTP_TIMEOUT) as resp:  # nosec B310 - scheme-checked, no-redirect
                 resp.read()
-        except Exception:
+            return None
+        except Exception as e:  # noqa: BLE001 - best-effort delivery, never propagate
             _log.warning("notifier webhook POST failed", exc_info=True)
+            return str(e) or e.__class__.__name__
 
-    def _send_email(self, subject: str, body: str) -> None:
+    def _send_email(self, subject: str, body: str) -> str | None:
+        # Returns None on success or a short error string on failure (see _post_json).
         cfg = self._cfg
         msg = EmailMessage()
         msg["Subject"] = subject
@@ -130,8 +138,33 @@ class Notifier:
                 if cfg.smtp_user:
                     s.login(cfg.smtp_user, cfg.smtp_password)
                 s.send_message(msg)
-        except Exception:
+            return None
+        except Exception as e:  # noqa: BLE001 - best-effort delivery, never propagate
             _log.warning("notifier SMTP send failed", exc_info=True)
+            return str(e) or e.__class__.__name__
+
+    def probe(self) -> list[dict]:
+        """Synchronously attempt delivery to every configured backend with a fixed test message
+        and report a per-backend {backend, ok, detail}. Used by the lead's 'Send test' button —
+        it bypasses the event filter (a test always tries) but reuses the real delivery paths, so
+        a green result means the actual webhook/Slack/SMTP handshake worked. Runs in a worker
+        thread (call via run_in_threadpool); never raises."""
+        text = "Command Post test alert — if you can read this, notifications are wired up."
+        results: list[dict] = []
+        cfg = self._cfg
+        if cfg.webhook_url:
+            err = self._post_json(cfg.webhook_url, {"event": "test", "text": text})
+            results.append({"backend": "webhook", "ok": err is None,
+                            "detail": err or "delivered"})
+        if cfg.slack_url:
+            err = self._post_json(cfg.slack_url, {"text": text})
+            results.append({"backend": "slack", "ok": err is None,
+                            "detail": err or "delivered"})
+        if cfg.smtp_host and cfg.smtp_to:
+            err = self._send_email("[Command Post] test alert", text)
+            results.append({"backend": "email", "ok": err is None,
+                            "detail": err or "sent"})
+        return results
 
 
 def build_notifier(cfg: NotifierConfig | None = None) -> Notifier:

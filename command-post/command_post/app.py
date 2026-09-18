@@ -27,6 +27,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -282,6 +283,9 @@ class MemoryStore:
         # operator_id, mode, set_by, updated_at}. operator_id='' is the engagement-wide row.
         # PgStore twins this over the engagement_sync_policy table (migration 014).
         self._sync_policies: dict[tuple, dict] = {}
+        # Box-wide settings KV (key -> {key, value, set_by, updated_at}). Lead-set runtime config
+        # (the notifier today). PgStore twins this over cp_settings (migration 015).
+        self._settings: dict[str, dict] = {}
 
     # -- trust store (live-read; delegates trust logic to the pure core.certs) --
     def is_trusted_fingerprint(self, fingerprint: str) -> bool:
@@ -722,6 +726,28 @@ class MemoryStore:
         out = [dict(v) for v in self._sync_policies.values()]
         out.sort(key=lambda r: (r["engagement_id"], r["operator_id"]))
         return out
+
+    # -- box-wide settings KV (PgStore twins over cp_settings; migration 015) --------
+    def get_setting(self, key: str) -> dict | None:
+        """One settings row {key, value(dict), set_by, updated_at} or None when unset."""
+        row = self._settings.get(key)
+        if row is None:
+            return None
+        out = dict(row)
+        out["value"] = dict(out["value"])
+        return out
+
+    def set_setting(self, key: str, value: dict, *, set_by: str = "") -> dict:
+        """Idempotent upsert of one settings row; a re-set refreshes value/set_by/updated_at."""
+        row = {"key": key, "value": dict(value), "set_by": set_by or "", "updated_at": _now()}
+        self._settings[key] = row
+        out = dict(row)
+        out["value"] = dict(out["value"])
+        return out
+
+    def delete_setting(self, key: str) -> bool:
+        """Remove a settings row (revert that key to its env default). True if one was removed."""
+        return self._settings.pop(key, None) is not None
 
     # -- Phase-2 batch-tip signatures (append/upsert; PgStore twins over the table) --
     def save_tip_signature(self, engagement_id: str, operator_id: str, seq: int,
@@ -1260,8 +1286,56 @@ def create_app() -> FastAPI:
 
     # OPTIONAL server-push notifier (ITEM 9c), default OFF. Disabled == emit() is a cheap no-op
     # and the lifespan starts no drain task, so an unconfigured deploy and every test are unaffected.
-    from .notifier import build_notifier
-    app.state.notifier = build_notifier()
+    # A lead-set config stored in cp_settings ('notifier') WINS over the COMMAND_POST_NOTIFY_* env
+    # default, so the dashboard can turn it on/off live (see PUT /v1/settings/notifier) without a
+    # container restart; a missing row falls back to env.
+    from .notifier import Notifier, build_notifier
+
+    def _stored_notifier_cfg():
+        """Effective boot config: the stored cp_settings row if present, else env (None)."""
+        try:
+            row = store.get_setting("notifier")
+        except Exception:
+            _log.debug("notifier settings read failed; falling back to env", exc_info=True)
+            row = None
+        if row and isinstance(row.get("value"), dict):
+            return config.notifier_config_from_dict(row["value"])
+        return None
+
+    app.state.notifier = build_notifier(_stored_notifier_cfg())
+    app.state._notifier_task = None  # set by the lifespan (boot) and _apply_notifier (runtime)
+
+    async def _apply_notifier(cfg) -> None:
+        """Hot-swap the running notifier to `cfg`: install the new Notifier, cancel the old drain
+        task, and (re)start the drain task iff the new config is enabled. Called from the PUT/DELETE
+        handlers so a lead's change takes effect with no container restart. The new queue is armed
+        BEFORE the old task is cancelled and any events still queued on the old notifier are carried
+        over, so the swap window drops as little as possible (delivery is best-effort regardless)."""
+        old = getattr(app.state, "notifier", None)
+        n = Notifier(cfg)
+        n._q = asyncio.Queue()          # arm now so emit() works during the swap (see Notifier.run)
+        app.state.notifier = n          # publish the new notifier before tearing down the old task
+        old_q = getattr(old, "_q", None) if old is not None else None
+        if old_q is not None:
+            try:
+                while True:
+                    n._q.put_nowait(old_q.get_nowait())
+            except asyncio.QueueEmpty:
+                pass
+            except Exception:            # never let a carry-over hiccup block the swap
+                _log.debug("notifier queue carry-over skipped", exc_info=True)
+        task = getattr(app.state, "_notifier_task", None)
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:            # a drain that died for another reason must not block the swap
+                _log.debug("old notifier task ended with error", exc_info=True)
+        app.state._notifier_task = (
+            asyncio.create_task(n.run()) if n.enabled else None)
+        _log.info("notifier reloaded (enabled=%s)", n.enabled)
 
     def _emit_notify(event: str, payload: dict) -> None:
         """Best-effort notifier fan-out — never raises, never blocks the request path."""
@@ -2165,6 +2239,142 @@ def create_app() -> FastAPI:
             return JSONResponse({"engagement_id": engagement_id, "mode": "auto",
                                  "set_by": "", "updated_at": None})
         return JSONResponse(policy)
+
+    # -- admin: notifier settings (lead configures server-push alerts LIVE) ----------
+    # The lead configures the notifier (webhook/Slack/SMTP + event set) from the dashboard; the
+    # config persists in cp_settings and hot-reloads with NO container restart (unlike encryption/
+    # mirror, which are boot-wired). The read API NEVER echoes the SMTP password back — it exposes
+    # only a `smtp_password_set` boolean.
+    def _notifier_public(cfg, row) -> dict:
+        return {
+            "enabled": cfg.enabled,
+            "webhook_url": cfg.webhook_url,
+            "slack_url": cfg.slack_url,
+            "smtp_host": cfg.smtp_host,
+            "smtp_port": cfg.smtp_port,
+            "smtp_user": cfg.smtp_user,
+            "smtp_from": cfg.smtp_from,
+            "smtp_to": cfg.smtp_to,
+            "smtp_password_set": bool(cfg.smtp_password),
+            "events": sorted(cfg.events),
+            # Offer the default choices PLUS any event already subscribed (e.g. a custom event set
+            # via COMMAND_POST_NOTIFY_EVENTS) so a save never silently drops an extra subscription.
+            "event_choices": sorted(set(config.notify_event_choices()) | set(cfg.events)),
+            "source": "stored" if row else "env",
+            "set_by": (row or {}).get("set_by", ""),
+            "updated_at": (row or {}).get("updated_at"),
+        }
+
+    def _merge_notifier(existing: dict, body: dict) -> dict:
+        """Build the new stored value from the existing one + the PUT body. Non-secret fields are
+        overwritten when present in the body; the SMTP password is KEPT unless the body sends a new
+        non-empty one (so a blank field in the UI never wipes it) or `smtp_password_clear: true`."""
+        out: dict = {}
+        for k in ("webhook_url", "slack_url", "smtp_host", "smtp_port",
+                  "smtp_user", "smtp_from", "smtp_to", "events"):
+            if k in body:
+                out[k] = body[k]
+            elif k in existing:
+                out[k] = existing[k]
+        pw = existing.get("smtp_password", "")
+        if body.get("smtp_password"):
+            pw = body["smtp_password"]
+        if body.get("smtp_password_clear"):
+            pw = ""
+        out["smtp_password"] = pw
+        return out
+
+    @app.get("/v1/settings/notifier")
+    async def get_notifier_settings(lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead reads the effective notifier config for the dashboard form (password masked)."""
+        row = store.get_setting("notifier")
+        return JSONResponse(_notifier_public(app.state.notifier._cfg, row))
+
+    @app.put("/v1/settings/notifier")
+    async def put_notifier_settings(request: Request,
+                                    lead: str = Depends(require_lead)) -> JSONResponse:
+        """Lead saves the notifier config. Persists to cp_settings, hot-reloads the running
+        notifier (no restart), and audits the change. Body is a partial: omitted fields keep their
+        stored value; a blank smtp_password keeps the existing one (send smtp_password_clear:true
+        to wipe). Rejects a non-http(s) webhook/Slack URL (SSRF hardening)."""
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "body must be JSON"}, 400)
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "body must be a JSON object"}, 400)
+        for k in ("webhook_url", "slack_url"):
+            v = str(body.get(k, "") or "").strip()
+            if v:
+                scheme = urlsplit(v).scheme.lower()
+                if scheme not in ("http", "https"):
+                    return JSONResponse(
+                        {"error": f"{k} must be an http(s) URL"}, 400)
+        # Serialize the read-modify-write under the cross-worker management lock (M10): the merge
+        # reads the existing row (to preserve the SMTP password) and writes it back, so two
+        # concurrent saves under >1 worker could otherwise lose an update. MemoryStore is
+        # single-process (nullcontext), so tests are unaffected.
+        with _db_management_lock():
+            existing_row = store.get_setting("notifier")
+            existing_val = existing_row["value"] if existing_row and isinstance(
+                existing_row.get("value"), dict) else {}
+            new_val = _merge_notifier(existing_val, body)
+            cfg = config.notifier_config_from_dict(new_val)
+            # Re-canonicalize what we persist so the store holds the same shape the config resolves
+            # to (trimmed strings, coerced port, cleaned event set) rather than raw body echoes.
+            canonical = {
+                "webhook_url": cfg.webhook_url, "slack_url": cfg.slack_url,
+                "smtp_host": cfg.smtp_host, "smtp_port": cfg.smtp_port,
+                "smtp_user": cfg.smtp_user, "smtp_password": cfg.smtp_password,
+                "smtp_from": cfg.smtp_from, "smtp_to": cfg.smtp_to,
+                "events": sorted(cfg.events),
+            }
+            row = store.set_setting("notifier", canonical, set_by=lead)
+        await _apply_notifier(cfg)
+        _append_management_audit(_now(), lead, "set_notifier_settings", {
+            "enabled": cfg.enabled, "events": sorted(cfg.events),
+            "backends": [b for b, on in (("webhook", bool(cfg.webhook_url)),
+                                         ("slack", bool(cfg.slack_url)),
+                                         ("email", bool(cfg.smtp_host and cfg.smtp_to))) if on],
+        })
+        return JSONResponse(_notifier_public(app.state.notifier._cfg, row))
+
+    @app.post("/v1/settings/notifier/test")
+    async def test_notifier_settings(request: Request,
+                                     lead: str = Depends(require_lead)) -> JSONResponse:
+        """Send a test alert to every configured backend and report per-backend success. When the
+        body carries form values, tests THOSE (merged over the stored config so a blank password
+        reuses the saved one) — so a lead can verify edits before saving; otherwise tests the
+        running config. 400 when nothing is configured to test."""
+        try:
+            body = await request.json()
+        except Exception:
+            body = None
+        if isinstance(body, dict) and body:
+            existing_row = store.get_setting("notifier")
+            existing_val = existing_row["value"] if existing_row and isinstance(
+                existing_row.get("value"), dict) else {}
+            n = Notifier(config.notifier_config_from_dict(_merge_notifier(existing_val, body)))
+        else:
+            n = app.state.notifier
+        if not n.enabled:
+            return JSONResponse({"ok": False, "error": "notifier not configured"}, 400)
+        results = await run_in_threadpool(n.probe)
+        ok = bool(results) and all(r["ok"] for r in results)
+        _append_management_audit(_now(), lead, "test_notifier", {"ok": ok})
+        return JSONResponse({"ok": ok, "results": results})
+
+    @app.delete("/v1/settings/notifier")
+    async def delete_notifier_settings(lead: str = Depends(require_lead)) -> JSONResponse:
+        """Reset the notifier to its env default: remove the stored cp_settings row and hot-reload
+        from COMMAND_POST_NOTIFY_* (which is 'off' on a stock box). This is the ONLY way back to
+        env once the UI has written a row — without it a stored row would shadow env forever."""
+        with _db_management_lock():
+            store.delete_setting("notifier")
+        await _apply_notifier(config.notifier_config())
+        _append_management_audit(_now(), lead, "reset_notifier_settings", {
+            "enabled": app.state.notifier.enabled})
+        return JSONResponse(_notifier_public(app.state.notifier._cfg, None))
 
     # -- admin: assignments (lead directs an operator to a target) ----------
     @app.post("/admin/assignments")

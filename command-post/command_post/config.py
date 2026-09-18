@@ -256,6 +256,57 @@ def notifier_config() -> NotifierConfig:
     )
 
 
+def notify_event_choices() -> tuple[str, ...]:
+    """The event keys the dashboard offers as notifier subscriptions (checkbox list). The
+    default subscription set, exposed as a stable, sorted tuple so the API and UI agree."""
+    return tuple(sorted(_NOTIFY_EVENTS_DEFAULT))
+
+
+def notifier_config_from_dict(d: dict | None) -> NotifierConfig:
+    """Build a NotifierConfig from a stored settings dict (the cp_settings 'notifier' value),
+    applying the same defaults as the env reader. Unknown/blank fields fall back to safe empties;
+    `events` is coerced to a lowercased set (empty -> the default set); a bad port -> 587. This is
+    the ONE place a persisted notifier config is materialized, so the API, the boot resolver, and
+    the hot-reload path all agree on the shape."""
+    d = d or {}
+
+    def _s(key: str) -> str:
+        return str(d.get(key, "") or "").strip()
+
+    # Distinguish "events absent" (never set -> default subscription) from "events present but
+    # empty" (the lead explicitly unsubscribed from everything -> honor the empty set, i.e. the
+    # notifier stays configured/enabled but delivers nothing). Blanket `or DEFAULT` would silently
+    # re-subscribe a lead who unchecked every box.
+    if "events" in d:
+        raw_events = d.get("events")
+        if isinstance(raw_events, (list, tuple, set, frozenset)):
+            events = frozenset(str(e).strip().lower() for e in raw_events if str(e).strip())
+        elif isinstance(raw_events, str):
+            events = frozenset(e.strip().lower() for e in raw_events.split(",") if e.strip())
+        else:
+            events = frozenset()
+    else:
+        events = _NOTIFY_EVENTS_DEFAULT
+
+    try:
+        port = int(d.get("smtp_port") or 587)
+    except (TypeError, ValueError):
+        port = 587
+
+    return NotifierConfig(
+        webhook_url=_s("webhook_url"),
+        slack_url=_s("slack_url"),
+        smtp_host=_s("smtp_host"),
+        smtp_port=port,
+        smtp_user=_s("smtp_user"),
+        # Password is NOT stripped — a leading/trailing space can be significant in a credential.
+        smtp_password=str(d.get("smtp_password", "") or ""),
+        smtp_from=_s("smtp_from"),
+        smtp_to=_s("smtp_to"),
+        events=events,
+    )
+
+
 # --------------------------------------------------------------------------- #
 # Phase-2 trust anchor (H1). The badge re-verify chains each enrolled operator leaf to a
 # PINNED step-ca root bundle before trusting its key, so a PutObject-only attacker who
