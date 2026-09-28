@@ -975,7 +975,7 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
       <div class="oprow">
         <label>Operator<input id="as_op" placeholder="operator id"></label>
         <label>Engagement<input id="as_eng" placeholder="eng-1"></label>
-        <label>Type<select id="as_type" class="opsel"><option>cve</option><option>host</option><option>ip</option><option>asset</option></select></label>
+        <label>Type<select id="as_type" class="opsel"><option value="cve">CVE</option><option value="host">Host</option><option value="ip">IP</option><option value="asset">Asset</option></select></label>
         <label>Target<input id="as_val" placeholder="CVE-2021-26855"></label>
         <label>Note<input id="as_note" placeholder="optional"></label>
         <button id="as_btn" onclick="opAssign()">Assign</button>
