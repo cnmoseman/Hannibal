@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentials, mitreUrl,
          fetchEgressSettings, updateEgressSettings } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
@@ -89,6 +89,21 @@ export function ToolsPanel({ engagement }: Props) {
         .catch(() => setApiServices([]));
     }
   }, [tab, apiServices]);
+
+  // The sub-tabs share one scroll container (#toolspanel-subpanel). When tall content is injected
+  // after the initial layout, Chromium doesn't recompute the scroll viewport until a reflow — so
+  // the first wheel is dropped until a click. APIS is the case that hits this today (it lazy-loads
+  // async AND overflows; TOOLS is prop-fed, PROXY's content is tiny). The nudge is cheap, so we run
+  // it on any sub-tab content change (tab switch / async load) as a belt-and-suspenders rebuild of
+  // the scrollable area: overflow off -> reflow -> on, synchronously before paint.
+  const subpanelRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = subpanelRef.current;
+    if (!el) return;
+    el.style.overflowY = 'hidden';
+    void el.offsetHeight;            // force reflow
+    el.style.overflowY = 'auto';
+  }, [tab, apiServices, proxyLoaded]);
 
   useEffect(() => {
     if (tab === 'proxy' && !proxyLoaded) {
@@ -276,7 +291,7 @@ export function ToolsPanel({ engagement }: Props) {
         </button>
       </div>
 
-      <div id="toolspanel-subpanel" role="tabpanel" data-nogreek style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <div id="toolspanel-subpanel" ref={subpanelRef} role="tabpanel" data-nogreek style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
 
         {tab === 'tools' && (
           <>
