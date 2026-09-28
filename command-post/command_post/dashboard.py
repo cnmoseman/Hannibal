@@ -428,6 +428,7 @@ _PAGE = r"""<!doctype html>
   .opcard button.ghost{background:transparent;color:var(--text-secondary);border:1px solid var(--border);}
   .opcard button.danger{background:transparent;color:var(--red);border:1px solid rgba(255,69,58,0.4);}
   .opcard button:disabled{opacity:0.5;cursor:default;}
+  .opcard select:disabled{opacity:0.5;cursor:not-allowed;}
   .sync-eng{color:var(--text-secondary);font-size:13px;align-self:center;margin-right:4px;}
   #sync_auto,#sync_manual{background:transparent;color:var(--text-secondary);border:1px solid var(--border);}
   #sync_auto.active,#sync_manual.active{background:var(--bronze);color:#161618;border:0;}
@@ -971,10 +972,10 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <section class="opcard">
       <h2>Assign Work</h2>
       <div class="oprow">
-        <label>Operator<input id="as_op" placeholder="operator id"></label>
-        <label>Engagement<input id="as_eng" placeholder="eng-1"></label>
-        <label>Type<select id="as_type" class="opsel"><option value="cve">CVE</option><option value="host">Host</option><option value="ip">IP</option><option value="asset">Asset</option></select></label>
-        <label>Target<input id="as_val" placeholder="CVE-2021-26855"></label>
+        <label>Operator<select id="as_op" class="opsel" onchange="asOnOperator()"><option value="">select operator&hellip;</option></select></label>
+        <label>Engagement<select id="as_eng" class="opsel" onchange="asOnEngagement()" disabled><option value="">select operator first&hellip;</option></select></label>
+        <label>Type<select id="as_type" class="opsel" onchange="asOnType()"><option value="cve">CVE</option><option value="host">Host</option><option value="ip">IP</option><option value="asset">Asset</option></select></label>
+        <label>Target<input id="as_val" list="as_val_dl" placeholder="CVE-2021-26855" autocomplete="off"><datalist id="as_val_dl"></datalist></label>
         <label>Note<input id="as_note" placeholder="optional"></label>
         <button id="as_btn" onclick="opAssign()">Assign</button>
       </div>
@@ -1469,10 +1470,15 @@ async function opApi(method,path,body){
   if(!r.ok) throw new Error(j.error||j.detail||('HTTP '+r.status));
   return j;
 }
+// Assign-Work cascade state: OPERATORS is the roster (drives the operator dropdown and its granted
+// engagements); _asTargetCache holds each engagement's assets so switching Type re-derives target
+// suggestions without a refetch.
+let OPERATORS=[], _asTargetCache={};
 async function loadOperators(){
   const tb=document.getElementById('op_roster'), msg=document.getElementById('op_rmsg'); msg.textContent='';
   try{
     const {operators}=await opApi('GET','/admin/operators');
+    OPERATORS=operators; fillAssignOperators();
     if(!operators.length){tb.innerHTML='<tr><td colspan="4" class="opempty">No operators yet. Invite one above.</td></tr>';return;}
     tb.innerHTML=operators.map(o=>{
       const chips=(o.engagements||[]).map(e=>`<span class="opchip">${esc(e)}</span>`).join('')||'<span class="opchip" style="opacity:.6">none</span>';
@@ -1972,6 +1978,81 @@ async function opAssign(){
     loadAssignments();
   }catch(e){m.className='opmsg err';m.textContent=e.message;}
   finally{document.getElementById('as_btn').disabled=false;}
+}
+// ── Assign-Work cascade: Operator -> Engagement -> Type -> Target, filled in order ────────────
+// Operator dropdown = non-revoked roster; picking one narrows Engagement to just that operator's
+// granted engagements (the server rejects assigning into an un-granted engagement, so the dropdown
+// mirrors that rule). Target is a datalist combobox: suggestions scoped to the engagement+type, but
+// free text is still allowed since the server accepts any value (the target may not exist yet).
+function fillAssignOperators(){
+  const sel=document.getElementById('as_op'); if(!sel)return;
+  const prev=sel.value, active=OPERATORS.filter(o=>o.status!=='revoked');
+  sel.innerHTML='<option value="">select operator&hellip;</option>'+
+    active.map(o=>`<option value="${esc(o.id)}">${esc(o.id)}</option>`).join('');
+  if(prev && active.some(o=>o.id===prev)) sel.value=prev;
+  asOnOperator(true);   // roster refresh (Grant / poll / Refresh): keep the in-progress engagement
+}
+// preserve=true keeps the current engagement across a roster refresh; a real operator change
+// (the onchange handler passes nothing) resets it to the new operator's grants. The typed Target
+// value is never cleared here — it survives refreshes regardless (only suggestions rebuild).
+function asOnOperator(preserve){
+  const op=document.getElementById('as_op').value, eng=document.getElementById('as_eng');
+  const prevEng=preserve?eng.value:'';
+  const o=OPERATORS.find(x=>x.id===op), engs=(o&&o.engagements)||[];
+  if(!op||!engs.length){
+    eng.innerHTML='<option value="">'+(op?'no engagements granted':'select operator first&hellip;')+'</option>';
+    eng.disabled=true;
+  }else{
+    eng.innerHTML='<option value="">select engagement&hellip;</option>'+
+      engs.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join('');
+    eng.disabled=false;
+    if(prevEng && engs.includes(prevEng)) eng.value=prevEng;
+  }
+  asOnEngagement();
+}
+async function asOnEngagement(){ asSetPlaceholder(); await asRefreshTargets(); }
+function asOnType(){ asSetPlaceholder(); asRefreshTargets(); }
+function asSetPlaceholder(){
+  const t=document.getElementById('as_type').value;
+  document.getElementById('as_val').placeholder=
+    ({cve:'CVE-2021-26855',host:'host.example.com',ip:'10.13.37.5',asset:'host or URL'})[t]||'target';
+}
+// Both the engagement change and the type change route through here, so a type switch that lands
+// before the assets fetch resolves still awaits it (no empty-datalist race). Target value untouched.
+async function asRefreshTargets(){
+  const eng=document.getElementById('as_eng').value, dl=document.getElementById('as_val_dl');
+  if(!eng){ if(dl)dl.innerHTML=''; return; }
+  await asLoadTargets(eng);
+  asFillTargets();
+}
+// 20s TTL so operator-pushed assets/CVEs surface without a full reload; failures are NOT cached
+// (a transient /admin/assets error retries on the next change instead of sticking empty).
+async function asLoadTargets(eng){
+  const c=_asTargetCache[eng];
+  if(c && (Date.now()-c.ts)<20000) return;
+  try{ const a=await opApi('GET','/admin/assets?engagement_id='+encodeURIComponent(eng)); _asTargetCache[eng]={ts:Date.now(),assets:a.assets||[]}; }
+  catch(e){ /* leave uncached: retry on the next change */ }
+}
+function asFillTargets(){
+  const dl=document.getElementById('as_val_dl'); if(!dl)return;
+  const eng=document.getElementById('as_eng').value, type=document.getElementById('as_type').value;
+  const assets=(_asTargetCache[eng]||{}).assets||[];
+  let cands=[];
+  if(type==='cve'){ const set=new Set(); assets.forEach(r=>(r.cves||[]).forEach(c=>set.add(c))); cands=[...set]; }
+  else if(type==='ip'){ cands=assets.map(r=>r.asset).filter(_asIsIp); }
+  else if(type==='host'){ cands=assets.map(r=>r.asset).filter(s=>!_asIsIp(s)); }
+  else { cands=assets.map(r=>r.asset); }
+  cands=[...new Set(cands)].filter(Boolean).sort().slice(0,300);
+  dl.innerHTML=cands.map(c=>`<option value="${esc(c)}"></option>`).join('');
+}
+// Suggestion-bucket heuristic only (free text always wins): strip scheme + path, accept a dotted
+// quad with octets <=255 and an optional :port, else treat a colon-bearing hex string as IPv6.
+function _asIsIp(s){
+  const h=String(s).replace(/^[a-z][a-z0-9+.-]*:\/\//i,'').split('/')[0];
+  const m=h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::\d+)?$/);
+  if(m) return m.slice(1,5).every(o=>+o<=255);
+  const h6=h.replace(/^\[/,'').replace(/\](?::\d+)?$/,'');   // strip [..] and an optional ]:port
+  return h6.includes(':') && /^[0-9a-f:]+$/i.test(h6);
 }
 // ── coverage tab ─────────────────────────────────────────────────────────────
 let _COV_ASSETS=[],_COV_BEST={};
