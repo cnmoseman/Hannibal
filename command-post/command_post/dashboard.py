@@ -473,7 +473,12 @@ _PAGE = r"""<!doctype html>
     color:var(--text-primary);font-family:var(--font-sans);font-size:13px;padding:7px 9px;text-transform:none;letter-spacing:0;}
   .rep-field input:focus,.rep-field select:focus{outline:none;border-color:var(--accent-text);}
   .rep-toggle{display:flex;align-items:flex-start;gap:9px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;}
-  .rep-toggle input{accent-color:var(--bronze);margin-top:2px;flex:none;}
+  .rep-toggle input{position:absolute;opacity:0;width:0;height:0;}
+  .rep-toggle .rep-sw{position:relative;flex:none;width:34px;height:18px;margin-top:1px;border-radius:9px;background:var(--border);transition:background .15s;}
+  .rep-toggle .rep-sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-muted);transition:transform .15s,background .15s;}
+  .rep-toggle input:checked + .rep-sw{background:color-mix(in srgb,var(--bronze) 55%,transparent);}
+  .rep-toggle input:checked + .rep-sw::after{transform:translateX(16px);background:var(--bronze);}
+  .rep-toggle input:focus-visible + .rep-sw{outline:2px solid var(--bronze);outline-offset:2px;}
   .rep-toggle em{display:block;font-style:normal;font-size:11px;color:var(--text-muted);margin-top:1px;}
   .rep-open{margin-top:auto;background:var(--bronze);color:#161618;border:0;border-radius:8px;font-weight:600;
     font-size:13px;padding:10px 14px;cursor:pointer;font-family:var(--font-sans);}
@@ -584,17 +589,16 @@ _PAGE = r"""<!doctype html>
   .asset-search{flex:1;min-width:240px;font-family:var(--font-mono);font-size:13px;padding:8px 10px;
     background:var(--bg-surface);border:1px solid var(--border);border-radius:6px;color:var(--text-primary);}
   .asset-search:focus{outline:none;border-color:var(--bronze);}
-  .asset-assign{display:flex;gap:8px;align-items:center;}
   .asset-table td,.asset-table th{vertical-align:middle;}
-  .asset-table .c-sel{width:28px;text-align:center;}
   .asset-table .c-prio{width:64px;} .asset-table .c-sev{width:74px;}
-  .asset-table tr.sel{background:rgba(196,150,74,0.10);}
   .prio{display:inline-flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:12px;font-weight:700;}
   .prio .bar{width:34px;height:5px;border-radius:3px;background:var(--bg-surface);overflow:hidden;}
   .prio .bar>i{display:block;height:100%;background:var(--bronze);}
   .techchip{display:inline-block;font-family:var(--font-mono);font-size:10px;color:var(--text-secondary);
     border:1px solid var(--border);border-radius:4px;padding:1px 5px;margin:1px 3px 1px 0;white-space:nowrap;}
   .cvechip{display:inline-block;font-family:var(--font-mono);font-size:10px;color:var(--text-secondary);margin-right:6px;}
+  .cve-a{color:inherit;text-decoration:none;}
+  .cve-a:hover{text-decoration:underline;}
   .kev{color:var(--red);font-weight:700;border:1px solid rgba(255,69,58,0.5);border-radius:4px;padding:0 4px;font-size:9px;margin-left:4px;}
   .sevdot{display:inline-block;font-family:var(--font-sans);font-size:9px;font-weight:700;letter-spacing:0.05em;
     padding:2px 6px;border-radius:4px;text-transform:uppercase;}
@@ -934,21 +938,15 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
     <div id="assets_empty" class="empty" hidden></div>
     <section class="opcard">
       <h2>Assets<span id="asset_count" class="asset-count"></span></h2>
-      <div class="asset-sub">Every host &amp; page in this engagement, worst-first &middot; filter by name, tech or CVE, select rows, and assign them to an operator.</div>
+      <div class="asset-sub">Every host &amp; page in this engagement, worst-first &middot; filter by name, tech or CVE. Click a row for full detail.</div>
       <div class="asset-tools">
         <input id="asset_q" class="asset-search" placeholder="Filter&hellip; e.g. wordpress, 10.13.37, CVE-2021-26855" oninput="renderAssets()" autocomplete="off">
-        <span class="asset-assign">
-          <select id="asset_op" class="opsel"><option value="">assign selected to&hellip;</option></select>
-          <button id="asset_assign_btn" class="ghost" onclick="assignSelected()" disabled>Assign</button>
-        </span>
       </div>
-      <div id="asset_msg" class="opmsg"></div>
       <table class="optable asset-table">
         <thead><tr>
-          <th class="c-sel"><input type="checkbox" id="asset_all" onclick="toggleAllAssets(this)" title="Select all shown" aria-label="Select all shown assets"></th>
           <th>Asset</th><th class="c-prio">Prio</th><th>Type</th><th>CVEs</th><th class="c-sev">Sev</th><th>On It</th>
         </tr></thead>
-        <tbody id="asset_rows"><tr><td colspan="7" class="opempty">Loading&hellip;</td></tr></tbody>
+        <tbody id="asset_rows"><tr><td colspan="6" class="opempty">Loading&hellip;</td></tr></tbody>
       </table>
     </section>
   </div>
@@ -1030,21 +1028,21 @@ flashes the default (bronze/dark) first. The accent vars are persisted by _apply
         <label class="rep-field"><span>Report Title</span><input id="rep_title" type="text" placeholder="defaults to the engagement name"></label>
         <label class="rep-field"><span>Classification</span><select id="rep_class"><option>Confidential</option><option>Internal</option><option>Public</option><option>Secret</option></select></label>
         <label class="rep-field"><span>Prepared For</span><input id="rep_prepared" type="text" placeholder="client / recipient"></label>
-        <label class="rep-toggle"><input type="checkbox" id="rep_findings_redact" checked><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_findings_redact" checked><span class="rep-sw" aria-hidden="true"></span><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
         <button type="button" class="rep-open" onclick="openReport('exec')">Open Findings Report</button>
       </div>
       <!-- Technical Report — the full internal deliverable. -->
       <div class="panel rep-card">
         <h2>Technical Report</h2>
         <div class="rep-desc">The complete internal report: header, promoted findings, commands run, and per-asset detail.</div>
-        <label class="rep-toggle"><input type="checkbox" id="rep_tech_redact" checked><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_tech_redact" checked><span class="rep-sw" aria-hidden="true"></span><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
         <button type="button" class="rep-open" onclick="openReport('')">Open Technical Report</button>
       </div>
       <!-- Surus Report — standalone, only the loud offensive-scan findings; unlocks once a Surus pass has run. -->
       <div class="panel rep-card">
         <h2>Surus Report</h2>
         <div class="rep-desc">A focused report scoped to the <strong>Surus</strong> offensive pass only: web vulnerabilities (Nuclei), correlated CVEs, and exposed paths.</div>
-        <label class="rep-toggle"><input type="checkbox" id="rep_surus_redact" checked><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
+        <label class="rep-toggle"><input type="checkbox" id="rep_surus_redact" checked><span class="rep-sw" aria-hidden="true"></span><span>Redact Secrets <em>masks passwords, hashes &amp; keys in the export</em></span></label>
         <button type="button" class="rep-open" id="rep_surus_btn" disabled onclick="openSurus()">Open Surus Report</button>
         <span id="rep_surus_hint" class="rep-hint">Run Surus first: this report unlocks once a Surus pass has run.</span>
       </div>
@@ -1167,7 +1165,7 @@ function render(m){
   // exploitability + CVE
   const cve=m.cve||{count:0,kev:0,top:[]};
   const ex=m.exploitability||{exploitable:0,not_exploitable:0,unassessed:0};
-  const cveChips=(cve.top||[]).map(c=>`<span class="chip ${c.kev?'kev':''}" title="${c.kev?'CISA KEV':''}"><b>${esc(c.id)}</b>${c.kev?' KEV':''}</span>`).join('')||'<span class="muted">no CVEs</span>';
+  const cveChips=(cve.top||[]).map(c=>`<span class="chip ${c.kev?'kev':''}" title="${c.kev?'CISA KEV':''}">${cveWrap(c.id,`<b>${esc(c.id)}</b>`)}${c.kev?' KEV':''}</span>`).join('')||'<span class="muted">no CVEs</span>';
   const cvePanel=`<div class="panel col-8">${H2('Exploitability & CVEs',`${n(cve.count)} CVEs &middot; ${n(cve.kev)} Known-Exploited`)}
     <div class="exrow">
       <div class="exstat ex-yes"><div class="n">${n(ex.exploitable)}</div><div class="l">${GK('Exploitable')}</div></div>
@@ -1570,24 +1568,17 @@ async function exportDecon(){
   }catch(e){ if(btn)btn.textContent='Export failed'; setTimeout(()=>{if(btn)btn.textContent=label;},1600); }
   finally{ if(btn)btn.disabled=false; }
 }
-// ── asset triage grid: search/filter -> multi-select -> bulk assign ───────────
-let ASSETS=[], ASSET_SEL=new Set();
+// ── asset triage grid: search/filter -> click a row for full detail ───────────
+let ASSETS=[];
 const SEVBG={critical:'var(--sev-critical)',high:'var(--sev-high)',medium:'var(--sev-medium)',low:'var(--sev-low)',info:'var(--sev-info)',unknown:'var(--text-muted)'};
 async function loadAssets(){
   const tb=document.getElementById('asset_rows');
-  if(!ENG){tb.innerHTML='<tr><td colspan="7" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
+  if(!ENG){tb.innerHTML='<tr><td colspan="6" class="opempty">Select an engagement to see its assets.</td></tr>';ASSETS=[];renderAssets();return;}
   try{
-    const [a,ops]=await Promise.all([
-      opApi('GET','/admin/assets?engagement_id='+encodeURIComponent(ENG)),
-      opApi('GET','/admin/operators').catch(()=>({operators:[]}))]);
+    const a=await opApi('GET','/admin/assets?engagement_id='+encodeURIComponent(ENG));
     ASSETS=a.assets||[];
-    // Only ACTIVE operators enrolled in THIS engagement can take an assignment here —
-    // a revoked operator's certs are untrusted, so assigning them work is a dead end.
-    const eligible=(ops.operators||[]).filter(o=>o.status!=='revoked'&&(o.engagements||[]).includes(ENG));
-    document.getElementById('asset_op').innerHTML='<option value="">assign selected to&hellip;</option>'+
-      eligible.map(o=>`<option value="${esc(o.id)}">${esc(o.id)}</option>`).join('');
-    ASSET_SEL.clear(); renderAssets();
-  }catch(e){tb.innerHTML=`<tr><td colspan="7" class="opempty">${esc(e.message)}</td></tr>`;}
+    renderAssets();
+  }catch(e){tb.innerHTML=`<tr><td colspan="6" class="opempty">${esc(e.message)}</td></tr>`;}
 }
 function _assetMatch(r,q){
   if(!q)return true;
@@ -1599,20 +1590,19 @@ function renderAssets(){
   const q=(document.getElementById('asset_q').value||'').trim();
   const shown=ASSETS.filter(r=>_assetMatch(r,q));
   if(!shown.length){
-    tb.innerHTML='<tr><td colspan="7" class="opempty">'+(ASSETS.length?'No assets match.':'No assets yet. Operators haven\'t pushed findings.')+'</td></tr>';
+    tb.innerHTML='<tr><td colspan="6" class="opempty">'+(ASSETS.length?'No assets match.':'No assets yet. Operators haven\'t pushed findings.')+'</td></tr>';
   }else{
     tb.innerHTML=shown.map(r=>{
-      const on=ASSET_SEL.has(r.asset), bar=Math.max(4,Math.min(100,r.priority));
+      const bar=Math.max(4,Math.min(100,r.priority));
       const tech=(r.tech||[]).map(t=>`<span class="techchip">${esc(t)}</span>`).join('')||'<span class="muted">&mdash;</span>';
-      const cves=((r.cves||[]).slice(0,3).map(c=>`<span class="cvechip">${esc(c)}</span>`).join('')
+      const cves=((r.cves||[]).slice(0,3).map(c=>`<span class="cvechip">${cveWrap(c,esc(c))}</span>`).join('')
         +((r.cves||[]).length>3?`<span class="muted">+${r.cves.length-3}</span>`:'')
         +(r.kev?'<span class="kev">KEV</span>':''))||'<span class="muted">&mdash;</span>';
       const col=SEVBG[r.worst]||'var(--text-muted)';
       const ops=(r.operators||[]).map(o=>`<span class="covchip">${esc(o)}</span>`).join('')||'<span class="muted">&mdash;</span>';
       // Site URL for the name link — scheme hard-gated to http/https (default https), matching HC's hostUrl.
       const url=/^https?:\/\//i.test(r.asset)?r.asset:'https://'+r.asset;
-      return `<tr class="asset-row ${on?'sel':''}" data-asset-open="${esc(r.asset)}" title="View all findings & details">
-        <td class="c-sel"><input type="checkbox" ${on?'checked':''} data-asset-sel="${esc(r.asset)}" aria-label="Select ${esc(r.asset)}"></td>
+      return `<tr class="asset-row" data-asset-open="${esc(r.asset)}" title="View all findings & details">
         <td><a class="id asset-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(url)} in a new tab">${esc(r.asset)}</a></td>
         <td class="c-prio"><span class="prio">${r.priority}<span class="bar"><i style="width:${bar}%"></i></span></span></td>
         <td>${tech}</td><td>${cves}</td>
@@ -1621,45 +1611,18 @@ function renderAssets(){
     }).join('');
   }
   document.getElementById('asset_count').textContent=
-    `${shown.length} of ${ASSETS.length}${ASSET_SEL.size?' · '+ASSET_SEL.size+' selected':''}`;
-  document.getElementById('asset_all').checked=shown.length>0 && shown.every(r=>ASSET_SEL.has(r.asset));
-  document.getElementById('asset_assign_btn').disabled=ASSET_SEL.size===0;
+    `${shown.length} of ${ASSETS.length}`;
 }
 // Asset rows carry operator-controlled names via data-asset-* attributes (HTML-attr
 // escaped by esc) and dispatch through event delegation — the name never lands in an
 // inline JS handler where entity-decoding would let it break out of the string literal.
 (function(){const tb=document.getElementById('asset_rows'); if(!tb)return;
   tb.addEventListener('click',e=>{
-    const sel=e.target.closest('[data-asset-sel]');
-    if(sel){toggleAssetSel(sel.getAttribute('data-asset-sel'),sel);return;}
     if(e.target.closest('a')) return;   // the asset-name link opens the site in a new tab — never the modal
     const open=e.target.closest('[data-asset-open]');
     if(open){openAssetDetail(open.getAttribute('data-asset-open'));}
   });
 })();
-function toggleAssetSel(asset,cb){ if(cb.checked)ASSET_SEL.add(asset); else ASSET_SEL.delete(asset); renderAssets(); }
-function toggleAllAssets(cb){
-  const q=(document.getElementById('asset_q').value||'').trim();
-  const shown=ASSETS.filter(r=>_assetMatch(r,q));
-  shown.forEach(r=>cb.checked?ASSET_SEL.add(r.asset):ASSET_SEL.delete(r.asset));
-  renderAssets();
-}
-async function assignSelected(){
-  const op=document.getElementById('asset_op').value;
-  const msg=document.getElementById('asset_msg'); msg.className='opmsg';
-  if(!op){msg.className='opmsg err';msg.textContent='Pick an operator to assign to.';return;}
-  const targets=[...ASSET_SEL]; if(!targets.length)return;
-  const btn=document.getElementById('asset_assign_btn'); btn.disabled=true;
-  let ok=0,fail=0,lastErr='';
-  for(const asset of targets){
-    try{ await opApi('POST','/admin/assignments',{operator_id:op,engagement_id:ENG,target_type:'asset',target_value:asset}); ok++; }
-    catch(e){ fail++; lastErr=e.message; }
-  }
-  msg.className='opmsg '+(fail?'err':'ok');
-  msg.textContent=`Assigned ${ok} to ${esc(op)}${fail?` · ${fail} failed: ${esc(lastErr)}`:''}.`;
-  ASSET_SEL.clear();
-  loadAssets();   // refresh the "On it" badges from the server
-}
 // ── asset detail (click a row -> everything the CP holds about that asset) ─────
 let _assetModalEng=null;   // the engagement the open asset modal belongs to (may differ from live ENG)
 async function openAssetDetail(asset){
@@ -1695,6 +1658,8 @@ function _amKvObj(o){ if(!o||typeof o!=='object')return '';
   return Object.keys(o).map(k=>_kvrow(String(k), esc(_amFmtV(o[k])))).filter(Boolean).join(''); }
 function _amBox(title,inner,spanAll){ return `<div class="bento-box${spanAll?' span-all':''}">
     <div class="bento-h">${esc(title)}</div>${inner||_AM_DASH}</div>`; }
+// Link a CVE id to its NVD detail page; wraps the given rendered inner HTML in the anchor.
+function cveWrap(id,inner){ return `<a class="cve-a" href="https://nvd.nist.gov/vuln/detail/${encodeURIComponent(id)}" target="_blank" rel="noopener noreferrer" title="Open ${esc(String(id))} on NVD">${inner}</a>`; }
 // ── tags matched to the HC Chip: neutral unless a color carries meaning ───────
 function tag(label,color){
   return color
@@ -1832,9 +1797,9 @@ function renderAssetDetail(d){
   const _seenCve=new Set((d.cves||[]).map(c=>String(c).toUpperCase()));
   const _extraCve=[...(h.version_cves||[]), ...((h.shodan||{}).vulns||[])]
     .map(c=>String(c)).filter(c=>{const u=c.toUpperCase(); if(!c||_seenCve.has(u))return false; _seenCve.add(u); return true;});
-  const cveChips=(d.cves||[]).map(c=>tag(String(c),'var(--red)')).join('')
+  const cveChips=(d.cves||[]).map(c=>cveWrap(c,tag(String(c),'var(--red)'))).join('')
     +(d.kev?'<span class="kev" style="margin-right:6px">KEV</span>':'')
-    +_extraCve.map(c=>tag(c,'var(--red)')).join('');
+    +_extraCve.map(c=>cveWrap(c,tag(c,'var(--red)'))).join('');
   const cves=cveChips||_AM_DASH;
   // 5. Findings — grouped into collapsible severity buckets, matching the HC Report (FindingsTriage)
   //    and Team (TeamServerPanel) findings format: square-ended severity-coloured underline headers,
