@@ -25,7 +25,7 @@ import { Unlock } from './components/Unlock';
 import { ResizeHandle } from './components/ResizeHandle';
 import { useAppEvent } from './appEvents';
 import { subscribeBadges, getBadges, clearBadge } from './tabBadges';
-import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen, toggleSidePanel } from './sidepanel';
+import { subscribeSidePanel, isSidePanelOpen, toggleSidePanel } from './sidepanel';
 import { onPivot } from './pivot';
 import { onChatPrefill } from './chatPrefill';
 import { updateEngagement, fetchEngagements, getAuthStatus } from './api';
@@ -542,7 +542,7 @@ export default function App() {
             <ResizeHandle side="right"
               onDelta={dx => setDockWidth(w => clamp(w - dx, DOCK_MIN, DOCK_MAX))}
               onReset={() => setDockWidth(DOCK_DEFAULT)} />
-            <ChatSidePanel engagement={activeEngagement} onCollapse={() => setSidePanelOpen(false)} />
+            <ChatSidePanel engagement={activeEngagement} />
           </div>
         )}
         </div>

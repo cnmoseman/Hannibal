@@ -276,7 +276,7 @@ export function ToolsPanel({ engagement }: Props) {
         </button>
       </div>
 
-      <div id="toolspanel-subpanel" role="tabpanel" data-nogreek style={{ flex: 1, overflowY: 'auto' }}>
+      <div id="toolspanel-subpanel" role="tabpanel" data-nogreek style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
 
         {tab === 'tools' && (
           <>

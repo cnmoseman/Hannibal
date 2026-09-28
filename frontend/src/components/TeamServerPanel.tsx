@@ -261,11 +261,11 @@ export function TeamServerPanel({ engagement }: { engagement: Engagement | null 
     : !cfg.enabled ? 'var(--orange)'
     : autoSync ? 'var(--green)'
     : 'var(--text-muted)';
-  const pillText = reach ? (reach.ok ? 'reachable' : 'unreachable')
-    : !configured ? 'not connected'
-    : !cfg.enabled ? 'disconnected · paused'
-    : autoSync ? `connected · sync ${syncInterval}s`
-    : 'configured · test to confirm';
+  const pillText = reach ? (reach.ok ? 'Reachable' : 'Unreachable')
+    : !configured ? 'Not connected'
+    : !cfg.enabled ? 'Disconnected · paused'
+    : autoSync ? `Connected · sync ${syncInterval}s`
+    : 'Configured · test to confirm';
 
   return (
     <div style={{ padding: 'var(--space-6)', display: 'flex', flexDirection: 'column', gap: 'var(--space-5)' }}>

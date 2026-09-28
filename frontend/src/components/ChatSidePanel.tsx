@@ -13,7 +13,6 @@ import {
 
 interface Props {
   engagement: Engagement | null;
-  onCollapse: () => void;
 }
 
 // Compact right-dock co-pilot. Consumes the SAME chatSession store as the HANNIBAL
@@ -21,7 +20,7 @@ interface Props {
 // Owns only its own per-view draft/target selection (input is deliberately NOT
 // mirrored); it does NOT subscribe to the chat-prefill bus — the tab is the single
 // prefill owner, so pushes from other tabs never double-send.
-export function ChatSidePanel({ engagement, onCollapse }: Props) {
+export function ChatSidePanel({ engagement }: Props) {
   const session = useChatSession(engagement);
   const { messages, threads, activeThreadId, mode, sending, connected, lastUserMsg } = session;
 
@@ -71,17 +70,6 @@ export function ChatSidePanel({ engagement, onCollapse }: Props) {
           fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', letterSpacing: '0.14em',
           textTransform: 'uppercase', color: 'var(--text-secondary)',
         }}>ĦΔΠΠΙΒΔŁ</span>
-        <button
-          onClick={onCollapse}
-          title="Collapse panel"
-          aria-label="Collapse panel"
-          className="btn-glyph"
-          style={{
-            marginLeft: 'auto', cursor: 'pointer', border: '1px solid var(--border)',
-            borderRadius: 'var(--radius-xs)', background: 'transparent', color: 'var(--text-secondary)',
-            fontSize: 'var(--text-sm)', lineHeight: 1, padding: '2px 8px',
-          }}
-        >›</button>
       </div>
 
       {!engagement ? (

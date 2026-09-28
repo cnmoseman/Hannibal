@@ -394,7 +394,7 @@ export function VaultGate({ onSettled, onUnlocked }: { onSettled?: () => void; o
                 </div>
               </div>
 
-              {error && <Alert tone="error">{error}</Alert>}
+              {error && <Alert tone="error">{error.charAt(0).toUpperCase() + error.slice(1)}</Alert>}
 
               <label style={labelStyle}>
                 Recovery code
