@@ -1,35 +1,58 @@
-import { useRef, useEffect, useMemo } from 'react';
+import { useRef, useEffect, useMemo, useState } from 'react';
+import type { Engagement } from '../types';
 import type { CmdSession } from '../commandSessions';
 import { isSessionRunning } from '../commandSessions';
+import { outOfScopeTargets } from '../scopeGuard';
 import { downloadText } from '../download';
-import { Button } from './ui';
+import { Button, Alert } from './ui';
 import { CopyButton } from './CopyButton';
 
 interface Props {
   session: CmdSession;
-  focused: boolean;        // is this the pane the command box drives?
-  tiled: boolean;          // part of a multi-pane layout → show a pane header + border
-  closable: boolean;       // may this pane be closed (false when it's the only tab)
+  engagement: Engagement;   // for the scope guard + placeholder target
+  focused: boolean;         // is this the last-focused terminal (drives strip highlight, pivot target)?
+  tiled: boolean;           // part of a multi-pane layout → show a pane header + border
+  closable: boolean;        // may this terminal be closed (false when it's the only tab)
+  showScopeWarnings: boolean;  // false when scope enforcement is off (the red banner already says so)
   onFocus: () => void;
   onClose: () => void;
+  onCommandChange: (v: string) => void;
+  onRun: (command: string) => void;
+  onHalt: () => void;
+  onRename: (title: string) => void;
+  onScopeFocus: () => void;   // re-check scope enforcement when the input takes focus
   onSearch: (v: string) => void;
   onToggleWrap: (entryId: number) => void;
 }
 
-// One command session rendered as a pane: its output history with a filter box and
-// per-entry copy / download / wrap controls, plus (in a tiled layout) a header that
-// names the session and marks it running / focused. Each pane manages its own
-// auto-scroll so several can stream at once without fighting over one scroll anchor.
-export function CommandOutputPane({ session, focused, tiled, closable, onFocus, onClose, onSearch, onToggleWrap }: Props) {
+// A self-contained terminal for one command session: its own command input, run /
+// halt controls, scope guard, and output history. Several of these tile side by
+// side, each driving and streaming its own session independently. Each manages its
+// own auto-scroll so simultaneous streams don't fight over one scroll anchor.
+export function CommandTerminal({
+  session, engagement, focused, tiled, closable, showScopeWarnings,
+  onFocus, onClose, onCommandChange, onRun, onHalt, onRename, onScopeFocus, onSearch, onToggleWrap,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);   // auto-scroll only while the operator is at the bottom
+  // Inline rename of the pane header (double-click the title). Kept local; commits
+  // up through onRename. Empty reverts to the auto-name (handled by renameSession).
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const startEdit = () => { setDraft(session.title); setEditing(true); };
+  const commitEdit = () => { setEditing(false); onRename(draft); };
 
-  // Scroll only this pane's own container (never ancestors), so several tiled panes
-  // streaming at once don't fight over the surrounding view.
+  // Scroll only this terminal's own container (never ancestors), so tiled panes
+  // streaming at once don't jerk the surrounding view.
   useEffect(() => {
     const el = scrollRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [session.outputs]);
+
+  const oosTargets = useMemo(
+    () => outOfScopeTargets(session.command, engagement.scope),
+    [session.command, engagement],
+  );
 
   const visible = useMemo(() => {
     const q = session.search.trim().toLowerCase();
@@ -41,6 +64,10 @@ export function CommandOutputPane({ session, focused, tiled, closable, onFocus, 
   }, [session.outputs, session.search]);
 
   const running = isSessionRunning(session);
+  const placeholder = (() => {
+    const t = [...(engagement.scope.ips ?? []), ...(engagement.scope.domains ?? []), ...(engagement.scope.cidrs ?? [])][0];
+    return t ? `nmap -sV ${t}` : 'nmap -sV <target>';
+  })();
 
   return (
     <div
@@ -61,12 +88,34 @@ export function CommandOutputPane({ session, focused, tiled, closable, onFocus, 
           background: focused ? 'color-mix(in srgb, var(--bronze) 12%, transparent)' : 'var(--bg-panel)',
         }}>
           {running && <span className="stat-dot pulse" style={{ color: 'var(--green)' }} aria-hidden="true" />}
-          <span data-nogreek style={{
-            flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-            color: focused ? 'var(--text-primary)' : 'var(--text-muted)',
-            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-          }}>{session.title}</span>
-          {closable && (
+          {editing ? (
+            <input
+              autoFocus
+              data-nogreek
+              value={draft}
+              onMouseDown={e => e.stopPropagation()}
+              onChange={e => setDraft(e.target.value)}
+              onBlur={commitEdit}
+              onKeyDown={e => {
+                if (e.key === 'Enter') { e.preventDefault(); commitEdit(); }
+                else if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
+              }}
+              style={{
+                flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
+                color: 'var(--text-primary)', background: 'var(--bg-panel)',
+                border: '1px solid var(--bronze)', borderRadius: 'var(--radius-xs)', padding: '0 4px',
+              }}
+            />
+          ) : (
+            <span data-nogreek title="Double-click to rename"
+              onDoubleClick={e => { e.stopPropagation(); startEdit(); }}
+              style={{
+                flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', cursor: 'text',
+                color: focused ? 'var(--text-primary)' : 'var(--text-muted)',
+                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+              }}>{session.title}</span>
+          )}
+          {!editing && closable && (
             <span role="button" aria-label="Close pane" title="Close"
               onMouseDown={e => { e.stopPropagation(); onClose(); }}
               style={{ opacity: 0.55, fontSize: 'var(--text-sm)', lineHeight: 1, cursor: 'pointer', flexShrink: 0 }}>×</span>
@@ -74,11 +123,39 @@ export function CommandOutputPane({ session, focused, tiled, closable, onFocus, 
         </div>
       )}
 
+      {/* Command input + controls */}
+      <div style={{ padding: tiled ? 8 : 12, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'flex-end' }}>
+          <textarea
+            value={session.command}
+            onChange={e => onCommandChange(e.target.value)}
+            onFocus={() => { onFocus(); onScopeFocus(); }}
+            onKeyDown={e => {
+              // Ctrl/Cmd+Enter runs; plain Enter still inserts a newline.
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); if (session.command.trim() && !running) onRun(session.command.trim()); }
+            }}
+            placeholder={placeholder}
+            rows={tiled ? 1 : 2}
+            aria-label={`Command for ${session.title}`}
+            style={{ flex: 1, minWidth: 0, fontFamily: 'var(--font-mono)', resize: 'vertical' }}
+          />
+          {running
+            ? <Button variant="danger" size="sm" onClick={onHalt}>Halt</Button>
+            : <Button variant="primary" size="sm" onClick={() => onRun(session.command.trim())} disabled={!session.command.trim()}>Run</Button>}
+        </div>
+        {showScopeWarnings && oosTargets.length > 0 && (
+          <Alert tone="warning" style={{ margin: 0 }}>
+            ⚠ Out of scope: {oosTargets.join(', ')}. Not in this engagement's scope.
+          </Alert>
+        )}
+      </div>
+
+      {/* Output history */}
       <div ref={scrollRef}
         onScroll={() => { const el = scrollRef.current; if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
-        style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: tiled ? 8 : 12 }}>
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: tiled ? '0 8px 8px' : '0 12px 12px', borderTop: '1px solid var(--border)' }}>
         {session.outputs.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0' }}>
             <input
               type="search"
               value={session.search}

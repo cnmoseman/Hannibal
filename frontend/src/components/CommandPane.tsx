@@ -1,11 +1,10 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import type { CSSProperties } from 'react';
 import type { Engagement } from '../types';
 import { runCommandStream, sudoStatus, sudoClear, fetchExecutionSettings } from '../api';
 import { onPivot } from '../pivot';
-import { outOfScopeTargets } from '../scopeGuard';
 import { SudoModal } from './SudoModal';
-import { CommandOutputPane } from './CommandOutputPane';
+import { CommandTerminal } from './CommandTerminal';
 import { Button, Alert } from './ui';
 import { chime } from '../chime';
 import {
@@ -45,9 +44,10 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
   // output history, filter and wrap state, plus how they're tiled into panes.
   const [set, setSet] = useState<SessionSet>(() => initialSet());
   const active = activeSession(set);
-  // Sudo popup: set to the pending command + its tab/output-entry ids when a run
-  // reports [SUDO_REQUIRED]; the modal collects the password and re-runs on that tab.
-  const [sudoPrompt, setSudoPrompt] = useState<{ command: string; tabId: number; entryId: number } | null>(null);
+  // Sudo prompts as a queue: multiple tabs can stream at once and each hit
+  // [SUDO_REQUIRED], so we show one modal at a time and re-run each on its own tab
+  // once the password is entered, instead of the later prompt clobbering the earlier.
+  const [sudoQueue, setSudoQueue] = useState<{ command: string; tabId: number; entryId: number }[]>([]);
   const [sudoInfo, setSudoInfo] = useState<{ active: boolean; remaining: number }>({ active: false, remaining: 0 });
   // One AbortController per tab, so a command running in one tab is never aborted
   // by launching (or halting) a command in another.
@@ -78,7 +78,15 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
   // target — surface a persistent banner. Refetched on focus so flipping it in Settings and
   // returning here reflects immediately.
   const [enforceScope, setEnforceScope] = useState<boolean | null>(null);
-  const refreshScope = () => fetchExecutionSettings().then(s => setEnforceScope(s.enforce_scope)).catch(() => {});
+  // Throttled: several terminals share this and each refetches on input focus, so
+  // shuffling focus between panes must not spam the settings endpoint.
+  const lastScopeFetch = useRef(0);
+  const refreshScope = () => {
+    const now = Date.now();
+    if (now - lastScopeFetch.current < 3000) return;
+    lastScopeFetch.current = now;
+    fetchExecutionSettings().then(s => setEnforceScope(s.enforce_scope)).catch(() => {});
+  };
   useEffect(() => { refreshScope(); }, []);
 
   // Per-engagement session set — persists (all tabs + layout) when navigating away and back.
@@ -124,33 +132,27 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       if (prev) setByEngRef.current.set(prevId, finalizeRunning(prev));
     }
     setRenaming(null);
+    setSudoQueue([]);   // a pending sudo must not carry over and run against the new engagement
     setEngRef.current = engagement?.id;
     const saved = engagement?.id ? setByEngRef.current.get(engagement.id) : undefined;
     setSet(saved && saved.sessions.length ? saved : initialSet());
   }, [engagement?.id]);
 
-  // Scope guard: targets in the active tab's command that fall outside the scope.
-  const oosTargets = useMemo(
-    () => (engagement && active ? outOfScopeTargets(active.command, engagement.scope) : []),
-    [active?.command, engagement],
-  );
-
   // ── tab / session helpers ───────────────────────────────────────────────────
-  const patchActive = (patch: (s: SessionSet['sessions'][number]) => SessionSet['sessions'][number]) =>
-    setSet(prev => updateSession(prev, prev.activeId, patch));
-
   const focusPane = (id: number) => setSet(prev => focusSession(prev, id));
+  const cmdChange = (id: number, v: string) => setSet(prev => updateSession(prev, id, s => ({ ...s, command: v })));
   const setLayoutTo = (key: LayoutKey) => setSet(prev => setLayout(prev, key));
   function addTab() { setSet(prev => addSession(prev)); }
   function closeTab(id: number) {
     abortRef.current.get(id)?.abort();
     abortRef.current.delete(id);
-    // Cancel a sudo prompt that belonged to the tab being closed, so its password
+    // Drop any queued sudo prompt for the tab being closed, so its password
     // submission can't fire against a tab that no longer exists.
-    setSudoPrompt(p => (p && p.tabId === id ? null : p));
+    setSudoQueue(q => q.filter(p => p.tabId !== id));
     if (renaming?.id === id) setRenaming(null);
     setSet(prev => closeSession(prev, id));
   }
+  function renameTab(id: number, title: string) { setSet(prev => renameSession(prev, id, title)); }
   function setSearch(id: number, v: string) {
     setSet(prev => updateSession(prev, id, s => ({ ...s, search: v })));
   }
@@ -200,6 +202,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       setOutputs(o => o.map(e => e.id === id ? { ...e, ...patch } : e));
 
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let interrupted = false;   // true when the command was blocked / needs sudo — not a real completion
     try {
       const res = await runCommandStream(engagement.id, cmd, 'operator', '', signal, sudoPassword);
       if (!res.body) return;
@@ -214,18 +217,22 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
         // Backend needs a sudo password before it can run this command.
         if (text.includes('[SUDO_REQUIRED]')) {
           updateEntry({ status: 'blocked', lines: ['▲ awaiting sudo password…'] });
-          setSudoPrompt({ command: cmd, tabId, entryId: id });
+          setSudoQueue(q => [...q, { command: cmd, tabId, entryId: id }]);
+          interrupted = true;
           break;
         }
         if (text.includes('[BLOCKED]')) {
           updateEntry({ status: 'blocked', lines: [text] });
+          interrupted = true;
           break;
         }
 
         setOutputs(o => o.map(e => e.id === id ? { ...e, lines: [...e.lines, text] } : e));
       }
 
-      if (!signal.aborted) {
+      // Only treat it as a real completion when it wasn't blocked / awaiting sudo,
+      // so we don't chime or refresh findings for a command that never ran.
+      if (!signal.aborted && !interrupted) {
         setOutputs(o => o.map(e => e.id === id && e.status === 'running' ? { ...e, status: 'done' } : e));
         onCommandRun?.();
         refreshSudo();
@@ -241,30 +248,29 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     }
   }
 
-  const activeRunning = active ? isSessionRunning(active) : false;
-
-  function handleHalt() {
-    if (!active) return;
-    abortRef.current.get(active.id)?.abort();
-    abortRef.current.delete(active.id);
-    patchActive(s => ({
+  // Run / halt a specific terminal (each pane drives its own session). The terminal
+  // passes the command it already holds, so we don't re-scan the sessions array.
+  function runWith(id: number, command: string) {
+    if (!engagement || !command) return;
+    runStream(id, command);
+  }
+  function haltFor(id: number) {
+    abortRef.current.get(id)?.abort();
+    abortRef.current.delete(id);
+    setSet(prev => updateSession(prev, id, s => ({
       ...s,
       outputs: s.outputs.map(e =>
         e.status === 'running' ? { ...e, status: 'halted', lines: [...e.lines, '\n[HALTED] Stopped by operator.\n'] } : e),
-    }));
-  }
-
-  function handleRun() {
-    if (!engagement || !active || !active.command.trim()) return;
-    runStream(active.id, active.command.trim());
+    })));
   }
 
   function submitSudo(pw: string) {
-    if (!sudoPrompt) return;
-    const { command: cmd, tabId, entryId } = sudoPrompt;
-    setSudoPrompt(null);
-    runStream(tabId, cmd, entryId, pw);
+    const head = sudoQueue[0];
+    if (!head) return;
+    setSudoQueue(q => q.slice(1));
+    runStream(head.tabId, head.command, head.entryId, pw);
   }
+  function cancelSudo() { setSudoQueue(q => q.slice(1)); }
 
   async function lockSudo() {
     await sudoClear();
@@ -352,72 +358,56 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
             </div>
 
             {enforceScope === false && (
-              <Alert tone="error" style={{ textAlign: 'center', marginBottom: 8 }}>
+              <Alert tone="error" style={{ textAlign: 'center', marginBottom: 0 }}>
                 ⚠ Scope enforcement is OFF. Commands run against ANY target, in or out of scope. You are responsible for staying within authorization. All commands are still audited. ⚠
               </Alert>
             )}
-            <div className="form-group">
-              <label>Command{tiled && active ? <span data-nogreek style={{ color: 'var(--text-muted)', fontWeight: 400 }}> → {active.title}</span> : null}</label>
-              <textarea
-                value={active?.command ?? ''}
-                onChange={e => { const v = e.target.value; patchActive(s => ({ ...s, command: v })); }}
-                onFocus={refreshScope}
-                placeholder={(() => { const t = [...(engagement.scope.ips ?? []), ...(engagement.scope.domains ?? []), ...(engagement.scope.cidrs ?? [])][0]; return t ? `nmap -sV ${t}` : 'nmap -sV <target>'; })()}
-                rows={2}
-              />
-            </div>
-            {oosTargets.length > 0 && (
-              <Alert tone="warning" style={{ marginBottom: 8 }}>
-                ⚠ Out of scope: {oosTargets.join(', ')}. Not in this engagement's scope.
-              </Alert>
-            )}
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <Button variant="primary" size="sm" onClick={handleRun} disabled={!active?.command.trim() || activeRunning}>
-                Run
-              </Button>
-              {activeRunning && (
-                <Button variant="danger" size="sm" onClick={handleHalt}>
-                  Halt
-                </Button>
-              )}
-              {sudoInfo.active && (
+            {sudoInfo.active && (
+              <div style={{ display: 'flex', marginTop: 8 }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
                   <span style={{ color: 'var(--green)' }}>●</span> sudo · {Math.ceil(sudoInfo.remaining / 60)}m
                   <Button size="sm" onClick={lockSudo} title="Forget the cached sudo password now" style={{ padding: '1px 6px', fontSize: 'var(--text-xs)' }}>
                     Revoke
                   </Button>
                 </span>
-              )}
-            </div>
+              </div>
+            )}
           </>
         )}
       </div>
 
-      {/* Output area — one or more panes, tiled by the chosen layout. */}
+      {/* One or more terminals, tiled by the chosen layout. */}
       <div ref={gridRef} style={{
         flex: 1, minHeight: 0, display: 'grid', gap: tiled ? 8 : 0, padding: tiled ? 8 : 0,
         position: 'relative', zIndex: 1, ...GRID_STYLE[effLayout],
       }}>
-        {panes.map(s => (
-          <CommandOutputPane
+        {engagement && panes.map(s => (
+          <CommandTerminal
             key={s.id}
             session={s}
+            engagement={engagement}
             focused={s.id === set.activeId}
             tiled={tiled}
             closable={set.sessions.length > 1}
+            showScopeWarnings={enforceScope !== false}
             onFocus={() => focusPane(s.id)}
             onClose={() => closeTab(s.id)}
+            onCommandChange={v => cmdChange(s.id, v)}
+            onRun={cmd => runWith(s.id, cmd)}
+            onHalt={() => haltFor(s.id)}
+            onRename={title => renameTab(s.id, title)}
+            onScopeFocus={refreshScope}
             onSearch={v => setSearch(s.id, v)}
             onToggleWrap={entryId => toggleWrap(s.id, entryId)}
           />
         ))}
       </div>
 
-      {sudoPrompt && (
+      {sudoQueue.length > 0 && (
         <SudoModal
-          command={sudoPrompt.command}
+          command={sudoQueue[0].command}
           onSubmit={submitSudo}
-          onCancel={() => setSudoPrompt(null)}
+          onCancel={cancelSudo}
         />
       )}
     </div>
