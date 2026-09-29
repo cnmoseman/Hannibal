@@ -58,13 +58,13 @@ const HUE_LABEL: Record<string, string> = {
 // only one group is visible at a time. Icons are engraved-duotone SubtabIcons
 // (SubtabIcon.tsx), matching the OSINT / Tools / Reports sub-tab bars.
 const GROUPS: Array<{ id: string; label: string; icon: SubIconName }> = [
-  { id: 'appearance', label: 'Appearance',           icon: 'appearance' },
-  { id: 'locale',     label: 'Time & Locale',        icon: 'locale' },
-  { id: 'ai',         label: 'AI Provider',          icon: 'ai' },
-  { id: 'security',   label: 'Execution & Security', icon: 'security' },
+  { id: 'appearance', label: 'APPEARANCE',           icon: 'appearance' },
+  { id: 'locale',     label: 'TIME & LOCALE',        icon: 'locale' },
+  { id: 'ai',         label: 'AI PROVIDER',          icon: 'ai' },
+  { id: 'security',   label: 'EXECUTION & SECURITY', icon: 'security' },
   { id: 'network',    label: 'OPSEC',                icon: 'opsec' },
-  { id: 'system',     label: 'Medicus',              icon: 'medicus' },
-  { id: 'help',       label: 'Help',                 icon: 'help' },
+  { id: 'system',     label: 'MEDICUS',              icon: 'medicus' },
+  { id: 'help',       label: 'HELP',                 icon: 'help' },
 ];
 
 type LLMDraft = LLMSettings & { api_key: string };
