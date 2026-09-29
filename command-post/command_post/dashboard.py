@@ -149,7 +149,7 @@ _PAGE = r"""<!doctype html>
 <title>COMMΔΠD POST</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
 <style>
   :root {
     --bg-black:#171615; --bg-panel:#1d1c1b; --bg-surface:#252423; --bg-elevated:#2d2c2a;
@@ -165,7 +165,7 @@ _PAGE = r"""<!doctype html>
     --radius-sm:7px; --radius:11px; --radius-lg:16px;
     --shadow-sm:0 1px 2px rgba(0,0,0,0.32); --shadow:0 6px 22px rgba(0,0,0,0.36);
     --ease-out:cubic-bezier(0.23,1,0.32,1);
-    --font-sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Inter','Segoe UI','Helvetica Neue',Arial,sans-serif;
+    --font-sans:'Inter',-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif;
     --font-mono:'IBM Plex Mono','SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
     --font-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif;
   }
@@ -407,10 +407,10 @@ _PAGE = r"""<!doctype html>
   /* view tabs */
   .tabs{display:flex;gap:4px;margin-right:auto;}
   .tab{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid transparent;
-    color:var(--text-muted);cursor:pointer;
+    color:var(--text-secondary);cursor:pointer;
     font-family:var(--font-sans);font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;
     padding:5px 12px;border-radius:8px;}
-  .tab:hover{color:var(--text-secondary);}
+  .tab:hover{color:var(--text-primary);}
   /* Roman-god tab emblems (currentColor + 0.22 duotone) — same engraved language as the HC tabs. */
   .tab-ico{display:inline-flex;flex-shrink:0;}
   .tab-ico svg{display:block;}
