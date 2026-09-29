@@ -281,12 +281,13 @@ __FONTFACE__
     font-family:var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   /* Tags sit on their OWN row under the name, wrapping — so the title is never squeezed/truncated
      by the badges and the picker card can't overflow horizontally. */
-  .eng-card-badges{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}
-  .eng-badge{flex-shrink:0;font-family:var(--font-mono);font-size:10px;padding:1px 6px;border-radius:3px;
-    text-transform:uppercase;letter-spacing:0.05em;white-space:nowrap;
-    background:color-mix(in srgb,var(--bronze) 14%,transparent);
-    color:color-mix(in srgb,var(--bronze) 64%,var(--text-primary));
-    border:1px solid color-mix(in srgb,var(--bronze) 42%,transparent);}
+  .eng-card-badges{display:flex;flex-wrap:nowrap;align-items:baseline;gap:10px;margin-top:6px;min-width:0;}
+  /* HC-style underline tags (no filled pills): an uppercase mono label with a 2px hue underline,
+     so the engagement name stays the loudest thing on the card. Hue/color set inline per tag. */
+  .eng-tag{flex-shrink:0;font-family:var(--font-mono);font-size:10px;text-transform:uppercase;
+    letter-spacing:0.05em;white-space:nowrap;padding:0 1px 2px;border-bottom:2px solid transparent;}
+  .eng-count{flex-shrink:0;margin-left:auto;font-family:var(--font-mono);font-size:10px;
+    color:var(--text-muted);font-variant-numeric:tabular-nums;}
   @media(max-width:560px){.eng-picker-btn{max-width:150px;}.eng-picker-menu{width:260px;}}
   .live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-secondary);white-space:nowrap;}
   .live .dot{width:7px;height:7px;border-radius:50%;background:var(--green);
@@ -1232,29 +1233,32 @@ let ENG=null, ENGS=[], LAST='', SEQ=0, _pickerOpen=false;
 // ── engagement switcher (HC-style card list; the <select> became a card popover) ──
 // Each card = friendly name + type/phase badges + findings count (name row + tags row only;
 // the id row and its copy button were dropped — id stays on the card's hover title). Hues mirror HC.
-const TYPE_HUE={red_team:'#ef4444',web_app:'#22c55e',pentest:'#a855f7',vuln_assessment:'#3b82f6'};
+// Type hue + friendly label mirror the HC engagement card (pentest = bronze, not purple).
+const TYPE_HUE={red_team:'#ef4444',web_app:'#22c55e',pentest:'#c08a3e',vuln_assessment:'#3b82f6'};
+const ENG_LABEL={red_team:'Red Team',web_app:'Web App',pentest:'Pen Test',vuln_assessment:'Vuln Assess'};
 const PHASE_HUE={osint:'#3b82f6',scanning:'#2693bd',exploiting:'#22c55e',report:'#eab308',
   recon:'#3b82f6',exploration:'#22c55e',exploitation:'#22c55e',
   'post-exploitation':'#a855f7','lateral-movement':'#f97316',scripting:'#ef4444',
   reporting:'#eab308'};
-// A hue-tinted badge: fill 14%, border 42%, label blended 64% toward --text-primary.
-const engBadge=(hue,label)=>`<span class="eng-badge" `+
-  `style="background:${mix(hue,14)};border-color:${mix(hue,42)};color:${mix(hue,64,'var(--text-primary)')}">`+
+// HC-style underline tag: uppercase mono label with a 2px hue underline, no box (quieter than a
+// filled pill — the engagement name stays loudest). Label colour blended 60% toward --text-primary.
+const engTag=(hue,label)=>`<span class="eng-tag" `+
+  `style="border-bottom-color:${hue};color:${mix(hue,60,'var(--text-primary)')}">`+
   `${esc(label)}</span>`;
 function renderPicker(){
   const list=document.getElementById('picker-list');
   if(list) list.innerHTML=ENGS.map(e=>{
     const on=e.id===ENG, n=(+e.findings||0);
-    // Badges: type (default pentest hue) and phase (unknown → neutral gray, never blue) only
-    // when their field is present, then always the findings count. No empty pills.
+    // Tags: type (friendly label, default pentest bronze) and phase (unknown → neutral gray, never
+    // blue) as HC-style underline tags when present, then the findings count as plain muted text.
     let badges='';
-    if(e.engagement_type) badges+=engBadge(TYPE_HUE[e.engagement_type]||TYPE_HUE.pentest,e.engagement_type);
-    if(e.current_phase) badges+=engBadge(PHASE_HUE[e.current_phase]||'#94a3b8',e.current_phase);
+    if(e.engagement_type) badges+=engTag(TYPE_HUE[e.engagement_type]||TYPE_HUE.pentest,ENG_LABEL[e.engagement_type]||(''+e.engagement_type).replace(/_/g,' '));
+    if(e.current_phase) badges+=engTag(PHASE_HUE[e.current_phase]||'#94a3b8',e.current_phase);
     // Findings badge = just the count (the widest chip was "N findings", which overran the
     // fixed-width card and clipped/scrolled the picker). title + aria-label keep the meaning
     // for hover and screen readers even though the visible text is only the number.
     const fLbl=`${n} ${n===1?'finding':'findings'}`;
-    badges+=`<span class="eng-badge" title="${fLbl}" aria-label="${fLbl}">${n}</span>`;
+    badges+=`<span class="eng-count" title="${fLbl}" aria-label="${fLbl}">${n}</span>`;
     // No visible id row: the card shows the friendly name + tags only. The engagement id is
     // still available on hover (card title) and via the header picker; it is not shown as its
     // own row (operator asked to drop it — and with the demo ids now == names, it was redundant).
