@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import type { PostureData } from '../api';
 import { Badge, Button, Chevron, Disclosure, Input } from './ui';
 import { copyText } from '../clipboard';
+import { downloadText } from '../download';
 
 type ToolbarProps = {
   onCopy?: () => void;
@@ -205,12 +206,7 @@ export function PostureSection({ posture, toolbar }: { posture: PostureData; too
                 border: '1px solid var(--border)', borderRadius: 4, outline: 'none', flex: 1, boxSizing: 'border-box' }} />
             {toolbar && <>
               <Button variant="tool" onClick={() => { copyText(postureToText(posture), 'Posture copied').then(ok => { if (ok) { setTbCopied(true); setTimeout(() => setTbCopied(false), 1500); } }); }}>{tbCopied ? '✓ COPIED' : 'COPY'}</Button>
-              <Button variant="tool" onClick={() => {
-                const blob = new Blob([postureToText(posture)], { type: 'text/plain' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a'); a.href = url; a.download = 'posture.txt'; a.click();
-                URL.revokeObjectURL(url);
-              }}>⭳ .TXT</Button>
+              <Button variant="tool" onClick={() => downloadText('posture.txt', postureToText(posture))}>⭳ .TXT</Button>
               {toolbar.onReport && <Button variant="tool" active onClick={toolbar.onReport}>⎙ REPORT</Button>}
               {toolbar.hasEngagement && toolbar.onLink && (
                 <Button variant="tool" active={!!toolbar.linked} onClick={toolbar.onLink}

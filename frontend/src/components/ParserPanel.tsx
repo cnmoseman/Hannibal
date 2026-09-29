@@ -3,6 +3,7 @@ import type { Engagement } from '../types';
 import { parseAuto, openParserReport, mitreUrl, fetchOsintApiStatus, linkParserToEngagement, importParserToEngagement, rankInitialAccessFromZip, aiExtractParser, fetchLLMSettings, type ParseResult, type ParseTarget, type ImportToEngagementResult, type PentestToolsImportResult, type OsintPeopleImportResult, type InitialAccessResult, type AiExtractEvent } from '../api';
 import { useAppEvent } from '../appEvents';
 import { prefillChat } from '../chatPrefill';
+import { downloadText } from '../download';
 import { PostureSection } from './PostureSection';
 import { VirtualList } from './VirtualList';
 import { AiParserReview } from './AiParserReview';
@@ -428,11 +429,7 @@ export function ParserPanel({ engagement }: Props) {
   };
 
   const downloadNames = () => {
-    const blob = new Blob([filtered.map(t => t.name).join('\n')], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `targets_${engagement?.id || 'export'}.txt`;
-    a.click(); URL.revokeObjectURL(url);
+    downloadText(`targets_${engagement?.id || 'export'}.txt`, filtered.map(t => t.name).join('\n'));
   };
 
   const openReport = () => {

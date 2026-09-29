@@ -1,16 +1,17 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
+import type { CSSProperties } from 'react';
 import type { Engagement } from '../types';
 import { runCommandStream, sudoStatus, sudoClear, fetchExecutionSettings } from '../api';
 import { onPivot } from '../pivot';
 import { outOfScopeTargets } from '../scopeGuard';
 import { SudoModal } from './SudoModal';
+import { CommandOutputPane } from './CommandOutputPane';
 import { Button, Alert } from './ui';
-import { CopyButton } from './CopyButton';
 import { chime } from '../chime';
 import {
-  type OutputEntry, type SessionSet,
+  type OutputEntry, type SessionSet, type LayoutKey,
   initialSet, addSession, closeSession, updateSession, renameSession, activeSession,
-  isSessionRunning, deriveTitle, finalizeRunning,
+  isSessionRunning, deriveTitle, finalizeRunning, focusSession, setLayout, visibleSessions,
 } from '../commandSessions';
 
 interface Props {
@@ -22,24 +23,54 @@ interface Props {
 let _nextEntryId = 1;
 const nextEntryId = () => _nextEntryId++;
 
+// Pane arrangements offered by the layout picker.
+const LAYOUT_OPTS: { key: LayoutKey; glyph: string; label: string }[] = [
+  { key: 'single', glyph: '▯', label: 'Focus — one pane' },
+  { key: 'duo', glyph: '▚', label: 'Duo — two columns' },
+  { key: 'stack', glyph: '▤', label: 'Stack — two rows' },
+  { key: 'quad', glyph: '▦', label: 'Grid — 2×2' },
+];
+// Auto-rows so the grid grows to the actual pane count instead of reserving empty
+// cells (Grid with two tabs is one clean row of two, not a 2×2 with gaps).
+const GRID_STYLE: Record<LayoutKey, CSSProperties> = {
+  single: { gridTemplateColumns: '1fr', gridTemplateRows: '1fr' },
+  duo: { gridTemplateColumns: '1fr 1fr', gridAutoRows: '1fr' },
+  stack: { gridTemplateColumns: '1fr', gridAutoRows: '1fr' },
+  quad: { gridTemplateColumns: '1fr 1fr', gridAutoRows: '1fr' },
+};
+const NARROW_PX = 680;   // below this, a tiled layout collapses to a single focused pane
+
 export function CommandPane({ engagement, onCommandRun }: Props) {
   // Several independent command sessions ("tabs"), each with its own draft input,
-  // output history, filter and wrap state. Replaces the old single command+outputs.
+  // output history, filter and wrap state, plus how they're tiled into panes.
   const [set, setSet] = useState<SessionSet>(() => initialSet());
   const active = activeSession(set);
   // Sudo popup: set to the pending command + its tab/output-entry ids when a run
   // reports [SUDO_REQUIRED]; the modal collects the password and re-runs on that tab.
   const [sudoPrompt, setSudoPrompt] = useState<{ command: string; tabId: number; entryId: number } | null>(null);
   const [sudoInfo, setSudoInfo] = useState<{ active: boolean; remaining: number }>({ active: false, remaining: 0 });
-  const outputBottomRef = useRef<HTMLDivElement>(null);
-  const outputsScrollRef = useRef<HTMLDivElement>(null);
-  const outputStick = useRef(true);   // auto-scroll only when the operator is already at the bottom
   // One AbortController per tab, so a command running in one tab is never aborted
   // by launching (or halting) a command in another.
   const abortRef = useRef<Map<number, AbortController>>(new Map());
   // Mirror of the active tab id for the (mount-once) pivot handler to read.
   const activeIdRef = useRef(set.activeId);
   useEffect(() => { activeIdRef.current = set.activeId; }, [set.activeId]);
+
+  // Collapse a tiled layout to a single pane when the pane area is too narrow to
+  // usefully split (a half-screen laptop). Measured, not a media query, since the
+  // Commands tab doesn't own the full viewport width.
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(entries => {
+      const w = entries[0]?.contentRect.width ?? 0;
+      if (w) setNarrow(w < NARROW_PX);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const refreshSudo = () => sudoStatus().then(setSudoInfo).catch(() => {});
   useEffect(() => { refreshSudo(); }, []);
@@ -50,7 +81,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
   const refreshScope = () => fetchExecutionSettings().then(s => setEnforceScope(s.enforce_scope)).catch(() => {});
   useEffect(() => { refreshScope(); }, []);
 
-  // Per-engagement session set — persists (all tabs) when navigating away and back.
+  // Per-engagement session set — persists (all tabs + layout) when navigating away and back.
   const setByEngRef = useRef<Map<string, SessionSet>>(new Map());
   // Which engagement the current `set` belongs to. Tagging the persist by this (not by
   // the live prop) prevents the switch-render — where engagement.id is already B but
@@ -93,16 +124,10 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       if (prev) setByEngRef.current.set(prevId, finalizeRunning(prev));
     }
     setRenaming(null);
-    outputStick.current = true;   // new engagement's output opens pinned to the bottom
     setEngRef.current = engagement?.id;
     const saved = engagement?.id ? setByEngRef.current.get(engagement.id) : undefined;
     setSet(saved && saved.sessions.length ? saved : initialSet());
   }, [engagement?.id]);
-
-  // Follow the active tab's newest output when pinned to the bottom.
-  useEffect(() => {
-    if (outputStick.current) outputBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [active?.outputs]);
 
   // Scope guard: targets in the active tab's command that fall outside the scope.
   const oosTargets = useMemo(
@@ -110,31 +135,13 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     [active?.command, engagement],
   );
 
-  // Active tab's output entries under its search filter. Matches command + joined
-  // output text (case-insensitive); a running entry is always kept so a just-launched
-  // command doesn't briefly vanish before its output matches.
-  const visibleOutputs = useMemo(() => {
-    if (!active) return [];
-    const q = active.search.trim().toLowerCase();
-    if (!q) return active.outputs;
-    return active.outputs.filter(e =>
-      e.status === 'running' ||
-      e.command.toLowerCase().includes(q) || e.lines.join('').toLowerCase().includes(q),
-    );
-  }, [active?.outputs, active?.search]);
-
-  // ── tab helpers ───────────────────────────────────────────────────────────
+  // ── tab / session helpers ───────────────────────────────────────────────────
   const patchActive = (patch: (s: SessionSet['sessions'][number]) => SessionSet['sessions'][number]) =>
     setSet(prev => updateSession(prev, prev.activeId, patch));
 
-  function switchTab(id: number) {
-    outputStick.current = true;   // show the newest output of the tab we land on
-    setSet(prev => ({ ...prev, activeId: id }));
-  }
-  function addTab() {
-    outputStick.current = true;
-    setSet(prev => addSession(prev));
-  }
+  const focusPane = (id: number) => setSet(prev => focusSession(prev, id));
+  const setLayoutTo = (key: LayoutKey) => setSet(prev => setLayout(prev, key));
+  function addTab() { setSet(prev => addSession(prev)); }
   function closeTab(id: number) {
     abortRef.current.get(id)?.abort();
     abortRef.current.delete(id);
@@ -144,6 +151,15 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     if (renaming?.id === id) setRenaming(null);
     setSet(prev => closeSession(prev, id));
   }
+  function setSearch(id: number, v: string) {
+    setSet(prev => updateSession(prev, id, s => ({ ...s, search: v })));
+  }
+  function toggleWrap(id: number, entryId: number) {
+    setSet(prev => updateSession(prev, id, s => ({
+      ...s,
+      noWrap: s.noWrap.includes(entryId) ? s.noWrap.filter(x => x !== entryId) : [...s.noWrap, entryId],
+    })));
+  }
   // Double-click a tab to rename it; Enter / blur commits, Escape cancels. An empty
   // name reverts the tab to its default "Command N" label and re-enables auto-naming.
   function startRename(id: number, current: string) { setRenaming({ id, draft: current }); }
@@ -152,27 +168,6 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     const { id, draft } = renaming;
     setRenaming(null);
     setSet(prev => renameSession(prev, id, draft));
-  }
-
-  // Download an entry's raw output as a .txt file via a transient object URL.
-  function downloadEntry(entry: OutputEntry) {
-    const blob = new Blob([entry.lines.join('')], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `output_${entry.id}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  }
-
-  // Flip an entry between soft-wrap (default) and no-wrap, within the active tab.
-  function toggleWrap(id: number) {
-    patchActive(s => ({
-      ...s,
-      noWrap: s.noWrap.includes(id) ? s.noWrap.filter(x => x !== id) : [...s.noWrap, id],
-    }));
   }
 
   // Stream a command into an output entry on a specific tab. Reuses `entryId` when
@@ -276,61 +271,84 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     refreshSudo();
   }
 
+  // Which sessions render as panes, and how. A tiled layout collapses to the single
+  // focused pane when the area is too narrow to split.
+  const tiledVisible = visibleSessions(set);
+  const collapsed = narrow && tiledVisible.length > 1;
+  const panes = collapsed ? (active ? [active] : []) : tiledVisible;
+  const tiled = panes.length > 1;
+  const effLayout: LayoutKey = tiled ? set.layout : 'single';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative', overflow: 'hidden' }}>
       <div style={{ padding: 12, borderBottom: '1px solid var(--border)', flexShrink: 0, position: 'relative', zIndex: 1 }}>
         {!engagement && <div style={{ color: 'var(--text-muted)', fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)' }}>Select an engagement first.</div>}
         {engagement && (
           <>
-            {/* ── Command tabs: independent sessions, each its own input + output ── */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 10, flexWrap: 'wrap' }}>
-              {set.sessions.map(s => {
-                const on = s.id === set.activeId;
-                const running = isSessionRunning(s);
-                const editing = renaming?.id === s.id;
-                return (
-                  <div key={s.id} onClick={() => switchTab(s.id)}
-                    onDoubleClick={() => startRename(s.id, s.title)}
-                    title={editing ? undefined : `${s.command.trim() || s.title} — double-click to rename`}
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
-                      fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-                      padding: '3px 8px', borderRadius: 'var(--radius-xs)', maxWidth: 180,
-                      border: `1px solid ${on ? 'var(--bronze)' : 'var(--border)'}`,
-                      background: on ? 'color-mix(in srgb, var(--bronze) 12%, transparent)' : 'transparent',
-                      color: on ? 'var(--text-primary)' : 'var(--text-muted)',
-                    }}>
-                    {running && <span className="stat-dot pulse" style={{ color: 'var(--green)' }} aria-hidden="true" />}
-                    {editing ? (
-                      <input
-                        autoFocus
-                        data-nogreek
-                        value={renaming!.draft}
-                        onClick={e => e.stopPropagation()}
-                        onChange={e => { const v = e.target.value; setRenaming(r => (r ? { ...r, draft: v } : r)); }}
-                        onBlur={commitRename}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
-                          else if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); }
-                        }}
-                        style={{
-                          width: 96, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-                          color: 'var(--text-primary)', background: 'var(--bg-panel)',
-                          border: '1px solid var(--bronze)', borderRadius: 'var(--radius-xs)', padding: '0 4px',
-                        }}
-                      />
-                    ) : (
-                      <span data-nogreek style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title}</span>
-                    )}
-                    {!editing && set.sessions.length > 1 && (
-                      <span role="button" aria-label="Close tab" title="Close tab"
-                        onClick={e => { e.stopPropagation(); closeTab(s.id); }}
-                        style={{ opacity: 0.55, fontSize: 'var(--text-sm)', lineHeight: 1, flexShrink: 0 }}>×</span>
-                    )}
-                  </div>
-                );
-              })}
-              <Button size="sm" onClick={addTab} title="New command tab" style={{ padding: '1px 8px' }}>+</Button>
+            {/* ── Command tabs + layout picker ── */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
+                {set.sessions.map(s => {
+                  const on = s.id === set.activeId;
+                  const running = isSessionRunning(s);
+                  const editing = renaming?.id === s.id;
+                  return (
+                    <div key={s.id} onClick={() => focusPane(s.id)}
+                      onDoubleClick={() => startRename(s.id, s.title)}
+                      title={editing ? undefined : `${s.command.trim() || s.title} — double-click to rename`}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
+                        fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
+                        padding: '3px 8px', borderRadius: 'var(--radius-xs)', maxWidth: 180,
+                        border: `1px solid ${on ? 'var(--bronze)' : 'var(--border)'}`,
+                        background: on ? 'color-mix(in srgb, var(--bronze) 12%, transparent)' : 'transparent',
+                        color: on ? 'var(--text-primary)' : 'var(--text-muted)',
+                      }}>
+                      {running && <span className="stat-dot pulse" style={{ color: 'var(--green)' }} aria-hidden="true" />}
+                      {editing ? (
+                        <input
+                          autoFocus
+                          data-nogreek
+                          value={renaming!.draft}
+                          onClick={e => e.stopPropagation()}
+                          onChange={e => { const v = e.target.value; setRenaming(r => (r ? { ...r, draft: v } : r)); }}
+                          onBlur={commitRename}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+                            else if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); }
+                          }}
+                          style={{
+                            width: 96, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
+                            color: 'var(--text-primary)', background: 'var(--bg-panel)',
+                            border: '1px solid var(--bronze)', borderRadius: 'var(--radius-xs)', padding: '0 4px',
+                          }}
+                        />
+                      ) : (
+                        <span data-nogreek style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title}</span>
+                      )}
+                      {!editing && set.sessions.length > 1 && (
+                        <span role="button" aria-label="Close tab" title="Close tab"
+                          onClick={e => { e.stopPropagation(); closeTab(s.id); }}
+                          style={{ opacity: 0.55, fontSize: 'var(--text-sm)', lineHeight: 1, flexShrink: 0 }}>×</span>
+                      )}
+                    </div>
+                  );
+                })}
+                <Button size="sm" onClick={addTab} title="New command tab" style={{ padding: '1px 8px' }}>+</Button>
+              </div>
+              {/* Layout picker — tile the open tabs into panes. Dims when the area is
+                  too narrow to split and the view has collapsed to one pane. */}
+              <div role="group" aria-label="Pane layout"
+                title={collapsed ? 'Area too narrow to tile — showing one pane' : undefined}
+                style={{ display: 'inline-flex', gap: 2, flexShrink: 0, opacity: collapsed ? 0.5 : 1 }}>
+                {LAYOUT_OPTS.map(opt => (
+                  <Button key={opt.key} size="sm" variant="tool" active={set.layout === opt.key}
+                    onClick={() => setLayoutTo(opt.key)} title={opt.label}
+                    style={{ padding: '2px 7px', fontFamily: 'var(--font-mono)' }}>
+                    <span aria-hidden="true">{opt.glyph}</span>
+                  </Button>
+                ))}
+              </div>
             </div>
 
             {enforceScope === false && (
@@ -339,7 +357,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
               </Alert>
             )}
             <div className="form-group">
-              <label>Command</label>
+              <label>Command{tiled && active ? <span data-nogreek style={{ color: 'var(--text-muted)', fontWeight: 400 }}> → {active.title}</span> : null}</label>
               <textarea
                 value={active?.command ?? ''}
                 onChange={e => { const v = e.target.value; patchActive(s => ({ ...s, command: v })); }}
@@ -375,69 +393,24 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
         )}
       </div>
 
-      {/* Output area — active tab */}
-      <div ref={outputsScrollRef}
-        onScroll={() => { const el = outputsScrollRef.current; if (el) outputStick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
-        style={{ flex: 1, overflowY: 'auto', padding: 12, position: 'relative', zIndex: 1 }}>
-        {/* Filter box — hidden until there's at least one entry to filter. */}
-        {active && active.outputs.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-            <input
-              type="search"
-              value={active.search}
-              onChange={e => { const v = e.target.value; patchActive(s => ({ ...s, search: v })); }}
-              placeholder="Filter output…"
-              style={{
-                flex: 1, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-primary)',
-                background: 'var(--bg-panel)', border: '1px solid var(--border)',
-                borderRadius: 'var(--radius-xs)', padding: '4px 8px',
-              }}
-            />
-            {active.search.trim() && (
-              <span style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                showing {visibleOutputs.length} of {active.outputs.length}
-              </span>
-            )}
-          </div>
-        )}
-        {active && active.outputs.length === 0 && (
-          <div className="empty-state" style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Command output appears here.</div>
-        )}
-        {active && active.outputs.length > 0 && visibleOutputs.length === 0 && (
-          <div style={{ fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', padding: '4px 2px' }}>
-            No output matches "{active.search.trim()}"
-          </div>
-        )}
-        {visibleOutputs.map(entry => (
-          <div key={entry.id} style={{ marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-              <div style={{ flex: 1, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                $ {entry.command}
-              </div>
-              {/* Per-entry output utilities — only meaningful once there's output. */}
-              {entry.lines.length > 0 && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>
-                  <CopyButton value={entry.lines.join('')} label="Copied output" title="Copy output" />
-                  <Button size="sm" onClick={() => downloadEntry(entry)} title="Download output as .txt" style={{ padding: '1px 6px', fontSize: 'var(--text-xs)' }}>
-                    ⭳
-                  </Button>
-                  <Button size="sm" onClick={() => toggleWrap(entry.id)} title={active?.noWrap.includes(entry.id) ? 'Enable soft-wrap' : 'Disable soft-wrap'} style={{ padding: '1px 6px', fontSize: 'var(--text-xs)' }}>
-                    {active?.noWrap.includes(entry.id) ? 'wrap' : 'no-wrap'}
-                  </Button>
-                </div>
-              )}
-            </div>
-            <div
-              className={`terminal-output ${entry.status === 'blocked' ? 'output-blocked' : entry.status === 'halted' ? 'output-blocked' : ''}`}
-              style={active?.noWrap.includes(entry.id) ? { whiteSpace: 'pre', overflowX: 'auto' } : { whiteSpace: 'pre-wrap' }}
-            >
-              {entry.status === 'running' && <span className="spinner" style={{ marginRight: 6 }} />}
-              {entry.lines.join('')}
-              {entry.status === 'running' && !entry.lines.length && 'Running…'}
-            </div>
-          </div>
+      {/* Output area — one or more panes, tiled by the chosen layout. */}
+      <div ref={gridRef} style={{
+        flex: 1, minHeight: 0, display: 'grid', gap: tiled ? 8 : 0, padding: tiled ? 8 : 0,
+        position: 'relative', zIndex: 1, ...GRID_STYLE[effLayout],
+      }}>
+        {panes.map(s => (
+          <CommandOutputPane
+            key={s.id}
+            session={s}
+            focused={s.id === set.activeId}
+            tiled={tiled}
+            closable={set.sessions.length > 1}
+            onFocus={() => focusPane(s.id)}
+            onClose={() => closeTab(s.id)}
+            onSearch={v => setSearch(s.id, v)}
+            onToggleWrap={entryId => toggleWrap(s.id, entryId)}
+          />
         ))}
-        <div ref={outputBottomRef} />
       </div>
 
       {sudoPrompt && (

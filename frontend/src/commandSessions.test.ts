@@ -2,8 +2,17 @@ import { describe, it, expect } from 'vitest'
 import {
   initialSet, addSession, closeSession, updateSession, renameSession,
   activeSession, isSessionRunning, deriveTitle, finalizeRunning,
+  visibleSessions, focusSession, setLayout, paneCountOf,
   type OutputEntry,
 } from './commandSessions'
+
+// Build a set of N tabs in a given layout for the tiling tests.
+function setOf(n: number, layout: 'single' | 'duo' | 'stack' | 'quad' = 'single') {
+  let set = initialSet()
+  for (let i = 1; i < n; i++) set = addSession(set)
+  set = focusSession(set, 1)   // neutral active so applying a layout doesn't reorder
+  return setLayout(set, layout)
+}
 
 const running = (): OutputEntry => ({ id: 1, command: 'x', lines: [], status: 'running' })
 const done = (): OutputEntry => ({ id: 2, command: 'y', lines: ['ok'], status: 'done' })
@@ -134,6 +143,67 @@ describe('finalizeRunning', () => {
   it('returns the same reference when nothing is running', () => {
     const set = updateSession(initialSet(), 1, s => ({ ...s, outputs: [done()] }))
     expect(finalizeRunning(set)).toBe(set)
+  })
+})
+
+describe('layout: paneCount / visibleSessions', () => {
+  it('starts single-pane', () => {
+    const set = initialSet()
+    expect(set.layout).toBe('single')
+    expect(paneCountOf(set)).toBe(1)
+  })
+
+  it('single-pane shows only the active session, whatever its position', () => {
+    let set = setOf(3, 'single')          // tabs [1,2,3]
+    set = focusSession(set, 3)
+    expect(visibleSessions(set).map(s => s.id)).toEqual([3])
+    set = focusSession(set, 1)
+    expect(visibleSessions(set).map(s => s.id)).toEqual([1])
+    expect(set.sessions.map(s => s.id)).toEqual([1, 2, 3])  // no reorder in single
+  })
+
+  it('duo shows the first two, quad the first four', () => {
+    expect(visibleSessions(setOf(3, 'duo')).map(s => s.id)).toEqual([1, 2])
+    expect(visibleSessions(setOf(5, 'quad')).map(s => s.id)).toEqual([1, 2, 3, 4])
+  })
+})
+
+describe('layout: focusSession tiling', () => {
+  it('loads a hidden tab into the focused pane without reshuffling the strip', () => {
+    let set = setOf(5, 'quad')            // strip [1..5], panes [1,2,3,4], active 1
+    set = focusSession(set, 5)            // 5 is hidden → takes the focused pane (slot of 1)
+    expect(visibleSessions(set).map(s => s.id)).toEqual([5, 2, 3, 4])
+    expect(set.activeId).toBe(5)
+    expect(set.sessions.map(s => s.id)).toEqual([1, 2, 3, 4, 5])  // strip order untouched
+  })
+
+  it('focusing an already-visible tab only moves the active marker', () => {
+    let set = setOf(4, 'quad')
+    const panesBefore = set.paneIds.slice()
+    set = focusSession(set, 2)
+    expect(set.paneIds).toEqual(panesBefore)
+    expect(set.sessions.map(s => s.id)).toEqual([1, 2, 3, 4])
+    expect(set.activeId).toBe(2)
+  })
+})
+
+describe('layout: setLayout', () => {
+  it('changes the arrangement and keeps the focused tab on screen', () => {
+    let set = setOf(5, 'single')
+    set = focusSession(set, 5)            // active 5, single
+    set = setLayout(set, 'duo')           // only 2 panes now → 5 must stay visible
+    expect(set.layout).toBe('duo')
+    expect(visibleSessions(set).map(s => s.id)).toContain(5)
+    expect(set.activeId).toBe(5)
+  })
+})
+
+describe('layout: addSession keeps the new tab visible', () => {
+  it('pulls a new tab into view when the panes are already full', () => {
+    let set = setOf(4, 'quad')            // [1,2,3,4]
+    set = addSession(set)                  // new id 5
+    expect(set.activeId).toBe(5)
+    expect(visibleSessions(set).map(s => s.id)).toContain(5)
   })
 })
 

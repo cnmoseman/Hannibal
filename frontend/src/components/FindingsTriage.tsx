@@ -6,6 +6,7 @@ import {
   type Finding, type FindingsRollup, type DefectDojoSettings,
 } from '../api';
 import { toast } from '../toast';
+import { downloadBlob } from '../download';
 import { Button, StatTile, Alert, Chevron, Input, Select, Textarea } from './ui';
 import { severityColor, severityBucket, SEVERITY_ORDER } from '../severity';
 
@@ -114,14 +115,7 @@ export function FindingsTriage({ engagement }: { engagement: Engagement | null }
     setExportOpen(false);
     try {
       const blob = await exportFindings(engId, fmt);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `hannibal_findings_${engId}.${fmt}`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      downloadBlob(`hannibal_findings_${engId}.${fmt}`, blob);
     } catch (e) {
       toast.error(`Export failed: ${e instanceof Error ? e.message : String(e)}`);
     }
