@@ -376,14 +376,20 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
         )}
       </div>
 
-      {/* One or more terminals, tiled by the chosen layout. */}
-      <div ref={gridRef} style={{
-        flex: 1, minHeight: 0, display: 'grid', gap: tiled ? 8 : 0, padding: tiled ? 8 : 0,
-        position: 'relative', zIndex: 1, ...GRID_STYLE[effLayout],
-      }}>
-        {engagement && panes.map(s => (
+      {/* One or more terminals, tiled by the chosen layout. The outer wrapper is what
+          we measure for the narrow-collapse — it has no layout-dependent padding, so
+          measuring it can't feed back into the narrow/tiled decision and oscillate. */}
+      <div ref={gridRef} style={{ flex: 1, minHeight: 0, position: 'relative', zIndex: 1 }}>
+        <div style={{
+          height: '100%', display: 'grid', gap: tiled ? 8 : 0, padding: tiled ? 8 : 0,
+          ...GRID_STYLE[effLayout],
+        }}>
+          {engagement && panes.map(s => (
           <CommandTerminal
-            key={s.id}
+            // Key by engagement too: session ids restart at 1 per engagement, so a bare
+            // id would reuse a terminal instance across engagements and leak its local
+            // state (scroll position, a half-typed rename, collapsed entries).
+            key={`${engagement.id}:${s.id}`}
             session={s}
             engagement={engagement}
             focused={s.id === set.activeId}
@@ -400,7 +406,8 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
             onSearch={v => setSearch(s.id, v)}
             onToggleWrap={entryId => toggleWrap(s.id, entryId)}
           />
-        ))}
+          ))}
+        </div>
       </div>
 
       {sudoQueue.length > 0 && (

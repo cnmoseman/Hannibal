@@ -177,6 +177,11 @@ describe('layout: focusSession tiling', () => {
     expect(set.sessions.map(s => s.id)).toEqual([1, 2, 3, 4, 5])  // strip order untouched
   })
 
+  it('focusing the already-active tab returns the same reference (no re-render)', () => {
+    const set = setOf(3, 'quad')
+    expect(focusSession(set, set.activeId)).toBe(set)
+  })
+
   it('focusing an already-visible tab only moves the active marker', () => {
     let set = setOf(4, 'quad')
     const panesBefore = set.paneIds.slice()

@@ -85,6 +85,7 @@ export function visibleSessions(set: SessionSet): CmdSession[] {
 // otherwise load it into the currently-focused pane's slot — the strip order is
 // untouched, so clicking a tab never reshuffles the strip.
 export function focusSession(set: SessionSet, id: number): SessionSet {
+  if (set.activeId === id) return set;   // already focused — return the same ref so React bails
   if (!set.sessions.some(s => s.id === id)) return set;
   if (set.paneIds.includes(id)) return { ...set, activeId: id };
   const paneIds = set.paneIds.slice();

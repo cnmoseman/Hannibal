@@ -4,7 +4,8 @@ import type { CmdSession } from '../commandSessions';
 import { isSessionRunning } from '../commandSessions';
 import { outOfScopeTargets } from '../scopeGuard';
 import { downloadText } from '../download';
-import { Button, Alert } from './ui';
+import { copyText } from '../clipboard';
+import { Button, Alert, Chevron } from './ui';
 import { CopyButton } from './CopyButton';
 
 interface Props {
@@ -41,6 +42,13 @@ export function CommandTerminal({
   const [draft, setDraft] = useState('');
   const startEdit = () => { setDraft(session.title); setEditing(true); };
   const commitEdit = () => { setEditing(false); onRename(draft); };
+  // Per-entry output collapse — the command line stays visible, its output folds away.
+  const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
+  const toggleCollapsed = (id: number) => setCollapsed(prev => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
 
   // Scroll only this terminal's own container (never ancestors), so tiled panes
   // streaming at once don't jerk the surrounding view.
@@ -185,9 +193,20 @@ export function CommandTerminal({
         {visible.map(entry => (
           <div key={entry.id} style={{ marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-              <div style={{ flex: 1, minWidth: 0, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {/* Collapse toggle — folds the output away, keeps the command visible. */}
+              <button type="button" onClick={() => toggleCollapsed(entry.id)}
+                aria-expanded={!collapsed.has(entry.id)}
+                title={collapsed.has(entry.id) ? 'Show output' : 'Hide output'}
+                aria-label={collapsed.has(entry.id) ? 'Show output' : 'Hide output'}
+                style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, flexShrink: 0 }}>
+                <Chevron open={!collapsed.has(entry.id)} size={12} />
+              </button>
+              {/* The command — click to copy it to the clipboard. */}
+              <button type="button" onClick={() => copyText(entry.command, 'Command copied')}
+                title="Click to copy command" data-nogreek
+                style={{ flex: 1, minWidth: 0, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontSize: 'var(--text-sm)', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 $ {entry.command}
-              </div>
+              </button>
               {entry.lines.length > 0 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, fontFamily: 'var(--font-mono)' }}>
                   <CopyButton value={entry.lines.join('')} label="Copied output" title="Copy output" />
@@ -200,14 +219,16 @@ export function CommandTerminal({
                 </div>
               )}
             </div>
-            <div
-              className={`terminal-output ${entry.status === 'blocked' ? 'output-blocked' : entry.status === 'halted' ? 'output-blocked' : ''}`}
-              style={session.noWrap.includes(entry.id) ? { whiteSpace: 'pre', overflowX: 'auto' } : { whiteSpace: 'pre-wrap' }}
-            >
-              {entry.status === 'running' && <span className="spinner" style={{ marginRight: 6 }} />}
-              {entry.lines.join('')}
-              {entry.status === 'running' && !entry.lines.length && 'Running…'}
-            </div>
+            {!collapsed.has(entry.id) && (
+              <div
+                className={`terminal-output ${entry.status === 'blocked' ? 'output-blocked' : entry.status === 'halted' ? 'output-blocked' : ''}`}
+                style={session.noWrap.includes(entry.id) ? { whiteSpace: 'pre', overflowX: 'auto' } : { whiteSpace: 'pre-wrap' }}
+              >
+                {entry.status === 'running' && <span className="spinner" style={{ marginRight: 6 }} />}
+                {entry.lines.join('')}
+                {entry.status === 'running' && !entry.lines.length && 'Running…'}
+              </div>
+            )}
           </div>
         ))}
       </div>
