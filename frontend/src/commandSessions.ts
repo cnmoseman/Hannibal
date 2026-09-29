@@ -28,6 +28,7 @@ export interface CmdSession {
   outputs: OutputEntry[];  // this tab's command history
   search: string;          // per-tab output filter
   noWrap: number[];        // entry ids rendered without soft-wrap (exceptions to the pre-wrap default)
+  collapsed: number[];     // entry ids whose output is folded away (command line stays visible)
 }
 
 // Pane arrangements the operator can pick. `single` is the classic one-pane view
@@ -66,7 +67,7 @@ function resolvePanes(sessions: CmdSession[], paneIds: number[], activeId: numbe
 const defaultTitle = (n: number): string => `Command ${n}`;
 
 function makeSession(n: number): CmdSession {
-  return { id: n, title: defaultTitle(n), custom: false, command: '', outputs: [], search: '', noWrap: [] };
+  return { id: n, title: defaultTitle(n), custom: false, command: '', outputs: [], search: '', noWrap: [], collapsed: [] };
 }
 
 // A brand-new set with a single empty "Command 1" tab — the state for a fresh

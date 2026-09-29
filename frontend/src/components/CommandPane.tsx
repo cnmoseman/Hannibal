@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import type { CSSProperties } from 'react';
 import type { Engagement } from '../types';
 import { runCommandStream, sudoStatus, sudoClear, fetchExecutionSettings } from '../api';
 import { onPivot } from '../pivot';
 import { SudoModal } from './SudoModal';
 import { CommandTerminal } from './CommandTerminal';
+import { InlineRename } from './InlineRename';
 import { Button, Alert } from './ui';
 import { chime } from '../chime';
 import {
@@ -23,12 +24,28 @@ let _nextEntryId = 1;
 const nextEntryId = () => _nextEntryId++;
 
 // Pane arrangements offered by the layout picker.
-const LAYOUT_OPTS: { key: LayoutKey; glyph: string; label: string }[] = [
-  { key: 'single', glyph: '▯', label: 'Focus — one pane' },
-  { key: 'duo', glyph: '▚', label: 'Duo — two columns' },
-  { key: 'stack', glyph: '▤', label: 'Stack — two rows' },
-  { key: 'quad', glyph: '▦', label: 'Grid — 2×2' },
+const LAYOUT_OPTS: { key: LayoutKey; label: string }[] = [
+  { key: 'single', label: 'Focus — one pane' },
+  { key: 'duo', label: 'Duo — two columns' },
+  { key: 'stack', label: 'Stack — two rows' },
+  { key: 'quad', label: 'Grid — 2×2' },
 ];
+
+// The tiles each layout draws, as [x, y, w, h] in a 16×16 box. Rendered as filled
+// rounded rects in currentColor so the icon inherits the button's active/idle color.
+const LAYOUT_TILES: Record<LayoutKey, [number, number, number, number][]> = {
+  single: [[2, 2, 12, 12]],
+  duo: [[2, 2, 5.25, 12], [8.75, 2, 5.25, 12]],
+  stack: [[2, 2, 12, 5.25], [2, 8.75, 12, 5.25]],
+  quad: [[2, 2, 5.25, 5.25], [8.75, 2, 5.25, 5.25], [2, 8.75, 5.25, 5.25], [8.75, 8.75, 5.25, 5.25]],
+};
+function LayoutIcon({ layout, size = 15 }: { layout: LayoutKey; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" style={{ display: 'block' }}>
+      {LAYOUT_TILES[layout].map(([x, y, w, h], i) => <rect key={i} x={x} y={y} width={w} height={h} rx={1.5} />)}
+    </svg>
+  );
+}
 // Auto-rows so the grid grows to the actual pane count instead of reserving empty
 // cells (Grid with two tabs is one clean row of two, not a 2×2 with gaps).
 const GRID_STYLE: Record<LayoutKey, CSSProperties> = {
@@ -41,7 +58,7 @@ const NARROW_PX = 680;   // below this, a tiled layout collapses to a single foc
 
 export function CommandPane({ engagement, onCommandRun }: Props) {
   // Several independent command sessions ("tabs"), each with its own draft input,
-  // output history, filter and wrap state, plus how they're tiled into panes.
+  // output history, filter, wrap and collapse state, plus how they're tiled into panes.
   const [set, setSet] = useState<SessionSet>(() => initialSet());
   const active = activeSession(set);
   // Sudo prompts as a queue: multiple tabs can stream at once and each hit
@@ -55,6 +72,10 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
   // Mirror of the active tab id for the (mount-once) pivot handler to read.
   const activeIdRef = useRef(set.activeId);
   useEffect(() => { activeIdRef.current = set.activeId; }, [set.activeId]);
+  // Keep the latest onCommandRun without making runStream depend on it (the parent
+  // may pass a fresh function each render; we don't want that to churn callbacks).
+  const onCommandRunRef = useRef(onCommandRun);
+  useEffect(() => { onCommandRunRef.current = onCommandRun; });
 
   // Collapse a tiled layout to a single pane when the pane area is too narrow to
   // usefully split (a half-screen laptop). Measured, not a media query, since the
@@ -72,22 +93,28 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     return () => ro.disconnect();
   }, []);
 
-  const refreshSudo = () => sudoStatus().then(setSudoInfo).catch(() => {});
-  useEffect(() => { refreshSudo(); }, []);
-  // Whether operator scope enforcement is on. When off, the command tab runs against any
-  // target — surface a persistent banner. Refetched on focus so flipping it in Settings and
-  // returning here reflects immediately.
-  const [enforceScope, setEnforceScope] = useState<boolean | null>(null);
-  // Throttled: several terminals share this and each refetches on input focus, so
-  // shuffling focus between panes must not spam the settings endpoint.
-  const lastScopeFetch = useRef(0);
-  const refreshScope = () => {
+  // Throttled (with a force override for revoke): several panes finishing near-
+  // simultaneously shouldn't each hit /sudo-status.
+  const lastSudoFetch = useRef(0);
+  const refreshSudo = useCallback((force = false) => {
     const now = Date.now();
-    if (now - lastScopeFetch.current < 3000) return;
+    if (!force && now - lastSudoFetch.current < 1000) return;
+    lastSudoFetch.current = now;
+    sudoStatus().then(setSudoInfo).catch(() => {});
+  }, []);
+  useEffect(() => { refreshSudo(); }, [refreshSudo]);
+  // Whether operator scope enforcement is on. When off, the command tab runs against any
+  // target — surface a persistent banner. Refetched on input focus (lightly throttled, since
+  // several panes each fire it) so a Settings change is picked up shortly after you return.
+  const [enforceScope, setEnforceScope] = useState<boolean | null>(null);
+  const lastScopeFetch = useRef(0);
+  const refreshScope = useCallback(() => {
+    const now = Date.now();
+    if (now - lastScopeFetch.current < 1000) return;
     lastScopeFetch.current = now;
     fetchExecutionSettings().then(s => setEnforceScope(s.enforce_scope)).catch(() => {});
-  };
-  useEffect(() => { refreshScope(); }, []);
+  }, []);
+  useEffect(() => { refreshScope(); }, [refreshScope]);
 
   // Per-engagement session set — persists (all tabs + layout) when navigating away and back.
   const setByEngRef = useRef<Map<string, SessionSet>>(new Map());
@@ -95,8 +122,6 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
   // the live prop) prevents the switch-render — where engagement.id is already B but
   // `set` is still A's — from writing A's tabs into B's slot.
   const setEngRef = useRef<string | undefined>(engagement?.id);
-  // Tab currently being renamed inline (double-click a tab label), plus its draft text.
-  const [renaming, setRenaming] = useState<{ id: number; draft: string } | null>(null);
 
   // Persist the session set under the engagement it was actually produced for.
   useEffect(() => {
@@ -131,51 +156,38 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       const prev = setByEngRef.current.get(prevId);
       if (prev) setByEngRef.current.set(prevId, finalizeRunning(prev));
     }
-    setRenaming(null);
     setSudoQueue([]);   // a pending sudo must not carry over and run against the new engagement
     setEngRef.current = engagement?.id;
     const saved = engagement?.id ? setByEngRef.current.get(engagement.id) : undefined;
     setSet(saved && saved.sessions.length ? saved : initialSet());
   }, [engagement?.id]);
 
-  // ── tab / session helpers ───────────────────────────────────────────────────
-  const focusPane = (id: number) => setSet(prev => focusSession(prev, id));
-  const cmdChange = (id: number, v: string) => setSet(prev => updateSession(prev, id, s => ({ ...s, command: v })));
-  const setLayoutTo = (key: LayoutKey) => setSet(prev => setLayout(prev, key));
-  function addTab() { setSet(prev => addSession(prev)); }
-  function closeTab(id: number) {
+  // ── tab / session helpers (stable callbacks so panes memoize cleanly) ─────────
+  const focusPane = useCallback((id: number) => setSet(prev => focusSession(prev, id)), []);
+  const cmdChange = useCallback((id: number, v: string) => setSet(prev => updateSession(prev, id, s => ({ ...s, command: v }))), []);
+  const setSearch = useCallback((id: number, v: string) => setSet(prev => updateSession(prev, id, s => ({ ...s, search: v }))), []);
+  const renameTab = useCallback((id: number, title: string) => setSet(prev => renameSession(prev, id, title)), []);
+  const toggleWrap = useCallback((id: number, entryId: number) => setSet(prev => updateSession(prev, id, s => ({
+    ...s, noWrap: s.noWrap.includes(entryId) ? s.noWrap.filter(x => x !== entryId) : [...s.noWrap, entryId],
+  }))), []);
+  const toggleCollapse = useCallback((id: number, entryId: number) => setSet(prev => updateSession(prev, id, s => ({
+    ...s, collapsed: s.collapsed.includes(entryId) ? s.collapsed.filter(x => x !== entryId) : [...s.collapsed, entryId],
+  }))), []);
+  const closeTab = useCallback((id: number) => {
     abortRef.current.get(id)?.abort();
     abortRef.current.delete(id);
     // Drop any queued sudo prompt for the tab being closed, so its password
     // submission can't fire against a tab that no longer exists.
     setSudoQueue(q => q.filter(p => p.tabId !== id));
-    if (renaming?.id === id) setRenaming(null);
     setSet(prev => closeSession(prev, id));
-  }
-  function renameTab(id: number, title: string) { setSet(prev => renameSession(prev, id, title)); }
-  function setSearch(id: number, v: string) {
-    setSet(prev => updateSession(prev, id, s => ({ ...s, search: v })));
-  }
-  function toggleWrap(id: number, entryId: number) {
-    setSet(prev => updateSession(prev, id, s => ({
-      ...s,
-      noWrap: s.noWrap.includes(entryId) ? s.noWrap.filter(x => x !== entryId) : [...s.noWrap, entryId],
-    })));
-  }
-  // Double-click a tab to rename it; Enter / blur commits, Escape cancels. An empty
-  // name reverts the tab to its default "Command N" label and re-enables auto-naming.
-  function startRename(id: number, current: string) { setRenaming({ id, draft: current }); }
-  function commitRename() {
-    if (!renaming) return;
-    const { id, draft } = renaming;
-    setRenaming(null);
-    setSet(prev => renameSession(prev, id, draft));
-  }
+  }, []);
+  const setLayoutTo = (key: LayoutKey) => setSet(prev => setLayout(prev, key));
+  const addTab = () => setSet(prev => addSession(prev));
 
   // Stream a command into an output entry on a specific tab. Reuses `entryId` when
   // re-running after the sudo popup; otherwise creates a fresh entry. `sudoPassword`
   // is sent once to unlock the in-memory cache and is never retained in state.
-  async function runStream(tabId: number, cmd: string, entryId?: number, sudoPassword?: string) {
+  const runStream = useCallback(async (tabId: number, cmd: string, entryId?: number, sudoPassword?: string) => {
     if (!engagement) return;
 
     abortRef.current.get(tabId)?.abort();
@@ -234,7 +246,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       // so we don't chime or refresh findings for a command that never ran.
       if (!signal.aborted && !interrupted) {
         setOutputs(o => o.map(e => e.id === id && e.status === 'running' ? { ...e, status: 'done' } : e));
-        onCommandRun?.();
+        onCommandRunRef.current?.();
         refreshSudo();
         chime('command');
       }
@@ -246,15 +258,15 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       // Drop this tab's settled controller unless a re-run already replaced it.
       if (abortRef.current.get(tabId) === ctrl) abortRef.current.delete(tabId);
     }
-  }
+  }, [engagement, refreshSudo]);
 
   // Run / halt a specific terminal (each pane drives its own session). The terminal
   // passes the command it already holds, so we don't re-scan the sessions array.
-  function runWith(id: number, command: string) {
+  const runWith = useCallback((id: number, command: string) => {
     if (!engagement || !command) return;
     runStream(id, command);
-  }
-  function haltFor(id: number) {
+  }, [engagement, runStream]);
+  const haltFor = useCallback((id: number) => {
     abortRef.current.get(id)?.abort();
     abortRef.current.delete(id);
     setSet(prev => updateSession(prev, id, s => ({
@@ -262,7 +274,7 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
       outputs: s.outputs.map(e =>
         e.status === 'running' ? { ...e, status: 'halted', lines: [...e.lines, '\n[HALTED] Stopped by operator.\n'] } : e),
     })));
-  }
+  }, []);
 
   function submitSudo(pw: string) {
     const head = sudoQueue[0];
@@ -274,14 +286,14 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
 
   async function lockSudo() {
     await sudoClear();
-    refreshSudo();
+    refreshSudo(true);   // revoke must reflect at once, not wait out the throttle
   }
 
   // Which sessions render as panes, and how. A tiled layout collapses to the single
   // focused pane when the area is too narrow to split.
   const tiledVisible = visibleSessions(set);
   const collapsed = narrow && tiledVisible.length > 1;
-  const panes = collapsed ? (active ? [active] : []) : tiledVisible;
+  const panes = collapsed && active ? [active] : tiledVisible;
   const tiled = panes.length > 1;
   const effLayout: LayoutKey = tiled ? set.layout : 'single';
 
@@ -297,11 +309,11 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
                 {set.sessions.map(s => {
                   const on = s.id === set.activeId;
                   const running = isSessionRunning(s);
-                  const editing = renaming?.id === s.id;
                   return (
-                    <div key={s.id} onClick={() => focusPane(s.id)}
-                      onDoubleClick={() => startRename(s.id, s.title)}
-                      title={editing ? undefined : `${s.command.trim() || s.title} — double-click to rename`}
+                    // Key by engagement too, so the inline-rename's local edit state can't
+                    // bleed across engagements (session ids restart at 1 per engagement).
+                    <div key={`${engagement.id}:${s.id}`} onClick={() => focusPane(s.id)}
+                      title={s.command.trim() || s.title}
                       style={{
                         display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
                         fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
@@ -311,31 +323,26 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
                         color: on ? 'var(--text-primary)' : 'var(--text-muted)',
                       }}>
                       {running && <span className="stat-dot pulse" style={{ color: 'var(--green)' }} aria-hidden="true" />}
-                      {editing ? (
-                        <input
-                          autoFocus
-                          data-nogreek
-                          value={renaming!.draft}
-                          onClick={e => e.stopPropagation()}
-                          onChange={e => { const v = e.target.value; setRenaming(r => (r ? { ...r, draft: v } : r)); }}
-                          onBlur={commitRename}
-                          onKeyDown={e => {
-                            if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
-                            else if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); }
-                          }}
-                          style={{
+                      {tiled && panes.some(p => p.id === s.id) ? (
+                        // Already shown in a pane header (which offers rename) — plain label
+                        // here, so one session isn't editable in two diverging places.
+                        <span data-nogreek style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'inherit' }}>{s.title}</span>
+                      ) : (
+                        <InlineRename
+                          value={s.title}
+                          onCommit={t => renameTab(s.id, t)}
+                          displayStyle={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'inherit' }}
+                          inputStyle={{
                             width: 96, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
                             color: 'var(--text-primary)', background: 'var(--bg-panel)',
                             border: '1px solid var(--bronze)', borderRadius: 'var(--radius-xs)', padding: '0 4px',
                           }}
                         />
-                      ) : (
-                        <span data-nogreek style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title}</span>
                       )}
-                      {!editing && set.sessions.length > 1 && (
-                        <span role="button" aria-label="Close tab" title="Close tab"
+                      {set.sessions.length > 1 && (
+                        <button type="button" aria-label="Close tab" title="Close tab"
                           onClick={e => { e.stopPropagation(); closeTab(s.id); }}
-                          style={{ opacity: 0.55, fontSize: 'var(--text-sm)', lineHeight: 1, flexShrink: 0 }}>×</span>
+                          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'inherit', opacity: 0.55, fontSize: 'var(--text-sm)', lineHeight: 1, flexShrink: 0 }}>×</button>
                       )}
                     </div>
                   );
@@ -349,9 +356,9 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
                 style={{ display: 'inline-flex', gap: 2, flexShrink: 0, opacity: collapsed ? 0.5 : 1 }}>
                 {LAYOUT_OPTS.map(opt => (
                   <Button key={opt.key} size="sm" variant="tool" active={set.layout === opt.key}
-                    onClick={() => setLayoutTo(opt.key)} title={opt.label}
-                    style={{ padding: '2px 7px', fontFamily: 'var(--font-mono)' }}>
-                    <span aria-hidden="true">{opt.glyph}</span>
+                    onClick={() => setLayoutTo(opt.key)} title={opt.label} aria-label={opt.label}
+                    style={{ padding: '3px 6px', display: 'inline-flex', alignItems: 'center' }}>
+                    <LayoutIcon layout={opt.key} />
                   </Button>
                 ))}
               </div>
@@ -385,27 +392,25 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
           ...GRID_STYLE[effLayout],
         }}>
           {engagement && panes.map(s => (
-          <CommandTerminal
-            // Key by engagement too: session ids restart at 1 per engagement, so a bare
-            // id would reuse a terminal instance across engagements and leak its local
-            // state (scroll position, a half-typed rename, collapsed entries).
-            key={`${engagement.id}:${s.id}`}
-            session={s}
-            engagement={engagement}
-            focused={s.id === set.activeId}
-            tiled={tiled}
-            closable={set.sessions.length > 1}
-            showScopeWarnings={enforceScope !== false}
-            onFocus={() => focusPane(s.id)}
-            onClose={() => closeTab(s.id)}
-            onCommandChange={v => cmdChange(s.id, v)}
-            onRun={cmd => runWith(s.id, cmd)}
-            onHalt={() => haltFor(s.id)}
-            onRename={title => renameTab(s.id, title)}
-            onScopeFocus={refreshScope}
-            onSearch={v => setSearch(s.id, v)}
-            onToggleWrap={entryId => toggleWrap(s.id, entryId)}
-          />
+            <CommandTerminal
+              key={`${engagement.id}:${s.id}`}
+              session={s}
+              engagement={engagement}
+              focused={s.id === set.activeId}
+              tiled={tiled}
+              closable={set.sessions.length > 1}
+              showScopeWarnings={enforceScope !== false}
+              onFocus={focusPane}
+              onClose={closeTab}
+              onCommandChange={cmdChange}
+              onRun={runWith}
+              onHalt={haltFor}
+              onRename={renameTab}
+              onScopeFocus={refreshScope}
+              onSearch={setSearch}
+              onToggleWrap={toggleWrap}
+              onToggleCollapse={toggleCollapse}
+            />
           ))}
         </div>
       </div>
