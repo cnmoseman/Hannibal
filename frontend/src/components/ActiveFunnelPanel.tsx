@@ -422,7 +422,8 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
   onChanged?: () => void;
   onInfo?: (node: FunnelNode, kind: string) => void;
 }) {
-  const [tab, setTab] = useState<DossierTab>(initialTab);
+  // 'commands' folded into the merged 'scans' ("Command") tab — normalise any deep-link to it.
+  const [tab, setTab] = useState<DossierTab>(initialTab === 'commands' ? 'scans' : initialTab);
   const cves = useMemo(() => hostCves(node), [node]);
   const worst = cveWorst(cves);
   const kev = cves.some(v => v.kev);
@@ -448,8 +449,9 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
 
   const TABS: [DossierTab, string, number | null][] = [['overview', 'Overview', null]];
   if (allShots.length > 1) TABS.push(['shots', 'Screen', allShots.length]);
-  TABS.push(['cves', 'CVEs', cves.length || null], ['scans', 'Scans', null],
-    ['commands', 'Commands', null], ['notes', 'Notes', null]);
+  // Scans (run new per-host commands) + Commands (history) are merged into one "Command" tab.
+  TABS.push(['cves', 'CVEs', cves.length || null], ['scans', 'Command', null],
+    ['notes', 'Notes', null]);
   const siteType = (node.operator_type || '').trim() || node.ai_type?.type || '';
 
   const kvRow = (k: string, v: ReactNode) => (
@@ -667,10 +669,13 @@ function HostDossier({ engId, node, initialTab, onClose, onDrop, onShot, onChang
         {tab === 'cves' && <CveExplorer cves={cves} />}
 
         {tab === 'scans' && (
-          <ScanPanel n={node} engId={engId} onChanged={onChanged} onShot={onShot} />
+          <>
+            <ScanPanel n={node} engId={engId} onChanged={onChanged} onShot={onShot} />
+            <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+              <DossierHistory engId={engId} node={node} />
+            </div>
+          </>
         )}
-
-        {tab === 'commands' && <DossierHistory engId={engId} node={node} />}
 
         {tab === 'notes' && <NotesEditor engId={engId} node={node} onChanged={onChanged} />}
       </div>
@@ -782,10 +787,10 @@ function funnelActivity(n: FunnelNode): { stage: string; tool: string; detail: s
   return out;
 }
 
-// Commands tab — the full HISTORY against this host: what the ACTIVE FUNNEL did (derived from the
-// node) plus every command run from the durable audit log (executed events, filtered to this host
-// / IP). Newest first; each audit row expands to show captured output. (Running new commands lives
-// in the Scans tab.)
+// History half of the merged "Command" tab — the full HISTORY against this host: what the ACTIVE
+// FUNNEL did (derived from the node) plus every command run from the durable audit log (executed
+// events, filtered to this host / IP). Newest first; each audit row expands to show captured output.
+// Rendered directly below ScanPanel (which runs new commands) in the same tab.
 function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
   const [rows, setRows] = useState<AuditEntry[] | null>(null);
   const [err, setErr] = useState('');
@@ -825,7 +830,7 @@ function DossierHistory({ engId, node }: { engId: string; node: FunnelNode }) {
   if (!rows) return <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Loading command history…</div>;
   if (rows.length === 0 && funnel.length === 0) return (
     <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>
-      Nothing has run against this host yet. Advance the funnel, or generate and run commands from the <b>Scans</b> tab.
+      Nothing has run against this host yet. Advance the funnel, or generate and run a command above.
     </div>
   );
   return (
