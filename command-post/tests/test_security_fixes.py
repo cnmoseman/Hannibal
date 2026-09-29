@@ -94,11 +94,11 @@ def test_s1_asset_name_not_inlined_into_onclick():
     # the vulnerable inline handlers must be gone
     assert "onclick=\"toggleAssetSel('" not in html
     assert "onclick=\"openAssetDetail('" not in html
-    # replaced by attribute-escaped data-* hooks + a delegated listener
-    assert 'data-asset-sel="${esc(r.asset)}"' in html
+    # replaced by attribute-escaped data-* hooks + a delegated listener. (Bulk-select /
+    # data-asset-sel was dropped in b5f1246 along with assets-tab bulk-assign; the open-detail
+    # hook remains and is what carries the operator-controlled asset name.)
     assert 'data-asset-open="${esc(r.asset)}"' in html
     assert "getElementById('asset_rows')" in html and "addEventListener('click'" in html
-    assert "closest('[data-asset-sel]')" in html
     assert "closest('[data-asset-open]')" in html
 
 

@@ -92,9 +92,11 @@ def test_dashboard_hosts_operators_tab(monkeypatch):
     # the deconfliction panel offers a CSV download wired to the lead export endpoint
     assert 'onclick="exportDecon()"' in r.text
     assert "/admin/assignments/export" in r.text
-    # the asset-triage grid: a tab, a search box, bulk-select, and bulk-assign wiring
+    # the asset-triage grid: a tab and a search box. Bulk-assign was intentionally dropped in
+    # b5f1246 (assignment happens via Assign Work / per-operator "On It"); the assets tab is
+    # triage-only now, so it no longer wires assignSelected().
     assert 'onclick="showTab(\'assets\')"' in r.text
-    assert 'id="asset_q"' in r.text and 'onclick="assignSelected()"' in r.text
+    assert 'id="asset_q"' in r.text
     assert "/admin/assets" in r.text
     # click an asset -> detail modal wired to the per-asset endpoint via a
     # delegated listener on a data- attribute (no inline onclick, so the asset
