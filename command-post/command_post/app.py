@@ -1209,17 +1209,19 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Hannibal Command Post", version="0.1.0", lifespan=_lifespan)
 
     # Security headers on EVERY response (S4). The dashboard is inline-JS by design — an
-    # inline bootstrap <script> plus inline onclick handlers — and pulls a Google-Fonts
-    # stylesheet, so script/style must keep 'unsafe-inline' (dropping it would break the
-    # dashboard entirely; stored-XSS is contained by the dashboard's output-escaping, not by
-    # CSP). The hard win here is frame-ancestors 'none' (+ X-Frame-Options: DENY): the CP
-    # dashboard must never be framed. img-src allows same-origin/data/https so host screenshots
-    # still render. nosniff + no-referrer round out the baseline.
+    # inline bootstrap <script> plus inline onclick handlers — and inlines its <style>
+    # (including self-hosted @font-face fonts as data: URIs), so script/style must keep
+    # 'unsafe-inline' (dropping it would break the dashboard entirely; stored-XSS is contained
+    # by the dashboard's output-escaping, not by CSP). Fonts are self-hosted (no Google Fonts
+    # CDN), so font-src needs 'self' + data: and no external host. The hard win here is
+    # frame-ancestors 'none' (+ X-Frame-Options: DENY): the CP dashboard must never be framed.
+    # img-src allows same-origin/data/https so host screenshots still render. nosniff +
+    # no-referrer round out the baseline.
     _CSP = (
         "default-src 'self'; "
         "script-src 'self' 'unsafe-inline'; "
-        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-        "font-src 'self' https://fonts.gstatic.com; "
+        "style-src 'self' 'unsafe-inline'; "
+        "font-src 'self' data:; "
         "img-src 'self' data: https:; "
         "connect-src 'self'; "
         "frame-ancestors 'none'; "

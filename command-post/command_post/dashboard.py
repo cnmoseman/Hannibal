@@ -131,10 +131,16 @@ except Exception:  # pragma: no cover - branding is optional
     _ELEPHANT_URI = ""
     _CREST_URI = ""
 
+try:
+    from command_post.fonts import FONT_FACE_CSS as _FONT_FACE_CSS
+except Exception:  # pragma: no cover - self-hosted fonts optional; falls back to the system stack
+    _FONT_FACE_CSS = ""
+
 
 def render() -> str:  # data comes from /v1/metrics; the shell is data-free
     # One variant per load, used for BOTH friezes (like the app's ACTIVE).
     page = _PAGE.replace("__MEANDER__", _meander_svg())
+    page = page.replace("__FONTFACE__", f"<style>{_FONT_FACE_CSS}</style>" if _FONT_FACE_CSS else "")
     if CP_BRAND and _ELEPHANT_URI:
         body_attr = " class=\"cp-brand\" style=\"--cp-elephant:url('" + _ELEPHANT_URI + "');--cp-crest:url('" + _CREST_URI + "')\""
     else:
@@ -147,9 +153,8 @@ _PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>COMMΔΠD POST</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap">
+<!-- Fonts are self-hosted (inline @font-face data-URIs, injected below) — no Google Fonts CDN. -->
+__FONTFACE__
 <style>
   :root {
     --bg-black:#171615; --bg-panel:#1d1c1b; --bg-surface:#252423; --bg-elevated:#2d2c2a;
@@ -165,7 +170,7 @@ _PAGE = r"""<!doctype html>
     --radius-sm:7px; --radius:11px; --radius-lg:16px;
     --shadow-sm:0 1px 2px rgba(0,0,0,0.32); --shadow:0 6px 22px rgba(0,0,0,0.36);
     --ease-out:cubic-bezier(0.23,1,0.32,1);
-    --font-sans:'Inter',-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif;
+    --font-sans:'Inter Variable','Inter',-apple-system,BlinkMacSystemFont,'SF Pro Text','SF Pro Display','Segoe UI','Helvetica Neue',Arial,sans-serif;
     --font-mono:'IBM Plex Mono','SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
     --font-display:'Cinzel','Trajan Pro',Georgia,'Times New Roman',serif;
   }
