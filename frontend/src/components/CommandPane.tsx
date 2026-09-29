@@ -9,7 +9,7 @@ import { CopyButton } from './CopyButton';
 import { chime } from '../chime';
 import {
   type OutputEntry, type SessionSet,
-  initialSet, addSession, closeSession, updateSession, activeSession,
+  initialSet, addSession, closeSession, updateSession, renameSession, activeSession,
   isSessionRunning, deriveTitle, finalizeRunning,
 } from '../commandSessions';
 
@@ -56,9 +56,8 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
   // the live prop) prevents the switch-render — where engagement.id is already B but
   // `set` is still A's — from writing A's tabs into B's slot.
   const setEngRef = useRef<string | undefined>(engagement?.id);
-  // First run of the engagement effect keeps the mount-time useState set instead of
-  // building (and discarding) a second one.
-  const firstRun = useRef(true);
+  // Tab currently being renamed inline (double-click a tab label), plus its draft text.
+  const [renaming, setRenaming] = useState<{ id: number; draft: string } | null>(null);
 
   // Persist the session set under the engagement it was actually produced for.
   useEffect(() => {
@@ -87,19 +86,16 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     for (const c of abortRef.current.values()) c.abort();
     abortRef.current.clear();
     const prevId = setEngRef.current;
-    if (prevId && !firstRun.current) {
+    // Only finalize when actually leaving a different engagement (not on mount or a
+    // StrictMode re-run where the engagement is unchanged).
+    if (prevId && prevId !== engagement?.id) {
       const prev = setByEngRef.current.get(prevId);
       if (prev) setByEngRef.current.set(prevId, finalizeRunning(prev));
     }
+    setRenaming(null);
     outputStick.current = true;   // new engagement's output opens pinned to the bottom
     setEngRef.current = engagement?.id;
     const saved = engagement?.id ? setByEngRef.current.get(engagement.id) : undefined;
-    if (firstRun.current) {
-      // Keep the mount-time set; only swap in saved tabs if some already exist.
-      firstRun.current = false;
-      if (saved && saved.sessions.length) setSet(saved);
-      return;
-    }
     setSet(saved && saved.sessions.length ? saved : initialSet());
   }, [engagement?.id]);
 
@@ -145,7 +141,17 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     // Cancel a sudo prompt that belonged to the tab being closed, so its password
     // submission can't fire against a tab that no longer exists.
     setSudoPrompt(p => (p && p.tabId === id ? null : p));
+    if (renaming?.id === id) setRenaming(null);
     setSet(prev => closeSession(prev, id));
+  }
+  // Double-click a tab to rename it; Enter / blur commits, Escape cancels. An empty
+  // name reverts the tab to its default "Command N" label and re-enables auto-naming.
+  function startRename(id: number, current: string) { setRenaming({ id, draft: current }); }
+  function commitRename() {
+    if (!renaming) return;
+    const { id, draft } = renaming;
+    setRenaming(null);
+    setSet(prev => renameSession(prev, id, draft));
   }
 
   // Download an entry's raw output as a .txt file via a transient object URL.
@@ -184,13 +190,12 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
     const setOutputs = (fn: (o: OutputEntry[]) => OutputEntry[]) =>
       setSet(prev => updateSession(prev, tabId, s => ({ ...s, outputs: fn(s.outputs) })));
 
-    // Create (or reset, on sudo re-run) the entry and name the tab after the program
-    // it's running — one state update for the whole "start command" step.
+    // Create (or reset, on sudo re-run) the entry and — unless the operator renamed
+    // this tab — name it after the program it's running. One state update.
     const id = entryId ?? nextEntryId();
-    const title = deriveTitle(cmd);
     setSet(prev => updateSession(prev, tabId, s => ({
       ...s,
-      title: title || s.title,
+      title: s.custom ? s.title : (deriveTitle(cmd) || s.title),
       outputs: entryId == null
         ? [...s.outputs, { id, command: cmd, lines: [], status: 'running' }]
         : s.outputs.map(e => e.id === id ? { ...e, lines: [], status: 'running' } : e),
@@ -282,20 +287,42 @@ export function CommandPane({ engagement, onCommandRun }: Props) {
               {set.sessions.map(s => {
                 const on = s.id === set.activeId;
                 const running = isSessionRunning(s);
+                const editing = renaming?.id === s.id;
                 return (
                   <div key={s.id} onClick={() => switchTab(s.id)}
-                    title={s.command.trim() || s.title}
+                    onDoubleClick={() => startRename(s.id, s.title)}
+                    title={editing ? undefined : `${s.command.trim() || s.title} — double-click to rename`}
                     style={{
                       display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer',
                       fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
-                      padding: '3px 8px', borderRadius: 'var(--radius-xs)', maxWidth: 160,
+                      padding: '3px 8px', borderRadius: 'var(--radius-xs)', maxWidth: 180,
                       border: `1px solid ${on ? 'var(--bronze)' : 'var(--border)'}`,
                       background: on ? 'color-mix(in srgb, var(--bronze) 12%, transparent)' : 'transparent',
                       color: on ? 'var(--text-primary)' : 'var(--text-muted)',
                     }}>
                     {running && <span className="stat-dot pulse" style={{ color: 'var(--green)' }} aria-hidden="true" />}
-                    <span data-nogreek style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title}</span>
-                    {set.sessions.length > 1 && (
+                    {editing ? (
+                      <input
+                        autoFocus
+                        data-nogreek
+                        value={renaming!.draft}
+                        onClick={e => e.stopPropagation()}
+                        onChange={e => { const v = e.target.value; setRenaming(r => (r ? { ...r, draft: v } : r)); }}
+                        onBlur={commitRename}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') { e.preventDefault(); commitRename(); }
+                          else if (e.key === 'Escape') { e.preventDefault(); setRenaming(null); }
+                        }}
+                        style={{
+                          width: 96, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)',
+                          color: 'var(--text-primary)', background: 'var(--bg-panel)',
+                          border: '1px solid var(--bronze)', borderRadius: 'var(--radius-xs)', padding: '0 4px',
+                        }}
+                      />
+                    ) : (
+                      <span data-nogreek style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.title}</span>
+                    )}
+                    {!editing && set.sessions.length > 1 && (
                       <span role="button" aria-label="Close tab" title="Close tab"
                         onClick={e => { e.stopPropagation(); closeTab(s.id); }}
                         style={{ opacity: 0.55, fontSize: 'var(--text-sm)', lineHeight: 1, flexShrink: 0 }}>×</span>

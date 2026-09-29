@@ -2,9 +2,14 @@
 // of independent command sessions ("tabs") per engagement — each with its own
 // draft input, output history, filter and wrap state — instead of one shared
 // input + outputs[]. This module owns the fiddly parts (add / close / active
-// selection, title derivation) so they can be unit-tested without React; all IO
-// (command streaming) stays in the component. Persistence keys a whole SessionSet
-// per engagement, mirroring CommandPane's old per-engagement outputs Map.
+// selection, title derivation, rename) so they can be unit-tested without React;
+// all IO (command streaming) stays in the component. Persistence keys a whole
+// SessionSet per engagement, mirroring CommandPane's old per-engagement Map.
+//
+// Ids and default labels come from the set's own `seq` counter (not a module
+// global), so building a set is a pure function of its input — no side effect
+// during render, which means React StrictMode's double-invoke can't burn ids and
+// the first tab is always "Command 1".
 
 export type OutputStatus = 'running' | 'done' | 'blocked' | 'halted';
 
@@ -16,8 +21,9 @@ export interface OutputEntry {
 }
 
 export interface CmdSession {
-  id: number;              // stable tab id (React key + stream/abort routing)
+  id: number;              // stable tab id (React key + stream/abort routing), unique within the set
   title: string;           // tab label
+  custom: boolean;         // operator renamed it → don't auto-rename it on run
   command: string;         // draft input for this tab
   outputs: OutputEntry[];  // this tab's command history
   search: string;          // per-tab output filter
@@ -27,27 +33,19 @@ export interface CmdSession {
 export interface SessionSet {
   sessions: CmdSession[];
   activeId: number;
+  seq: number;             // next id / default-label number
 }
 
-// Monotonic tab-id source — module-level so ids never collide across engagements
-// within a browser session (mirrors CommandPane's entry-id counter).
-let _seq = 1;
-export const nextSessionId = (): number => _seq++;
-// test seam
-export const __resetSeqForTest = (n = 1): void => { _seq = n; };
+const defaultTitle = (n: number): string => `Command ${n}`;
 
-const defaultTitle = (id: number): string => `Command ${id}`;
-
-export function newSession(): CmdSession {
-  const id = nextSessionId();
-  return { id, title: defaultTitle(id), command: '', outputs: [], search: '', noWrap: [] };
+function makeSession(n: number): CmdSession {
+  return { id: n, title: defaultTitle(n), custom: false, command: '', outputs: [], search: '', noWrap: [] };
 }
 
-// A brand-new set with a single empty tab — the state for a fresh engagement or
-// after the last tab is closed.
+// A brand-new set with a single empty "Command 1" tab — the state for a fresh
+// engagement or after the last tab is closed.
 export function initialSet(): SessionSet {
-  const s = newSession();
-  return { sessions: [s], activeId: s.id };
+  return { sessions: [makeSession(1)], activeId: 1, seq: 2 };
 }
 
 // First whitespace-delimited token of a command, basename-only and length-capped,
@@ -66,10 +64,10 @@ export const activeSession = (set: SessionSet): CmdSession | undefined =>
 export const isSessionRunning = (s: CmdSession): boolean =>
   s.outputs.some(e => e.status === 'running');
 
-// Append a fresh empty tab and focus it.
+// Append a fresh empty tab (numbered from the set's counter) and focus it.
 export function addSession(set: SessionSet): SessionSet {
-  const s = newSession();
-  return { sessions: [...set.sessions, s], activeId: s.id };
+  const s = makeSession(set.seq);
+  return { sessions: [...set.sessions, s], activeId: s.id, seq: set.seq + 1 };
 }
 
 // Immutably patch one tab by id; a no-op if the id is gone.
@@ -79,6 +77,16 @@ export function updateSession(
   patch: (s: CmdSession) => CmdSession,
 ): SessionSet {
   return { ...set, sessions: set.sessions.map(s => (s.id === id ? patch(s) : s)) };
+}
+
+// Rename a tab. A non-blank title becomes the operator's own (custom = true, so a
+// later run won't overwrite it); clearing it reverts to the default "Command N"
+// label and re-enables auto-naming.
+export function renameSession(set: SessionSet, id: number, rawTitle: string): SessionSet {
+  const t = rawTitle.trim();
+  return updateSession(set, id, s =>
+    t ? { ...s, title: t, custom: true }
+      : { ...s, title: defaultTitle(s.id), custom: false });
 }
 
 // Finalize every still-running output entry across all tabs. Used when leaving an
@@ -102,8 +110,8 @@ export function finalizeRunning(set: SessionSet): SessionSet {
 }
 
 // Remove a tab, always leaving at least one alive: closing the last tab yields a
-// fresh empty one. When the closed tab was active, focus its left neighbour (or
-// the new first tab), so the active tab never dangles.
+// fresh empty "Command 1". When the closed tab was active, focus its left
+// neighbour (or the new first tab), so the active tab never dangles.
 export function closeSession(set: SessionSet, closeId: number): SessionSet {
   const idx = set.sessions.findIndex(s => s.id === closeId);
   if (idx === -1) return set;
@@ -111,5 +119,5 @@ export function closeSession(set: SessionSet, closeId: number): SessionSet {
   if (remaining.length === 0) return initialSet();
   let { activeId } = set;
   if (closeId === activeId) activeId = remaining[Math.max(0, idx - 1)].id;
-  return { sessions: remaining, activeId };
+  return { sessions: remaining, activeId, seq: set.seq };
 }
