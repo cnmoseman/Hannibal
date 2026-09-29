@@ -1984,12 +1984,22 @@ async function opAssign(){
 // granted engagements (the server rejects assigning into an un-granted engagement, so the dropdown
 // mirrors that rule). Target is a datalist combobox: suggestions scoped to the engagement+type, but
 // free text is still allowed since the server accepts any value (the target may not exist yet).
+//
+// The 8s poll re-runs this whole cascade on every tick, so each element rewrites its <option>s only
+// when its content actually changed — otherwise rewriting innerHTML would collapse an open dropdown
+// mid-selection. repaintIfChanged() is that guard: sig is a JSON encoding of the display-relevant
+// state (JSON, not a \x1f-joined string, so an operator-pushed value that happens to contain the
+// separator byte can't alias two distinct sets to the same sig and suppress a needed repaint).
+function repaintIfChanged(el,sig,paint){ if(!el||el.dataset.sig===sig) return; paint(); el.dataset.sig=sig; }
 function fillAssignOperators(){
   const sel=document.getElementById('as_op'); if(!sel)return;
-  const prev=sel.value, active=OPERATORS.filter(o=>o.status!=='revoked');
-  sel.innerHTML='<option value="">select operator&hellip;</option>'+
-    active.map(o=>`<option value="${esc(o.id)}">${esc(o.id)}</option>`).join('');
-  if(prev && active.some(o=>o.id===prev)) sel.value=prev;
+  const active=OPERATORS.filter(o=>o.status!=='revoked');
+  repaintIfChanged(sel, JSON.stringify(active.map(o=>o.id)), ()=>{
+    const prev=sel.value;
+    sel.innerHTML='<option value="">select operator&hellip;</option>'+
+      active.map(o=>`<option value="${esc(o.id)}">${esc(o.id)}</option>`).join('');
+    if(prev && active.some(o=>o.id===prev)) sel.value=prev;
+  });
   asOnOperator(true);   // roster refresh (Grant / poll / Refresh): keep the in-progress engagement
 }
 // preserve=true keeps the current engagement across a roster refresh; a real operator change
@@ -1999,15 +2009,19 @@ function asOnOperator(preserve){
   const op=document.getElementById('as_op').value, eng=document.getElementById('as_eng');
   const prevEng=preserve?eng.value:'';
   const o=OPERATORS.find(x=>x.id===op), engs=(o&&o.engagements)||[];
-  if(!op||!engs.length){
-    eng.innerHTML='<option value="">'+(op?'no engagements granted':'select operator first&hellip;')+'</option>';
-    eng.disabled=true;
-  }else{
-    eng.innerHTML='<option value="">select engagement&hellip;</option>'+
-      engs.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join('');
-    eng.disabled=false;
-    if(prevEng && engs.includes(prevEng)) eng.value=prevEng;
-  }
+  // Skip the innerHTML rewrite on a poll tick when neither the selected operator nor its grants
+  // changed, so an open engagement dropdown isn't collapsed (sig = op + its grants).
+  repaintIfChanged(eng, JSON.stringify([op,engs]), ()=>{
+    if(!op||!engs.length){
+      eng.innerHTML='<option value="">'+(op?'no engagements granted':'select operator first&hellip;')+'</option>';
+      eng.disabled=true;
+    }else{
+      eng.innerHTML='<option value="">select engagement&hellip;</option>'+
+        engs.map(e=>`<option value="${esc(e)}">${esc(e)}</option>`).join('');
+      eng.disabled=false;
+      if(prevEng && engs.includes(prevEng)) eng.value=prevEng;
+    }
+  });
   asOnEngagement();
 }
 async function asOnEngagement(){ asSetPlaceholder(); await asRefreshTargets(); }
@@ -2021,7 +2035,7 @@ function asSetPlaceholder(){
 // before the assets fetch resolves still awaits it (no empty-datalist race). Target value untouched.
 async function asRefreshTargets(){
   const eng=document.getElementById('as_eng').value, dl=document.getElementById('as_val_dl');
-  if(!eng){ if(dl)dl.innerHTML=''; return; }
+  if(!eng){ if(dl){dl.innerHTML='';dl.dataset.sig='';} return; }
   await asLoadTargets(eng);
   asFillTargets();
 }
@@ -2043,7 +2057,12 @@ function asFillTargets(){
   else if(type==='host'){ cands=assets.map(r=>r.asset).filter(s=>!_asIsIp(s)); }
   else { cands=assets.map(r=>r.asset); }
   cands=[...new Set(cands)].filter(Boolean).sort().slice(0,300);
-  dl.innerHTML=cands.map(c=>`<option value="${esc(c)}"></option>`).join('');
+  // Guard the datalist repaint too: asRefreshTargets runs on every poll tick, and rewriting an open
+  // suggestion popup would flicker/close it. Skip when the candidate set for this engagement+type is
+  // unchanged (sig = eng + type + the candidate list).
+  repaintIfChanged(dl, JSON.stringify([eng,type,cands]), ()=>{
+    dl.innerHTML=cands.map(c=>`<option value="${esc(c)}"></option>`).join('');
+  });
 }
 // Suggestion-bucket heuristic only (free text always wins): strip scheme + path, accept a dotted
 // quad with octets <=255 and an optional :port, else treat a colon-bearing hex string as IPv6.
