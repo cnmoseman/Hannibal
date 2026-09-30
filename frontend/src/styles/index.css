@@ -586,27 +586,6 @@ details[open] > summary .collapse-chevron { transform: rotate(90deg); }
 }
 .resize-handle:hover::after { background: var(--bronze); }
 
-/* Command palette (Ctrl/Cmd+K) — the overlay/card shell is now the shared <Modal>
-   (with card/overlay overrides in CommandPalette.tsx); only the inner list styling lives here. */
-.palette-input {
-  width: 100%; border: none; border-bottom: 1px solid var(--border); border-radius: 0;
-  background: transparent; color: var(--text-primary); font-family: var(--font-mono);
-  font-size: 14px; padding: 14px 16px; outline: none;
-}
-.palette-input:focus { box-shadow: none; border-color: var(--border); }
-.palette-list { overflow-y: auto; padding: 6px; }
-.palette-item {
-  display: flex; align-items: center; gap: 10px; padding: 9px 11px; border-radius: var(--radius-sm);
-  cursor: pointer; font-family: var(--font-mono); font-size: 12.5px; color: var(--text-secondary);
-}
-.palette-item.active { background: var(--bronze-bg); color: var(--text-primary); }
-.palette-label { flex: 1; }
-.palette-hint {
-  font-size: 10px; color: var(--text-muted); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); padding: 1px 6px; flex-shrink: 0;
-}
-.palette-empty { padding: 16px; text-align: center; color: var(--text-muted); font-size: 12px; font-family: var(--font-mono); }
-
 /* Tab notification badge — small dot on a tab with pending news */
 .tab-badge {
   display: inline-block; width: 7px; height: 7px; margin-left: 5px; vertical-align: middle;

@@ -2,21 +2,50 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from typing import Optional
+from typing import AsyncIterator, Optional
 
 from src.config import get_config
 from src.database import get_conn
 from src.safeguards import sudo_session
+from src.safeguards.executor import SUDO_REQUIRED_MARKER
 from src.execution import get_execution_provider
 from src.tools import registry as tool_registry
 
 router = APIRouter(prefix="/api/commands", tags=["commands"])
+
+
+# --- Cooked command console: U+001E-framed control markers (§4.1 of the console plan) ---
+# The console UI needs a structured signal for how a run ended so an interruption is never
+# mistaken for success. The shared executor keeps its own plain-text protocol (chat + autopilot
+# depend on it), so this route WRAPS the executor generator and translates its terminal
+# sentinels into framed markers, stripping the frame char from real output so a program can't
+# forge one. Marker wire format mirrors frontend `console/shared/markers.ts`.
+_RS = "\u001e"
+_EXIT_CODE_RE = re.compile(r"\[exit code: (-?\d+)\]")
+
+
+def _sanitize_output(text: str) -> str:
+    """Strip the marker frame char from untrusted process output (anti-spoof)."""
+    return text.replace(_RS, "") if _RS in text else text
+
+
+def _frame_exit(code: Optional[int]) -> str:
+    return f"{_RS}[EXIT] " + json.dumps({"code": code, "signal": None}) + "\n"
+
+
+def _frame_blocked(reason: str) -> str:
+    return f"{_RS}[BLOCKED_BY_POLICY] " + reason.replace("\n", " ") + "\n"
+
+
+def _frame_elevation() -> str:
+    return f"{_RS}[ELEVATION_REQUIRED]\n"
 
 
 def _resolve_operator(agent_name: str) -> str:
@@ -49,6 +78,37 @@ def _get_scope(engagement_id: str) -> dict:
     return json.loads(row["scope_json"])
 
 
+_CAP = 1_000_000    # bound the output copy kept for funnel folding (shared by both routes)
+
+
+def _provider_stream(*, command: str, engagement_id: str, agent_name: str, scope: dict,
+                     sudo_password: Optional[str], rationale: Optional[str]):
+    """The single place the executor is invoked for an operator-interactive run — timeout=0, so
+    chat / Commands / Active scans are never auto-killed. Shared by /run and /console-run so the
+    executor call arguments can't drift between them."""
+    return get_execution_provider().stream_command(
+        command=command,
+        engagement_id=engagement_id,
+        agent_name=agent_name,
+        scope_json=scope,
+        rationale=rationale,
+        sudo_password=sudo_password,
+        timeout=0,
+    )
+
+
+async def _fold_note(engagement_id: str, command: str, output: str) -> Optional[str]:
+    """Fold a recognized terminal scan (nmap ports, nuclei/ffuf/feroxbuster/nikto findings) into
+    its matching Active-funnel host, exactly as the per-host Scan panel does, so a scan run from
+    the command terminal updates the host row. Best-effort — returns a note to append, or None,
+    and never raises."""
+    try:
+        from src.osint.active_funnel.scan_enrich import fold_terminal_scan
+        return await fold_terminal_scan(engagement_id, command, output)
+    except Exception:
+        return None
+
+
 @router.post("/run")
 async def run_command(req: RunCommandRequest):
     """Stream a command through scope gate + approval gate."""
@@ -57,31 +117,105 @@ async def run_command(req: RunCommandRequest):
     async def event_stream():
         parts: list[str] = []
         total = 0
-        _CAP = 1_000_000    # bound the copy we keep for funnel folding; the port table is near the top
-        async for chunk in get_execution_provider().stream_command(
+        async for chunk in _provider_stream(
             command=req.command,
             engagement_id=req.engagement_id,
             agent_name=_resolve_operator(req.agent_name),
-            scope_json=scope,
-            rationale=req.rationale or None,
+            scope=scope,
             sudo_password=req.sudo_password,
-            timeout=0,   # operator-interactive runs (chat / Commands / Active scan) never auto-kill
+            rationale=req.rationale or None,
         ):
             if total < _CAP:
                 parts.append(chunk)
                 total += len(chunk)
             yield chunk
 
-        # Fold a recognized terminal scan (nmap ports, nuclei/ffuf/feroxbuster/nikto findings) into
-        # its matching Active-funnel host, so a scan run from the command terminal updates the host
-        # row just like the per-host Scan panel does. Best-effort and never affects the command.
-        try:
-            from src.osint.active_funnel.scan_enrich import fold_terminal_scan
-            note = await fold_terminal_scan(req.engagement_id, req.command, "".join(parts))
+        note = await _fold_note(req.engagement_id, req.command, "".join(parts))
+        if note:
+            yield note
+
+    return StreamingResponse(event_stream(), media_type="text/plain")
+
+
+def _translate_chunk(chunk: str, allow_control: bool) -> tuple[str, Optional[int]]:
+    """Pure per-chunk translation of the executor's plain-text protocol into framed markers.
+
+    Returns (text_to_forward, exit_code_or_None). The executor emits its terminal sentinels
+    (`[SUDO_REQUIRED]`, `[BLOCKED] …`) PRE-EXECUTION — before any command output — so they are
+    honored only while `allow_control` is set (no real output forwarded yet). This stops a tool
+    that later prints a line beginning `[BLOCKED]`/`[SUDO_REQUIRED]` from spoofing an
+    interruption or a fake sudo prompt. A normal chunk is sanitized (which also strips any
+    child-injected U+001E frames) and scanned for the trailing `[exit code: N]` → framed EXIT."""
+    if allow_control and chunk.startswith(SUDO_REQUIRED_MARKER):
+        return _frame_elevation(), None
+    if allow_control and chunk.startswith("[BLOCKED]"):
+        reason = chunk[len("[BLOCKED]"):].strip() or "blocked by policy"
+        return _frame_blocked(reason), None
+    m = _EXIT_CODE_RE.search(chunk)
+    code = int(m.group(1)) if m else None
+    return _sanitize_output(chunk), code
+
+
+class ConsoleRunMeta(BaseModel):
+    # Reserved for Phase-2 tiered-confirm; accepted but not yet honored server-side.
+    approvalToken: Optional[str] = None
+    # One-time elevation secret from the UI prompt; fed to the executor as the sudo password,
+    # used in-memory only, never persisted or logged.
+    elevationSecret: Optional[str] = None
+    # How the run was submitted ("input"/"rerun"/"palette") — carried into the audit rationale.
+    source: Optional[str] = None
+
+
+class ConsoleRunRequest(BaseModel):
+    projectId: str          # engagement id (the console calls an engagement a "project")
+    command: str
+    meta: Optional[ConsoleRunMeta] = None
+
+
+@router.post("/console-run")
+async def console_run(req: ConsoleRunRequest):
+    """Cooked command console run: the existing scope-gated executor, with its terminal
+    sentinels reframed as U+001E control markers so the console distinguishes a real
+    completion (EXIT) from an interruption (ELEVATION_REQUIRED / BLOCKED_BY_POLICY)."""
+    engagement_id = req.projectId
+    scope = _get_scope(engagement_id)
+    sudo_password = req.meta.elevationSecret if req.meta else None
+    # Carry the client's submit-source into the executor's rationale so it lands in the audit log.
+    source = (req.meta.source if req.meta else None) or ""
+    rationale = f"console-run ({source})" if source else "console-run"
+
+    async def event_stream() -> AsyncIterator[str]:
+        code: Optional[int] = None
+        interrupted = False       # elevation/blocked → executor returns, no EXIT
+        allow_control = True      # control sentinels are honored only before real output starts
+        parts: list[str] = []
+        total = 0
+        async for chunk in _provider_stream(
+            command=req.command,
+            engagement_id=engagement_id,
+            agent_name=_resolve_operator("operator"),
+            scope=scope,
+            sudo_password=sudo_password,
+            rationale=rationale,
+        ):
+            text, c = _translate_chunk(chunk, allow_control)
+            if c is not None:
+                code = c
+            if text.startswith(f"{_RS}[ELEVATION_REQUIRED]") or text.startswith(f"{_RS}[BLOCKED_BY_POLICY]"):
+                interrupted = True
+                yield text
+                continue
+            allow_control = False   # real output has started; later sentinel-shaped lines are tool output
+            if total < _CAP:
+                parts.append(text)
+                total += len(text)
+            yield text
+
+        if not interrupted:
+            note = await _fold_note(engagement_id, req.command, "".join(parts))
             if note:
-                yield note
-        except Exception:
-            pass
+                yield _sanitize_output(note)
+            yield _frame_exit(code)
 
     return StreamingResponse(event_stream(), media_type="text/plain")
 

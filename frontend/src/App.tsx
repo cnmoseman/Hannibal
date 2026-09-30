@@ -6,7 +6,7 @@ import { HannibalPanel } from './components/HannibalPanel';
 import { SurusPanel } from './components/SurusPanel';
 import { ChatConsole } from './components/ChatConsole';
 import { ChatSidePanel } from './components/ChatSidePanel';
-import { CommandPane } from './components/CommandPane';
+import { App as CommandConsole } from './console/ConsoleApp';
 import { AuditLog } from './components/AuditLog';
 import { OSINTPanel } from './components/OSINTPanel';
 import { ActiveFunnelPanel } from './components/ActiveFunnelPanel';
@@ -18,7 +18,6 @@ import { TeamServerPanel } from './components/TeamServerPanel';
 import { Meander } from './components/Phalanx';
 import { Splash, shouldShowSplash } from './components/Splash';
 import { ToastHost } from './components/ToastHost';
-import { CommandPalette, type PaletteAction } from './components/CommandPalette';
 import { TourOverlay } from './components/TourOverlay';
 import { VaultGate } from './components/VaultGate';
 import { Unlock } from './components/Unlock';
@@ -45,11 +44,6 @@ const TAB_IDS: TabId[] = [
   'hannibal', 'command', 'osint', 'active', 'surus', 'parser', 'tools', 'report', 'teamserver', 'settings',
   ...(SHOW_AUTOPILOT ? ['autopilot' as TabId] : []),
 ];
-const TAB_LABELS: Record<TabId, string> = {
-  hannibal: 'ĦΔΠΠΙΒΔŁ', command: 'Commands', osint: 'OSINT', active: 'Active', surus: 'Surus',
-  parser: 'Parser', tools: 'Tools', report: 'Report', teamserver: 'Team Server',
-  settings: 'Settings', autopilot: 'Autopilot',
-};
 const TAB_KEY = 'redteam.activeTab';
 const ENG_KEY = 'redteam.activeEngagement';
 
@@ -178,7 +172,6 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
 
   // Guided tour: relaunch on request (Settings button), and auto-offer once on first run
@@ -238,9 +231,9 @@ export default function App() {
   // the same commit as the tab switch — no blank frame between switch and paint.
   if (!mountedTabs.has(centerTab)) setMountedTabs(prev => new Set(prev).add(centerTab));
 
-  // Pivot a host (from an OSINT finding) → switch to Commands (CommandPane prefills
-  // the scan itself) and fold the host into the engagement scope so it becomes a
-  // tracked target. Classify by shape; dedupe; PATCH only the changed bucket
+  // Pivot a host (from an OSINT finding) → switch to Commands and fold the host into
+  // the engagement scope so it becomes a tracked target. (Command prefill into the
+  // console input is a follow-up.) Classify by shape; dedupe; PATCH only the changed bucket
   // (backend merges scope field-wise, so other scope data is preserved).
   useEffect(() => onPivot(async ({ host }) => {
     setCenterTab('command');
@@ -313,10 +306,8 @@ export default function App() {
     function onKey(e: KeyboardEvent) {
       const el = e.target as HTMLElement | null;
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
-      // Ctrl/Cmd+K — command palette. Works even while typing in a field.
-      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
-        e.preventDefault(); setPaletteOpen(o => !o); return;
-      }
+      // Ctrl/Cmd+K is no longer bound here — it now opens the console command palette
+      // (see console/ConsoleApp.tsx). Tab switching stays on Alt+1-8 and the tabs themselves.
       // Use e.code (layout-independent) — Alt can remap e.key on some keyboards.
       if (e.altKey && !e.ctrlKey && !e.metaKey && /^Digit[1-8]$/.test(e.code)) {
         e.preventDefault(); setCenterTab(TAB_IDS[Number(e.code.slice(5)) - 1]); return;
@@ -342,29 +333,6 @@ export default function App() {
   const handleCommandRun = useCallback(() => {
     setAuditRefresh(n => n + 1);
   }, []);
-
-  // Command palette actions — tab switches + the global layout/appearance toggles.
-  const paletteActions: PaletteAction[] = useMemo(() => {
-    const acts: PaletteAction[] = TAB_IDS.map((id, i) => ({
-      id: `tab:${id}`,
-      label: `Go to ${TAB_LABELS[id]}`,
-      hint: `Alt+${i + 1}`,
-      keywords: 'tab switch view ' + id,
-      run: () => setCenterTab(id),
-    }));
-    acts.push(
-      { id: 'audit', label: auditOpen ? 'Hide audit log' : 'Show audit log', keywords: 'history commands', run: () => setAuditOpen(o => !o) },
-      { id: 'left', label: leftCollapsed ? 'Show engagements panel' : 'Hide engagements panel', keywords: 'sidebar collapse', run: () => setLeftCollapsed(c => !c) },
-    );
-    // One action per appearance mode (skip the current one).
-    (['dark', 'light', 'beige'] as Mode[]).filter(m => m !== mode && (m !== 'beige' || beigeUnlocked)).forEach(m => {
-      acts.push({ id: `mode:${m}`, label: `Switch to ${m} mode`, keywords: 'theme appearance color', run: () => selectMode(m) });
-    });
-    acts.push(
-      { id: 'reset-layout', label: 'Reset panel widths', keywords: 'resize default', run: () => { setLeftWidth(LEFT_DEFAULT); setRightWidth(RIGHT_DEFAULT); setLeftCollapsed(false); } },
-    );
-    return acts;
-  }, [auditOpen, leftCollapsed, mode, selectMode, beigeUnlocked]);
 
   const gridCols = `${leftCollapsed ? 22 : leftWidth}px 1fr ${auditOpen ? rightWidth : 0}px`;
 
@@ -460,7 +428,7 @@ export default function App() {
           {mountedTabs.has('command') && (
           <div id="panel-command" role="tabpanel" aria-labelledby="tab-command" className={`tab-panel ${centerTab === 'command' ? 'active' : ''}`}>
             <PanelBoundary label="Command">
-              <CommandPane engagement={activeEngagement} onCommandRun={handleCommandRun} />
+              <CommandConsole engagementId={activeEngagement?.id} onRun={handleCommandRun} />
             </PanelBoundary>
           </div>
           )}
@@ -560,7 +528,6 @@ export default function App() {
     </div>
     <ToastHost />
     <VaultGate onSettled={onGateSettled} />
-    <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={paletteActions} />
     {ackOpen && (
       <div role="dialog" aria-modal="true" aria-label="Secret unlocked" onClick={() => setAckOpen(false)}
         style={{ position: 'fixed', inset: 0, zIndex: 'var(--z-modal)' as unknown as number, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(2px)' }}>
