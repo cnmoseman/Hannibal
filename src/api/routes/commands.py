@@ -146,6 +146,18 @@ def _translate_chunk(chunk: str, allow_control: bool) -> tuple[str, Optional[int
     that later prints a line beginning `[BLOCKED]`/`[SUDO_REQUIRED]` from spoofing an
     interruption or a fake sudo prompt. A normal chunk is sanitized (which also strips any
     child-injected U+001E frames) and scanned for the trailing `[exit code: N]` → framed EXIT."""
+    # ACCEPTED RESIDUAL (review 2026-09-30, finding 5): `allow_control` is true for the FIRST
+    # chunk, so a command whose very first output line starts with `[SUDO_REQUIRED]`/`[BLOCKED]`
+    # is misclassified as an elevation prompt / policy block. There is no structural difference in
+    # the executor's plain-text protocol between a real pre-execution sentinel and tool output
+    # shaped like one. Impact is a whole-run misclassification, NOT just a cosmetic first line:
+    # console_run sets interrupted=True on that framed chunk, so the trailing `_frame_exit(code)`
+    # and the funnel fold-note are suppressed for the entire run and the entry shows as
+    # policy-blocked with no completion marker. It is not a security bypass (nothing dangerous
+    # runs that wouldn't otherwise), and a benign tool emitting these exact markers as its first
+    # stdout bytes is rare. Closing it fully requires the shared executor to FRAME its own
+    # sentinels, which chat + autopilot also consume — so this is accepted rather than fixed in
+    # shared code. See project_console_review_fixes_pending.
     if allow_control and chunk.startswith(SUDO_REQUIRED_MARKER):
         return _frame_elevation(), None
     if allow_control and chunk.startswith("[BLOCKED]"):

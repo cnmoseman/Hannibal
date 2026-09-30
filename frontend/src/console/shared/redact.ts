@@ -14,10 +14,18 @@ const RULES: Array<[RegExp, (substring: string, ...groups: string[]) => string]>
   [/([a-z][a-z0-9+.-]*:\/\/)([^\s/:@]+):([^\s/@]+)@/gi, (_m, scheme, user) => `${scheme}${user}:${MASK}@`],
   // --password=x, --token x, --api-key=x, --secret x
   [/(--?(?:password|passwd|pass|pwd|token|secret|api[-_]?key|access[-_]?key|client[-_]?secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi, (_m, flag) => `${flag}${MASK}`],
-  // curl -u user:pass / --user user:pass
-  [/((?:^|\s)(?:-u|--user)(?:=|\s+))("?)([^\s:"]+):([^\s"]+)\2/g, (_m, flag, q, user) => `${flag}${q}${user}:${MASK}${q}`],
-  // Authorization / token-ish headers
-  [/((?:authorization|x-api-key|x-auth-token|cookie)\s*:\s*)(?:(bearer|basic|token)\s+)?([^"'\n]+)/gi, (_m, h, scheme) => `${h}${scheme ? scheme + " " : ""}${MASK}`],
+  // curl -u user:pass / --user user:pass. `(?!//)` after the colon so a URL like
+  // `-u "http://target"` is not read as user:pass (URL creds are handled by rule 1).
+  [/((?:^|\s)(?:-u|--user)(?:=|\s+))("?)([^\s:"]+):(?!\/\/)([^\s"]+)\2/g, (_m, flag, q, user) => `${flag}${q}${user}:${MASK}${q}`],
+  // Authorization / x-api-key / x-auth-token: single-token value — stop at whitespace so a
+  // following argument (e.g. the target URL) is not swallowed. Keep the scheme, mask the token.
+  [/((?:authorization|x-api-key|x-auth-token)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s"'\n]+)/gi, (_m, h, scheme) => `${h}${scheme ? scheme + " " : ""}${MASK}`],
+  // Cookie, QUOTED (`-H "Cookie: a=1; b=2"`): pairs share the arg — mask the whole value up to
+  // the matching closing quote (kept via the backreference).
+  [/(["'])(cookie\s*:\s*)[^"'\n]*\1/gi, (_m, q, h) => `${q}${h}${MASK}${q}`],
+  // Cookie, UNQUOTED (`Cookie:sid=1`): one whitespace-free arg — stop at whitespace so a
+  // following arg (the target URL) is not swallowed.
+  [/(cookie\s*:\s*)([^\s"'\n]+)/gi, (_m, h) => `${h}${MASK}`],
   // query-string secrets
   [/([?&](?:token|access_token|api_key|apikey|key|password|secret|sig|signature)=)[^&\s"']+/gi, (_m, k) => `${k}${MASK}`],
 ];

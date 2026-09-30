@@ -9,7 +9,9 @@ export function downloadBlob(filename: string, blob: Blob): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  // Defer the revoke: revoking in the same tick as click() can truncate or empty the
+  // download in some browsers (Firefox, large blobs). Mirrors console/lib/dom.ts.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function downloadText(filename: string, text: string, type = 'text/plain;charset=utf-8'): void {

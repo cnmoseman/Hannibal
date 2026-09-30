@@ -26,13 +26,24 @@ _RULES = [
     (re.compile(
         r"(--?(?:password|passwd|pass|pwd|token|secret|api[-_]?key|access[-_]?key|client[-_]?secret)(?:=|\s+))"
         r"(\"[^\"]*\"|'[^']*'|\S+)", re.I), r"\1" + _MASK),
-    # curl -u user:pass / --user user:pass  (closing quote must match the opening one, via \2)
-    (re.compile(r"((?:^|\s)(?:-u|--user)(?:=|\s+))(\"?)([^\s:\"]+):([^\s\"]+)\2"),
+    # curl -u user:pass / --user user:pass  (closing quote must match the opening one, via \2).
+    # `(?!//)` after the colon so a URL like `-u "http://target"` is NOT read as user:pass
+    # (which erased the target from the audit); URL credentials are handled by rule 1.
+    (re.compile(r"((?:^|\s)(?:-u|--user)(?:=|\s+))(\"?)([^\s:\"]+):(?!//)([^\s\"]+)\2"),
      r"\1\2\3:" + _MASK + r"\2"),
-    # Authorization / x-api-key / x-auth-token / cookie headers (keep the scheme word, mask value)
+    # Authorization / x-api-key / x-auth-token: value is a single whitespace-free token
+    # (bearer token, base64 basic-auth). Stop at whitespace so a following argument
+    # (e.g. the target URL) is not swallowed. Keep the scheme word, mask the credential.
     (re.compile(
-        r"((?:authorization|x-api-key|x-auth-token|cookie)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\"'\n]+)", re.I),
+        r"((?:authorization|x-api-key|x-auth-token)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s\"'\n]+)", re.I),
      _auth_repl),
+    # Cookie header, QUOTED (`-H "Cookie: a=1; b=2"`): several `name=value; …` pairs share the
+    # one arg, so mask the whole value up to the matching closing quote (kept via \1).
+    (re.compile(r"([\"'])(cookie\s*:\s*)[^\"'\n]*\1", re.I), r"\1\2" + _MASK + r"\1"),
+    # Cookie header, UNQUOTED (`Cookie:sid=1`): a bare cookie is one whitespace-free arg (a space
+    # would split it in the shell), so stop at whitespace — otherwise a following arg (the target
+    # URL) is swallowed, the same audit-erasure class fixed above for -u / auth headers.
+    (re.compile(r"(cookie\s*:\s*)([^\s\"'\n]+)", re.I), r"\1" + _MASK),
     # query-string secrets
     (re.compile(r"([?&](?:token|access_token|api_key|apikey|key|password|secret|sig|signature)=)[^&\s\"']+", re.I),
      r"\1" + _MASK),

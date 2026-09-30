@@ -222,6 +222,19 @@ describe("ansi renderer", () => {
     expect(r.truncated).toBe(7);
     expect(r.lines.length).toBe(3);
   });
+
+  it("clamps crafted cursor moves so they cannot allocate unbounded geometry", () => {
+    // Regression (DoS): \x1b[999999999B / C / G carry counts far larger than the input;
+    // without a clamp these allocate ~1e9 rows/cells synchronously. Must return promptly
+    // with bounded geometry.
+    const started = Date.now();
+    const down = renderAnsi("\x1b[999999999BX");
+    expect(down.lines.length).toBeLessThanOrEqual(100_001);
+    const right = renderAnsi("\x1b[999999999CX");
+    expect(right.lines[0].map((s) => s.text).join("").length).toBeLessThanOrEqual(4097);
+    renderAnsi("\x1b[999999999GX");
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe("entities", () => {

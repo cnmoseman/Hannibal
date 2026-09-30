@@ -79,6 +79,17 @@ export interface Rendered {
   truncated: number; // lines dropped from the top
 }
 
+// Absolute caps on the geometry a single cursor MOVE may reach. A crafted escape like
+// `\x1b[999999999B`/`C`/`G` carries a count far larger than any real cursor position, so without
+// a clamp one sequence would allocate ~1e9 rows/cells synchronously and freeze/OOM the tab.
+// These caps apply on every render path (live display AND plainText copy/download/extract, which
+// runs the full raw buffer with maxLines=MAX_SAFE_INTEGER), since they live inside renderAnsi and
+// are independent of maxLines. They bound per-sequence cursor arithmetic, not total output: a
+// very large buffer that legitimately advances the cursor across many lines still materializes
+// proportional cells — bounding that is the caller's job (the live path pre-slices to RENDER_CAP).
+const MAX_COL = 4096; // widest line a cursor move may materialize (a real terminal is < 500 cols)
+const MAX_ROW = 100_000; // most rows a single cursor move may reach
+
 export function renderAnsi(text: string, maxLines = 5000): Rendered {
   const rows: Cell[][] = [[]];
   let row = 0;
@@ -120,10 +131,10 @@ export function renderAnsi(text: string, maxLines = 5000): Rendered {
             break;
           }
           case "G":
-            col = Math.max(0, n - 1);
+            col = Math.min(Math.max(0, n - 1), MAX_COL);
             break;
           case "C":
-            col += n;
+            col = Math.min(col + n, MAX_COL);
             break;
           case "D":
             col = Math.max(0, col - n);
@@ -132,12 +143,12 @@ export function renderAnsi(text: string, maxLines = 5000): Rendered {
             row = Math.max(0, row - n);
             break;
           case "B":
-            row += n;
+            row = Math.min(row + n, MAX_ROW);
             while (rows.length <= row) rows.push([]);
             break;
           case "E":
           case "F":
-            row = final === "E" ? row + n : Math.max(0, row - n);
+            row = final === "E" ? Math.min(row + n, MAX_ROW) : Math.max(0, row - n);
             while (rows.length <= row) rows.push([]);
             col = 0;
             break;
