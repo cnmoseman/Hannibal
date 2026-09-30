@@ -11,7 +11,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import yaml
 from fastapi import APIRouter, HTTPException, Request
@@ -26,6 +26,30 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 _CONFIG_PATH = Path("config.yaml")
+
+
+def _patch_config(mutate: Callable[[dict], None]) -> dict:
+    """Load config.yaml, apply ``mutate(raw)`` in place, and write it back via a temp file then an
+    atomic replace, so an interrupted write never leaves config.yaml partially written. Raises
+    HTTPException(500) when config.yaml is missing or is not a mapping. Returns the mutated mapping
+    so a caller can read back what was written (e.g. the resolved api_key_env for the secret).
+
+    NOTE: shares the fixed temp name and lack of a cross-writer lock with team_server._persist_cp
+    — safe under today's single-worker, synchronous-I/O server. See docs/TODO.md for the hardening
+    (unique temp via mkstemp + fsync + one shared config-write helper) should that change."""
+    if not _CONFIG_PATH.exists():
+        raise HTTPException(status_code=500, detail="config.yaml not found")
+    with open(_CONFIG_PATH, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    if not isinstance(raw, dict):
+        raise HTTPException(status_code=500, detail="config.yaml is not a mapping")
+    mutate(raw)
+    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+    tmp.replace(_CONFIG_PATH)
+    return raw
+
 
 ALLOWED_PROVIDERS = {"anthropic", "openai", "openai_compatible", "bedrock", "claude_code",
                      "grok", "gemini", "openrouter"}
@@ -159,35 +183,24 @@ async def update_llm_settings(payload: LLMSettingsUpdate) -> LLMSettings:
             detail=f"provider must be one of {sorted(ALLOWED_PROVIDERS)}",
         )
 
-    if not _CONFIG_PATH.exists():
-        raise HTTPException(status_code=500, detail="config.yaml not found")
+    def _apply(raw: dict) -> None:
+        llm = dict(raw.get("llm") or {})
+        for field in ("provider", "model", "api_key_env", "verify_ssl", "temperature",
+                      "max_tokens", "compact_context"):
+            val = getattr(payload, field)
+            if val is not None:
+                llm[field] = val
+        # base_url / aws_region / aws_profile are optional — an explicit empty string removes them.
+        for opt in ("base_url", "aws_region", "aws_profile"):
+            val = getattr(payload, opt)
+            if val is not None:
+                if val.strip():
+                    llm[opt] = val.strip()
+                else:
+                    llm.pop(opt, None)
+        raw["llm"] = llm
 
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-
-    llm = dict(raw.get("llm") or {})
-
-    for field in ("provider", "model", "api_key_env", "verify_ssl", "temperature", "max_tokens",
-                  "compact_context"):
-        val = getattr(payload, field)
-        if val is not None:
-            llm[field] = val
-
-    # base_url / aws_region / aws_profile are optional — an explicit empty string removes them.
-    for opt in ("base_url", "aws_region", "aws_profile"):
-        val = getattr(payload, opt)
-        if val is not None:
-            if val.strip():
-                llm[opt] = val.strip()
-            else:
-                llm.pop(opt, None)
-
-    raw["llm"] = llm
-
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
+    llm = (_patch_config(_apply).get("llm")) or {}
 
     # Set the secret in-process so the next chat turn can authenticate. Persist it
     # encrypted at rest ONLY when the vault is unlocked; if locked, it still works
@@ -273,20 +286,12 @@ async def update_execution_settings(payload: ExecutionSettingsUpdate) -> Executi
     if payload.enforce_scope is None:
         return await get_execution_settings()
 
-    if not _CONFIG_PATH.exists():
-        raise HTTPException(status_code=500, detail="config.yaml not found")
+    def _apply(raw: dict) -> None:
+        execution = dict(raw.get("execution") or {})
+        execution["enforce_scope"] = bool(payload.enforce_scope)
+        raw["execution"] = execution
 
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-
-    execution = dict(raw.get("execution") or {})
-    execution["enforce_scope"] = bool(payload.enforce_scope)
-    raw["execution"] = execution
-
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
+    _patch_config(_apply)
 
     if not payload.enforce_scope:
         log.warning("Scope enforcement DISABLED for operator commands via Settings")
@@ -315,20 +320,12 @@ async def update_operator_settings(payload: OperatorSettingsUpdate) -> OperatorS
     if payload.name is None:
         return await get_operator_settings()
 
-    if not _CONFIG_PATH.exists():
-        raise HTTPException(status_code=500, detail="config.yaml not found")
+    def _apply(raw: dict) -> None:
+        operator = dict(raw.get("operator") or {})
+        operator["name"] = payload.name.strip() or "operator"   # blank resets to the default
+        raw["operator"] = operator
 
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-
-    operator = dict(raw.get("operator") or {})
-    operator["name"] = payload.name.strip() or "operator"   # blank resets to the default
-    raw["operator"] = operator
-
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
+    _patch_config(_apply)
 
     return await get_operator_settings()
 
@@ -347,27 +344,17 @@ async def update_egress_settings(payload: EgressSettingsUpdate) -> EgressSetting
             detail=f"policy must be one of {sorted(ALLOWED_EGRESS_POLICIES)}",
         )
 
-    if not _CONFIG_PATH.exists():
-        raise HTTPException(status_code=500, detail="config.yaml not found")
+    def _apply(raw: dict) -> None:
+        osint = dict(raw.get("osint") or {})
+        egress = dict(osint.get("egress") or {})
+        if payload.proxies is not None:
+            egress["proxies"] = _clean_proxies(payload.proxies)
+        if payload.policy is not None:
+            egress["policy"] = payload.policy
+        osint["egress"] = egress
+        raw["osint"] = osint
 
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-
-    osint = dict(raw.get("osint") or {})
-    egress = dict(osint.get("egress") or {})
-
-    if payload.proxies is not None:
-        egress["proxies"] = _clean_proxies(payload.proxies)
-    if payload.policy is not None:
-        egress["policy"] = payload.policy
-
-    osint["egress"] = egress
-    raw["osint"] = osint
-
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
+    _patch_config(_apply)
 
     return await get_egress_settings()
 
@@ -440,35 +427,24 @@ async def update_defectdojo_settings(payload: DefectDojoSettingsUpdate) -> Defec
             detail=f"minimum_severity must be one of {sorted(ALLOWED_DD_SEVERITIES)}",
         )
 
-    if not _CONFIG_PATH.exists():
-        raise HTTPException(status_code=500, detail="config.yaml not found")
+    def _apply(raw: dict) -> None:
+        dd = dict(raw.get("defectdojo") or {})
+        for field in ("enabled", "api_key_env", "verify_tls", "minimum_severity", "scan_type",
+                      "close_old_findings"):
+            val = getattr(payload, field)
+            if val is not None:
+                dd[field] = val
+        # base_url / product_name / engagement_name are optional text — a blank clears them.
+        for opt in ("base_url", "product_name", "engagement_name"):
+            val = getattr(payload, opt)
+            if val is not None:
+                if val.strip():
+                    dd[opt] = val.strip()
+                else:
+                    dd.pop(opt, None)
+        raw["defectdojo"] = dd
 
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-
-    dd = dict(raw.get("defectdojo") or {})
-
-    for field in ("enabled", "api_key_env", "verify_tls", "minimum_severity", "scan_type",
-                  "close_old_findings"):
-        val = getattr(payload, field)
-        if val is not None:
-            dd[field] = val
-
-    # base_url / product_name / engagement_name are optional text — a blank clears them.
-    for opt in ("base_url", "product_name", "engagement_name"):
-        val = getattr(payload, opt)
-        if val is not None:
-            if val.strip():
-                dd[opt] = val.strip()
-            else:
-                dd.pop(opt, None)
-
-    raw["defectdojo"] = dd
-
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
+    dd = (_patch_config(_apply).get("defectdojo")) or {}
 
     # Set the token in-process so the next push can authenticate; persist it encrypted at
     # rest ONLY when the vault is unlocked. Never written to config.yaml.
