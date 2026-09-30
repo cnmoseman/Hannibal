@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import os
+import tempfile
+import threading
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import yaml
 from pydantic import BaseModel, Field, model_validator
@@ -230,3 +232,66 @@ def get_config() -> AppConfig:
 
 def get_api_key(cfg: LLMConfig) -> Optional[str]:
     return os.environ.get(cfg.api_key_env)
+
+
+_CONFIG_WRITE_LOCK = threading.Lock()
+
+
+class ConfigNotMapping(ValueError):
+    """Raised by patch_config_file when config.yaml's top level is not a mapping. A ValueError
+    subclass (back-compatible) but distinct, so a caller translates ONLY this — not an unrelated
+    ValueError from a mutate callback — into a 'config is not a mapping' response."""
+
+
+def patch_config_file(mutate: Callable[[dict], None], *, path: str | Path = "config.yaml") -> dict:
+    """Load a YAML config file, apply ``mutate(raw)`` to its top-level mapping in place, and write
+    it back with a durable, atomic, serialized replace. This is the ONE place config.yaml is
+    rewritten — the settings and team-server routes both go through it. Blocking (fsync + a
+    process-wide lock), so async callers must run it off the event loop (asyncio.to_thread).
+
+    Durability/atomicity: the new content goes to a UNIQUE temp in the same directory, is flushed +
+    fsync'd, os.replace'd over the target (atomic on one filesystem), then the parent directory is
+    fsync'd so the rename itself survives power loss. The temp is removed if the write fails, and
+    the existing file's permission bits are preserved (mkstemp would otherwise make it 0600). The
+    lock serializes the whole read-modify-write so concurrent writers can't lost-update.
+
+    Returns the written mapping (so a caller can read back what it wrote, e.g. a resolved
+    api_key_env). Raises FileNotFoundError if the file is missing and ConfigNotMapping if its top
+    level is not a mapping. NOTE: a symlink `path` is replaced by a regular file — fine for HC's
+    regular-file config.yaml; resolve the link first if a symlinked config is ever adopted."""
+    p = Path(path)
+    with _CONFIG_WRITE_LOCK:
+        if not p.exists():
+            raise FileNotFoundError(f"{p} not found")
+        with open(p, encoding="utf-8") as f:
+            raw = yaml.safe_load(f) or {}
+        if not isinstance(raw, dict):
+            raise ConfigNotMapping(f"{p} is not a mapping")
+        mutate(raw)
+        fd, tmp = tempfile.mkstemp(prefix=".config-", suffix=".yaml.tmp", dir=str(p.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
+                f.flush()
+                os.fsync(f.fileno())
+            try:                                   # keep the file's own mode, not mkstemp's 0600
+                os.chmod(tmp, os.stat(p).st_mode & 0o777)
+            except OSError:
+                pass
+            os.replace(tmp, p)
+        except BaseException:                      # never leave a partial temp behind
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        # fsync the directory so the rename itself (not just the file data) is durable on power loss.
+        try:
+            dfd = os.open(str(p.parent), os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError:                            # directory fsync unsupported on some platforms
+            pass
+    return raw

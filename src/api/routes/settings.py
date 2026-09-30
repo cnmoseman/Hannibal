@@ -6,6 +6,7 @@ it up. Persist it across restarts via the user's shell / .env.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -13,11 +14,10 @@ import time
 from pathlib import Path
 from typing import Callable, Optional
 
-import yaml
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
-from src.config import get_config
+from src.config import ConfigNotMapping, get_config, patch_config_file
 from src.safeguards import secrets
 from src.safeguards.llm_secret import is_safe_env_name
 
@@ -28,27 +28,17 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 _CONFIG_PATH = Path("config.yaml")
 
 
-def _patch_config(mutate: Callable[[dict], None]) -> dict:
-    """Load config.yaml, apply ``mutate(raw)`` in place, and write it back via a temp file then an
-    atomic replace, so an interrupted write never leaves config.yaml partially written. Raises
-    HTTPException(500) when config.yaml is missing or is not a mapping. Returns the mutated mapping
-    so a caller can read back what was written (e.g. the resolved api_key_env for the secret).
-
-    NOTE: shares the fixed temp name and lack of a cross-writer lock with team_server._persist_cp
-    — safe under today's single-worker, synchronous-I/O server. See docs/TODO.md for the hardening
-    (unique temp via mkstemp + fsync + one shared config-write helper) should that change."""
-    if not _CONFIG_PATH.exists():
+async def _patch_config(mutate: Callable[[dict], None]) -> dict:
+    """Apply ``mutate(raw)`` to config.yaml via the shared durable/atomic/locked writer
+    (src.config.patch_config_file), run OFF the event loop (it fsyncs and takes a blocking lock).
+    Translates its errors to HTTP responses; returns the written mapping so a caller can read back
+    what it wrote (e.g. the resolved api_key_env)."""
+    try:
+        return await asyncio.to_thread(patch_config_file, mutate, path=_CONFIG_PATH)
+    except FileNotFoundError:
         raise HTTPException(status_code=500, detail="config.yaml not found")
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-    if not isinstance(raw, dict):
+    except ConfigNotMapping:
         raise HTTPException(status_code=500, detail="config.yaml is not a mapping")
-    mutate(raw)
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
-    return raw
 
 
 ALLOWED_PROVIDERS = {"anthropic", "openai", "openai_compatible", "bedrock", "claude_code",
@@ -200,7 +190,7 @@ async def update_llm_settings(payload: LLMSettingsUpdate) -> LLMSettings:
                     llm.pop(opt, None)
         raw["llm"] = llm
 
-    llm = (_patch_config(_apply).get("llm")) or {}
+    llm = ((await _patch_config(_apply)).get("llm")) or {}
 
     # Set the secret in-process so the next chat turn can authenticate. Persist it
     # encrypted at rest ONLY when the vault is unlocked; if locked, it still works
@@ -291,7 +281,7 @@ async def update_execution_settings(payload: ExecutionSettingsUpdate) -> Executi
         execution["enforce_scope"] = bool(payload.enforce_scope)
         raw["execution"] = execution
 
-    _patch_config(_apply)
+    await _patch_config(_apply)
 
     if not payload.enforce_scope:
         log.warning("Scope enforcement DISABLED for operator commands via Settings")
@@ -325,7 +315,7 @@ async def update_operator_settings(payload: OperatorSettingsUpdate) -> OperatorS
         operator["name"] = payload.name.strip() or "operator"   # blank resets to the default
         raw["operator"] = operator
 
-    _patch_config(_apply)
+    await _patch_config(_apply)
 
     return await get_operator_settings()
 
@@ -354,7 +344,7 @@ async def update_egress_settings(payload: EgressSettingsUpdate) -> EgressSetting
         osint["egress"] = egress
         raw["osint"] = osint
 
-    _patch_config(_apply)
+    await _patch_config(_apply)
 
     return await get_egress_settings()
 
@@ -444,7 +434,7 @@ async def update_defectdojo_settings(payload: DefectDojoSettingsUpdate) -> Defec
                     dd.pop(opt, None)
         raw["defectdojo"] = dd
 
-    dd = (_patch_config(_apply).get("defectdojo")) or {}
+    dd = ((await _patch_config(_apply)).get("defectdojo")) or {}
 
     # Set the token in-process so the next push can authenticate; persist it encrypted at
     # rest ONLY when the vault is unlocked. Never written to config.yaml.

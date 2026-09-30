@@ -21,12 +21,11 @@ import re
 import time
 from pathlib import Path
 
-import yaml
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from src import team_findings_store
-from src.config import get_config
+from src.config import ConfigNotMapping, get_config, patch_config_file
 from src.team_server import sync
 from src.team_server.client import PushError
 from src.team_server.enroll import JoinError, join_command_post
@@ -141,20 +140,20 @@ def get_cp_config() -> CommandPostSettings:
 
 
 def _persist_cp(updates: dict) -> None:
-    """Merge updates into config.yaml's command_post section (atomic tmp+replace)."""
-    if not _CONFIG_PATH.exists():
-        raise HTTPException(500, "config.yaml not found")
-    with open(_CONFIG_PATH, encoding="utf-8") as f:
-        raw = yaml.safe_load(f) or {}
-    section = dict(raw.get("command_post") or {})
-    for k, v in updates.items():
-        section[k] = v.strip() if isinstance(v, str) else v
-    raw["command_post"] = section
+    """Merge updates into config.yaml's command_post section via the shared durable/atomic/locked
+    writer (src.config.patch_config_file)."""
+    def _merge(raw: dict) -> None:
+        section = dict(raw.get("command_post") or {})
+        for k, v in updates.items():
+            section[k] = v.strip() if isinstance(v, str) else v
+        raw["command_post"] = section
 
-    tmp = _CONFIG_PATH.with_suffix(".yaml.tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        yaml.safe_dump(raw, f, sort_keys=False, default_flow_style=False)
-    tmp.replace(_CONFIG_PATH)
+    try:
+        patch_config_file(_merge, path=_CONFIG_PATH)
+    except FileNotFoundError:
+        raise HTTPException(500, "config.yaml not found")
+    except ConfigNotMapping:
+        raise HTTPException(500, "config.yaml is not a mapping")
 
 
 @router.patch("/config", response_model=CommandPostSettings, dependencies=[LocalOnly])
