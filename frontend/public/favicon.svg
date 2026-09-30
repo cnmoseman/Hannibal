@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <!-- Hannibal Client tab icon — bronze beaded coin, barred H (Ħ) from the wordmark, raised emboss. -->
+  <defs>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0c66d"/>
+      <stop offset=".48" stop-color="#bb7834"/>
+      <stop offset="1" stop-color="#7c4a22"/>
+    </linearGradient>
+    <!-- The barred-H glyph, defined once and drawn twice (light emboss + dark face). -->
+    <g id="h">
+      <rect x="33" y="30" width="9" height="42" rx="1.5"/>
+      <rect x="58" y="30" width="9" height="42" rx="1.5"/>
+      <rect x="33" y="46.5" width="34" height="9" rx="1.5"/>
+      <rect x="27" y="34" width="46" height="5" rx="2.2"/>
+    </g>
+  </defs>
+  <circle cx="50" cy="50" r="46" fill="url(#b)" stroke="#5e3717" stroke-width="3.5"/>
+  <!-- Beaded bezel: 20 beads, dash period = circumference/20 (~11.938) so the ring closes evenly. -->
+  <circle cx="50" cy="50" r="38" fill="none" stroke="#4a2c14" stroke-width="4" stroke-dasharray="0.1 11.838" stroke-linecap="round" opacity=".85"/>
+  <!-- Light copy offset up-left (top-left light source) reads as a raised emboss behind the face. -->
+  <use href="#h" fill="#f4d78d" transform="translate(-0.7 -1.9)"/>
+  <use href="#h" fill="#341f0e"/>
+</svg>
