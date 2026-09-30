@@ -16,6 +16,7 @@ from typing import Optional
 
 from src.database import get_conn
 from src.safeguards import secrets
+from src.safeguards.redact import redact_command
 
 _log_path: str = "./audit.log"
 _lock = threading.Lock()
@@ -137,6 +138,9 @@ def record_proposed(
 ) -> int:
     """Record that an agent proposed a command. Returns pending_commands.id."""
     ts = _now()
+    # pending_commands keeps the REAL command (an approved command runs from it); the audit trail
+    # and append-only log get inline secrets masked.
+    red = redact_command(command)
     with get_conn() as conn:
         cur = conn.execute(
             """INSERT INTO pending_commands
@@ -150,12 +154,12 @@ def record_proposed(
             """INSERT INTO audit_log
                (engagement_id, event_type, agent_name, command, target, timestamp)
                VALUES (?, 'proposed', ?, ?, ?, ?)""",
-            (engagement_id, agent_name, command, target, ts),
+            (engagement_id, agent_name, red, target, ts),
         )
 
     _append_log({
         "event": "proposed", "engagement_id": engagement_id,
-        "agent": agent_name, "command": command, "target": target,
+        "agent": agent_name, "command": red, "target": target,
         "rationale": rationale, "timestamp": ts,
     })
     return pending_id
@@ -171,16 +175,17 @@ def record_executed(
     source_ip: Optional[str] = None,
 ) -> None:
     ts = _now()
+    red = redact_command(command)
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO audit_log
                (engagement_id, event_type, agent_name, command, target, output, exit_code, source_ip, timestamp)
                VALUES (?, 'executed', ?, ?, ?, ?, ?, ?, ?)""",
-            (engagement_id, agent_name, command, target, output, exit_code, source_ip, ts),
+            (engagement_id, agent_name, red, target, output, exit_code, source_ip, ts),
         )
     _append_log({
         "event": "executed", "engagement_id": engagement_id,
-        "agent": agent_name, "command": command, "target": target,
+        "agent": agent_name, "command": red, "target": target,
         "exit_code": exit_code, "output_bytes": len(output),
         "source_ip": source_ip, "timestamp": ts,
     })
@@ -200,16 +205,17 @@ def record_osint_command(
     the existing audit views unchanged) with provenance carried in agent_name;
     output/exit_code stay NULL because the argv is recorded at spawn time."""
     ts = _now()
+    red = redact_command(command)
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO audit_log
                (engagement_id, event_type, agent_name, command, target, source_ip, timestamp)
                VALUES (?, 'executed', ?, ?, ?, ?, ?)""",
-            (engagement_id, agent_name, command, target, source_ip, ts),
+            (engagement_id, agent_name, red, target, source_ip, ts),
         )
     _append_log({
         "event": "osint_command", "engagement_id": engagement_id,
-        "agent": agent_name, "command": command, "target": target,
+        "agent": agent_name, "command": red, "target": target,
         "source_ip": source_ip, "timestamp": ts,
     })
 
@@ -222,16 +228,17 @@ def record_blocked(
     source_ip: Optional[str] = None,
 ) -> None:
     ts = _now()
+    red = redact_command(command)
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO audit_log
                (engagement_id, event_type, agent_name, command, output, source_ip, timestamp)
                VALUES (?, 'blocked', ?, ?, ?, ?, ?)""",
-            (engagement_id, agent_name, command, reason, source_ip, ts),
+            (engagement_id, agent_name, red, reason, source_ip, ts),
         )
     _append_log({
         "event": "blocked", "engagement_id": engagement_id,
-        "agent": agent_name, "command": command, "reason": reason,
+        "agent": agent_name, "command": red, "reason": reason,
         "source_ip": source_ip, "timestamp": ts,
     })
 
