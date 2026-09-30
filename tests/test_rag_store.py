@@ -145,6 +145,59 @@ def test_retrieve_dim_mismatch_is_safe(tmp_path):
         assert store.retrieve("eng1", "rdp", embed_fn=other, conn=conn) == []
 
 
+# ── retrieval matrix cache ──────────────────────────────────────────────────────
+
+def test_retrieve_cache_hit_returns_same_results(tmp_path):
+    """A repeat query for the same engagement takes the cache hit path and returns identical
+    results (the cached matrix is read-only, so the host boost doesn't corrupt it)."""
+    _db(tmp_path)   # _reset_intel_matrix_cache (autouse) isolates the module-global cache per test
+    with database.get_conn() as conn:
+        store.index_engagement("eng1", chunks=_chunks(), embed_fn=fake_embed, conn=conn)
+        a = store.retrieve("eng1", "nginx", top_k=3, embed_fn=fake_embed, conn=conn)
+        assert "eng1" in store._MATRIX_CACHE            # first call populated the cache
+        b = store.retrieve("eng1", "nginx", top_k=3, embed_fn=fake_embed, conn=conn)  # hit path
+    assert [(h.ref, round(h.score, 5)) for h in a] == [(h.ref, round(h.score, 5)) for h in b]
+
+
+def test_retrieve_cache_invalidates_on_reindex(tmp_path):
+    """The cache MUST NOT serve stale results after the index changes. Re-indexing with different
+    content (fewer rows + new text) flips the (count, max_id) token, forcing a rebuild — the
+    writers no longer drop the cache, so this exercises the token, not an explicit drop."""
+    _db(tmp_path)
+    with database.get_conn() as conn:
+        store.index_engagement("eng1", chunks=_chunks(), embed_fn=fake_embed, conn=conn)
+        first = store.retrieve("eng1", "rdp", top_k=3, embed_fn=fake_embed, conn=conn)
+        assert any("RDP" in h.text for h in first)      # rdp chunk present + cached
+        # Replace the whole index with a single, different chunk — the rdp chunk is gone.
+        store.index_engagement("eng1", chunks=[Chunk("eng1", "osint", "web09", "tech",
+                               "nginx only here", "osint:99")], embed_fn=fake_embed, conn=conn)
+        second = store.retrieve("eng1", "rdp", top_k=3, embed_fn=fake_embed, conn=conn)
+    assert [h.text for h in second] == ["nginx only here"]   # fresh data, not the stale cache
+
+
+def test_retrieve_cache_token_rebuilds_without_writer_drop(tmp_path):
+    """Direct proof the (count, max_id) token forces a rebuild on its own. Insert a row STRAIGHT
+    into intel_chunks — bypassing index_engagement/sync_engagement entirely — which is exactly what
+    a cross-process writer would do (no in-process cache drop happens). retrieve() must still pick
+    up the new row purely because MAX(id) advanced."""
+    _db(tmp_path)
+    with database.get_conn() as conn:
+        store.index_engagement("eng1", chunks=_chunks(), embed_fn=fake_embed, conn=conn)
+        store.retrieve("eng1", "nginx", top_k=3, embed_fn=fake_embed, conn=conn)   # populate cache
+        assert "eng1" in store._MATRIX_CACHE
+        # Raw insert — no store writer involved, so nothing clears the cache explicitly.
+        vec = fake_embed(["sql injection on web05"])[0]
+        conn.execute(
+            "INSERT INTO intel_chunks "
+            "(engagement_id, source, host, kind, text, ref, embedding, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            ("eng1", "osint", "web05", "vuln", "sql injection on web05", "osint:sql",
+             store._to_blob(vec), "2026-07-03"),
+        )
+        hits = store.retrieve("eng1", "sql", top_k=5, embed_fn=fake_embed, conn=conn)
+    assert any(h.ref == "osint:sql" for h in hits)   # rebuilt off the token, not a writer drop
+
+
 # ── real embedder (opt-in) ────────────────────────────────────────────────────
 
 @pytest.mark.skipif(os.environ.get("RUN_FASTEMBED") != "1",

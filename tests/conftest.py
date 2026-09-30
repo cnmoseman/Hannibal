@@ -64,3 +64,14 @@ def _no_stray_encryption_salts():
     yield
     for _s in (_db, _file, _keys):
         _s.unlink(missing_ok=True)
+
+
+@_pytest.fixture(autouse=True)
+def _reset_intel_matrix_cache():
+    """The intel retrieval matrix cache (src.rag.store._MATRIX_CACHE) is a module global. Clear it
+    around every test so a cached (engagement -> matrix) from one test can't leak into another and
+    make outcomes order-dependent (e.g. under pytest-randomly)."""
+    from src.rag import store as _store
+    _store._drop_matrix_cache()
+    yield
+    _store._drop_matrix_cache()

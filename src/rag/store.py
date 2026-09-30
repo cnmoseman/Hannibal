@@ -13,6 +13,7 @@ import logging
 import os
 import sqlite3
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 
 from src.database import Error as _DB_ERR   # union of stdlib + sqlcipher3 DB errors (see src.database)
@@ -298,6 +299,51 @@ def retrieve_fresh(engagement_id: str, query: str, top_k: int = 8, *,
 _HOST_MATCH_BOOST = 0.5
 
 
+# ── retrieval matrix cache ──────────────────────────────────────────────────────
+# Building the cosine matrix reads every chunk's embedding blob and np.vstacks them — O(N) DB I/O
+# plus a full copy on EVERY query. Cache the assembled matrix per engagement, keyed by a cheap
+# (row count, MAX(id)) token. intel_chunks is DELETE+INSERT only (index_engagement/sync_engagement
+# never UPDATE a row in place) and id is AUTOINCREMENT (never reused), so any content change
+# re-inserts rows with strictly larger ids: MAX(id) advances on every insert and COUNT(*) changes
+# on every delete. The token thus flips on any real change — monotonically, clock-independently,
+# and across processes — so retrieve() rebuilds on its own with no explicit invalidation, and a
+# future multi-worker deploy stays correct. (If an in-place UPDATE of intel_chunks is ever added,
+# put MAX(updated_at) back in the token.) Bounded (LRU); sized for the few engagements a session
+# actively queries — beyond that it degrades to the pre-cache cost, never worse in correctness.
+_MATRIX_CACHE: "OrderedDict[str, tuple]" = OrderedDict()
+_MATRIX_CACHE_LOCK = threading.Lock()
+_MATRIX_CACHE_MAX = 6
+
+
+def _cache_token(c: sqlite3.Connection, engagement_id: str) -> tuple[int, int]:
+    # A bare aggregate (no GROUP BY) always returns exactly one row — (0, None) for an empty match.
+    row = c.execute(
+        "SELECT COUNT(*), MAX(id) FROM intel_chunks WHERE engagement_id=?",
+        (engagement_id,),
+    ).fetchone()
+    return (int(row[0] or 0), int(row[1] or 0))
+
+
+def _store_matrix_cache(engagement_id: str, entry: tuple) -> None:
+    """Insert/replace a cache entry (LRU, bounded). `entry` is (token, matrix, meta); matrix and
+    meta are None for the negative-cache sentinel that marks a degraded (mixed-dim) index by token."""
+    with _MATRIX_CACHE_LOCK:
+        _MATRIX_CACHE[engagement_id] = entry
+        _MATRIX_CACHE.move_to_end(engagement_id)
+        while len(_MATRIX_CACHE) > _MATRIX_CACHE_MAX:
+            _MATRIX_CACHE.popitem(last=False)   # evict least-recently-used
+
+
+def _drop_matrix_cache(engagement_id: Optional[str] = None) -> None:
+    """Invalidate the retrieval matrix cache — one engagement, or all when None. Correctness
+    rests on the token in retrieve(); this is the write paths' immediate drop (and a test hook)."""
+    with _MATRIX_CACHE_LOCK:
+        if engagement_id is None:
+            _MATRIX_CACHE.clear()
+        else:
+            _MATRIX_CACHE.pop(engagement_id, None)
+
+
 def retrieve(engagement_id: str, query: str, top_k: int = 8, *,
              embed_fn: Optional[EmbedFn] = None,
              conn: Optional[sqlite3.Connection] = None) -> list[Retrieved]:
@@ -308,47 +354,69 @@ def retrieve(engagement_id: str, query: str, top_k: int = 8, *,
     embed = embed_fn or _default_embed()
 
     def _run(c: sqlite3.Connection) -> list[Retrieved]:
-        rows = c.execute(
-            "SELECT source, host, kind, text, ref, embedding FROM intel_chunks "
-            "WHERE engagement_id=?", (engagement_id,),
-        ).fetchall()
-        if not rows:
+        token = _cache_token(c, engagement_id)
+        if token[0] == 0:                     # empty index — nothing to retrieve; evict any lingering entry
+            _drop_matrix_cache(engagement_id)
             return []
-        vecs = [_from_blob(r["embedding"]) for r in rows]
-        # After an embed-model / dimension change, sync re-embeds only CHANGED chunks, so
-        # stored vectors can have mixed lengths — np.vstack would raise ValueError and break
-        # ALL retrieval until a manual full reindex. Detect it and skip gracefully. Audit L5.
-        dim0 = vecs[0].shape[0]
-        if any(v.shape[0] != dim0 for v in vecs):
-            log.warning("intel retrieve: mixed embedding dims in index (model changed?) "
-                        "— full reindex needed; skipping retrieval")
-            return []
-        matrix = np.vstack(vecs)
+        with _MATRIX_CACHE_LOCK:
+            hit = _MATRIX_CACHE.get(engagement_id)
+            if hit is not None and hit[0] == token:
+                _MATRIX_CACHE.move_to_end(engagement_id)   # LRU touch
+                matrix, meta = hit[1], hit[2]
+            else:
+                hit = None
+        if hit is not None:
+            if matrix is None:                # cached 'degraded index' sentinel — skip the O(N) rescan
+                return []
+        else:
+            rows = c.execute(
+                "SELECT source, host, kind, text, ref, embedding FROM intel_chunks "
+                "WHERE engagement_id=?", (engagement_id,),
+            ).fetchall()
+            if not rows:
+                return []
+            vecs = [_from_blob(r["embedding"]) for r in rows]
+            # After an embed-model / dimension change, sync re-embeds only CHANGED chunks, so
+            # stored vectors can have mixed lengths — np.vstack would raise ValueError and break
+            # ALL retrieval until a manual full reindex. Negative-cache the degraded state by token
+            # so repeated queries don't re-read every blob until a reindex flips the token. Audit L5.
+            dim0 = vecs[0].shape[0]
+            if any(v.shape[0] != dim0 for v in vecs):
+                log.warning("intel retrieve: mixed embedding dims in index (model changed?) "
+                            "— full reindex needed; skipping retrieval")
+                _store_matrix_cache(engagement_id, (token, None, None))
+                return []
+            matrix = np.vstack(vecs)
+            # Keep only the fields the result/boost need — NOT the embedding blob (it lives in
+            # the matrix), so the cache doesn't double-store the vectors.
+            meta = [{"source": r["source"], "host": r["host"], "kind": r["kind"],
+                     "text": r["text"], "ref": r["ref"]} for r in rows]
+            _store_matrix_cache(engagement_id, (token, matrix, meta))
         q = np.asarray(embed([query])[0], dtype=np.float32)
         if q.shape[0] != matrix.shape[1]:
             log.warning("intel retrieve: query dim %d != index dim %d — reindex needed",
                         q.shape[0], matrix.shape[1])
             return []
-        scores = matrix @ q  # cosine, since both sides are L2-normalized
+        scores = matrix @ q  # cosine (both L2-normalized); a fresh array — the cached matrix is never mutated
         # Host-aware boost: lift any chunk whose host is named verbatim in the query, keeping
         # only the MOST SPECIFIC matches — a host that is itself a substring of another matched
         # host is dropped, so naming a subdomain ("portal.example") doesn't also boost its apex
         # domain's generic chunks. Empty/short hosts are skipped.
         q_lower = (query or "").lower()
-        matched = {(r["host"] or "").strip().lower() for r in rows}
+        matched = {(m["host"] or "").strip().lower() for m in meta}
         matched = {h for h in matched if len(h) >= 4 and h in q_lower}
         maximal = {h for h in matched if not any(h != o and h in o for o in matched)}
         if maximal:
-            for i, r in enumerate(rows):
-                if (r["host"] or "").strip().lower() in maximal:
+            for i, m in enumerate(meta):
+                if (m["host"] or "").strip().lower() in maximal:
                     scores[i] += _HOST_MATCH_BOOST
-        k = min(top_k, len(rows))
+        k = min(top_k, len(meta))
         top = np.argpartition(-scores, k - 1)[:k]
         top = top[np.argsort(-scores[top])]
         return [
-            Retrieved(source=rows[i]["source"], host=rows[i]["host"] or "",
-                      kind=rows[i]["kind"] or "", text=rows[i]["text"],
-                      ref=rows[i]["ref"] or "", score=float(scores[i]))
+            Retrieved(source=meta[i]["source"], host=meta[i]["host"] or "",
+                      kind=meta[i]["kind"] or "", text=meta[i]["text"],
+                      ref=meta[i]["ref"] or "", score=float(scores[i]))
             for i in top
         ]
 
