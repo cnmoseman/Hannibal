@@ -151,7 +151,9 @@ async def dns_records(target: str) -> dict:
 
     # Socket A fallback in case DoH returned no A record.
     try:
-        ips = sorted({r[4][0] for r in socket.getaddrinfo(host, None)})
+        # AF_INET only: this is the A-record (IPv4) fallback — getaddrinfo without a family
+        # also returns AF_INET6 results, which would be appended to "A" and mislabel AAAA.
+        ips = sorted({r[4][0] for r in await asyncio.to_thread(socket.getaddrinfo, host, None, socket.AF_INET)})
         existing = {v.split("  ·")[0] for v in records.get("A", [])}
         for ip in ips:
             if ip not in existing:
@@ -301,12 +303,10 @@ async def cert_transparency(target: str) -> dict:
 
 async def asn_lookup(target: str) -> dict:
     async with http_client.async_client() as client:
-        # Resolve to IP first if domain
-        ip = target
-        try:
-            ip = socket.gethostbyname(target)
-        except Exception:
-            pass
+        # Resolve to IP first if domain. _resolve_ip normalizes scheme/port (_host_of)
+        # before resolving, so a URL target doesn't query the ASN service with raw input;
+        # fall back to the bare host when resolution fails.
+        ip = await asyncio.to_thread(_resolve_ip, target) or _host_of(target)
         raw = await _ht_get(client, f"/aslookup/?q={ip}")
     return {"raw": raw, "ip": ip}
 
@@ -571,7 +571,7 @@ async def shodan_host(target: str) -> dict:
     key = _api_key("shodan_api_key", get_config().osint.shodan_api_key_env)
     if not key:
         return {"configured": False}
-    ip = _resolve_ip(target)
+    ip = await asyncio.to_thread(_resolve_ip, target)
     if not ip:
         return {"configured": True, "error": "could not resolve target to an IP"}
     try:
@@ -612,7 +612,7 @@ async def censys_host(target: str) -> dict:
     secret = _api_key("censys_api_secret", cfg.censys_api_secret_env)
     if not (api_id and secret):
         return {"configured": False}
-    ip = _resolve_ip(target)
+    ip = await asyncio.to_thread(_resolve_ip, target)
     if not ip:
         return {"configured": True, "error": "could not resolve target to an IP"}
     try:
@@ -656,7 +656,7 @@ async def abuseipdb_host(target: str) -> dict:
     key = _api_key("abuseipdb_api_key", get_config().osint.abuseipdb_api_key_env)
     if not key:
         return {"configured": False}
-    ip = _resolve_ip(target)
+    ip = await asyncio.to_thread(_resolve_ip, target)
     if not ip:
         return {"configured": True, "error": "could not resolve target to an IP"}
     try:
@@ -2071,13 +2071,12 @@ async def run_passive(target: str, darkweb: bool = False,
     from src.osint.people import people_osint
     checks.append(("people", people_osint(target)))
 
-    # Try reverse IP if target resolves
-    try:
-        ip = socket.gethostbyname(target)
-        if ip != target:
-            checks.append(("reverse_ip", reverse_ip(ip)))
-    except Exception:
-        pass
+    # Try reverse IP if target resolves. _resolve_ip normalizes scheme/port first, so a URL
+    # target still resolves (raw gethostbyname would raise and silently skip reverse_ip); it
+    # returns "" on failure and never raises. ip == target means the target was already an IP.
+    ip = await asyncio.to_thread(_resolve_ip, target)
+    if ip and ip != target:
+        checks.append(("reverse_ip", reverse_ip(ip)))
 
     # Key-gated enrichment — only schedule when configured, so unconfigured
     # services never appear in the findings stream.

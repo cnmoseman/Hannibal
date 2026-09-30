@@ -574,7 +574,7 @@ async def people_osint(target: str, *, verify_emails: bool = False,
             sources["sec"] = f"error: {str(exc)[:60]}"
 
         # ARIN — network point-of-contact records for the org owning the IP.
-        ip = _resolve_ip(target)
+        ip = await asyncio.to_thread(_resolve_ip, target)
         if ip:
             try:
                 org_name, pocs = await _arin_pocs(client, ip)
