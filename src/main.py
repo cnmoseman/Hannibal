@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Optional
 
 from dotenv import load_dotenv
 
@@ -182,6 +183,35 @@ def _install_access_log_redaction() -> None:
     _access_log_redaction_installed = True
 
 
+# Static file types served from the SPA build root (the files Vite copies out of public/, beside
+# index.html, NOT under /assets). The catch-all that serves them is tokenless, so this is an
+# allowlist: anything else (a stray .env/.map/.py or a backup dropped beside index.html) falls
+# through to index.html rather than leaking. Excludes .json (config-shaped); PWA manifests use
+# .webmanifest.
+_ROOT_FILE_SUFFIXES = frozenset({
+    ".svg", ".png", ".ico", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
+    ".webmanifest", ".txt", ".xml", ".woff", ".woff2", ".ttf",
+})
+
+
+def _safe_dist_file(static_root: Path, full_path: str) -> Optional[Path]:
+    """Map a catch-all request path to a real file inside `static_root`, or None if it isn't a
+    servable dist-root static asset. The allowlisted-suffix check is FIRST and string-only (no
+    syscall), so a normal SPA deep-link like /engagements/123 returns None without touching the
+    filesystem. Only on a match do we resolve and require the path to stay inside static_root
+    (blocks ../ and absolute-path escapes) and be a regular file. `static_root` must already be
+    resolved, so containment is independent of the process cwd. Never raises."""
+    if not full_path or PurePosixPath(full_path).suffix.lower() not in _ROOT_FILE_SUFFIXES:
+        return None
+    try:
+        candidate = (static_root / full_path).resolve()
+    except (ValueError, OSError):          # e.g. an embedded NUL byte in the path
+        return None
+    if static_root in candidate.parents and candidate.is_file():
+        return candidate
+    return None
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Hannibal",
@@ -301,6 +331,10 @@ def create_app() -> FastAPI:
     if static_dir.exists() and assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
+        # Resolved once (loop-invariant) so the hot SPA-routing path doesn't re-stat it, and so
+        # _safe_dist_file's containment check is independent of any later cwd change.
+        static_root = static_dir.resolve()
+
         @app.get("/{full_path:path}", include_in_schema=False)
         async def serve_spa(full_path: str):
             # An unmatched /api/* GET must 404 as JSON, not fall through to index.html —
@@ -308,6 +342,20 @@ def create_app() -> FastAPI:
             # cause (a mistyped/removed endpoint).
             if full_path == "api" or full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="Not found")
+            # Serve real static files that live at the dist root or a public/ subfolder
+            # (favicon.svg, favicon-32.png, apple-touch-icon.png, robots.txt, …). Vite emits
+            # these outside /assets, so without this they'd fall through to index.html and the
+            # browser would get HTML where it expects an icon. _safe_dist_file allowlists the
+            # extension and confines the path to static_root.
+            asset = _safe_dist_file(static_root, full_path)
+            if asset is not None:
+                # Tokenless origin: serve these read-only assets with a CSP that forbids script,
+                # so a scripted .svg/.xml that ever lands in the build can't execute on our origin
+                # if navigated to directly (icon/img use is unaffected — subresources don't run
+                # SVG scripts regardless).
+                return FileResponse(str(asset), headers={
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+                })
             index = static_dir / "index.html"
             if index.exists():
                 return FileResponse(str(index))
