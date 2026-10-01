@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import socket
 
 import httpx
 
@@ -30,7 +29,6 @@ _SEC_HEADERS = {
 _DATA_SEC_HEADERS = _SEC_HEADERS
 _ARIN_HEADERS = {"Accept": "application/json"}
 _TIMEOUT = httpx.Timeout(20.0)
-_IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
 def _host_of(target: str) -> str:
@@ -176,16 +174,6 @@ async def _sec_form4_people(client: httpx.AsyncClient, cik: str, limit: int = 12
 
 
 # ── ARIN Whois REST API (network point-of-contact records) ────────────────────
-
-
-def _resolve_ip(target: str) -> str:
-    host = _host_of(target)
-    if _IPV4_RE.match(host):
-        return host
-    try:
-        return socket.gethostbyname(host)
-    except Exception:
-        return ""
 
 
 _POC_FN = {"AD": "Admin", "AB": "Abuse", "T": "Tech", "N": "NOC", "DA": "DNS Admin"}
@@ -544,9 +532,14 @@ async def verify_people_emails(people: list[dict], *, smtp_probe: bool = False,
     return {"checked": checked, "verified": upgraded}
 
 
-async def people_osint(target: str, *, verify_emails: bool = False,
+async def people_osint(target: str, *, ip: str | None = None,
+                       verify_emails: bool = False,
                        smtp_probe: bool = False) -> dict:
     """Aggregate named people tied to a domain from SEC EDGAR + ARIN. Passive.
+
+    ``ip`` lets a caller pass a pre-resolved IP (run_passive resolves the target
+    once and threads it into every check) to avoid re-resolving; when None the
+    target is resolved here for standalone use.
 
     When *verify_emails* is set, run ``verify_people_emails`` over the aggregated
     rows before returning (SEC/ARIN rows carry no ``email_status`` so they are left
@@ -574,7 +567,13 @@ async def people_osint(target: str, *, verify_emails: bool = False,
             sources["sec"] = f"error: {str(exc)[:60]}"
 
         # ARIN — network point-of-contact records for the org owning the IP.
-        ip = await asyncio.to_thread(_resolve_ip, target)
+        # Resolve here only for standalone callers; run_passive threads a
+        # pre-resolved IP in to avoid re-resolving the same target. Use the one
+        # shared bounded/off-loop resolver so this path gets the same timeout +
+        # dedicated DNS pool (no unbounded blocking on the shared executor).
+        if ip is None:
+            from src.osint.passive import _resolve_ip_async
+            ip = await _resolve_ip_async(target)
         if ip:
             try:
                 org_name, pocs = await _arin_pocs(client, ip)

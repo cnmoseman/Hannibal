@@ -15,6 +15,7 @@ import shutil
 import socket
 import tempfile
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
 from src.osint import audit_exec
 from typing import AsyncIterator
@@ -27,6 +28,54 @@ log = logging.getLogger(__name__)
 
 _HACKERTARGET = "https://api.hackertarget.com"
 _TIMEOUT = httpx.Timeout(15.0)
+
+# Blocking DNS resolution (getaddrinfo / gethostbyname) can stall for the OS
+# resolver's own timeout — often tens of seconds — and does NOT honor
+# socket.setdefaulttimeout(): name resolution is a C-library call Python can't
+# interrupt. We run every such call on a small DEDICATED thread pool, isolated
+# from asyncio's shared default (to_thread) executor so a burst of slow lookups
+# can't starve unrelated to_thread work, and bound each call with asyncio.wait_for
+# so callers get a timely fallback instead of blocking. A thread left stuck in
+# getaddrinfo drains on its own once the OS call returns; the pool bound caps how
+# many can be stuck at once.
+#
+# The timeout is deliberately generous (10s): run_passive resolves a target ONCE
+# and threads the IP into every IP-keyed check, so a too-tight cap would turn one
+# slow-but-reachable lookup into "could not resolve" across people/ARIN + shodan +
+# censys + abuseipdb for the whole run. A lookup that still fails within 10s is a
+# genuine failure — those checks need an IP and would report the same "could not
+# resolve" individually anyway, just 4–5× over. Resolve-once also lowers pool
+# pressure (1 lookup/run instead of ~5), so saturation is less likely than before.
+_DNS_WORKERS = max(1, int(os.getenv("HANNIBAL_DNS_WORKERS", "16") or 16))
+_DNS_TIMEOUT = max(1.0, float(os.getenv("HANNIBAL_DNS_TIMEOUT", "10") or 10))
+_dns_executor: ThreadPoolExecutor | None = None
+
+
+def _get_dns_executor() -> ThreadPoolExecutor:
+    """Lazily create the dedicated DNS pool on first use (so merely importing this
+    module for a helper allocates nothing). ThreadPoolExecutor spawns workers
+    on-demand and self-registers an atexit join, so no explicit shutdown is
+    needed."""
+    global _dns_executor
+    if _dns_executor is None:
+        _dns_executor = ThreadPoolExecutor(max_workers=_DNS_WORKERS, thread_name_prefix="hb-dns")
+    return _dns_executor
+
+
+async def _dns_call(func, *args, default=None, timeout: float | None = None):
+    """Run a blocking DNS call on the dedicated pool, bounded by _DNS_TIMEOUT.
+
+    Returns ``default`` on timeout or any resolver error. On timeout the worker
+    thread keeps running until the OS call returns (it cannot be interrupted) but
+    is isolated to this pool, so it can't starve the general to_thread executor."""
+    loop = asyncio.get_running_loop()
+    try:
+        return await asyncio.wait_for(
+            loop.run_in_executor(_get_dns_executor(), func, *args),
+            timeout=timeout if timeout is not None else _DNS_TIMEOUT,
+        )
+    except Exception:   # includes asyncio.TimeoutError and socket.gaierror
+        return default
 
 # DNS-over-HTTPS resolver (Cloudflare). Lets us read TXT/MX/etc. without a DNS
 # library and without touching the target — the query goes to the resolver only.
@@ -153,7 +202,8 @@ async def dns_records(target: str) -> dict:
     try:
         # AF_INET only: this is the A-record (IPv4) fallback — getaddrinfo without a family
         # also returns AF_INET6 results, which would be appended to "A" and mislabel AAAA.
-        ips = sorted({r[4][0] for r in await asyncio.to_thread(socket.getaddrinfo, host, None, socket.AF_INET)})
+        info = await _dns_call(socket.getaddrinfo, host, None, socket.AF_INET, default=[])
+        ips = sorted({r[4][0] for r in (info or [])})
         existing = {v.split("  ·")[0] for v in records.get("A", [])}
         for ip in ips:
             if ip not in existing:
@@ -306,7 +356,7 @@ async def asn_lookup(target: str) -> dict:
         # Resolve to IP first if domain. _resolve_ip normalizes scheme/port (_host_of)
         # before resolving, so a URL target doesn't query the ASN service with raw input;
         # fall back to the bare host when resolution fails.
-        ip = await asyncio.to_thread(_resolve_ip, target) or _host_of(target)
+        ip = await _resolve_ip_async(target) or _host_of(target)
         raw = await _ht_get(client, f"/aslookup/?q={ip}")
     return {"raw": raw, "ip": ip}
 
@@ -464,6 +514,17 @@ def _resolve_ip(target: str) -> str:
         return ""
 
 
+async def _resolve_ip_async(target: str, timeout: float | None = None) -> str:
+    """Off-loop ``_resolve_ip`` on the dedicated, bounded DNS pool.
+
+    Returns '' on failure or timeout (never raises). Prefer this over
+    ``asyncio.to_thread(_resolve_ip, ...)`` so a slow lookup can't stall the
+    shared default executor — see ``_dns_call``."""
+    # _dns_call returns the "" default on timeout/error and _resolve_ip always
+    # returns a str, so the result is already a plain str — no further coalescing.
+    return await _dns_call(_resolve_ip, target, default="", timeout=timeout)
+
+
 _PHONE_RE = re.compile(r"^\+?\d[\d\s().-]{5,}\d$")
 
 
@@ -565,13 +626,18 @@ async def internetdb_host(ip: str) -> dict:
     }
 
 
-async def shodan_host(target: str) -> dict:
-    """Shodan host intel: open ports, services, hostnames, known CVEs."""
+async def shodan_host(target: str, ip: str | None = None) -> dict:
+    """Shodan host intel: open ports, services, hostnames, known CVEs.
+
+    ``ip`` lets a caller pass a pre-resolved IP (e.g. run_passive resolves the
+    target once and threads it into every keyed check) to avoid re-resolving;
+    when None the target is resolved here for standalone use."""
     from src.config import get_config
     key = _api_key("shodan_api_key", get_config().osint.shodan_api_key_env)
     if not key:
         return {"configured": False}
-    ip = await asyncio.to_thread(_resolve_ip, target)
+    if ip is None:
+        ip = await _resolve_ip_async(target)
     if not ip:
         return {"configured": True, "error": "could not resolve target to an IP"}
     try:
@@ -604,15 +670,19 @@ async def shodan_host(target: str) -> dict:
     return _extract_shodan_host(data, ip)
 
 
-async def censys_host(target: str) -> dict:
-    """Censys host view: ASN, location, and observed services for the IP."""
+async def censys_host(target: str, ip: str | None = None) -> dict:
+    """Censys host view: ASN, location, and observed services for the IP.
+
+    ``ip`` lets a caller pass a pre-resolved IP to avoid re-resolving; when None
+    the target is resolved here for standalone use."""
     from src.config import get_config
     cfg = get_config().osint
     api_id = _api_key("censys_api_id", cfg.censys_api_id_env)
     secret = _api_key("censys_api_secret", cfg.censys_api_secret_env)
     if not (api_id and secret):
         return {"configured": False}
-    ip = await asyncio.to_thread(_resolve_ip, target)
+    if ip is None:
+        ip = await _resolve_ip_async(target)
     if not ip:
         return {"configured": True, "error": "could not resolve target to an IP"}
     try:
@@ -647,16 +717,19 @@ async def censys_host(target: str) -> dict:
     }
 
 
-async def abuseipdb_host(target: str) -> dict:
+async def abuseipdb_host(target: str, ip: str | None = None) -> dict:
     """AbuseIPDB reputation: abuse-confidence score, report count, ISP, usage type.
 
     Mirrors the keyed-IP check shape of shodan_host/censys_host — resolves the
-    target to an IPv4 and queries the v2 /check endpoint (90-day window)."""
+    target to an IPv4 and queries the v2 /check endpoint (90-day window). ``ip``
+    lets a caller pass a pre-resolved IP to avoid re-resolving; when None the
+    target is resolved here for standalone use."""
     from src.config import get_config
     key = _api_key("abuseipdb_api_key", get_config().osint.abuseipdb_api_key_env)
     if not key:
         return {"configured": False}
-    ip = await asyncio.to_thread(_resolve_ip, target)
+    if ip is None:
+        ip = await _resolve_ip_async(target)
     if not ip:
         return {"configured": True, "error": "could not resolve target to an IP"}
     try:
@@ -2066,15 +2139,20 @@ async def run_passive(target: str, darkweb: bool = False,
         checks.append(("msft", msftrecon(target)))
         checks.append(("otx_urls", otx_urls(target)))
 
+    # Resolve the target to an IPv4 ONCE here and thread it into every check that
+    # needs it (people/ARIN, reverse_ip, and the keyed IP-enrichment services).
+    # Previously each of those resolved the same target independently (~5× per
+    # run); _resolve_ip normalizes scheme/port via _host_of, returns "" on failure
+    # and never raises. ip == target means the target was already a bare IP.
+    ip = await _resolve_ip_async(target)
+
     # People / org OSINT (SEC EDGAR + ARIN POCs) — keyless, passive. Useful for
     # both domains and bare IPs (ARIN keys off the resolved IP).
     from src.osint.people import people_osint
-    checks.append(("people", people_osint(target)))
+    checks.append(("people", people_osint(target, ip=ip)))
 
-    # Try reverse IP if target resolves. _resolve_ip normalizes scheme/port first, so a URL
-    # target still resolves (raw gethostbyname would raise and silently skip reverse_ip); it
-    # returns "" on failure and never raises. ip == target means the target was already an IP.
-    ip = await asyncio.to_thread(_resolve_ip, target)
+    # Reverse IP — only when the target resolved to a DIFFERENT address (a bare-IP
+    # target has nothing to reverse against itself).
     if ip and ip != target:
         checks.append(("reverse_ip", reverse_ip(ip)))
 
@@ -2083,15 +2161,15 @@ async def run_passive(target: str, darkweb: bool = False,
     from src.config import get_config
     cfg = get_config().osint
     if _api_key("shodan_api_key", cfg.shodan_api_key_env):
-        checks.append(("shodan", shodan_host(target)))
+        checks.append(("shodan", shodan_host(target, ip=ip)))
     if _api_key("censys_api_id", cfg.censys_api_id_env) and _api_key("censys_api_secret", cfg.censys_api_secret_env):
-        checks.append(("censys", censys_host(target)))
+        checks.append(("censys", censys_host(target, ip=ip)))
     # app-native "Other" scan checks: run when keyed AND selected in the picker
     # (th_sources None = default/unfiltered = run, so nothing regresses).
     def _other_on(sid: str) -> bool:
         return th_sources is None or sid in th_sources
     if _api_key("abuseipdb_api_key", cfg.abuseipdb_api_key_env) and _other_on("abuseipdb"):
-        checks.append(("abuseipdb", abuseipdb_host(target)))
+        checks.append(("abuseipdb", abuseipdb_host(target, ip=ip)))
     if _looks_like_phone(target) and _api_key("numverify_api_key", cfg.numverify_api_key_env) and _other_on("numverify"):
         checks.append(("phone", phone_lookup(target)))
 
