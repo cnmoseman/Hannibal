@@ -1,7 +1,9 @@
 """Command execution endpoints with scope gating and streaming."""
 from __future__ import annotations
 
+import heapq
 import json
+import os
 import re
 import shutil
 
@@ -293,3 +295,63 @@ def scope_check(engagement_id: str, command: str):
         "blocked_targets": result.blocked_targets,
         "detected_targets": targets,
     }
+
+
+_PATHS_CAP = 500        # max entries returned to the console's path completion
+
+
+@router.get("/paths")
+def list_paths(prefix: str = ""):
+    """Read-only filesystem path completion for the console's argument completion (output
+    files, wordlists, input paths). Lists the entries of the directory named by `prefix`,
+    resolving an absolute path or one relative to the server's working directory, filtered
+    by the trailing basename fragment.
+
+    This is a listing convenience, not a new capability: every /api route sits behind the
+    same auth gate as /console-run (full command execution), so anyone who can call this can
+    already run `ls`. It only ever reads — never writes — and the result is capped."""
+    if "\x00" in prefix or len(prefix) > 4096:
+        return {"items": []}
+
+    # Split the prefix into (directory to list, basename fragment to match). A trailing
+    # separator — or an empty prefix — lists the directory itself with no fragment.
+    if prefix == "":
+        base, frag = ".", ""
+    elif prefix.endswith(("/", os.sep)):
+        base, frag = prefix, ""
+    else:
+        base, frag = os.path.dirname(prefix) or ".", os.path.basename(prefix)
+
+    def _matches():
+        # Yield a sort key (directories first, then case-insensitive name) plus the entry for
+        # each match. A generator, so heapq.nsmallest below keeps only _PATHS_CAP rows in the
+        # heap regardless of how large the directory is.
+        with os.scandir(root) as entries:
+            for entry in entries:
+                name = entry.name
+                if frag:
+                    # Case-sensitive match on purpose: host filesystem paths are case-sensitive,
+                    # so a fragment must match the real entry name (the name.lower() in the sort
+                    # key below only orders results, it does not loosen matching).
+                    if not name.startswith(frag):
+                        continue
+                elif name.startswith("."):
+                    continue   # hide dotfiles unless the fragment explicitly asks for them
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    is_dir = False
+                yield (not is_dir, name.lower(), name, is_dir)
+
+    try:
+        root = os.path.realpath(os.path.expanduser(base))
+        if not os.path.isdir(root):
+            return {"items": []}
+        # nsmallest scans the WHOLE directory and returns the globally-first _PATHS_CAP entries
+        # by (dir-first, name) order — never a filesystem-order-dependent subset — while holding
+        # only _PATHS_CAP rows, so a large directory can't blow up memory.
+        top = heapq.nsmallest(_PATHS_CAP, _matches())
+    except (OSError, ValueError):
+        return {"items": []}
+
+    return {"items": [{"name": name, "dir": is_dir} for (_a, _b, name, is_dir) in top]}

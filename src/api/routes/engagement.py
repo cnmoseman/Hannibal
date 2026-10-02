@@ -1,6 +1,7 @@
 """Engagement CRUD endpoints."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import re
@@ -8,14 +9,17 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from src.api.models import (
     CreateEngagementRequest,
     EngagementResponse,
     UpdateEngagementRequest,
 )
+from src.config import get_config
 from src.database import get_conn, IntegrityError
 from src.safeguards import phishing_gate
+from src.safeguards.audit_trail import append_audit_mirror, record_scope_add
 
 log = logging.getLogger(__name__)
 
@@ -174,6 +178,141 @@ def update_engagement(engagement_id: str, req: UpdateEngagementRequest):
         row_dict["scope_json"] = json.dumps(scope_data)
         row_dict["updated_at"] = ts
 
+    return _row_to_response(row_dict)
+
+
+def _normalize_resource(resource: str) -> str:
+    """Reduce a pasted URL / host-with-path / host:port down to the bare host the scope gate
+    actually matches, so 'https://example.com/login' or 'example.com:8080/x' becomes
+    'example.com' rather than being stored as a literal the gate can never match. A CIDR is
+    left intact (its '/' is a prefix length, not a path); a bare IP or domain is unchanged."""
+    r = resource.strip()
+    if not r:
+        return r
+    # A (non-bracketed) CIDR's '/' is a prefix length — don't mistake it for a URL path.
+    if "/" in r and "://" not in r:
+        try:
+            ipaddress.ip_network(r, strict=False)
+            return r
+        except ValueError:
+            pass
+    if "://" in r:
+        r = r.split("://", 1)[1]
+    # Strip URL userinfo (user[:pass]@) when the '@' is in the authority — before the first
+    # path separator — so 'https://user:pass@example.com/x' normalizes to 'example.com' and not
+    # an unmatchable 'user:pass@example.com' literal.
+    at = r.find("@")
+    if at != -1:
+        first_sep = len(r)
+        for sep in ("/", "?", "#"):
+            i = r.find(sep)
+            if i != -1 and i < first_sep:
+                first_sep = i
+        if at < first_sep:
+            r = r[at + 1:]
+    # Bracketed IPv6 [addr], optionally with a :port or a /prefix — handled BEFORE path
+    # stripping so a bracketed-IPv6 CIDR keeps its prefix length instead of collapsing to a
+    # single host:  [2001:db8::1]:8080 -> 2001:db8::1 ;  [2001:db8::]/64 -> 2001:db8::/64
+    if r.startswith("["):
+        end = r.find("]")
+        if end != -1:
+            host = r[1:end]
+            rest = r[end + 1:]
+            if rest.startswith("/"):
+                cidr = host + rest.split("?", 1)[0].split("#", 1)[0]
+                try:
+                    ipaddress.ip_network(cidr, strict=False)
+                    return cidr
+                except ValueError:
+                    pass
+            return host
+    for sep in ("/", "?", "#"):      # drop any path / query / fragment
+        i = r.find(sep)
+        if i != -1:
+            r = r[:i]
+    # Strip a trailing :port, but only when the host part has no other colon — so a bare IPv6
+    # literal (which is colon-bearing) is left alone.
+    if r.count(":") == 1:
+        host, _, port = r.partition(":")
+        if port.isdigit():
+            r = host
+    return r
+
+
+def _classify_resource(resource: str) -> str:
+    """Bucket a console-added resource into the scope_json array it belongs in: 'cidrs'
+    (has a /prefix and parses as a network), 'ips' (a bare IPv4/IPv6 address), else
+    'domains'. Mirrors the three arrays the scope gate reads (ScopeModel)."""
+    r = resource.strip()
+    if "/" in r:
+        try:
+            ipaddress.ip_network(r, strict=False)
+            return "cidrs"
+        except ValueError:
+            pass
+    try:
+        ipaddress.ip_address(r)
+        return "ips"
+    except ValueError:
+        return "domains"
+
+
+class AddResourceRequest(BaseModel):
+    resource: str
+
+
+@router.post("/{engagement_id}/resources", response_model=EngagementResponse)
+def add_resource(engagement_id: str, req: AddResourceRequest):
+    """Append a single resource (domain / IP / CIDR) to an engagement's scope allow-list.
+
+    Backs the console's 'add to allow-list' action: when an operator promotes an
+    out-of-scope host, the resource is classified into its scope bucket, de-duplicated,
+    validated through the phishing gate, and the addition is recorded as a 'scope_add'
+    audit event. The read-modify-write runs under BEGIN IMMEDIATE (the same lock
+    discipline as update_engagement) so a concurrent ASN scope-writer isn't clobbered."""
+    resource = _normalize_resource(req.resource or "")
+    if not resource:
+        raise HTTPException(status_code=400, detail="resource must not be empty")
+    bucket = _classify_resource(resource)
+
+    mirror = None
+    with get_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM engagements WHERE id=?", (engagement_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Engagement not found")
+        row_dict = dict(row)
+        scope_data = json.loads(row_dict["scope_json"])
+        existing = list(scope_data.get(bucket) or [])
+        # Dedupe case-insensitively: hostnames and IPv6 literals are case-insensitive, so a
+        # case/host variant of an entry already in scope must not be appended as a duplicate.
+        if resource.lower() not in {str(e).lower() for e in existing}:
+            existing.append(resource)
+            scope_data[bucket] = existing
+            phishing_errors = phishing_gate.validate_phishing(scope_data)
+            if phishing_errors:
+                raise HTTPException(status_code=400, detail="; ".join(phishing_errors))
+            ts = _now()
+            conn.execute(
+                "UPDATE engagements SET scope_json=?, updated_at=? WHERE id=?",
+                (json.dumps(scope_data), ts, engagement_id),
+            )
+            row_dict["scope_json"] = json.dumps(scope_data)
+            row_dict["updated_at"] = ts
+            # Write the audit ROW on THIS transaction (conn=conn) so it commits atomically with
+            # the scope change — a scope edit must never persist unaudited; if the insert fails
+            # the whole thing rolls back. No source_ip: HC's audit source_ip is the EXECUTION
+            # host's egress IP and a scope edit executes nothing; operator identity is in
+            # agent_name. The append-only mirror is appended AFTER commit (below).
+            operator = (get_config().operator.name or "operator").strip() or "operator"
+            mirror = record_scope_add(engagement_id, resource, bucket, agent_name=operator, conn=conn)
+
+    # Append the mirror only after the transaction has committed, so the file write stays off
+    # the DB write lock and a commit failure can't leave an orphaned mirror line.
+    if mirror is not None:
+        append_audit_mirror(mirror)
     return _row_to_response(row_dict)
 
 

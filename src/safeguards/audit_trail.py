@@ -243,6 +243,55 @@ def record_blocked(
     })
 
 
+def record_scope_add(
+    engagement_id: str,
+    resource: str,
+    bucket: str,
+    agent_name: str = "operator",
+    source_ip: Optional[str] = None,
+    *,
+    conn=None,
+) -> dict:
+    """Record that a resource was added to an engagement's scope allow-list from the console
+    (an operator promoting an out-of-scope host). Logged as its own 'scope_add' event so the
+    change lands in both the DB audit view and the append-only mirror log. The resource is an
+    allow-list entry, not a command, so it is not redacted. Returns the mirror-log record.
+
+    Pass `conn` to write the DB row on an already-open transaction, so the audit row commits
+    ATOMICALLY with the scope change it describes — a scope edit must never persist unaudited.
+    In that mode the append-only MIRROR is deliberately NOT written here: file I/O must not run
+    under the DB write lock, and the mirror must not be appended before the caller's commit (a
+    commit failure would otherwise leave an orphan mirror line with no DB row). The caller
+    appends it with append_audit_mirror() AFTER committing. With conn=None, this writes the row
+    on its own connection and appends the mirror itself."""
+    ts = _now()
+    mirror = {
+        "event": "scope_add", "engagement_id": engagement_id,
+        "agent": agent_name, "bucket": bucket, "resource": resource,
+        "source_ip": source_ip, "timestamp": ts,
+    }
+    sql = (
+        "INSERT INTO audit_log "
+        "(engagement_id, event_type, agent_name, command, target, source_ip, timestamp) "
+        "VALUES (?, 'scope_add', ?, ?, ?, ?, ?)"
+    )
+    params = (engagement_id, agent_name, f"scope += {bucket}: {resource}", resource, source_ip, ts)
+    if conn is not None:
+        conn.execute(sql, params)
+        return mirror
+    with get_conn() as c:
+        c.execute(sql, params)
+    _append_log(mirror)
+    return mirror
+
+
+def append_audit_mirror(record: dict) -> None:
+    """Append a pre-built audit record to the append-only mirror log. For a caller that wrote
+    the DB audit row on its own transaction (record_scope_add(conn=...)) and must append the
+    mirror only AFTER committing, so the file write stays outside the DB write lock."""
+    _append_log(record)
+
+
 def get_audit_log(
     engagement_id: str,
     limit: int = 200,

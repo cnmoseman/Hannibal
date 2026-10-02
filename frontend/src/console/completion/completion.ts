@@ -175,7 +175,10 @@ function quoteIfNeeded(v: string): string {
 /** Insert `item` over the target range; add a trailing space unless more typing is expected. */
 export function applyCompletion(input: string, target: CompletionTarget, item: CompletionItem): { value: string; cursor: number } {
   const v = quoteIfNeeded(item.value);
-  const open = v.endsWith("/") || v.endsWith("=");
+  // Decide "keep the token open" from the RAW value, not the quoted form: a directory value
+  // like `my dir/` quotes to `"my dir/"`, whose last char is a quote — reading that as closed
+  // would append a terminating space and defeat trailing-slash descent for paths with spaces.
+  const open = item.value.endsWith("/") || item.value.endsWith("=");
   const after = input.slice(target.end);
   const space = open || after.startsWith(" ") ? "" : " ";
   const value = input.slice(0, target.start) + v + space + after;
@@ -184,7 +187,12 @@ export function applyCompletion(input: string, target: CompletionTarget, item: C
   return { value, cursor: target.start + v.length + space.length + skip };
 }
 
-/** Async path provider (§5.2 #4): read-only lookup scoped to the project workspace. */
+/**
+ * Async path provider (§5.2 #4): a read-only directory listing from the server — HC lists the
+ * directory named by the typed prefix. It is a completion convenience, not a scoped sandbox:
+ * the same auth gate already permits running commands, so it is intentionally not confined to a
+ * workspace (and no real per-engagement workspace exists to confine it to).
+ */
 export async function completePaths(
   target: CompletionTarget,
   fetchPaths: (prefix: string) => Promise<Array<{ name: string; dir: boolean }>>,
@@ -194,5 +202,15 @@ export async function completePaths(
   if (!spec || (spec.resourceArgs && spec.resourceArgs !== "none" && !target.prefix.includes("/"))) return [];
   if (!target.prefix || /^[a-z]+:\/\//i.test(target.prefix)) return [];
   const list = await fetchPaths(target.prefix);
-  return list.map((p) => ({ value: p.name, detail: p.dir ? "directory" : "file", kind: "path" }));
+  // The server returns basenames filtered by the prefix's last segment, but applyCompletion
+  // replaces the whole token from target.start — so the completion value must be the FULL path
+  // (the prefix's directory portion + the basename), or the directory would be dropped. A
+  // directory gets a trailing "/" so applyCompletion leaves the token open for the next segment.
+  const slash = target.prefix.lastIndexOf("/");
+  const dir = slash >= 0 ? target.prefix.slice(0, slash + 1) : "";
+  return list.map((p) => ({
+    value: dir + p.name + (p.dir ? "/" : ""),
+    detail: p.dir ? "directory" : "file",
+    kind: "path",
+  }));
 }
