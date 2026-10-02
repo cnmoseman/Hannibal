@@ -59,6 +59,60 @@ def _as_list(v) -> list:
     return [v]
 
 
+# ── Name normalization (idea from leebaird/discover's name aggregator, MIT) ───
+# Only multi-letter roman numerals are treated as generational suffixes — a bare "V"
+# (or "I") is far likelier a middle initial than "John Smith V".
+_ROMAN_SUFFIX = {"II", "III", "IV"}
+_GEN_SUFFIX = {"JR", "SR"}
+_SUFFIXES = _ROMAN_SUFFIX | _GEN_SUFFIX
+
+
+def _cap_token(w: str) -> str:
+    """Case one name token: Roman-numeral / Jr-Sr suffixes conventional, else title-case
+    with Mc/O' fixups. ('Mac' is left as plain title-case — auto-casing it mangles
+    Mack/Macy/Macon, so discover used an explicit table there.)"""
+    up = w.upper().rstrip(".")
+    if up in _ROMAN_SUFFIX:
+        return up
+    if up in _GEN_SUFFIX:
+        return up.capitalize() + ("." if w.endswith(".") else "")
+    cw = w[:1].upper() + w[1:].lower()
+    cw = re.sub(r"^Mc([a-z])", lambda m: "Mc" + m.group(1).upper(), cw)
+    cw = re.sub(r"^O'([a-z])", lambda m: "O'" + m.group(1).upper(), cw)
+    return cw
+
+
+def _normalize_name(name: str) -> str:
+    """Tidy a person's name CASING for display: title-case each word (each hyphen
+    segment too, so 'Smith-Jones' keeps both caps), fix Mc/O' prefixes, keep suffixes
+    conventional. Order-preserving and safe on any source (ARIN first/last, Hunter,
+    LinkedIn); SEC names are reordered by _sec_reorder BEFORE this runs. Fixes the
+    ALL-CAPS / mixed-case names SEC filings and some ARIN records carry."""
+    name = re.sub(r"\s+", " ", (name or "").strip())
+    if not name:
+        return ""
+    return " ".join("-".join(_cap_token(seg) for seg in w.split("-")) for w in name.split())
+
+
+def _sec_reorder(name: str) -> str:
+    """SEC Form 4 <rptOwnerName> is surname-first ('Cook Timothy D' or 'Last, First').
+    Reorder to conventional first-last, moving a trailing Jr/Sr/II/III/IV suffix to
+    follow the surname. Applied only to SEC names — ARIN/Hunter/LinkedIn are first-last."""
+    name = re.sub(r"\s+", " ", (name or "").strip())
+    if not name:
+        return ""
+    if "," in name:                         # "Last, First Middle [Suffix]"
+        last_part, _, rest_part = name.partition(",")
+        last, rest = last_part.strip(), rest_part.split()
+    else:                                   # "Last First Middle [Suffix]"
+        parts = name.split()
+        if len(parts) < 2:
+            return name
+        last, rest = parts[0], parts[1:]
+    suffix = rest.pop() if rest and rest[-1].upper().rstrip(".") in _SUFFIXES else ""
+    return " ".join(rest + [last] + ([suffix] if suffix else [])).strip()
+
+
 # ── SEC EDGAR (executives / directors via Form 4 insider filings) ─────────────
 
 
@@ -145,7 +199,9 @@ async def _sec_form4_people(client: httpx.AsyncClient, cik: str, limit: int = 12
         m = re.search(r"<rptOwnerName>\s*(.*?)\s*</rptOwnerName>", xml, re.I | re.S)
         if not m:
             return None
-        name = re.sub(r"\s+", " ", m.group(1)).strip()
+        # SEC <rptOwnerName> is surname-first and often ALL-CAPS; reorder + title-case
+        # it to a conventional display name ("COOK TIMOTHY D" -> "Timothy D Cook").
+        name = _normalize_name(_sec_reorder(re.sub(r"\s+", " ", m.group(1)).strip()))
         if not name:
             return None
         tm = re.search(r"<officerTitle>\s*(.*?)\s*</officerTitle>", xml, re.I | re.S)
@@ -179,8 +235,62 @@ async def _sec_form4_people(client: httpx.AsyncClient, cik: str, limit: int = 12
 _POC_FN = {"AD": "Admin", "AB": "Abuse", "T": "Tech", "N": "NOC", "DA": "DNS Admin"}
 
 
+def _poc_handles(pocs_blob: dict) -> list[tuple[str, str]]:
+    """(handle, function-code) pairs from an ARIN pocs collection (pure)."""
+    out: list[tuple[str, str]] = []
+    for ref in _as_list((pocs_blob or {}).get("pocLinkRef")):
+        if isinstance(ref, dict) and ref.get("@handle"):
+            out.append((ref["@handle"], ref.get("@function", "")))
+    return out
+
+
+def _poc_to_person(poc: dict, fn: str) -> dict | None:
+    """One ARIN poc record -> a person row, or None for a role mailbox (abuse@/noc@
+    with no human name). Pure; names are casing-normalized. A people list is named
+    individuals, not role accounts — matches leebaird/discover, which drops
+    generic-function contacts. A named person serving as the Tech/Admin POC is kept."""
+    poc = poc or {}
+    first = _normalize_name(_v(poc.get("firstName")))
+    last = _normalize_name(_v(poc.get("lastName")))
+    name = " ".join(x for x in (first, last) if x).strip()
+    if not name:
+        return None
+    phones = [_v((p or {}).get("number")) for p in _as_list((poc.get("phones") or {}).get("phone"))]
+    emails = [_v(e) for e in _as_list((poc.get("emails") or {}).get("email"))]
+    return {
+        "name": name,
+        "title": _POC_FN.get(fn, fn),
+        "company": _v(poc.get("companyName")),
+        "phones": [p for p in phones if p][:2],
+        "emails": [e for e in emails if e][:2],
+    }
+
+
+async def _fetch_pocs(client: httpx.AsyncClient, handles: list[tuple[str, str]]) -> list[dict]:
+    """Fetch + parse up to 8 ARIN poc handles concurrently (bounded)."""
+    sem = asyncio.Semaphore(4)
+
+    async def one(h: str, fn: str):
+        async with sem:
+            try:
+                rr = await client.get(
+                    f"https://whois.arin.net/rest/poc/{h}.json",
+                    headers=_ARIN_HEADERS, timeout=_TIMEOUT,
+                )
+                if rr.status_code != 200:
+                    return None
+                poc = (rr.json() or {}).get("poc") or {}
+            except Exception:
+                return None
+        return _poc_to_person(poc, fn)
+
+    return [p for p in await asyncio.gather(*[one(h, fn) for h, fn in handles[:8]]) if p]
+
+
 async def _arin_pocs(client: httpx.AsyncClient, ip: str) -> tuple[str, list[dict]]:
-    """ARIN network POCs (name/title/company/phone/email) for an IP's org."""
+    """ARIN network POCs for the org that OWNS the IP. Note: when the target is on a
+    cloud/CDN IP this returns the HOSTING PROVIDER's org + POCs, not the target's —
+    _arin_pocs_by_domain complements it for that common case."""
     try:
         r = await client.get(
             f"https://whois.arin.net/rest/ip/{ip}.json",
@@ -209,47 +319,25 @@ async def _arin_pocs(client: httpx.AsyncClient, ip: str) -> tuple[str, list[dict
     except Exception:
         return (org_name, [])
 
-    handles: list[tuple[str, str]] = []
-    for ref in _as_list(pocs_blob.get("pocLinkRef")):
-        if isinstance(ref, dict) and ref.get("@handle"):
-            handles.append((ref["@handle"], ref.get("@function", "")))
+    return (org_name, await _fetch_pocs(client, _poc_handles(pocs_blob)))
 
-    sem = asyncio.Semaphore(4)
 
-    async def fetch(h: str, fn: str):
-        async with sem:
-            try:
-                rr = await client.get(
-                    f"https://whois.arin.net/rest/poc/{h}.json",
-                    headers=_ARIN_HEADERS, timeout=_TIMEOUT,
-                )
-                if rr.status_code != 200:
-                    return None
-                poc = (rr.json() or {}).get("poc") or {}
-            except Exception:
-                return None
-        first = _v(poc.get("firstName"))
-        last = _v(poc.get("lastName"))
-        company = _v(poc.get("companyName"))
-        name = " ".join(x for x in (first, last) if x).strip()
-        phones = [_v((p or {}).get("number")) for p in _as_list((poc.get("phones") or {}).get("phone"))]
-        phones = [p for p in phones if p][:2]
-        emails = [_v(e) for e in _as_list((poc.get("emails") or {}).get("email"))]
-        emails = [e for e in emails if e][:2]
-        # A people list is named individuals, not role mailboxes. Drop POCs with no real
-        # person name (abuse@/noc@/tech@ role accounts) — matches leebaird/discover, which
-        # filters generic-function contacts out of its names list. A named person serving
-        # as the Tech/Admin contact is still kept (they have a name).
-        if not name:
-            return None
-        return {
-            "name": name,
-            "title": _POC_FN.get(fn, fn),
-            "company": company, "phones": phones, "emails": emails,
-        }
-
-    pocs = [p for p in await asyncio.gather(*[fetch(h, fn) for h, fn in handles[:8]]) if p]
-    return (org_name, pocs)
+async def _arin_pocs_by_domain(client: httpx.AsyncClient, domain: str) -> list[dict]:
+    """ARIN POCs whose record references the domain directly (idea from leebaird/
+    discover's ARIN lookup, MIT). Complements _arin_pocs: finds the TARGET's own
+    contacts even when the target resolves to a hosting provider's IP (where the
+    IP->org path would surface only the provider's POCs)."""
+    try:
+        r = await client.get(
+            f"https://whois.arin.net/rest/pocs;domain={domain}.json",
+            headers=_ARIN_HEADERS, timeout=_TIMEOUT,
+        )
+        if r.status_code != 200:
+            return []
+        pocs_blob = (r.json() or {}).get("pocs") or {}
+    except Exception:
+        return []
+    return await _fetch_pocs(client, _poc_handles(pocs_blob))
 
 
 # ── Public entry point ────────────────────────────────────────────────────────
@@ -566,25 +654,47 @@ async def people_osint(target: str, *, ip: str | None = None,
             log.warning("SEC EDGAR lookup failed: %s", exc)
             sources["sec"] = f"error: {str(exc)[:60]}"
 
-        # ARIN — network point-of-contact records for the org owning the IP.
-        # Resolve here only for standalone callers; run_passive threads a
-        # pre-resolved IP in to avoid re-resolving the same target. Use the one
-        # shared bounded/off-loop resolver so this path gets the same timeout +
-        # dedicated DNS pool (no unbounded blocking on the shared executor).
+        # ARIN — network point-of-contact records, via two complementary paths:
+        #  (1) IP -> owning org -> POCs (a cloud/CDN IP yields the HOSTING PROVIDER's
+        #      POCs, not the target's); and
+        #  (2) POCs whose record references the domain directly — the target's own
+        #      contacts, even when it is hosted elsewhere.
+        # Results merge; the (name, source) dedupe below collapses any overlap.
+        # Resolve here only for standalone callers; run_passive threads a pre-resolved
+        # IP in to avoid re-resolving. Use the shared bounded/off-loop resolver so this
+        # path gets the same timeout + dedicated DNS pool.
         if ip is None:
             from src.osint.passive import _resolve_ip_async
             ip = await _resolve_ip_async(target)
-        if ip:
+        # The domain POC search keys on the registrable APEX (ARIN POCs tie to the
+        # registered domain / its @apex email addresses), not the full host.
+        from src.osint.active_probe import registrable_domain
+        apex = registrable_domain(_host_of(target)) or _host_of(target)
+
+        async def _ip_path() -> tuple[str, list[dict]]:
+            if not ip:
+                return "", []
             try:
-                org_name, pocs = await _arin_pocs(client, ip)
-                for p in pocs:
-                    people.append({**p, "source": "ARIN"})
-                sources["arin"] = "ok" if pocs else "no public POCs"
+                return await _arin_pocs(client, ip)
             except Exception as exc:
-                log.warning("ARIN POC lookup failed: %s", exc)
-                sources["arin"] = f"error: {str(exc)[:60]}"
-        else:
-            sources["arin"] = "target did not resolve to an IP"
+                log.warning("ARIN IP POC lookup failed: %s", exc)
+                return "", []
+
+        async def _dom_path() -> list[dict]:
+            try:
+                return await _arin_pocs_by_domain(client, apex)
+            except Exception as exc:
+                log.warning("ARIN domain POC lookup failed: %s", exc)
+                return []
+
+        # Run both ARIN paths concurrently; the (name, source) dedupe below collapses
+        # any overlap when the target is self-hosted (same org from both paths).
+        (org_name, ip_pocs), dom_pocs = await asyncio.gather(_ip_path(), _dom_path())
+        arin_pocs = ip_pocs + dom_pocs
+        for p in arin_pocs:
+            people.append({**p, "source": "ARIN"})
+        # The domain path always runs, so ARIN was always attempted regardless of IP.
+        sources["arin"] = "ok" if arin_pocs else "no public POCs"
 
     # Dedupe by (name, source); drop anonymous rows.
     seen: set[tuple[str, str]] = set()
