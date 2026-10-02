@@ -3,6 +3,44 @@ import { resolvedZone, getHourFormat } from './time';
 
 const BASE = '/api';
 
+// ── Shared request helper ─────────────────────────────────────────────────────
+// Every call below used to repeat the same fetch / !r.ok / throw / r.json() block. These
+// wrappers collapse it: request<T>() returns the parsed JSON body, requestVoid() ignores the
+// body (204 / DELETE). Pass `json` to send a JSON body (sets the content-type), `errorPrefix`
+// for the thrown message (the server's {detail} is used when present), and any other
+// RequestInit field (method / signal / headers / …) passes straight through. Streaming, SSE,
+// blob and multipart-upload calls stay bespoke — they don't fit this JSON-in/JSON-out shape.
+interface RequestOpts extends Omit<RequestInit, 'body'> {
+  json?: unknown;
+  body?: BodyInit | null;
+  errorPrefix?: string;
+}
+
+async function rawFetch(path: string, opts: RequestOpts = {}): Promise<Response> {
+  const { json, body, errorPrefix = 'Request failed', headers, ...init } = opts;
+  const h = new Headers(headers);
+  let payload: BodyInit | null = body ?? null;
+  if (json !== undefined) {
+    h.set('Content-Type', 'application/json');
+    payload = JSON.stringify(json);
+  }
+  const r = await fetch(`${BASE}${path}`, { ...init, headers: h, body: payload });
+  if (!r.ok) {
+    let detail = `${errorPrefix}: ${r.status}`;
+    try { detail = (await r.json()).detail ?? detail; } catch { /* non-JSON error body */ }
+    throw new Error(detail);
+  }
+  return r;
+}
+
+async function request<T>(path: string, opts: RequestOpts = {}): Promise<T> {
+  return (await rawFetch(path, opts)).json() as Promise<T>;
+}
+
+async function requestVoid(path: string, opts: RequestOpts = {}): Promise<void> {
+  await rawFetch(path, opts);
+}
+
 export interface AutoConfigPayload {
   credentials: { username: string; password: string }[];
   username_wordlist: string;
@@ -119,16 +157,11 @@ export function aiExtractParser(
 // The parser is in-memory, so we POST the result the panel already holds and open
 // the returned HTML as a blob (same Save-as-PDF flow as the OSINT report).
 export async function openParserReport(result: ParseResult, title: string): Promise<void> {
-  const r = await fetch(`${BASE}/parser/report`, {
+  const r = await rawFetch('/parser/report', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ result, title, theme: currentReportTheme() }),
+    json: { result, title, theme: currentReportTheme() },
+    errorPrefix: 'Report failed',
   });
-  if (!r.ok) {
-    let detail = `Report failed: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
-    throw new Error(detail);
-  }
   const html = await r.text();
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
   window.open(url, '_blank');
@@ -139,13 +172,7 @@ export async function analyzeFiles(files: File[], checkBreaches = false): Promis
   const form = new FormData();
   for (const f of files) form.append('files', f);
   form.append('check_breaches', String(checkBreaches));
-  const r = await fetch(`${BASE}/parser/analyze`, { method: 'POST', body: form });
-  if (!r.ok) {
-    let detail = `Analyze failed: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
-    throw new Error(detail);
-  }
-  return r.json();
+  return request<ParseResult>('/parser/analyze', { method: 'POST', body: form, errorPrefix: 'Analyze failed' });
 }
 
 export interface PentestToolsImportResult {
@@ -174,13 +201,7 @@ export async function parseAuto(files: File[], engagementId: string, checkBreach
   for (const f of files) form.append('files', f);
   if (engagementId) form.append('engagement_id', engagementId);
   form.append('check_breaches', String(checkBreaches));
-  const r = await fetch(`${BASE}/parser/auto`, { method: 'POST', body: form });
-  if (!r.ok) {
-    let detail = `Parse failed: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
-    throw new Error(detail);
-  }
-  return r.json();
+  return request<AutoParseResult>('/parser/auto', { method: 'POST', body: form, errorPrefix: 'Parse failed' });
 }
 
 // Import a Pentest-Tools.com export (JSON/CSV) into the engagement's OSINT findings.
@@ -188,26 +209,15 @@ export async function importPentestTools(engagementId: string, file: File): Prom
   const form = new FormData();
   form.append('file', file);
   form.append('engagement_id', engagementId);
-  const r = await fetch(`${BASE}/parser/import/pentest-tools`, { method: 'POST', body: form });
-  if (!r.ok) {
-    let detail = `Import failed: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
-    throw new Error(detail);
-  }
-  return r.json();
+  return request<PentestToolsImportResult>('/parser/import/pentest-tools', { method: 'POST', body: form, errorPrefix: 'Import failed' });
 }
 
 export async function linkParserToEngagement(engagementId: string, result: ParseResult): Promise<void> {
-  const r = await fetch(`${BASE}/parser/link`, {
+  await requestVoid('/parser/link', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ engagement_id: engagementId, result }),
+    json: { engagement_id: engagementId, result },
+    errorPrefix: 'Link failed',
   });
-  if (!r.ok) {
-    let detail = `Link failed: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
-    throw new Error(detail);
-  }
 }
 
 // Import parsed scan output into the engagement: parsed hosts + open ports seed the
@@ -233,17 +243,11 @@ export interface ImportToEngagementResult {
 export async function importParserToEngagement(
   engagementId: string, result: ParseResult, expandScopeAssets: string[] = [],
 ): Promise<ImportToEngagementResult> {
-  const r = await fetch(`${BASE}/parser/import-to-engagement`, {
+  return request<ImportToEngagementResult>('/parser/import-to-engagement', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ engagement_id: engagementId, result, expand_scope_assets: expandScopeAssets }),
+    json: { engagement_id: engagementId, result, expand_scope_assets: expandScopeAssets },
+    errorPrefix: 'Import failed',
   });
-  if (!r.ok) {
-    let detail = `Import failed: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* ignore */ }
-    throw new Error(detail);
-  }
-  return r.json();
 }
 
 export async function uploadWordlist(file: File): Promise<{ path: string; name: string; lines: number }> {
@@ -283,26 +287,21 @@ export async function generateMethodology(config: { engagement_id: string } & Re
 }
 
 export async function getMethodology(engagementId: string): Promise<MethodologyRecord> {
-  const r = await fetch(`${BASE}/auto/methodology/${encodeURIComponent(engagementId)}`);
-  if (!r.ok) return _methErr(r, 'Could not load methodology');
-  return r.json();
+  return request<MethodologyRecord>(`/auto/methodology/${encodeURIComponent(engagementId)}`, { errorPrefix: 'Could not load methodology' });
 }
 
 export async function submitMethodology(
   engagementId: string, config: Record<string, unknown>, content: string,
 ): Promise<MethodologyRecord> {
-  const r = await fetch(`${BASE}/auto/methodology/${encodeURIComponent(engagementId)}/submit`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...config, engagement_id: engagementId, content }),
+  return request<MethodologyRecord>(`/auto/methodology/${encodeURIComponent(engagementId)}/submit`, {
+    method: 'POST',
+    json: { ...config, engagement_id: engagementId, content },
+    errorPrefix: 'Review failed',
   });
-  if (!r.ok) return _methErr(r, 'Review failed');
-  return r.json();
 }
 
 export async function approveMethodology(engagementId: string): Promise<MethodologyRecord> {
-  const r = await fetch(`${BASE}/auto/methodology/${encodeURIComponent(engagementId)}/approve`, { method: 'POST' });
-  if (!r.ok) return _methErr(r, 'Approval failed');
-  return r.json();
+  return request<MethodologyRecord>(`/auto/methodology/${encodeURIComponent(engagementId)}/approve`, { method: 'POST', errorPrefix: 'Approval failed' });
 }
 
 // ─── Attack-surface score (Frogy/Orbis) ──────────────────────────────────
@@ -314,9 +313,7 @@ export interface SurfaceAsset {
 export interface AttackSurface { report_score: number; assets: SurfaceAsset[] }
 
 export async function getAttackSurface(engagementId: string): Promise<AttackSurface> {
-  const r = await fetch(`${BASE}/osint/score/${encodeURIComponent(engagementId)}`);
-  if (!r.ok) throw new Error(`Score fetch failed: ${r.status}`);
-  return r.json();
+  return request<AttackSurface>(`/osint/score/${encodeURIComponent(engagementId)}`, { errorPrefix: 'Score fetch failed' });
 }
 
 // ─── L3 autopilot ─────────────────────────────────────────────────────────
@@ -336,29 +333,24 @@ export interface AutopilotPreview {
 export async function autopilotPreview(
   engagementId: string, stepCap = 20, timeCapSecs = 1800,
 ): Promise<AutopilotPreview> {
-  const r = await fetch(`${BASE}/auto/run/preview`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ engagement_id: engagementId, step_cap: stepCap, time_cap_secs: timeCapSecs }),
+  return request<AutopilotPreview>('/auto/run/preview', {
+    method: 'POST',
+    json: { engagement_id: engagementId, step_cap: stepCap, time_cap_secs: timeCapSecs },
+    errorPrefix: 'Preview failed',
   });
-  if (!r.ok) throw new Error(`Preview failed: ${r.status}`);
-  return r.json();
 }
 
 export async function autopilotStart(
   engagementId: string, authorizationPhrase: string, stepCap = 20, timeCapSecs = 1800,
 ): Promise<{ run_id: string; status: string; target: string }> {
-  const r = await fetch(`${BASE}/auto/run/start`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return request<{ run_id: string; status: string; target: string }>('/auto/run/start', {
+    method: 'POST',
+    json: {
       engagement_id: engagementId, authorization_phrase: authorizationPhrase,
       step_cap: stepCap, time_cap_secs: timeCapSecs,
-    }),
+    },
+    errorPrefix: 'Start failed',
   });
-  if (!r.ok) {
-    const detail = await r.json().catch(() => ({}));
-    throw new Error(detail.detail || `Start failed: ${r.status}`);
-  }
-  return r.json();
 }
 
 export function autopilotReportUrl(runId: string): string {
@@ -370,23 +362,15 @@ export function autopilotReportUrl(runId: string): string {
 export async function surusRunStart(
   engagementId: string, target: string, mode: 'webapp' | 'vuln', authorizationPhrase: string,
 ): Promise<{ run_id: string; status: string; target: string; mode: string }> {
-  const r = await fetch(`${BASE}/surus/run/start`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      engagement_id: engagementId, target, mode, authorization_phrase: authorizationPhrase,
-    }),
+  return request<{ run_id: string; status: string; target: string; mode: string }>('/surus/run/start', {
+    method: 'POST',
+    json: { engagement_id: engagementId, target, mode, authorization_phrase: authorizationPhrase },
+    errorPrefix: 'Surus start failed',
   });
-  if (!r.ok) {
-    const detail = await r.json().catch(() => ({}));
-    throw new Error(detail.detail || `Surus start failed: ${r.status}`);
-  }
-  return r.json();
 }
 
 export async function fetchEngagements(): Promise<Engagement[]> {
-  const r = await fetch(`${BASE}/engagements/`);
-  if (!r.ok) throw new Error(`Failed to load engagements: ${r.status}`);
-  return r.json();
+  return request<Engagement[]>('/engagements/', { errorPrefix: 'Failed to load engagements' });
 }
 
 export async function createEngagement(payload: {
@@ -397,13 +381,7 @@ export async function createEngagement(payload: {
   engagement_type?: string;
   engagement_brief?: string;
 }): Promise<Engagement> {
-  const r = await fetch(`${BASE}/engagements/`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!r.ok) throw new Error(await _detail(r, 'Create failed'));
-  return r.json();
+  return request<Engagement>('/engagements/', { method: 'POST', json: payload, errorPrefix: 'Create failed' });
 }
 
 export async function updateEngagement(
@@ -423,13 +401,7 @@ export async function updateEngagement(
     };
   }>
 ): Promise<Engagement> {
-  const r = await fetch(`${BASE}/engagements/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!r.ok) throw new Error(await _detail(r, 'Update failed'));
-  return r.json();
+  return request<Engagement>(`/engagements/${id}`, { method: 'PATCH', json: payload, errorPrefix: 'Update failed' });
 }
 
 // Pull a FastAPI error `detail` (the phishing gate returns a human-readable 400)
@@ -446,36 +418,32 @@ async function _detail(r: Response, fallback: string): Promise<string> {
 export async function launchPhishingCampaign(
   engagementId: string, name: string, spec: Record<string, unknown> = {},
 ): Promise<PhishingCampaign> {
-  const r = await fetch(`${BASE}/phishing/${engagementId}/campaign`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, spec }),
+  return request<PhishingCampaign>(`/phishing/${engagementId}/campaign`, {
+    method: 'POST',
+    json: { name, spec },
+    errorPrefix: 'Launch failed',
   });
-  if (!r.ok) throw new Error(await _detail(r, 'Launch failed'));
-  return r.json();
 }
 
 export async function syncPhishingResults(
   engagementId: string,
 ): Promise<{ synced: number; campaigns: PhishingCampaign[] }> {
-  const r = await fetch(`${BASE}/phishing/${engagementId}/sync`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+  return request<{ synced: number; campaigns: PhishingCampaign[] }>(`/phishing/${engagementId}/sync`, {
+    method: 'POST',
+    json: {},
+    errorPrefix: 'Sync failed',
   });
-  if (!r.ok) throw new Error(await _detail(r, 'Sync failed'));
-  return r.json();
 }
 
 export async function deleteEngagement(id: string): Promise<void> {
-  const r = await fetch(`${BASE}/engagements/${id}`, { method: 'DELETE' });
-  if (!r.ok) throw new Error(`Delete failed: ${r.status}`);
+  await requestVoid(`/engagements/${id}`, { method: 'DELETE', errorPrefix: 'Delete failed' });
 }
 
 export interface PurgeItem { item: string; existed: boolean; cleared: boolean; }
 export interface PurgeResult { verified: boolean; items: PurgeItem[]; }
 
 export async function purgeEngagementData(id: string): Promise<PurgeResult> {
-  const r = await fetch(`${BASE}/engagements/${id}/purge-data`, { method: 'POST' });
-  if (!r.ok) throw new Error(`Purge failed: ${r.status}`);
-  return r.json();
+  return request<PurgeResult>(`/engagements/${id}/purge-data`, { method: 'POST', errorPrefix: 'Purge failed' });
 }
 
 
@@ -496,9 +464,7 @@ export async function fetchAuditLog(engagementId: string, opts: AuditQuery = {})
   p.set('offset', String(opts.offset ?? 0));
   if (opts.q && opts.q.trim()) p.set('q', opts.q.trim());
   if (opts.eventTypes && opts.eventTypes.length) p.set('event_types', opts.eventTypes.join(','));
-  const r = await fetch(`${BASE}/audit/${engagementId}?${p.toString()}`);
-  if (!r.ok) throw new Error(`Audit log error: ${r.status}`);
-  return r.json();
+  return request<AuditEntry[]>(`/audit/${engagementId}?${p.toString()}`, { errorPrefix: 'Audit log error' });
 }
 
 
@@ -850,16 +816,12 @@ export async function pushToDefectDojo(eid: string, opts: { promotedOnly?: boole
   return r.json();
 }
 export async function getDefectDojoSettings(): Promise<DefectDojoSettings> {
-  const r = await fetch(`${BASE}/settings/defectdojo`);
-  if (!r.ok) throw new Error(`defectdojo settings fetch failed: ${r.status}`);
-  return r.json();
+  return request<DefectDojoSettings>('/settings/defectdojo', { errorPrefix: 'defectdojo settings fetch failed' });
 }
 export async function updateDefectDojoSettings(p: Partial<DefectDojoSettings> & { api_key?: string }): Promise<DefectDojoSettings> {
-  const r = await fetch(`${BASE}/settings/defectdojo`, {
-    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p),
+  return request<DefectDojoSettings>('/settings/defectdojo', {
+    method: 'PATCH', json: p, errorPrefix: 'defectdojo settings update failed',
   });
-  if (!r.ok) throw new Error(`defectdojo settings update failed: ${r.status}`);
-  return r.json();
 }
 
 export interface FunnelStageCommand { stage: string; label: string; passive: boolean; lines: string[] }
@@ -868,11 +830,8 @@ export interface FunnelCommands { profile: string; profiles: string[]; stages: F
 // The exact command each funnel stage runs under a stealth profile — rendered by the backend
 // from the real runner flag constants, so the Codex reference can't drift from what executes.
 export async function getFunnelCommands(profile: string): Promise<FunnelCommands> {
-  const r = await fetch(`${BASE}/active-funnel/commands?profile=${encodeURIComponent(profile)}`);
-  if (!r.ok) throw new Error(`commands fetch failed: ${r.status}`);
-  return r.json();
+  return request<FunnelCommands>(`/active-funnel/commands?profile=${encodeURIComponent(profile)}`, { errorPrefix: 'commands fetch failed' });
 }
-
 export async function getFunnel(engagementId: string): Promise<FunnelState> {
   const r = await fetch(`${BASE}/active-funnel/${engagementId}`);
   if (!r.ok) throw new Error(`funnel fetch failed: ${r.status}`);
@@ -1693,8 +1652,7 @@ export async function saveOsintFinding(engagementId: string, payload: {
 }
 
 export async function deleteOsintFinding(engagementId: string, findingId: number): Promise<void> {
-  const r = await fetch(`${BASE}/osint/findings/${engagementId}/${findingId}`, { method: 'DELETE' });
-  if (!r.ok) throw new Error(`Delete finding failed: ${r.status}`);
+  await requestVoid(`/osint/findings/${engagementId}/${findingId}`, { method: 'DELETE', errorPrefix: 'Delete finding failed' });
 }
 
 // Read the current live theme colors so the generated report matches the
