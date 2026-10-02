@@ -25,32 +25,56 @@ from typing import Awaitable, Callable, Optional
 from src.osint import http_client
 
 # Ordered role rules — first match wins. (keywords, role label, priority).
+# The vendor-product and category keywords below are enriched from leebaird/discover's
+# subdomain-categories data (MIT): its Vendor / Service / Cloud / Infrastructure buckets,
+# mapped onto our purpose-based roles rather than copied as a flat category list.
 ROLE_RULES: list[tuple[tuple[str, ...], str, str]] = [
     (("dev", "develop", "development", "staging", "stage", "uat", "qa", "test",
       "testing", "sandbox", "preprod", "pre-prod", "demo", "int", "integration"),
      "non-prod environment", "high"),
     (("admin", "administrator", "portal", "manage", "manager", "console",
       "dashboard", "cpanel", "plesk", "backoffice"), "admin interface", "high"),
+    # Identity/auth, including common IAM vendor products (an exposed SSO/IdP is high-value).
+    # Vendor names are specific (pingfederate, not bare "ping") to avoid matching health-check
+    # hosts like ping/pingdom.
     (("auth", "sso", "login", "signin", "idp", "oauth", "openid", "account",
-      "accounts", "identity", "iam"), "authentication", "high"),
+      "accounts", "identity", "iam", "okta", "pingfederate", "adfs",
+      "onelogin", "forgerock", "auth0", "keycloak", "sailpoint"),
+     "authentication", "high"),
+    # Dev/ops tooling + exposed admin surfaces of common vendor products.
     (("git", "gitlab", "github", "jenkins", "jira", "confluence", "bamboo",
-      "bitbucket", "nexus", "artifactory", "sonar", "grafana", "kibana",
-      "prometheus", "vault", "harbor"), "dev/ops infrastructure", "high"),
+      "bitbucket", "nexus", "artifactory", "sonar", "sonarqube", "grafana",
+      "kibana", "prometheus", "vault", "harbor", "docker", "kafka", "splunk",
+      "elastic", "elasticsearch", "mattermost", "nessus", "netsparker",
+      "checkmarx", "atlassian", "teamcity", "rancher", "consul", "nagios",
+      "zabbix", "sentry"), "dev/ops infrastructure", "high"),
     (("api", "apis", "graphql", "gateway", "developer", "developers"),
      "api surface", "high"),
+    # Exposed database / data-store management interfaces — high-value.
+    (("db", "database", "sql", "mysql", "postgres", "postgresql", "mssql",
+      "mariadb", "mongo", "mongodb", "redis", "oracle", "cassandra", "couchdb",
+      "phpmyadmin", "adminer"), "database", "high"),
     # Cloud/object storage — an exposed bucket or backup store is high-value (idea from
     # leebaird/discover's Cloud category, MIT). Kept above generic CDN/infra.
+    # Storage-SPECIFIC keywords only — bare provider prefixes (aws/azure/gcp) front
+    # compute/networking/anything, so they'd over-match non-storage hosts.
     (("s3", "blob", "bucket", "buckets", "objectstore", "storage", "cloud",
       "dropbox", "box", "minio", "gcs", "azurestorage", "backup", "backups"),
      "cloud storage", "high"),
+    # Remote access + common VPN / remote-support appliances.
     (("vpn", "remote", "citrix", "owa", "autodiscover", "rdp", "anyconnect",
-      "globalprotect"), "remote access", "medium"),
+      "globalprotect", "sslvpn", "bomgar", "checkpoint", "barracuda", "pulse",
+      "beyondtrust", "zscaler", "activesync"), "remote access", "medium"),
+    # File-transfer / file services.
+    (("ftp", "ftps", "sftp", "files", "fileserver", "filer", "nas", "transfer",
+      "mft"), "file services", "medium"),
     (("mail", "smtp", "mx", "imap", "pop", "pop3", "webmail", "exchange",
       "email", "mailgw"), "mail", "medium"),
     # Legacy / retired hosts — often unmaintained and unpatched (discover's Legacy category).
     (("legacy", "old", "deprecated", "archive", "archived", "retired", "eol"),
      "legacy", "medium"),
-    (("ns", "dns", "ntp", "ldap", "kerberos"), "infrastructure", "low"),
+    (("ns", "dns", "ntp", "ldap", "kerberos", "gw", "dmz", "proxy", "intranet"),
+     "infrastructure", "low"),
     (("cdn", "static", "assets", "img", "images", "media", "cache",
       "cloudfront", "fastly"), "content delivery", "low"),
     (("www", "web", "web1", "web2"), "primary web", "medium"),

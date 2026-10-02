@@ -44,8 +44,10 @@ _ROLE_SIGNALS: dict[str, tuple[str, ...]] = {
     "authentication": ("auth_identity",),
     "dev/ops infrastructure": ("admin_tools", "infra_interfaces"),
     "api surface": ("api",),
+    "database": ("infra_interfaces",),          # exposed DB / data-store interface
     "cloud storage": ("infra_interfaces",),   # exposed bucket / backup store
     "remote access": ("high_value_login",),
+    "file services": ("infra_interfaces",),     # exposed FTP/SFTP/file server
     "mail": ("high_risk_vendor",),
     "content delivery": ("saas",),
     # "legacy" is a role/priority label only — no dedicated EASM signal (nothing to fake).

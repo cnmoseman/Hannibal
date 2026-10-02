@@ -396,7 +396,7 @@ _TEMPLATE = """<!doctype html>
     <h4>Priority — how the 0&ndash;100 score is built</h4>
     <p class="lead" style="margin-bottom:8px">An explainable EASM model (Frogy/Orbis-style): points are ADDED for exposure and sensitivity signals. Expand any row for its exact point-by-point breakdown.</p>
     <dl>
-      <dt>Role</dt><dd>Admin, authentication, API, staging / dev, remote access, or exposed cloud storage.</dd>
+      <dt>Role</dt><dd>Admin, authentication, API, database, file services, staging / dev, remote access, or exposed cloud storage.</dd>
       <dt>Login panel</dt><dd>A sign-in surface is present.</dd>
       <dt>Status codes</dt><dd>Telling responses — 403 forbidden, 5xx server errors.</dd>
       <dt>Banner</dt><dd>A version-disclosing <code>Server</code> banner.</dd>
