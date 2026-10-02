@@ -127,6 +127,15 @@ def test_add_resource_case_insensitive_dedup(eng):
     assert audits == 1   # the case variant added nothing, so no second audit event
 
 
+def test_add_resource_not_gated_by_phishing_state(eng, monkeypatch):
+    # Appending a plain scope resource must not be blocked by unrelated phishing-authorization
+    # state: even if the whole-scope phishing validation would fail, the add still succeeds.
+    from src.safeguards import phishing_gate
+    monkeypatch.setattr(phishing_gate, "validate_phishing", lambda *_a, **_k: ["phishing not authorized"])
+    resp = add_resource("e1", AddResourceRequest(resource="newhost.example.com"))
+    assert "newhost.example.com" in resp.scope["domains"]
+
+
 def test_add_resource_empty_is_400(eng):
     with pytest.raises(HTTPException) as e:
         add_resource("e1", AddResourceRequest(resource="   "))

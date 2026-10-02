@@ -298,6 +298,7 @@ def scope_check(engagement_id: str, command: str):
 
 
 _PATHS_CAP = 500        # max entries returned to the console's path completion
+_MAX_SCAN = 20_000      # max directory entries examined per request (bounds per-keystroke work)
 
 
 @router.get("/paths")
@@ -315,19 +316,23 @@ def list_paths(prefix: str = ""):
 
     # Split the prefix into (directory to list, basename fragment to match). A trailing
     # separator — or an empty prefix — lists the directory itself with no fragment.
-    if prefix == "":
-        base, frag = ".", ""
-    elif prefix.endswith(("/", os.sep)):
+    if prefix.endswith(("/", os.sep)):
         base, frag = prefix, ""
     else:
+        # dirname("")="" -> "." and basename("")="", so an empty prefix lists the working dir too.
         base, frag = os.path.dirname(prefix) or ".", os.path.basename(prefix)
 
     def _matches():
         # Yield a sort key (directories first, then case-insensitive name) plus the entry for
         # each match. A generator, so heapq.nsmallest below keeps only _PATHS_CAP rows in the
-        # heap regardless of how large the directory is.
+        # heap regardless of how large the directory is. The scan is bounded by _MAX_SCAN so a
+        # keystroke against a huge directory (e.g. /usr/bin or a SecLists tree) can't become
+        # unbounded O(N) work on the request thread; past that bound the listing is a best-effort
+        # subset, which is fine for completion (the operator narrows it by typing more).
         with os.scandir(root) as entries:
-            for entry in entries:
+            for scanned, entry in enumerate(entries):
+                if scanned >= _MAX_SCAN:
+                    break
                 name = entry.name
                 if frag:
                     # Case-sensitive match on purpose: host filesystem paths are case-sensitive,
@@ -347,9 +352,10 @@ def list_paths(prefix: str = ""):
         root = os.path.realpath(os.path.expanduser(base))
         if not os.path.isdir(root):
             return {"items": []}
-        # nsmallest scans the WHOLE directory and returns the globally-first _PATHS_CAP entries
-        # by (dir-first, name) order — never a filesystem-order-dependent subset — while holding
-        # only _PATHS_CAP rows, so a large directory can't blow up memory.
+        # nsmallest returns the first _PATHS_CAP entries by (dir-first, name) order while holding
+        # only _PATHS_CAP rows. For a directory up to _MAX_SCAN entries this is the globally-first
+        # set; beyond that the scan stops early (see _matches) and the result is a best-effort,
+        # filesystem-order-dependent subset — an acceptable degradation for a completion aid.
         top = heapq.nsmallest(_PATHS_CAP, _matches())
     except (OSError, ValueError):
         return {"items": []}

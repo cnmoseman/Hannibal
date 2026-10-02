@@ -291,9 +291,9 @@ def add_resource(engagement_id: str, req: AddResourceRequest):
         if resource.lower() not in {str(e).lower() for e in existing}:
             existing.append(resource)
             scope_data[bucket] = existing
-            phishing_errors = phishing_gate.validate_phishing(scope_data)
-            if phishing_errors:
-                raise HTTPException(status_code=400, detail="; ".join(phishing_errors))
+            # No phishing-gate validation here: appending a domain/IP/CIDR to the allow-list does
+            # not touch the engagement's phishing config, so re-validating the whole scope would
+            # wrongly block a benign scope add on unrelated phishing-authorization state.
             ts = _now()
             conn.execute(
                 "UPDATE engagements SET scope_json=?, updated_at=? WHERE id=?",

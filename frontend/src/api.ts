@@ -27,7 +27,12 @@ async function rawFetch(path: string, opts: RequestOpts = {}): Promise<Response>
   const r = await fetch(`${BASE}${path}`, { ...init, headers: h, body: payload });
   if (!r.ok) {
     let detail = `${errorPrefix}: ${r.status}`;
-    try { detail = (await r.json()).detail ?? detail; } catch { /* non-JSON error body */ }
+    try {
+      // Use the server's detail only when it's a non-empty string, so an empty/whitespace
+      // {detail:""} falls back to "<prefix>: <status>" rather than throwing a blank Error.
+      const body = await r.json();
+      if (typeof body?.detail === 'string' && body.detail.trim()) detail = body.detail;
+    } catch { /* non-JSON error body */ }
     throw new Error(detail);
   }
   return r;
@@ -402,16 +407,6 @@ export async function updateEngagement(
   }>
 ): Promise<Engagement> {
   return request<Engagement>(`/engagements/${id}`, { method: 'PATCH', json: payload, errorPrefix: 'Update failed' });
-}
-
-// Pull a FastAPI error `detail` (the phishing gate returns a human-readable 400)
-// so the UI can surface why a save was rejected, not just the status code.
-async function _detail(r: Response, fallback: string): Promise<string> {
-  try {
-    const body = await r.json();
-    if (body && typeof body.detail === 'string') return body.detail;
-  } catch { /* non-JSON body */ }
-  return `${fallback}: ${r.status}`;
 }
 
 // ── Phishing campaigns (authorized engagements only) ──────────────────────────
