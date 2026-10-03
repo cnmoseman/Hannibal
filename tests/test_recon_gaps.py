@@ -64,7 +64,7 @@ def test_trufflehog_caps_repo_count(monkeypatch):
         scanned.append(repo)
         return _Proc()
 
-    monkeypatch.setattr(passive.audit_exec, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(passive.web_intel.audit_exec, "create_subprocess_exec", _fake_exec)
     repos = [f"org/repo{i}" for i in range(10)]
     _run(passive._trufflehog_repos(repos, "tok"))
     assert len(scanned) == passive._TRUFFLEHOG_MAX_REPOS
@@ -81,7 +81,7 @@ def test_msftrecon_managed_tenant(monkeypatch):
         if "getuserrealm" in url:
             return _Resp(200, text=xml)
         return _Resp(200, json_data=oidc)
-    monkeypatch.setattr(passive.httpx, "AsyncClient", _fake_client(handler))
+    monkeypatch.setattr(passive.web_intel.httpx, "AsyncClient", _fake_client(handler))
 
     out = _run(passive.msftrecon("contoso.com"))
     assert out["uses_m365"] is True
@@ -93,7 +93,7 @@ def test_msftrecon_managed_tenant(monkeypatch):
 
 def test_msftrecon_not_m365(monkeypatch):
     xml = "<RealmInfo><NameSpaceType>Unknown</NameSpaceType></RealmInfo>"
-    monkeypatch.setattr(passive.httpx, "AsyncClient", _fake_client(lambda u, k: _Resp(200, text=xml)))
+    monkeypatch.setattr(passive.web_intel.httpx, "AsyncClient", _fake_client(lambda u, k: _Resp(200, text=xml)))
     out = _run(passive.msftrecon("example.com"))
     assert out["uses_m365"] is False
 
@@ -101,7 +101,7 @@ def test_msftrecon_not_m365(monkeypatch):
 def test_otx_urls(monkeypatch):
     payload = {"url_list": [{"url": "https://example.com/a"}, {"url": "https://example.com/b"},
                             {"url": "https://example.com/a"}]}  # dup collapses
-    monkeypatch.setattr(passive.httpx, "AsyncClient", _fake_client(lambda u, k: _Resp(200, json_data=payload)))
+    monkeypatch.setattr(passive.web_intel.httpx, "AsyncClient", _fake_client(lambda u, k: _Resp(200, json_data=payload)))
     out = _run(passive.otx_urls("example.com"))
     assert out["count"] == 2
     assert "https://example.com/a" in out["urls"]

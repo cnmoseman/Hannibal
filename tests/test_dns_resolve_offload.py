@@ -98,7 +98,7 @@ def _no_reresolve(monkeypatch):
 async def test_shodan_uses_passed_ip(monkeypatch, _no_reresolve):
     monkeypatch.setattr("src.osint.breach._load_creds", lambda: {"shodan_api_key": "K"})
     cap: dict = {}
-    monkeypatch.setattr(passive.httpx, "AsyncClient",
+    monkeypatch.setattr(passive.ip_intel.httpx, "AsyncClient",
                         lambda *a, **k: _Client(_Resp(200, {"ip_str": "5.5.5.5", "data": []}), cap))
 
     result = await passive.shodan_host("host.example", ip="5.5.5.5")
@@ -111,7 +111,7 @@ async def test_shodan_uses_passed_ip(monkeypatch, _no_reresolve):
 async def test_abuseipdb_uses_passed_ip(monkeypatch, _no_reresolve):
     monkeypatch.setattr("src.osint.breach._load_creds", lambda: {"abuseipdb_api_key": "K"})
     cap: dict = {}
-    monkeypatch.setattr(passive.httpx, "AsyncClient",
+    monkeypatch.setattr(passive.ip_intel.httpx, "AsyncClient",
                         lambda *a, **k: _Client(_Resp(200, {"data": {"abuseConfidenceScore": 0}}), cap))
 
     await passive.abuseipdb_host("host.example", ip="7.7.7.7")
@@ -130,7 +130,7 @@ async def test_keyed_host_self_resolves_when_ip_omitted(monkeypatch):
 
     monkeypatch.setattr(passive._common, "_resolve_ip", _resolve)
     monkeypatch.setattr("src.osint.breach._load_creds", lambda: {"shodan_api_key": "K"})
-    monkeypatch.setattr(passive.httpx, "AsyncClient",
+    monkeypatch.setattr(passive.ip_intel.httpx, "AsyncClient",
                         lambda *a, **k: _Client(_Resp(200, {"data": []}), {}))
 
     await passive.shodan_host("host.example")

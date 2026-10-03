@@ -32,7 +32,7 @@ def capture_argv(monkeypatch):
         calls.append(args)
         return _FakeProc(b"[]")
 
-    monkeypatch.setattr(passive.audit_exec, "create_subprocess_exec", fake_spawn)
+    monkeypatch.setattr(passive.subdomain_tools.audit_exec, "create_subprocess_exec", fake_spawn)
     return calls
 
 

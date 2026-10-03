@@ -57,7 +57,7 @@ async def test_abuseipdb_returns_structured_reputation(monkeypatch):
         "isp": "Evil Hosting", "domain": "evil.example", "isWhitelisted": False,
         "isTor": True, "lastReportedAt": "2026-06-20T10:00:00+00:00",
     }})
-    monkeypatch.setattr(passive.httpx, "AsyncClient", lambda *a, **k: _FakeClient(resp, captured))
+    monkeypatch.setattr(passive.ip_intel.httpx, "AsyncClient", lambda *a, **k: _FakeClient(resp, captured))
 
     result = await passive.abuseipdb_host("1.2.3.4")
 
@@ -76,7 +76,7 @@ async def test_abuseipdb_returns_structured_reputation(monkeypatch):
 @pytest.mark.asyncio
 async def test_abuseipdb_invalid_key_reports_error(monkeypatch):
     monkeypatch.setattr("src.osint.breach._load_creds", lambda: {"abuseipdb_api_key": "BAD"})
-    monkeypatch.setattr(passive.httpx, "AsyncClient",
+    monkeypatch.setattr(passive.ip_intel.httpx, "AsyncClient",
                         lambda *a, **k: _FakeClient(_FakeResp(401, {})))
 
     result = await passive.abuseipdb_host("1.2.3.4")
