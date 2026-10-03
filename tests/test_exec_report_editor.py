@@ -219,7 +219,7 @@ def client(tmp_path, monkeypatch):
     # Stub the LLM and isolate the (global) instruction file so PUT can't clobber the repo's.
     import src.llm.provider as prov
     monkeypatch.setattr(prov, "get_chat_model", lambda *a, **k: _StubModel())
-    monkeypatch.setattr(osint_mod, "_EXEC_INSTRUCTIONS_PATH", tmp_path / "instr.md")
+    monkeypatch.setattr(osint_mod.exec_editor, "_EXEC_INSTRUCTIONS_PATH", tmp_path / "instr.md")
     app = FastAPI()
     app.include_router(router)
     return TestClient(app)
