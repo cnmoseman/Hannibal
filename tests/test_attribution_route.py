@@ -31,8 +31,12 @@ def test_verify_endpoint(monkeypatch):
     async def rdap(domain):
         return {"domain": domain, "found": True, "source_server": "rdap.verisign.com",
                 "contacts": {"registrant": {"email": "dnsadmin@test.com"}}, "nameservers": []}
-    monkeypatch.setattr(A, "_default_rdap", rdap)
-    monkeypatch.setattr(A, "_default_as_owner", _noop_as)
+    # /verify drives verify_domain, which resolves _default_rdap from
+    # attribution_verify's own namespace — patch there, not on the facade.
+    # (_default_as_owner is a belt-and-suspenders guard; the /verify path passes
+    #  as_owner=None so it never actually resolves that default.)
+    monkeypatch.setattr("src.osint.attribution_verify._default_rdap", rdap)
+    monkeypatch.setattr("src.osint.attribution_verify._default_as_owner", _noop_as)
 
     r = _client().post("/api/attribution/verify",
                        json={"domain": "hello.com", "owner": "Test Inc.",
