@@ -87,7 +87,7 @@ async def test_abuseipdb_invalid_key_reports_error(monkeypatch):
 @pytest.mark.asyncio
 async def test_abuseipdb_unresolvable_target_is_graceful(monkeypatch):
     monkeypatch.setattr("src.osint.breach._load_creds", lambda: {"abuseipdb_api_key": "K"})
-    monkeypatch.setattr(passive, "_resolve_ip", lambda t: "")
+    monkeypatch.setattr(passive._common, "_resolve_ip", lambda t: "")
 
     result = await passive.abuseipdb_host("not-a-host")
 

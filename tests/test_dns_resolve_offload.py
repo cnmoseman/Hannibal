@@ -21,7 +21,7 @@ from src.osint import passive
 async def test_resolve_ip_async_times_out_without_blocking(monkeypatch):
     """A hung resolver returns '' within the timeout; the caller is not blocked
     for the full (simulated) lookup duration."""
-    monkeypatch.setattr(passive, "_resolve_ip", lambda t: time.sleep(5) or "1.2.3.4")
+    monkeypatch.setattr(passive._common, "_resolve_ip", lambda t: time.sleep(5) or "1.2.3.4")
 
     start = time.monotonic()
     result = await passive._resolve_ip_async("slow.example", timeout=0.1)
@@ -33,7 +33,7 @@ async def test_resolve_ip_async_times_out_without_blocking(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_resolve_ip_async_returns_resolved_ip(monkeypatch):
-    monkeypatch.setattr(passive, "_resolve_ip", lambda t: "9.9.9.9")
+    monkeypatch.setattr(passive._common, "_resolve_ip", lambda t: "9.9.9.9")
     assert await passive._resolve_ip_async("host.example") == "9.9.9.9"
 
 
@@ -50,7 +50,7 @@ async def test_dns_executor_is_dedicated_not_default(monkeypatch):
     """The DNS pool must be its own executor, isolated from asyncio.to_thread's
     shared default, so stuck lookups can't starve general off-loop work. It is
     created lazily on first use, not at import."""
-    monkeypatch.setattr(passive, "_resolve_ip", lambda t: "1.1.1.1")
+    monkeypatch.setattr(passive._common, "_resolve_ip", lambda t: "1.1.1.1")
     await passive._resolve_ip_async("host.example")      # triggers lazy creation
 
     loop = asyncio.get_running_loop()
@@ -91,7 +91,7 @@ def _no_reresolve(monkeypatch):
     """_resolve_ip must NOT be called when an ip is threaded in; blow up if it is."""
     def _boom(_t):
         raise AssertionError("_resolve_ip called despite a pre-resolved ip")
-    monkeypatch.setattr(passive, "_resolve_ip", _boom)
+    monkeypatch.setattr(passive._common, "_resolve_ip", _boom)
 
 
 @pytest.mark.asyncio
@@ -128,7 +128,7 @@ async def test_keyed_host_self_resolves_when_ip_omitted(monkeypatch):
         calls["n"] += 1
         return "8.8.8.8"
 
-    monkeypatch.setattr(passive, "_resolve_ip", _resolve)
+    monkeypatch.setattr(passive._common, "_resolve_ip", _resolve)
     monkeypatch.setattr("src.osint.breach._load_creds", lambda: {"shodan_api_key": "K"})
     monkeypatch.setattr(passive.httpx, "AsyncClient",
                         lambda *a, **k: _Client(_Resp(200, {"data": []}), {}))
@@ -151,7 +151,7 @@ async def test_run_passive_resolves_target_once_and_threads_ip(monkeypatch):
 
     monkeypatch.setattr(passive, "_resolve_ip_async", _fake_resolve_async)
     # Any accidental raw resolve would bypass the single-resolve contract.
-    monkeypatch.setattr(passive, "_resolve_ip",
+    monkeypatch.setattr(passive._common, "_resolve_ip",
                         lambda _t: (_ for _ in ()).throw(AssertionError("raw _resolve_ip used")))
     # All services configured so the keyed checks are scheduled.
     monkeypatch.setattr(passive, "_api_key", lambda *a, **k: "K")
