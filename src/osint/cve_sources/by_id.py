@@ -1,7 +1,7 @@
 """CVE-id-keyed multi-source resolver.
 
 The registry's ``discover_all`` answers "what CVEs apply to this product+version?" and is
-PRODUCT+VERSION keyed. The standalone grade stage (``active_funnel.stages.enrich_cve_severity``)
+PRODUCT+VERSION keyed. The standalone grade stage (``active_funnel.cve_enrich.enrich_cve_severity``)
 holds only BARE CVE ids with no product context, so it cannot call ``discover_all``. This module
 is the id-keyed sibling: given a set of CVE ids, fan out over the id-capable providers, merge
 each id's records with the same ``base.merge_records`` authority rules, overlay FIRST.org EPSS,

@@ -1,7 +1,7 @@
 """One severity vocabulary for the whole app.
 
 Before this, four+ places each had their own copy of the CVSS→band thresholds and the
-Critical…Info ladder (report_full._cve_severity/_SEV_RANK, active_funnel.stages._severity_bucket,
+Critical…Info ladder (report_full._cve_severity/_SEV_RANK, active_funnel.cve_enrich._severity_bucket,
 dorks.normalize_severity, …). The unified findings store and both reports need ONE normalization
 point so counts/rollups line up across sources. This is it — pure, no I/O.
 """
