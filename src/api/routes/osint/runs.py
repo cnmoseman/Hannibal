@@ -5,7 +5,7 @@ import json
 import logging
 from typing import Optional
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -14,6 +14,7 @@ from src.osint.runner import run_osint
 from src.osint.breach import search_dehashed, search_hibp, MANUAL_LINKS
 from src.api.routes.report_common import _now
 from src.api.routes.report_full import _aggregate_findings
+from ._common import _SSE_HEADERS, _sse
 from ._router import router
 
 log = logging.getLogger(__name__)
@@ -79,15 +80,16 @@ async def run_osint_endpoint(body: RunRequest):
                                      darkweb=body.darkweb, th_sources=body.th_sources,
                                      ai_recon=body.ai_recon, use_serpapi=body.use_serpapi,
                                      company_name=body.company_name, amass=body.amass):
-            if event.get("type") == "done":
+            etype = event.get("type")
+            if etype == "done":
                 event = {**event, "run_id": run_id}   # client needs it for the breach-check step
-            yield f"data: {json.dumps(event)}\n\n"
+            yield _sse(event)
 
-            if event["type"] == "finding":
+            if etype == "finding":
                 all_findings.append(event)
-            elif event["type"] == "next_steps":
+            elif etype == "next_steps":
                 next_steps = event.get("steps", [])
-            elif event["type"] == "done":
+            elif etype == "done":
                 with get_conn() as conn:
                     conn.execute(
                         "UPDATE osint_runs SET status=?, findings_json=?, next_steps_json=?, finished_at=? WHERE id=?",
@@ -116,7 +118,7 @@ async def run_osint_endpoint(body: RunRequest):
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=_SSE_HEADERS,
     )
 
 
@@ -246,11 +248,16 @@ async def breach_lookup(body: BreachRequest):
 
 
 @router.delete("/run/{run_id}")
-async def osint_delete_run(run_id: int):
+async def osint_delete_run(run_id: int, engagement_id: str = Query(...)):
     """Delete a scan run (and therefore its report) from the engagement history.
-    Removes the scan's findings so a fresh scan starts clean."""
+    Removes the scan's findings so a fresh scan starts clean. Scoped to the owning
+    engagement so a wrong/guessed run_id can't destroy another engagement's scan
+    (mirrors the delete-finding guard)."""
     with get_conn() as conn:
-        cur = conn.execute("DELETE FROM osint_runs WHERE id=?", (run_id,))
+        cur = conn.execute(
+            "DELETE FROM osint_runs WHERE id=? AND engagement_id=?",
+            (run_id, engagement_id),
+        )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Scan not found")
     return {"deleted": run_id}

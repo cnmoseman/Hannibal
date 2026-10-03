@@ -156,7 +156,7 @@ async def run_dorks_endpoint(body: DorkRunRequest):
         import asyncio
         from src.osint.dork_ai_runner import run_dorks_ai, DorkAIError
         try:
-            return await asyncio.get_event_loop().run_in_executor(
+            return await asyncio.get_running_loop().run_in_executor(
                 None, lambda: run_dorks_ai(body.target.strip(), body.categories, only))
         except DorkAIError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -183,7 +183,7 @@ async def verify_dorks_endpoint(body: DorkVerifyRequest):
     if not body.target.strip():
         raise HTTPException(status_code=400, detail="target is required")
     try:
-        return await asyncio.get_event_loop().run_in_executor(
+        return await asyncio.get_running_loop().run_in_executor(
             None, lambda: verify_dorks(body.target.strip(), body.runs, body.active))
     except DorkVerifyError as exc:
         raise HTTPException(status_code=400, detail=str(exc))

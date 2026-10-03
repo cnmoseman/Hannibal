@@ -1884,8 +1884,8 @@ export async function fetchSurusStatus(engagementId: string): Promise<{ has_run:
   return r.json();
 }
 
-export async function deleteOsintRun(runId: number): Promise<void> {
-  const r = await fetch(`${BASE}/osint/run/${runId}`, { method: 'DELETE' });
+export async function deleteOsintRun(runId: number, engagementId: string): Promise<void> {
+  const r = await fetch(`${BASE}/osint/run/${runId}?engagement_id=${encodeURIComponent(engagementId)}`, { method: 'DELETE' });
   if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail ?? `Delete failed: ${r.status}`); }
 }
 

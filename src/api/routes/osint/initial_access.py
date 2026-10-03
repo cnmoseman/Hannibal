@@ -14,7 +14,7 @@ from src.database import get_conn
 from src.osint import screenshots as screenshot_svc
 from src.api.routes.report_common import _now
 from src.api.routes.report_full import _aggregate_findings
-from ._common import _SSE_HEADERS
+from ._common import _SSE_HEADERS, _sse
 from ._router import router
 
 log = logging.getLogger(__name__)
@@ -25,10 +25,6 @@ class InitialAccessRequest(BaseModel):
 
 
 _IPV4_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")   # keep raw IPs out of the subdomain list
-
-
-def _sse(d: dict) -> str:
-    return f"data: {json.dumps(d)}\n\n"
 
 
 async def _ia_rank_stream(engagement_id: str, agg: dict, intel: dict, apex: str):
@@ -115,7 +111,7 @@ async def osint_initial_access_import(file: UploadFile = File(...), engagement_i
 
     async def event_stream():
         yield _sse({"type": "phase", "phase": "extracting"})
-        intel = await asyncio.get_event_loop().run_in_executor(
+        intel = await asyncio.get_running_loop().run_in_executor(
             None, screenshot_svc.ingest_gowitness_zip, engagement_id, data)
         # Fold any in-scope host the capture looked at (url + redirect final_url) into the
         # engagement's subdomain list if it isn't already known.

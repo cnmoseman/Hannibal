@@ -73,7 +73,8 @@ export function ReportPanel({ engagement }: Props) {
   }, [engagement?.id]);
 
   async function removeRun(id: number) {
-    try { await deleteOsintRun(id); setHistory(prev => prev.filter(r => r.id !== id)); toast.success('Scan deleted'); }
+    if (!engagement) return;
+    try { await deleteOsintRun(id, engagement.id); setHistory(prev => prev.filter(r => r.id !== id)); toast.success('Scan deleted'); }
     catch (e) { toast.error(`Delete failed: ${e instanceof Error ? e.message : String(e)}`); }
   }
 

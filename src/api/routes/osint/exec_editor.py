@@ -19,7 +19,7 @@ from src.osint.report_overrides import (load_overrides, load_history, save_overr
                                         reset_overrides, clean_overrides)
 from src.api.routes.report_common import _norm_url
 from src.api.routes.exec_report import _build_exec_report_html, _collect_dork_items
-from ._common import _SSE_HEADERS
+from ._common import _SSE_HEADERS, _sse
 from ._router import router
 
 log = logging.getLogger(__name__)
@@ -202,15 +202,33 @@ def _exec_chat_system(instructions: str, current: dict, surface: dict) -> str:
 
 
 def _parse_chat_json(content: str) -> Optional[dict]:
+    """Return the LAST top-level JSON object in `content`, or None.
+
+    Models write prose (and sometimes a markdown ```json fence or an illustrative
+    example object) and then the real patch LAST, so the final top-level object is
+    the answer. Scanning each '{' with the raw decoder and skipping past a decoded
+    object's span means: nested objects are kept whole, a decoy example earlier in
+    the prose is superseded by the real patch, and a code fence / trailing commentary
+    around the object is tolerated — none of which the old first-'{'..last-'}' span
+    handled. (Unknown keys are whitelisted away later by clean_overrides, so even a
+    stray example object can't corrupt the saved overrides.)"""
     content = (content or "").strip()
-    s, e = content.find("{"), content.rfind("}")
-    if s == -1 or e == -1 or e < s:
-        return None
-    try:
-        data = json.loads(content[s:e + 1])
-    except json.JSONDecodeError:
-        return None
-    return data if isinstance(data, dict) else None
+    decoder = json.JSONDecoder()
+    last: Optional[dict] = None
+    i, n = 0, len(content)
+    while i < n:
+        if content[i] != "{":
+            i += 1
+            continue
+        try:
+            data, end = decoder.raw_decode(content, i)   # idx form: no substring copy
+        except json.JSONDecodeError:
+            i += 1
+            continue
+        if isinstance(data, dict):
+            last = data
+        i = end                                          # skip past this object's span
+    return last
 
 
 _PATCH_SENTINEL = "===PATCH==="
@@ -354,19 +372,19 @@ async def exec_report_chat(req: ExecChatRequest):
                 if reply_portion.lstrip().startswith("{"):
                     continue             # looks like raw JSON — buffer, parse at the end
                 if len(reply_portion) > reply_sent:
-                    yield f"data: {json.dumps({'type': 'reply', 'delta': reply_portion[reply_sent:]})}\n\n"
+                    yield _sse({'type': 'reply', 'delta': reply_portion[reply_sent:]})
                     reply_sent = len(reply_portion)
         except Exception as exc:
             log.exception("exec-report chat LLM error")
-            yield f"data: {json.dumps({'type': 'error', 'error': f'LLM error: {exc}'[:200]})}\n\n"
+            yield _sse({'type': 'error', 'error': f'LLM error: {exc}'[:200]})
             return
 
         reply, patch = _split_reply_patch(full)
         if patch is None:                    # no usable JSON — show the text, change nothing
-            yield f"data: {json.dumps({'type': 'done', 'reply': reply[:2000] or '(no response)', 'need': True, 'changed': False, 'overrides': current})}\n\n"
+            yield _sse({'type': 'done', 'reply': reply[:2000] or '(no response)', 'need': True, 'changed': False, 'overrides': current})
             return
         if bool(patch.get("need", False)):
-            yield f"data: {json.dumps({'type': 'done', 'reply': reply or 'Could you give me a bit more detail?', 'need': True, 'changed': False, 'overrides': current})}\n\n"
+            yield _sse({'type': 'done', 'reply': reply or 'Could you give me a bit more detail?', 'need': True, 'changed': False, 'overrides': current})
             return
 
         merged = _merge_override_patch(current, patch)
@@ -376,7 +394,7 @@ async def exec_report_chat(req: ExecChatRequest):
             {"role": "assistant", "content": reply or "Done."},
         ]
         saved = save_overrides(req.engagement_id, new_ov, history=history2)
-        yield f"data: {json.dumps({'type': 'done', 'reply': reply or 'Done.', 'need': False, 'changed': True, 'overrides': saved})}\n\n"
+        yield _sse({'type': 'done', 'reply': reply or 'Done.', 'need': False, 'changed': True, 'overrides': saved})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_SSE_HEADERS)
 
