@@ -55,7 +55,7 @@ def test_candidates_derive_from_domain():
 
 @pytest.mark.asyncio
 async def test_s3scanner_not_installed_is_noop(monkeypatch):
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: None)
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: None)
 
     result = await passive.s3scanner_scan("acme.com")
 
@@ -67,7 +67,7 @@ async def test_s3scanner_not_installed_is_noop(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_s3scanner_parses_open_buckets(monkeypatch):
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: "/usr/bin/s3scanner")
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: "/usr/bin/s3scanner")
     out = "\n".join([
         _bucket_line("acme", exists=0),                       # does not exist → dropped
         _bucket_line("acme-assets", perm_all_users_read=1),   # public read
@@ -109,7 +109,7 @@ async def test_s3scanner_parses_open_buckets(monkeypatch):
 async def test_s3scanner_merges_multiple_providers(monkeypatch):
     """Each provider is swept in its own pass; results merge and are tagged with
     the provider they came from (AWS bucket + GCP bucket both surface)."""
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: "/usr/bin/s3scanner")
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: "/usr/bin/s3scanner")
     per_provider = {
         "aws": _bucket_line("acme-assets", perm_all_users_read=1).encode(),
         "gcp": _bucket_line("acme-data", region="", perm_all_users_read=1).encode(),
@@ -130,7 +130,7 @@ async def test_s3scanner_merges_multiple_providers(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_s3scanner_timeout_is_graceful(monkeypatch):
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: "/usr/bin/s3scanner")
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: "/usr/bin/s3scanner")
 
     async def _boom(coro=None, *a, **k):
         if hasattr(coro, "close"):      # tidy up the un-awaited communicate() coroutine

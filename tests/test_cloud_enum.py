@@ -62,7 +62,7 @@ def test_cloud_enum_parse_maps_public_and_protected():
 
 @pytest.mark.asyncio
 async def test_cloud_enum_not_installed_is_noop(monkeypatch):
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: None)
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: None)
 
     result = await passive.cloud_enum_scan("acme.com")
 
@@ -73,7 +73,7 @@ async def test_cloud_enum_not_installed_is_noop(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cloud_enum_scan_reads_logfile(monkeypatch):
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: "/usr/bin/cloud_enum")
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: "/usr/bin/cloud_enum")
     canned = "\n".join([
         "#### header ####",
         json.dumps({"platform": "azure", "msg": "OPEN Azure Blob",
@@ -102,7 +102,7 @@ async def test_cloud_enum_scan_reads_logfile(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cloud_enum_timeout_is_graceful(monkeypatch):
-    monkeypatch.setattr(passive.shutil, "which", lambda _b: "/usr/bin/cloud_enum")
+    monkeypatch.setattr(passive.cloud_enum.shutil, "which", lambda _b: "/usr/bin/cloud_enum")
 
     async def _boom(coro=None, *a, **k):
         if hasattr(coro, "close"):

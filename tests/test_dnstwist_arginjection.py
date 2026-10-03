@@ -25,7 +25,7 @@ class _FakeProc:
 @pytest.fixture
 def capture_argv(monkeypatch):
     """Pretend dnstwist is installed; capture the argv it would be spawned with."""
-    monkeypatch.setattr(passive.shutil, "which", lambda name: "/usr/bin/dnstwist")
+    monkeypatch.setattr(passive.subdomain_tools.shutil, "which", lambda name: "/usr/bin/dnstwist")
     calls: list[tuple] = []
 
     async def fake_spawn(*args, **kwargs):

@@ -46,13 +46,13 @@ def test_github_osint_needs_token():
 
 def test_trufflehog_skips_when_binary_absent(monkeypatch):
     # No trufflehog on PATH → best-effort no-op, never raises.
-    monkeypatch.setattr(passive.shutil, "which", lambda name: None)
+    monkeypatch.setattr(passive.web_intel.shutil, "which", lambda name: None)
     assert _run(passive._trufflehog_repos(["org/a", "org/b"], "tok")) == []
 
 
 def test_trufflehog_caps_repo_count(monkeypatch):
     # More candidate repos than the cap → only _TRUFFLEHOG_MAX_REPOS are scanned.
-    monkeypatch.setattr(passive.shutil, "which", lambda name: "/usr/bin/trufflehog")
+    monkeypatch.setattr(passive.web_intel.shutil, "which", lambda name: "/usr/bin/trufflehog")
     scanned: list[str] = []
 
     class _Proc:
