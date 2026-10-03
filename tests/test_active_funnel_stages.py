@@ -578,7 +578,7 @@ def test_as_completed_bounds_in_flight_and_yields_all():
 def test_run_visual_chunks_the_gowitness_invocation(monkeypatch):
     # A huge cohort must not hinge on one gowitness process — it's chunked, and results stream.
     from src.osint.active_funnel import stages
-    monkeypatch.setattr(stages, "_VISUAL_CHUNK", 2)
+    monkeypatch.setattr("src.osint.active_funnel.web_stages._VISUAL_CHUNK", 2)
     f = Funnel("e")
     f.seed(["a.com", "b.com", "c.com", "d.com", "e.com"], [])
     for n in f.nodes.values():
@@ -1275,7 +1275,7 @@ def test_probed_node_missing_headers_triggers_capture(monkeypatch):
         return {"_capture_status": 200, "resp_headers": {"server": "nginx"},
                 "security": {"grade": "D"}, "waf": "cloudflare"}
 
-    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+    monkeypatch.setattr("src.osint.active_funnel.web_stages._capture_headers", fake_capture)
 
     f = Funnel("e")
     n = _ready_probed_node(f, "web.acme.com", title="Home")
@@ -1298,7 +1298,7 @@ def test_transient_capture_failure_stays_retryable(monkeypatch):
     async def fake_capture(node):
         return {}                                    # timeout/refused → reached nothing
 
-    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+    monkeypatch.setattr("src.osint.active_funnel.web_stages._capture_headers", fake_capture)
     f = Funnel("e")
     n = _ready_probed_node(f, "web.acme.com", title="Home")
 
@@ -1318,7 +1318,7 @@ def test_probed_node_with_headers_skips_capture(monkeypatch):
         called["n"] += 1
         return {}
 
-    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+    monkeypatch.setattr("src.osint.active_funnel.web_stages._capture_headers", fake_capture)
 
     f = Funnel("e")
     n = _ready_probed_node(f, "web.acme.com", resp_headers={"server": "apache"})
@@ -1363,7 +1363,7 @@ def test_fallback_capture_feeds_governor_on_pushback(monkeypatch):
     async def fake_capture(node):
         return {"_capture_status": 403, "resp_headers": {"server": "waf"}}
 
-    monkeypatch.setattr(stages, "_capture_headers", fake_capture)
+    monkeypatch.setattr("src.osint.active_funnel.web_stages._capture_headers", fake_capture)
     f = Funnel("e")
     n = _ready_probed_node(f, "web.acme.com", title="Home")
 
