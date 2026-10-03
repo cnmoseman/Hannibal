@@ -43,6 +43,9 @@ _DNS_TIMEOUT = max(1.0, float(os.getenv("HANNIBAL_DNS_TIMEOUT", "10") or 10))
 _dns_executor: ThreadPoolExecutor | None = None
 
 
+_IPV4_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+
+
 def _host_of(target: str) -> str:
     """Reduce a URL/host/target to a bare hostname."""
     return target.split("//")[-1].split("/")[0].split(":")[0].strip().lower()

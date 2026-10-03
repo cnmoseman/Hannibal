@@ -59,7 +59,7 @@ def test_amass_reads_db_after_enum(tmp_path):
     with patch("shutil.which", return_value="/usr/bin/amass"), \
          patch("os.path.isfile", side_effect=_no_amass_lib), \
          patch("asyncio.create_subprocess_exec", return_value=proc), \
-         patch("src.osint.passive._AMASS_DB", db_path):
+         patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         r = asyncio.run(amass_scan("example.com"))
     assert r["installed"] is True
     assert r["count"] == 3
@@ -75,7 +75,7 @@ def test_amass_filters_out_of_scope(tmp_path):
     with patch("shutil.which", return_value="/usr/bin/amass"), \
          patch("os.path.isfile", side_effect=_no_amass_lib), \
          patch("asyncio.create_subprocess_exec", return_value=proc), \
-         patch("src.osint.passive._AMASS_DB", db_path):
+         patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         r = asyncio.run(amass_scan("example.com"))
     assert r["count"] == 1
     assert r["subdomains"][0]["host"] == "www.example.com"
@@ -89,7 +89,7 @@ def test_amass_dedupes(tmp_path):
     with patch("shutil.which", return_value="/usr/bin/amass"), \
          patch("os.path.isfile", side_effect=_no_amass_lib), \
          patch("asyncio.create_subprocess_exec", return_value=proc), \
-         patch("src.osint.passive._AMASS_DB", db_path):
+         patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         r = asyncio.run(amass_scan("example.com"))
     assert r["count"] == 1
 
@@ -101,7 +101,7 @@ def test_amass_nonzero_exit_still_reads_db(tmp_path):
     with patch("shutil.which", return_value="/usr/bin/amass"), \
          patch("os.path.isfile", side_effect=_no_amass_lib), \
          patch("asyncio.create_subprocess_exec", return_value=proc), \
-         patch("src.osint.passive._AMASS_DB", db_path):
+         patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         r = asyncio.run(amass_scan("example.com"))
     assert r["installed"] is True
     assert r["count"] == 1
@@ -126,13 +126,13 @@ def test_amass_times_out_kills_group_and_reads_partial(tmp_path, monkeypatch):
     proc.returncode = None
     proc.pid = 4242
     killed = {}
-    monkeypatch.setattr("src.osint.passive._AMASS_TIMEOUT", 0.05)
-    monkeypatch.setattr("src.osint.passive._kill_process_group",
+    monkeypatch.setattr("src.osint.passive.subdomain_tools._AMASS_TIMEOUT", 0.05)
+    monkeypatch.setattr("src.osint.passive.subdomain_tools._kill_process_group",
                         lambda p: killed.setdefault("hit", True))
     with patch("shutil.which", return_value="/usr/bin/amass"), \
          patch("os.path.isfile", side_effect=_no_amass_lib), \
          patch("asyncio.create_subprocess_exec", return_value=proc), \
-         patch("src.osint.passive._AMASS_DB", db_path):
+         patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         r = asyncio.run(amass_scan("example.com"))
     assert r["timed_out"] is True
     assert killed.get("hit") is True                       # process group was killed
@@ -162,14 +162,14 @@ def test_amass_uses_real_binary_path(tmp_path):
         return proc
     with patch("os.path.isfile", return_value=True), \
          patch("asyncio.create_subprocess_exec", side_effect=_capture), \
-         patch("src.osint.passive._AMASS_DB", db_path):
+         patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         asyncio.run(amass_scan("example.com"))
     assert calls[0][0] == "/usr/lib/amass/amass"
 
 
 def test_read_amass_db_missing_file():
     """Returns empty list when the DB doesn't exist."""
-    with patch("src.osint.passive._AMASS_DB", "/nonexistent/asset.db"):
+    with patch("src.osint.passive.subdomain_tools._AMASS_DB", "/nonexistent/asset.db"):
         assert _read_amass_db("example.com") == []
 
 
@@ -179,7 +179,7 @@ def test_read_amass_db_direct(tmp_path):
         "a.example.com", "b.example.com", "example.com",
         "other.net", "sub.other.net",
     ])
-    with patch("src.osint.passive._AMASS_DB", db_path):
+    with patch("src.osint.passive.subdomain_tools._AMASS_DB", db_path):
         subs = _read_amass_db("example.com")
     hosts = {s["host"] for s in subs}
     assert hosts == {"a.example.com", "b.example.com", "example.com"}
