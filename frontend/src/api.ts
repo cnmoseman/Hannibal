@@ -1863,8 +1863,11 @@ export async function fetchOsintHistory(engagementId: string): Promise<OsintRun[
 }
 
 // Open the report for a single scan run (just that scan's findings) in a new tab.
-export function openOsintRunReport(runId: number): void {
+// engagementId scopes the lookup server-side so a run can only be opened from its
+// owning engagement (mirrors deleteOsintRun).
+export function openOsintRunReport(runId: number, engagementId: string): void {
   const params = new URLSearchParams(currentReportTheme());
+  params.set('engagement_id', engagementId);
   window.open(`${BASE}/osint/report/run/${runId}?${params.toString()}`, '_blank');
 }
 

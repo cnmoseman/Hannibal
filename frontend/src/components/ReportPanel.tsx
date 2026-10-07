@@ -248,7 +248,7 @@ export function ReportPanel({ engagement }: Props) {
                       <span style={{ textTransform:'uppercase' }}>{r.mode}</span> · {r.status} · {formatTs(r.started_at)}
                     </div>
                   </div>
-                  <Button variant="secondary" size="sm" style={{ fontSize:'var(--text-xs)', flexShrink:0 }} onClick={() => openOsintRunReport(r.id)}>Open</Button>
+                  <Button variant="secondary" size="sm" style={{ fontSize:'var(--text-xs)', flexShrink:0 }} onClick={() => openOsintRunReport(r.id, engagement.id)}>Open</Button>
                   <IconButton title="Delete this scan + report" onClick={() => removeRun(r.id)} color="var(--red)">✕</IconButton>
                 </div>
               ))}

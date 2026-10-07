@@ -135,7 +135,8 @@ async def osint_breach_check(body: BreachCheckRequest):
 
     if body.run_id:
         with get_conn() as conn:
-            row = conn.execute("SELECT findings_json FROM osint_runs WHERE id=?", (body.run_id,)).fetchone()
+            row = conn.execute("SELECT findings_json FROM osint_runs WHERE id=? AND engagement_id=?",
+                               (body.run_id, body.engagement_id)).fetchone()
             if row:
                 try:
                     fs = json.loads(row["findings_json"] or "[]")
@@ -144,8 +145,8 @@ async def osint_breach_check(body: BreachCheckRequest):
                 fs = [f for f in fs if not (isinstance(f, dict) and f.get("check") == "breach_creds")]
                 fs.append({"type": "finding", "source": "passive", "check": "breach_creds",
                            "status": "ok", "data": data})
-                conn.execute("UPDATE osint_runs SET findings_json=? WHERE id=?",
-                             (json.dumps(fs), body.run_id))
+                conn.execute("UPDATE osint_runs SET findings_json=? WHERE id=? AND engagement_id=?",
+                             (json.dumps(fs), body.run_id, body.engagement_id))
     return data
 
 

@@ -190,3 +190,35 @@ def test_report_bundle_endpoint_404(tmp_path):
     app.include_router(router)
     r = TestClient(app).get("/api/osint/report/bundle/nope")
     assert r.status_code == 404
+
+
+def test_run_report_is_engagement_scoped(monkeypatch, tmp_path):
+    """GET /osint/report/run/{id} must be scoped to the owning engagement — a run_id
+    from another engagement returns 404 (not that engagement's report), and the
+    engagement_id scope param is required. Mirrors the delete-run IDOR guard."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from src.api.routes.osint import router
+
+    db.init_db(str(tmp_path / "scope.db"))
+    monkeypatch.setattr(ss, "SHOT_ROOT", tmp_path)
+    with db.get_conn() as c:
+        for eid in ("e1", "e2"):
+            c.execute("INSERT INTO engagements (id,name,scope_json,status,created_at,updated_at) "
+                      "VALUES (?,?,'{}','active','now','now')", (eid, eid.upper()))
+        cur = c.execute(
+            "INSERT INTO osint_runs (engagement_id,target,mode,status,findings_json,started_at,finished_at) "
+            "VALUES ('e1','ex.com','passive','complete','[]','now','now')")
+        run_id = cur.lastrowid
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    # Wrong engagement → 404 (can't open e1's scan by guessing its id under e2).
+    assert client.get(f"/api/osint/report/run/{run_id}?engagement_id=e2").status_code == 404
+    # Missing the scope param → 422 (now required).
+    assert client.get(f"/api/osint/report/run/{run_id}").status_code == 422
+    # Correct engagement → 200 HTML.
+    ok = client.get(f"/api/osint/report/run/{run_id}?engagement_id=e1")
+    assert ok.status_code == 200 and ok.headers["content-type"].startswith("text/html")

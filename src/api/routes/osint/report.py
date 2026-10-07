@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import HTTPException, Request, Response
+from fastapi import HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from src.database import get_conn
@@ -171,20 +171,26 @@ async def osint_report_bundle(engagement_id: str, request: Request):
 
 
 @router.get("/report/run/{run_id}")
-async def osint_run_report(run_id: int, request: Request):
+async def osint_run_report(run_id: int, request: Request, engagement_id: str = Query(...)):
     """Render a styled HTML OSINT report for a SINGLE scan run — only that scan's
-    findings (the per-scan history entries open via this)."""
+    findings (the per-scan history entries open via this). Scoped to the owning
+    engagement so a wrong/guessed run_id can't surface another engagement's scan
+    (mirrors the delete-run / delete-finding guard)."""
     params = dict(request.query_params)
+    params.pop("engagement_id", None)   # scope param, not a theme value
     want_print = params.pop("print", "") in ("1", "true", "yes")
     # Redact secrets before export (default ON) — popped before `theme = params`.
     redact = params.pop("redact", "1") not in ("0", "false", "no")
     theme = params
     with get_conn() as conn:
-        run = conn.execute("SELECT * FROM osint_runs WHERE id=?", (run_id,)).fetchone()
+        run = conn.execute(
+            "SELECT * FROM osint_runs WHERE id=? AND engagement_id=?",
+            (run_id, engagement_id),
+        ).fetchone()
         if not run:
             raise HTTPException(status_code=404, detail="Scan not found")
         eng = conn.execute(
-            "SELECT * FROM engagements WHERE id=?", (run["engagement_id"],)
+            "SELECT * FROM engagements WHERE id=?", (engagement_id,)
         ).fetchone()
         if not eng:
             raise HTTPException(status_code=404, detail="Engagement not found")
