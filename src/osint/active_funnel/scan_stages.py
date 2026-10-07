@@ -1,9 +1,9 @@
 """Loud + passive scan/enrichment funnel stages.
 
 The opt-in stages that run only on the selected survivors: run_deep (nuclei /
-paths / ffuf), run_ports (port scan), and run_shodan (passive Shodan DB lookup
-by IP — Shodan's own data, never a connection to the target). All tool I/O is
-injected, so the runners are unit-testable offline.
+paths / ffuf) and run_shodan (passive Shodan DB lookup by IP — Shodan's own
+data, never a connection to the target). All tool I/O is injected, so the
+runners are unit-testable offline.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from src.osint.active_funnel.model import Funnel, Node, STAGE_ORDER, Stage
 from src.osint.active_funnel.web_stages import _web_targets
 
 
-# ── deep + ports (loud, opt-in — run only on the selected survivors) ───────────
+# ── deep (loud, opt-in — run only on the selected survivors) ───────────────────
 
 async def run_deep(funnel: Funnel, *, nuclei=None, paths=None, fuzz=None,
                    governor: Optional[StealthGovernor] = None,
@@ -73,59 +73,6 @@ async def run_deep(funnel: Funnel, *, nuclei=None, paths=None, fuzz=None,
                "nuclei_count": count, "paths_found": len(found_paths),
                "fuzz_found": len(found_fuzz)}
 
-
-async def run_ports(funnel: Funnel, *, portscan=None,
-                    governor: Optional[StealthGovernor] = None, rerun: bool = False,
-                    tcp: bool = True, udp: bool = False) -> AsyncIterator[dict]:
-    """Two-phase privileged nmap on the promoted nodes — the loud PORTS stage. Per host: a fast
-    SYN (TCP) / -sU (UDP) discovery over the curated port lists, then `-sV -O` + NSE (`default or
-    (safe and vuln)`) on ONLY the ports found open. `tcp`/`udp` are the operator's protocol switch.
-    Runs privileged via the shared sudo cache; when no credential is held it yields a
-    `sudo_required` event so the UI prompts, then the operator re-runs. Hosts are scanned one at a
-    time in RANDOMIZED order (stealth). Loud; enrich-only. On re-run, refresh in place."""
-    nodes = funnel.reached(Stage.PORTS) if rerun else funnel.ready_for(Stage.PORTS)
-    nodes = [n for n in nodes if not n.data.get("duplicate_of")]   # scan each app once
-    real = portscan is None
-    if real:
-        if not nodes:
-            return
-        from src.safeguards import sudo_session
-        if sudo_session.get_password() is None:
-            yield {"type": "sudo_required", "stage": Stage.PORTS.value,
-                   "message": "The Ports stage runs privileged nmap (SYN / UDP / OS detection) — "
-                              "enter your sudo password to continue."}
-            return
-        from src.osint.active_probe import nmap_deep_scan
-        from src.osint import http_client
-
-        def portscan(host, _prof=governor.profile if governor else None):  # noqa: E306
-            # Fresh UA per host (rotation) + the live cached credential each call.
-            return nmap_deep_scan(host, profile=_prof, tcp=tcp, udp=udp,
-                                  sudo_password=sudo_session.get_password(),
-                                  ua=http_client.random_user_agent())
-        import random
-        random.shuffle(nodes)                          # randomize host order — one host at a time below
-
-    for node in nodes:
-        res = await _guarded(governor, node.value, lambda node=node: portscan(node.value))
-        if real and res.get("method") == "sudo_failed":
-            from src.safeguards import sudo_session      # cache was cleared → re-prompt and stop
-            sudo_session.clear()
-            yield {"type": "sudo_required", "stage": Stage.PORTS.value,
-                   "message": "sudo password rejected — re-enter to continue the Ports scan."}
-            return
-        node.data["open_ports"] = res.get("open_ports", [])
-        if res.get("os"):
-            node.data["os"] = res["os"]
-        if res.get("host_scripts"):
-            node.data["host_scripts"] = res["host_scripts"]
-        if not rerun:
-            node.advance_to(Stage.PORTS)
-        yield {"node": node.value, "stage": Stage.PORTS.value, "passed": True, "reason": "",
-               "open_ports": len(res.get("open_ports", [])), "os": node.data.get("os", "")}
-
-
-# ── shodan enrichment (opt-in, PASSIVE — Shodan's DB by IP, never the target) ───
 
 def _merge_shodan(node: Node, res: dict, *, source: str) -> None:
     """Fold one lookup's result into node.data['shodan'], unioning the list fields (ports/

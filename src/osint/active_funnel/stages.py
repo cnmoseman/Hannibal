@@ -63,7 +63,6 @@ from src.osint.active_funnel.web_stages import (  # noqa: F401
 from src.osint.active_funnel.scan_stages import (  # noqa: F401
     _merge_shodan,
     run_deep,
-    run_ports,
     run_shodan,
 )
 
