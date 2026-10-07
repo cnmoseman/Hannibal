@@ -107,6 +107,9 @@ _CATEGORY: dict[str, str] = {
     "weevely": "Post Exploitation",
     "veil": "Post Exploitation",
     "adwshound": "Post Exploitation",
+    "penelope": "Post Exploitation",
+    "bloodyAD": "Post Exploitation",
+    "ligolo-ng": "Post Exploitation",
     # Forensics
     "autopsy": "Forensics",
     "volatility": "Forensics",

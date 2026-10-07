@@ -1,0 +1,40 @@
+name: penelope
+purpose: Penelope — reverse-shell handler that catches, manages, and upgrades multiple shells (auto PTY/TTY upgrade, readline, logging, up/download, port-forwarding). A netcat replacement for the catch side of a reverse shell.
+binary: penelope
+install: "pipx install git+https://github.com/brightio/penelope   (standalone, Python 3.6+ stdlib only; or git clone + python3 penelope.py)"
+platform: linux
+tier: 2
+invocations:
+  - description: Listen for reverse shells on all interfaces (default 0.0.0.0:4444)
+    template: "penelope"
+    example: "penelope"
+  - description: Listen on a specific port
+    template: "penelope -p {port}"
+    example: "penelope -p 5555"
+  - description: Bind the listener to one interface and port
+    template: "penelope -i {interface} -p {port}"
+    example: "penelope -i tun0 -p 4444"
+  - description: Print copy-paste reverse-shell payloads for the chosen listener
+    template: "penelope -p {port} -a"
+    example: "penelope -p 5555 -a"
+  - description: Serve a file or folder to the victim over HTTP (ingress transfer)
+    template: "penelope -s {path}"
+    example: "penelope -s /opt/linpeas.sh"
+output_parsing: |
+  Interactive. On a successful callback it prints "Got reverse shell from <ip>:<port>"
+  and opens a managed session (auto-upgraded to PTY when possible). The menu (Ctrl-C / F12)
+  lists sessions; `sessions` / `interact <id>` switch between them. Session logs are written
+  under ~/.penelope/ by default. Nothing is emitted until a shell actually connects back.
+notes: |
+  ACTIVE, INTERACTIVE, LONG-RUNNING — this is the listener that receives a reverse shell you
+  deliver out of band (via another exploit, phishing, an existing foothold). Like a C2 handler,
+  not a scan-and-exit CLI: it stays up waiting for callbacks and holds live sessions, so budget
+  for setup, callback wait, and teardown; low ports (<1024) need root. Binding 0.0.0.0 is noisy —
+  prefer binding the engagement interface (e.g. tun0). Keep strictly within engagement scope /
+  rules of engagement. Install FROM UPSTREAM (pipx/git); do not vendor its source into Hannibal.
+  Pairs with: msfvenom/initial-access payloads feed it; captured creds → crackmapexec/hydra;
+  file share (-s) stages privesc tooling onto the victim.
+attack_technique_ids:
+  - T1059      # Command and Scripting Interpreter (interactive shell on the victim)
+  - T1105      # Ingress Tool Transfer (built-in file upload/HTTP share)
+  - T1571      # Non-Standard Port (arbitrary listener port)

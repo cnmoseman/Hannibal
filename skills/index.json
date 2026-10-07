@@ -1,8 +1,8 @@
 {
   "version": "1.1",
-  "generated": "2026-09-18T13:37:45Z",
-  "total_skills": 356,
-  "total_tools": 121,
+  "generated": "2026-10-07T12:15:41Z",
+  "total_skills": 359,
+  "total_tools": 124,
   "skills": [
     {
       "id": "aadinternals",
@@ -1822,6 +1822,72 @@
       ],
       "tools": [
         "binwalk"
+      ],
+      "difficulty": "intermediate",
+      "perspective": "tool",
+      "role": "tool"
+    },
+    {
+      "id": "bloodyad",
+      "name": "bloodyAD",
+      "path": "skills/bloodyAD.md",
+      "summary": "Use this skill whenever a task involves abusing Active Directory rights/ACLs to escalate privilege against a domain — resetting another account's password, adding yourself or a user to a group (e.g. Domain Admins), writing shadow credentials / msDS-KeyCredentialLink, granting DCSync, toggling userAc",
+      "attack_techniques": [
+        "T1003.006",
+        "T1098",
+        "T1484.001",
+        "T1556"
+      ],
+      "attack_tactics": [
+        "credential-access",
+        "defense-evasion",
+        "persistence",
+        "privilege-escalation"
+      ],
+      "keywords": [
+        "bloodyad",
+        "tool",
+        "abusing",
+        "active",
+        "directory",
+        "rights",
+        "acls",
+        "escalate",
+        "privilege",
+        "against",
+        "domain",
+        "resetting",
+        "another",
+        "account",
+        "password",
+        "adding",
+        "yourself",
+        "group",
+        "admins",
+        "writing",
+        "shadow",
+        "credentials",
+        "msds-keycredentiallink",
+        "msds",
+        "keycredentiallink",
+        "granting",
+        "dcsync",
+        "toggling",
+        "useraccountcontrol",
+        "flags",
+        "changing",
+        "object",
+        "owners",
+        "enumerating",
+        "writable",
+        "objects",
+        "over",
+        "ldap",
+        "abuse",
+        "genericwrite"
+      ],
+      "tools": [
+        "bloodyad"
       ],
       "difficulty": "intermediate",
       "perspective": "tool",
@@ -11842,6 +11908,68 @@
       "role": "tool"
     },
     {
+      "id": "ligolo-ng",
+      "name": "ligolo-ng",
+      "path": "skills/ligolo-ng.md",
+      "summary": "Use this skill whenever a task involves tunneling or pivoting into an internal network through a compromised host — reaching a subnet that is only routable from the foothold, setting up a TUN-based tunnel instead of proxychains/SOCKS, double-pivoting, or reverse port-forwarding a service back to the",
+      "attack_techniques": [
+        "T1090.001",
+        "T1095",
+        "T1572"
+      ],
+      "attack_tactics": [
+        "command-and-control"
+      ],
+      "keywords": [
+        "ligolo-ng",
+        "tool",
+        "tunneling",
+        "pivoting",
+        "internal",
+        "network",
+        "through",
+        "compromised",
+        "host",
+        "reaching",
+        "subnet",
+        "only",
+        "routable",
+        "foothold",
+        "setting",
+        "tun-based",
+        "tun",
+        "based",
+        "tunnel",
+        "instead",
+        "proxychains",
+        "socks",
+        "double-pivoting",
+        "double",
+        "reverse",
+        "port-forwarding",
+        "port",
+        "forwarding",
+        "service",
+        "back",
+        "attacker",
+        "pivot",
+        "192.168.x",
+        "reach",
+        "hosts",
+        "behind",
+        "set",
+        "ligolo",
+        "add",
+        "route"
+      ],
+      "tools": [
+        "ligolo-ng"
+      ],
+      "difficulty": "intermediate",
+      "perspective": "tool",
+      "role": "tool"
+    },
+    {
       "id": "lynis",
       "name": "lynis",
       "path": "skills/lynis.md",
@@ -14536,6 +14664,7 @@
         "network"
       ],
       "tools": [
+        "ligolo-ng",
         "mimikatz"
       ],
       "difficulty": "intermediate",
@@ -16670,6 +16799,69 @@
       "difficulty": "intermediate",
       "perspective": "red",
       "role": "operational"
+    },
+    {
+      "id": "penelope",
+      "name": "penelope",
+      "path": "skills/penelope.md",
+      "summary": "Use this skill whenever a task involves catching, managing, or upgrading a reverse shell — setting up a listener to receive a callback, getting a stable PTY/TTY out of a raw shell, juggling multiple shells, logging a session, or transferring files to/from a victim after a foothold. Trigger on phrase",
+      "attack_techniques": [
+        "T1059",
+        "T1105",
+        "T1571"
+      ],
+      "attack_tactics": [
+        "command-and-control",
+        "execution"
+      ],
+      "keywords": [
+        "penelope",
+        "tool",
+        "catching",
+        "managing",
+        "upgrading",
+        "reverse",
+        "shell",
+        "setting",
+        "listener",
+        "receive",
+        "callback",
+        "getting",
+        "stable",
+        "pty",
+        "tty",
+        "raw",
+        "juggling",
+        "multiple",
+        "shells",
+        "logging",
+        "session",
+        "transferring",
+        "files",
+        "victim",
+        "after",
+        "foothold",
+        "catch",
+        "set",
+        "upgrade",
+        "fully",
+        "interactive",
+        "replacement",
+        "handle",
+        "manage",
+        "sessions",
+        "download",
+        "file",
+        "direct",
+        "side",
+        "long-running"
+      ],
+      "tools": [
+        "penelope"
+      ],
+      "difficulty": "intermediate",
+      "perspective": "tool",
+      "role": "tool"
     },
     {
       "id": "performing-active-directory-vulnerability-assessment",
@@ -20535,6 +20727,14 @@
       ]
     },
     {
+      "id": "bloodyad",
+      "name": "bloodyad",
+      "type": "binary",
+      "associated_skills": [
+        "bloodyad"
+      ]
+    },
+    {
       "id": "bulk-extractor",
       "name": "bulk-extractor",
       "type": "binary",
@@ -20981,6 +21181,15 @@
       ]
     },
     {
+      "id": "ligolo-ng",
+      "name": "ligolo-ng",
+      "type": "binary",
+      "associated_skills": [
+        "ligolo-ng",
+        "offensive-lateral-movement"
+      ]
+    },
+    {
       "id": "lynis",
       "name": "lynis",
       "type": "binary",
@@ -21122,6 +21331,14 @@
       "type": "binary",
       "associated_skills": [
         "openvas"
+      ]
+    },
+    {
+      "id": "penelope",
+      "name": "penelope",
+      "type": "binary",
+      "associated_skills": [
+        "penelope"
       ]
     },
     {
