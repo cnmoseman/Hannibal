@@ -1,10 +1,6 @@
-"""Shared constants and helpers for the OSINT API routes."""
-import json
+"""Shared constants and helpers for the OSINT API routes.
 
-# SSE response headers shared by the streaming endpoints (initial-access + exec chat).
-_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-
-
-def _sse(d: dict) -> str:
-    """Format a dict as a Server-Sent Events `data:` frame."""
-    return f"data: {json.dumps(d)}\n\n"
+The SSE frame builder + headers now live in the package-wide src/api/routes/_sse.py
+(every streaming route shares them); re-exported here so the OSINT submodules keep
+importing `_sse` / `_SSE_HEADERS` from `._common` unchanged."""
+from src.api.routes._sse import _SSE_HEADERS, _sse  # noqa: F401  re-exported

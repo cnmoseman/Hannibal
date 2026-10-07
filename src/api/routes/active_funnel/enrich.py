@@ -2,7 +2,6 @@
 version→CVE correlation, and AI site-type classification."""
 from __future__ import annotations
 
-import json
 import logging
 
 from fastapi import HTTPException
@@ -13,6 +12,8 @@ from src.osint.audit_exec import audit_context
 from src.osint.active_funnel.store import load_funnel, save_funnel
 from src.osint.active_funnel.stages import enrich_cve_severity, enrich_version_cves
 from src.osint.active_funnel.typer import classify_types
+
+from src.api.routes._sse import _SSE_HEADERS, _sse
 
 from ._router import router
 from ._common import _require_engagement, _state_dict, EnrichScopeRequest
@@ -34,17 +35,17 @@ async def cve_db_build_route(incremental: bool = False):
     from src.osint import cve_db
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': 'cve-db', 'incremental': incremental})}\n\n"
+        yield _sse({'type': 'start', 'stage': 'cve-db', 'incremental': incremental})
         try:
             async for ev in cve_db.build_or_update(incremental=incremental):
-                yield f"data: {json.dumps({'type': 'progress', **ev})}\n\n"
+                yield _sse({'type': 'progress', **ev})
         except Exception as exc:
             log.warning("cve-db build failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
-        yield f"data: {json.dumps({'type': 'done', **cve_db.status()})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+        yield _sse({'type': 'done', **cve_db.status()})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/{engagement_id}/cve-severity")
@@ -60,7 +61,7 @@ async def enrich_cve_severity_route(engagement_id: str, body: EnrichScopeRequest
         funnel = load_funnel(engagement_id, conn=conn)
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': 'cve'})}\n\n"
+        yield _sse({'type': 'start', 'stage': 'cve'})
         errored = False
         try:
           with audit_context(engagement_id, "active-funnel"):
@@ -69,11 +70,11 @@ async def enrich_cve_severity_route(engagement_id: str, body: EnrichScopeRequest
             # the funnel grades every CVE even before the full mirror is built.
             # 404s are negatively cached; the enricher stays offline + deterministic.
             async for ev in enrich_cve_severity(funnel, lazy=True, only=only):
-                yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
+                yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
             errored = True
             log.warning("active-funnel cve-severity failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
         finally:
             # Persist partial work on ANY exit — including a client disconnect / cancellation
             # mid-pass (CancelledError bypasses the except), so folded grades aren't lost.
@@ -81,10 +82,10 @@ async def enrich_cve_severity_route(engagement_id: str, body: EnrichScopeRequest
                 save_funnel(funnel, conn=conn)
         if not errored:                                # a failed run already told the client — no 'done'
             done = {"type": "done", "stage": "cve", **_state_dict(funnel)}
-            yield f"data: {json.dumps(done)}\n\n"
+            yield _sse(done)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/{engagement_id}/version-cves")
@@ -104,16 +105,16 @@ async def enrich_version_cves_route(engagement_id: str, body: EnrichScopeRequest
         funnel = load_funnel(engagement_id, conn=conn)
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': 'version_cve'})}\n\n"
+        yield _sse({'type': 'start', 'stage': 'version_cve'})
         errored = False
         try:
           with audit_context(engagement_id, "active-funnel"):
             async for ev in enrich_version_cves(funnel, only=only, source=source):
-                yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
+                yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
             errored = True
             log.warning("active-funnel version-cves failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
         finally:
             # Persist partial work on ANY exit — including a client disconnect / cancellation
             # mid-pass (CancelledError bypasses the except), so folded CVEs aren't lost.
@@ -121,10 +122,10 @@ async def enrich_version_cves_route(engagement_id: str, body: EnrichScopeRequest
                 save_funnel(funnel, conn=conn)
         if not errored:                                # a failed run already told the client — no 'done'
             done = {"type": "done", "stage": "version_cve", **_state_dict(funnel)}
-            yield f"data: {json.dumps(done)}\n\n"
+            yield _sse(done)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/{engagement_id}/classify-types")

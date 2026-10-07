@@ -8,7 +8,6 @@ Output is candidates for REVIEW — this never writes engagement scope.
 """
 from __future__ import annotations
 
-import json
 import logging
 
 from fastapi import APIRouter
@@ -17,6 +16,7 @@ from pydantic import BaseModel
 
 from src.osint import attribution
 from src.osint.audit_exec import audit_context
+from src.api.routes._sse import _SSE_HEADERS, _sse
 
 log = logging.getLogger(__name__)
 
@@ -56,20 +56,20 @@ async def run_attribution(req: AttributeRequest):
     seeds = [s.strip() for s in req.seeds if s.strip()]
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'owner': owner, 'seeds': seeds})}\n\n"
+        yield _sse({'type': 'start', 'owner': owner, 'seeds': seeds})
         try:
             with audit_context(req.engagement_id or "attribution", "attribution"):
                 async for ev in attribution.attribute(owner_name=owner, seeds=seeds, ai=req.ai,
                                                        active_favicon=req.active_favicon,
                                                        ptr_sweep=req.ptr_sweep):
-                    yield f"data: {json.dumps(ev)}\n\n"
+                    yield _sse(ev)
         except Exception as exc:                       # never break the stream mid-flight
             log.warning("attribution stream failed: %s", exc)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+        yield _sse({'type': 'done'})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/verify")
@@ -90,16 +90,16 @@ async def verify_batch(req: VerifyBatchRequest):
     owned = [d.strip() for d in req.owned_domains if d.strip()]
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'count': len(candidates)})}\n\n"
+        yield _sse({'type': 'start', 'count': len(candidates)})
         try:
             with audit_context(req.engagement_id or "attribution", "attribution"):
                 async for ev in attribution.verify_many(candidates, owner_name=owner,
                                                          seeds=owned, ai=req.ai):
-                    yield f"data: {json.dumps(ev)}\n\n"
+                    yield _sse(ev)
         except Exception as exc:
             log.warning("attribution verify-batch failed: %s", exc)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
-        yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+        yield _sse({'type': 'done'})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)

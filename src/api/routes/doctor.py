@@ -23,7 +23,6 @@ restart_required=true and the UI shows a manual-restart banner.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import subprocess
 from types import SimpleNamespace
@@ -36,19 +35,13 @@ from pydantic import BaseModel
 from src.config import get_config
 from src.doctor import run_diagnostics
 from src.doctor.update import plan_step_ids, run_update_cycle
+from src.api.routes._sse import _SSE_HEADERS, _sse
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/doctor", tags=["doctor"])
 
-# Same SSE headers active_funnel.py / osint.py use — disable proxy buffering so frames flush.
-_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-
 _MAX_CAPTURE = 20000   # truncate captured output so a chatty command can't balloon memory
-
-
-def _sse(d: dict) -> str:
-    return f"data: {json.dumps(d)}\n\n"
 
 
 def _run(cmd: list[str], timeout: float) -> SimpleNamespace:

@@ -2,7 +2,6 @@
 subdomain-takeover sweep, and the Shodan enrichment stream."""
 from __future__ import annotations
 
-import json
 import logging
 
 from fastapi import HTTPException
@@ -17,6 +16,8 @@ from src.osint.active_funnel.stages import (
     run_fingerprint, run_liveness, run_resolve, run_select, run_shodan,
     run_takeover, run_visual,
 )
+
+from src.api.routes._sse import _SSE_HEADERS, _sse
 
 from ._router import router
 from ._common import _QUIET, _require_engagement, _state_dict, AdvanceRequest, EnrichScopeRequest
@@ -34,16 +35,16 @@ async def _advance_takeover(engagement_id: str, body: AdvanceRequest):
     only = [h for h in (body.only or []) if h] or None
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': 'takeover'})}\n\n"
+        yield _sse({'type': 'start', 'stage': 'takeover'})
         errored = False
         try:
           with audit_context(engagement_id, "active-funnel"):
             async for ev in run_takeover(funnel, governor=governor, rerun=body.rerun, only=only):
-                yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
+                yield _sse({'type': 'node', **ev})
         except Exception as exc:
             errored = True
             log.warning("active-funnel takeover failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
         finally:
             funnel.total_requests += governor.sent
             funnel.total_blocks += governor.blocks
@@ -52,10 +53,10 @@ async def _advance_takeover(engagement_id: str, body: AdvanceRequest):
         if not errored:                                # a failed run already told the client — no 'done'
             done = {"type": "done", "stage": "takeover",
                     "sent": governor.sent, "blocks": governor.blocks, **_state_dict(funnel)}
-            yield f"data: {json.dumps(done)}\n\n"
+            yield _sse(done)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/{engagement_id}/advance")
@@ -81,7 +82,7 @@ async def advance_stage(engagement_id: str, body: AdvanceRequest):
     governor = StealthGovernor(get_profile(funnel.stealth_profile))
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': stage.value})}\n\n"
+        yield _sse({'type': 'start', 'stage': stage.value})
         try:
           with audit_context(engagement_id, "active-funnel"):
             rerun = body.rerun
@@ -100,10 +101,10 @@ async def advance_stage(engagement_id: str, body: AdvanceRequest):
             else:
                 gen = run_visual(funnel, engagement_id, rerun=rerun, only=only)
             async for ev in gen:
-                yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
+                yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
             log.warning("active-funnel advance failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
         finally:
             # Persist progress even when the operator HALTS mid-scan (client abort → the stream
             # is cancelled and this finally still runs), so hosts already probed aren't lost.
@@ -121,10 +122,10 @@ async def advance_stage(engagement_id: str, body: AdvanceRequest):
                 log.debug("intel reindex trigger failed after funnel advance", exc_info=True)
         done = {"type": "done", "stage": stage.value,
                 "sent": governor.sent, "blocks": governor.blocks, **_state_dict(funnel)}
-        yield f"data: {json.dumps(done)}\n\n"
+        yield _sse(done)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/{engagement_id}/shodan")
@@ -144,20 +145,20 @@ async def enrich_shodan(engagement_id: str, body: EnrichScopeRequest | None = No
         funnel = load_funnel(engagement_id, conn=conn)
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': 'shodan', 'keyed': has_key})}\n\n"
+        yield _sse({'type': 'start', 'stage': 'shodan', 'keyed': has_key})
         try:
           with audit_context(engagement_id, "active-funnel"):
             async for ev in run_shodan(funnel, keyed=has_key, only=only):
-                yield f"data: {json.dumps({'type': 'node', **ev})}\n\n"
+                yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
             log.warning("active-funnel shodan failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
         with get_conn() as conn:
             save_funnel(funnel, conn=conn)
         done = {"type": "done", "stage": "shodan", **_state_dict(funnel)}
-        yield f"data: {json.dumps(done)}\n\n"
+        yield _sse(done)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 

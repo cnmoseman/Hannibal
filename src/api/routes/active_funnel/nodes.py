@@ -4,7 +4,6 @@ and the single-node eliminate / reinstate / select catch-all (registered last so
 specific node routes above win the match)."""
 from __future__ import annotations
 
-import json
 import logging
 from datetime import datetime, timezone
 
@@ -17,6 +16,8 @@ from src.osint.audit_exec import audit_context
 from src.osint.active_funnel import get_profile
 from src.osint.active_funnel.scoring import score_node
 from src.osint.active_funnel.store import load_funnel, save_funnel
+
+from src.api.routes._sse import _SSE_HEADERS, _sse
 
 from ._router import router
 from ._common import _node_dict, _require_engagement
@@ -401,10 +402,10 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
     profile = get_profile(funnel.stealth_profile)
 
     async def event_stream():
-        yield f"data: {json.dumps({'type': 'start', 'stage': 'nmap', 'host': node.value})}\n\n"
+        yield _sse({'type': 'start', 'stage': 'nmap', 'host': node.value})
         from src.safeguards import sudo_session
         if sudo_session.get_password() is None:
-            yield f"data: {json.dumps({'type': 'sudo_required', 'stage': 'nmap', 'message': 'The nmap scan runs privileged (SYN / UDP / OS detection). Enter your sudo password to continue.'})}\n\n"
+            yield _sse({'type': 'sudo_required', 'stage': 'nmap', 'message': 'The nmap scan runs privileged (SYN / UDP / OS detection). Enter your sudo password to continue.'})
             return
         try:
           with audit_context(engagement_id, "active-funnel"):
@@ -415,7 +416,7 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
                                        ua=http_client.random_user_agent())
             if res.get("method") == "sudo_failed":
                 sudo_session.clear()
-                yield f"data: {json.dumps({'type': 'sudo_required', 'stage': 'nmap', 'message': 'sudo password rejected. Re-enter to continue.'})}\n\n"
+                yield _sse({'type': 'sudo_required', 'stage': 'nmap', 'message': 'sudo password rejected. Re-enter to continue.'})
                 return
             node.data["open_ports"] = res.get("open_ports", [])
             if res.get("os"):
@@ -432,14 +433,14 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
             }
             with get_conn() as conn:
                 save_funnel(funnel, conn=conn)
-            yield f"data: {json.dumps({'type': 'output', 'text': output})}\n\n"
+            yield _sse({'type': 'output', 'text': output})
         except Exception as exc:                           # never leave the stream hanging
             log.warning("node nmap-scan failed", exc_info=True)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)[:200]})}\n\n"
-        yield f"data: {json.dumps({'type': 'done', 'stage': 'nmap', **_node_dict(node)})}\n\n"
+            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+        yield _sse({'type': 'done', 'stage': 'nmap', **_node_dict(node)})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers=_SSE_HEADERS)
 
 
 @router.post("/{engagement_id}/node/{value}/{action}")
