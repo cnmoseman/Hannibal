@@ -217,7 +217,7 @@ def test_route_error_yields_no_done(client, monkeypatch):
         raise RuntimeError("kaboom")
         yield  # noqa: unreachable — makes this an async generator
 
-    monkeypatch.setattr("src.api.routes.active_funnel.enrich_version_cves", boom)
+    monkeypatch.setattr("src.api.routes.active_funnel.enrich.enrich_version_cves", boom)
     r = client.post("/api/active-funnel/e1/version-cves", json={})
     types = [e["type"] for e in _sse(r)]
     assert "error" in types and "done" not in types
