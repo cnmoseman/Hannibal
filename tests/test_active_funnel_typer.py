@@ -127,6 +127,20 @@ def test_model_failure_returns_error_summary_not_raise():
     assert summary["applied"] == 0
 
 
+def test_model_failure_error_is_redacted():
+    # A provider auth error embeds the API key; the route surfaces summary["error"] to the
+    # client, so it must be masked at the source (mirrors regenerate_commands).
+    f = _funnel()
+
+    async def boom(_prompt):
+        raise RuntimeError(
+            "401 for url https://generativelanguage.googleapis.com/v1?key=AIzaSyLEAK777")
+
+    summary = _run(f, boom)
+    assert "AIzaSyLEAK777" not in summary["error"]   # key gone
+    assert "key=***" in summary["error"]             # masked, context kept
+
+
 def test_classify_types_only_scopes_to_selected():
     # With `only`, just those hosts are sent to the model / classified — the rest are untouched.
     f = _funnel()

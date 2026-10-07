@@ -114,7 +114,10 @@ async def classify_types(funnel: Funnel, *, invoke: Optional[Invoke] = None,
     try:
         text = await invoke(build_prompt([_fingerprint(n) for n in nodes]))
     except Exception as exc:
-        return {"error": str(exc)[:160], "classified": 0, "applied": 0, "hosts": len(nodes)}
+        # Redact at source — the route surfaces result["error"] to the client and a provider
+        # auth error can embed the API key (mirrors regenerate_commands).
+        from src.safeguards.redact import redact_command
+        return {"error": redact_command(str(exc))[:160], "classified": 0, "applied": 0, "hosts": len(nodes)}
 
     labels = parse_response(text)
     applied = 0

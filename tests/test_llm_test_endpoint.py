@@ -51,3 +51,19 @@ def test_llm_test_reports_build_failure(monkeypatch):
     body = _client().post("/api/settings/llm/test").json()
     assert body["ok"] is False
     assert "provider" in body["error"].lower()
+
+
+def test_llm_test_redacts_api_key_in_error(monkeypatch):
+    # A provider exception that embeds the API key in the request URL (e.g. Gemini's
+    # ?key=…) must be scrubbed before it reaches the client / UI.
+    class _KeyLeak:
+        async def ainvoke(self, msgs):
+            raise RuntimeError(
+                "400 Bad Request for url https://generativelanguage.googleapis.com/"
+                "v1beta/models/x:generateContent?key=AIzaSyFAKEKEY123")
+
+    monkeypatch.setattr(prov, "get_chat_model", lambda *a, **k: _KeyLeak())
+    body = _client().post("/api/settings/llm/test").json()
+    assert body["ok"] is False
+    assert "AIzaSyFAKEKEY123" not in body["error"]      # key gone
+    assert "key=***" in body["error"]                   # masked, context kept

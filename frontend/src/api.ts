@@ -358,8 +358,10 @@ export async function autopilotStart(
   });
 }
 
-export function autopilotReportUrl(runId: string): string {
-  return `${BASE}/autopilot/report/${runId}`;
+export function autopilotReportUrl(runId: string, engagementId: string): string {
+  // engagementId scopes the lookup server-side so a run can only be opened from its
+  // owning engagement (mirrors openOsintRunReport).
+  return `${BASE}/autopilot/report/${runId}?engagement_id=${encodeURIComponent(engagementId)}`;
 }
 
 // Start an AI-driven Surus run — the loud pass is driven by the L3 engine with a methodology

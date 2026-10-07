@@ -208,3 +208,17 @@ def test_unknown_slot_falls_back_to_full_regen():
     ]
     res = _run_only(_CTX, rows, only="bogus")
     assert len(res["commands"]) == 2
+
+
+def test_error_from_provider_is_redacted():
+    # regenerate_commands NEVER raises; a provider auth error (key embedded in the URL)
+    # is captured into result["error"] and must be masked there, since the route surfaces
+    # result["error"] straight to the client.
+    async def _boom(prompt: str) -> str:
+        raise RuntimeError(
+            "401 for url https://generativelanguage.googleapis.com/v1?key=AIzaSyLEAK999")
+
+    res = _run(_CTX, _boom)
+    assert "error" in res
+    assert "AIzaSyLEAK999" not in res["error"]   # key gone
+    assert "key=***" in res["error"]             # masked, context kept

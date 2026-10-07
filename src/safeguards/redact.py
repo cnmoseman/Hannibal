@@ -35,7 +35,7 @@ _RULES = [
     # (bearer token, base64 basic-auth). Stop at whitespace so a following argument
     # (e.g. the target URL) is not swallowed. Keep the scheme word, mask the credential.
     (re.compile(
-        r"((?:authorization|x-api-key|x-auth-token)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s\"'\n]+)", re.I),
+        r"((?:authorization|x-api-key|x-auth-token|x-goog-api-key)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s\"'\n]+)", re.I),
      _auth_repl),
     # Cookie header, QUOTED (`-H "Cookie: a=1; b=2"`): several `name=value; …` pairs share the
     # one arg, so mask the whole value up to the matching closing quote (kept via \1).

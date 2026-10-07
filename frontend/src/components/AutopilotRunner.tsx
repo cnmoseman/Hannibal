@@ -286,7 +286,7 @@ export function AutopilotRunner({ engagement, gate }: { engagement: Engagement |
                 <span style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
                   Run {done.status}{done.reason ? ` (${done.reason})` : ''}.
                 </span>
-                <a href={autopilotReportUrl(runId)} target="_blank" rel="noreferrer"
+                <a href={autopilotReportUrl(runId, engagement?.id ?? '')} target="_blank" rel="noreferrer"
                   className="btn-primary" style={{ marginLeft: 'auto', padding: '6px 14px', fontSize: 'var(--text-sm)', textDecoration: 'none' }}>
                   Open Autonomous Pentest Report ↗
                 </a>

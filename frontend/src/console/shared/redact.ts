@@ -19,7 +19,7 @@ const RULES: Array<[RegExp, (substring: string, ...groups: string[]) => string]>
   [/((?:^|\s)(?:-u|--user)(?:=|\s+))("?)([^\s:"]+):(?!\/\/)([^\s"]+)\2/g, (_m, flag, q, user) => `${flag}${q}${user}:${MASK}${q}`],
   // Authorization / x-api-key / x-auth-token: single-token value — stop at whitespace so a
   // following argument (e.g. the target URL) is not swallowed. Keep the scheme, mask the token.
-  [/((?:authorization|x-api-key|x-auth-token)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s"'\n]+)/gi, (_m, h, scheme) => `${h}${scheme ? scheme + " " : ""}${MASK}`],
+  [/((?:authorization|x-api-key|x-auth-token|x-goog-api-key)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s"'\n]+)/gi, (_m, h, scheme) => `${h}${scheme ? scheme + " " : ""}${MASK}`],
   // Cookie, QUOTED (`-H "Cookie: a=1; b=2"`): pairs share the arg — mask the whole value up to
   // the matching closing quote (kept via the backreference).
   [/(["'])(cookie\s*:\s*)[^"'\n]*\1/gi, (_m, q, h) => `${q}${h}${MASK}${q}`],

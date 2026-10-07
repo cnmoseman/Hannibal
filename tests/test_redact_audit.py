@@ -27,6 +27,13 @@ def test_masks_url_credentials_and_query_token():
     assert "user:***@" in out and "token=***" in out
 
 
+def test_masks_google_api_key_header():
+    # Gemini echoes the key as an `x-goog-api-key:` header — mask it, not just the ?key=
+    # URL form. (Bare `api-key:` is intentionally NOT a rule: it over-masks legit audit text.)
+    g = redact_command("x-goog-api-key: AIzaSyFAKE123")  # gitleaks:allow
+    assert "AIzaSyFAKE123" not in g and "***" in g
+
+
 def test_curl_u_url_is_not_treated_as_credentials():
     # Regression: `-u "http://target"` must keep the URL (scheme:// is not user:pass).
     cmd = 'sqlmap -u "http://target.example.com/x?id=1"'

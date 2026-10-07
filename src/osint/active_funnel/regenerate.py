@@ -336,4 +336,8 @@ async def regenerate_commands(node_context: dict, *, scope_json: str = "",
         text = await asyncio.wait_for(invoke(prompt), timeout=timeout)
         return _build_result(text, ctx, scope_json, only=only)
     except Exception as exc:
-        return {"error": str(exc)[:160], "commands": []}
+        # Redact at the source: this string is surfaced to the client via the route's
+        # result["error"] branch, and a provider auth error can embed the API key
+        # (e.g. Gemini `?key=…`). Masking here covers every downstream path at once.
+        from src.safeguards.redact import redact_command
+        return {"error": redact_command(str(exc))[:160], "commands": []}

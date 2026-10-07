@@ -49,14 +49,30 @@ def test_report_route_renders_only_this_runs_findings(client):
     F.record_finding("e1", other, {"title": "Other Run Finding", "severity": "low",
                                    "target": "t", "evidence": "e", "description": "d"})
 
-    r = client.get(f"/api/autopilot/report/{run_id}")
+    r = client.get(f"/api/autopilot/report/{run_id}?engagement_id=e1")
     assert r.status_code == 200
     assert "Autopilot SQLi" in r.text
     assert "Other Run Finding" not in r.text
 
 
 def test_report_route_404_for_unknown_run(client):
-    assert client.get("/api/autopilot/report/nope").status_code == 404
+    assert client.get("/api/autopilot/report/nope?engagement_id=e1").status_code == 404
+
+
+def test_report_route_is_engagement_scoped(client):
+    """A run_id from engagement e1 must not be readable under a different engagement_id
+    (IDOR guard, mirrors the osint report-run fix)."""
+    run_id = F.create_run_record("e1", target="t", engagement_type="pentest")
+    F.record_finding("e1", run_id, {"title": "Scoped Finding", "severity": "low",
+                                    "target": "t", "evidence": "e", "description": "d"})
+    # Wrong engagement → 404, and the finding does not leak.
+    wrong = client.get(f"/api/autopilot/report/{run_id}?engagement_id=e2")
+    assert wrong.status_code == 404 and "Scoped Finding" not in wrong.text
+    # Missing the required scope param → 422.
+    assert client.get(f"/api/autopilot/report/{run_id}").status_code == 422
+    # Correct engagement → 200.
+    ok = client.get(f"/api/autopilot/report/{run_id}?engagement_id=e1")
+    assert ok.status_code == 200 and "Scoped Finding" in ok.text
 
 
 def test_runs_list_includes_finding_counts(client):

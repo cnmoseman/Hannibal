@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse
 
 from src.api.routes.report_common import _BRAND, _esc, _now
@@ -117,13 +117,15 @@ def list_runs(engagement_id: str):
 
 
 @router.get("/report/{run_id}", response_class=HTMLResponse)
-def run_report(run_id: str, redact: str = "1") -> HTMLResponse:
+def run_report(run_id: str, engagement_id: str = Query(...), redact: str = "1") -> HTMLResponse:
     """Render the dedicated Autonomous Pentest Report for one run.
 
-    Secrets redaction is default-ON; ``?redact=0`` (or false/no) opts out to raw values.
+    Scoped to engagement_id so a run_id from another engagement can't be read
+    (mirrors the osint report-run guard). Secrets redaction is default-ON;
+    ``?redact=0`` (or false/no) opts out to raw values.
     """
     run = get_run(run_id)
-    if run is None:
+    if run is None or run.get("engagement_id") != engagement_id:
         raise HTTPException(status_code=404, detail="run not found")
     findings = get_run_findings(run_id)
     do_redact = redact not in ("0", "false", "no")
