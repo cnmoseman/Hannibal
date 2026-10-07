@@ -209,12 +209,12 @@ def test_benign_doctype_without_entity_still_parses():
 
 
 def test_nmap_service_scan_no_binary_returns_none():
-    with patch("src.osint.active_probe.shutil.which", return_value=None):
+    with patch("src.osint.active_probe.nmap_scan.shutil.which", return_value=None):
         assert asyncio.run(ap.nmap_service_scan("example.com", [80, 443])) is None
 
 
 def test_nmap_service_scan_rejects_unsafe_host():
-    with patch("src.osint.active_probe.shutil.which", return_value="/usr/bin/nmap"):
+    with patch("src.osint.active_probe.nmap_scan.shutil.which", return_value="/usr/bin/nmap"):
         assert asyncio.run(ap.nmap_service_scan("evil.com; rm -rf /", [80])) is None
 
 
@@ -241,7 +241,7 @@ def test_parse_nmap_open_hosts_bad_input():
 
 def test_nmap_web_alive_fail_open_without_binary():
     # Fail-open: no nmap → None, so the caller pre-filters nothing and probes everything.
-    with patch("src.osint.active_probe.shutil.which", return_value=None):
+    with patch("src.osint.active_probe.web_alive.shutil.which", return_value=None):
         assert asyncio.run(ap.nmap_web_alive(["1.2.3.4"])) is None
 
 
