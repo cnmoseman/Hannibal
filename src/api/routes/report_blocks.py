@@ -20,6 +20,12 @@ import re
 
 from src.api.routes.report_common import _esc
 
+# Canonical severity ordering for every report surface (lower = more severe). The ""
+# key maps unknown/empty bands to the same slot as the `.get(band, 5)` default, so it is
+# safe to sort or iterate over directly. Single source of truth: report_full (dork sort)
+# and report_findings_body (nuclei/CVE grouping) both import this.
+_SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5}
+
 
 def _sec_id(title: str) -> str:
     """Stable #anchor id for a section title, so summary tiles and the TOC rail
@@ -93,14 +99,13 @@ def _md_lite(text: str) -> str:
     """Minimal, safe Markdown→HTML for methodology prose (headings, lists, paragraphs).
 
     Every line is escaped first, so no raw HTML from the model can render in the report."""
-    import re as _re
     out: list[str] = []
     in_ul = in_ol = False
 
     def _fmt(s: str) -> str:
         """Escape, then render inline **bold** so emphasis markers never show as literal
         asterisks in the report."""
-        return _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _esc(s.strip()))
+        return re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _esc(s.strip()))
 
     def _close():
         nonlocal in_ul, in_ol
@@ -113,17 +118,17 @@ def _md_lite(text: str) -> str:
         s = ln.rstrip()
         if not s.strip():
             _close(); continue
-        h = _re.match(r"^(#{1,6})\s+(.*)$", s)
+        h = re.match(r"^(#{1,6})\s+(.*)$", s)
         if h:
             _close()
             level = min(len(h.group(1)) + 2, 6)   # '#' → <h3> so it nests under the section's <h2>
             out.append(f"<h{level}>{_fmt(h.group(2))}</h{level}>"); continue
-        ul = _re.match(r"^\s*[-*]\s+(.*)$", s)
+        ul = re.match(r"^\s*[-*]\s+(.*)$", s)
         if ul:
             if not in_ul:
                 _close(); out.append("<ul>"); in_ul = True
             out.append(f"<li>{_fmt(ul.group(1))}</li>"); continue
-        ol = _re.match(r"^\s*\d+[.)]\s+(.*)$", s)
+        ol = re.match(r"^\s*\d+[.)]\s+(.*)$", s)
         if ol:
             if not in_ol:
                 _close(); out.append("<ol>"); in_ol = True

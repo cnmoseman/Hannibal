@@ -15,9 +15,8 @@ from __future__ import annotations
 
 import re
 
+from src.api.routes.report_blocks import _SEV_RANK  # single source of truth
 from src.api.routes.report_common import _esc
-
-_SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
 
 def _nuclei_grouped_body(nuclei: list[dict], sev_color: dict, summary: str) -> tuple[str, int]:

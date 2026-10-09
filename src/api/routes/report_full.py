@@ -33,7 +33,7 @@ from src.api.routes.report_scan_commands import (  # noqa: F401  re-exported + u
 )
 from src.api.routes.report_blocks import (  # noqa: F401  re-exported + used internally
     _sec_id, _REPORT_SECTION_GROUPS, report_section_catalogue,
-    _sec, _table, _chip_grid, _md_lite,
+    _sec, _table, _chip_grid, _md_lite, _SEV_RANK,
 )
 
 log = logging.getLogger(__name__)
@@ -747,9 +747,6 @@ def _dork_findings_body(dork_findings: list[dict]) -> tuple[str, int]:
                 parts.append("<div class='empty'>No results.</div>")
             parts.append("</div>")
     return ("".join(parts) if parts else "<div class='empty'>No dork findings saved.</div>"), confident_total
-
-
-_SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5}
 
 
 def _manual_dork_entries(manual_findings: list[dict]) -> list[dict]:
