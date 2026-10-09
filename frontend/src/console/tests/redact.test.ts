@@ -51,6 +51,20 @@ describe("redact (inline secret masking)", () => {
     expect(out).toContain("token=***");
   });
 
+  it("masks a sensitive header rendered as a quoted dict/JSON key", () => {
+    // A provider error that stringifies the request headers: the quote before the colon
+    // defeats the raw-header rule, so the quoted form needs its own rule.
+    for (const raw of [
+      "{'x-goog-api-key': 'AIzaSyFAKE123'}", // gitleaks:allow
+      '{"x-goog-api-key": "AIzaSyFAKE123"}', // gitleaks:allow
+      '"authorization": "Bearer AIzaSyFAKE123"', // gitleaks:allow
+    ]) {
+      const out = redact(raw);
+      expect(out).not.toContain("AIzaSyFAKE123");
+      expect(out).toContain("***");
+    }
+  });
+
   it("leaves a benign command untouched", () => {
     const cmd = "nmap -sV -p 1-1000 10.0.0.1";
     expect(redact(cmd)).toBe(cmd);

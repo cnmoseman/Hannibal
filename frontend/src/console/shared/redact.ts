@@ -20,6 +20,10 @@ const RULES: Array<[RegExp, (substring: string, ...groups: string[]) => string]>
   // Authorization / x-api-key / x-auth-token: single-token value — stop at whitespace so a
   // following argument (e.g. the target URL) is not swallowed. Keep the scheme, mask the token.
   [/((?:authorization|x-api-key|x-auth-token|x-goog-api-key)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s"'\n]+)/gi, (_m, h, scheme) => `${h}${scheme ? scheme + " " : ""}${MASK}`],
+  // Same headers rendered as a QUOTED dict/JSON key (provider error that stringifies headers:
+  // {'x-goog-api-key': 'AIza…'} or "authorization": "Bearer …"). The quote before the colon
+  // defeats the rule above, so handle it too. Group keeps key + colon + opening quote.
+  [/(['"](?:authorization|x-api-key|x-auth-token|x-goog-api-key)['"]\s*:\s*['"]?)(?:(bearer|basic|token)\s+)?([^\s"'\n]+)/gi, (_m, h, scheme) => `${h}${scheme ? scheme + " " : ""}${MASK}`],
   // Cookie, QUOTED (`-H "Cookie: a=1; b=2"`): pairs share the arg — mask the whole value up to
   // the matching closing quote (kept via the backreference).
   [/(["'])(cookie\s*:\s*)[^"'\n]*\1/gi, (_m, q, h) => `${q}${h}${MASK}${q}`],

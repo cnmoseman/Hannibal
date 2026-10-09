@@ -142,10 +142,10 @@ async def classify_types_route(engagement_id: str, body: EnrichScopeRequest | No
         with audit_context(engagement_id, "active-funnel"):
             summary = await classify_types(funnel, only=only)
     except Exception as exc:
-        from src.safeguards.redact import redact_command
+        from src.safeguards.redact import clean_error
         log.exception("classify-types failed for engagement %s", engagement_id)
         raise HTTPException(status_code=500,
-                            detail=f"classify failed: {type(exc).__name__}: {redact_command(str(exc))[:200]}")
+                            detail=f"classify failed: {type(exc).__name__}: {clean_error(exc, 200)}")
     if summary.get("error"):
         raise HTTPException(status_code=502, detail=f"AI classify failed: {summary['error']}")
     with get_conn() as conn:

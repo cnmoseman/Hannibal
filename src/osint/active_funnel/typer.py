@@ -116,8 +116,8 @@ async def classify_types(funnel: Funnel, *, invoke: Optional[Invoke] = None,
     except Exception as exc:
         # Redact at source — the route surfaces result["error"] to the client and a provider
         # auth error can embed the API key (mirrors regenerate_commands).
-        from src.safeguards.redact import redact_command
-        return {"error": redact_command(str(exc))[:160], "classified": 0, "applied": 0, "hosts": len(nodes)}
+        from src.safeguards.redact import clean_error
+        return {"error": clean_error(exc, 160), "classified": 0, "applied": 0, "hosts": len(nodes)}
 
     labels = parse_response(text)
     applied = 0

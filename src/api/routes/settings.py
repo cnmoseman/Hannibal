@@ -117,12 +117,12 @@ async def get_llm_settings() -> LLMSettings:
 
 def _clean_llm_error(e: Exception) -> str:
     """Compact, human-readable one-liner from a provider/transport exception, with any
-    inline secret masked before it reaches the client / UI. Provider errors often embed
-    the request URL, and some providers carry the API key in it (e.g. Gemini `?key=…`),
-    so the message is run through the same redactor used for the audit trail."""
-    from src.safeguards.redact import redact_command
-    msg = " ".join(str(e).split()).strip() or e.__class__.__name__
-    return redact_command(msg)[:300]
+    inline secret masked before it reaches the client / UI. Provider errors embed the request
+    URL, headers, or the API key in free-form prose; clean_error layers the structural redactor
+    (URL creds, headers, `?key=`) with the secret-pattern redactor (AIza…/sk-…/ghp_…) so the key
+    is masked in whatever shape the provider used."""
+    from src.safeguards.redact import clean_error
+    return clean_error(e, 300)
 
 
 @router.post("/llm/test", response_model=LLMTestResult)

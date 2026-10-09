@@ -1,6 +1,6 @@
 """Unit tests for src.safeguards.redact.redact_command — the inline-secret masking applied to
 the command before it is written to the audit trail (mirrors console/shared/redact.ts)."""
-from src.safeguards.redact import redact_command
+from src.safeguards.redact import clean_error, redact_command
 
 
 def test_masks_authorization_header_keeps_scheme():
@@ -32,6 +32,49 @@ def test_masks_google_api_key_header():
     # URL form. (Bare `api-key:` is intentionally NOT a rule: it over-masks legit audit text.)
     g = redact_command("x-goog-api-key: AIzaSyFAKE123")  # gitleaks:allow
     assert "AIzaSyFAKE123" not in g and "***" in g
+
+
+def test_clean_error_masks_api_key_in_any_shape():
+    # Provider errors carry the key in shapes the structural redactor can't catch — free-form
+    # prose, or a quoted value under an unquoted key. clean_error layers the secret-pattern
+    # redactor on top, so the Google key is masked regardless of surrounding structure.
+    key = "AIza" + "b" * 35  # the documented Google API-key shape  # gitleaks:allow
+    for raw in (
+        f"error: API key {key} is invalid",          # bare key in prose
+        f'authorization: "Bearer {key}"',            # unquoted key, quoted value
+        f"{{'x-goog-api-key': '{key}'}}",            # quoted dict key
+        f"https://generativelanguage.googleapis.com/v1?key={key}",  # URL form
+    ):
+        out = clean_error(Exception(raw))
+        assert key not in out, raw
+
+
+def test_clean_error_truncates_to_limit():
+    assert len(clean_error(Exception("x" * 500), 120)) <= 120
+
+
+def test_clean_error_masks_secret_overlapping_limit_in_large_payload():
+    # The input cap (bounding work on multi-KB payloads) must not split a secret that overlaps
+    # the kept [0, limit) window: a key just before the cutoff, buried in a huge payload, stays
+    # masked and the output respects the limit.
+    key = "AIza" + "c" * 35  # gitleaks:allow
+    big = "x" * 250 + " " + key + " " + "y" * 20000
+    out = clean_error(Exception(big), 300)
+    assert key not in out
+    assert len(out) <= 300
+
+
+def test_masks_quoted_api_key_in_dict_repr():
+    # Provider errors often str() the request headers as a dict/JSON: the quote between the
+    # key name and the colon defeats the raw-header rule, so the quoted form needs its own rule.
+    for raw in (
+        "{'x-goog-api-key': 'AIzaSyFAKE123'}",       # gitleaks:allow
+        '{"x-goog-api-key": "AIzaSyFAKE123"}',       # gitleaks:allow
+        '"authorization": "Bearer AIzaSyFAKE123"',   # gitleaks:allow
+    ):
+        out = redact_command(raw)
+        assert "AIzaSyFAKE123" not in out, raw
+        assert "***" in out, raw
 
 
 def test_curl_u_url_is_not_treated_as_credentials():

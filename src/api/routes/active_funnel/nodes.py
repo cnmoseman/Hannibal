@@ -212,10 +212,10 @@ async def node_regenerate_commands(engagement_id: str, value: str,
             result = await regenerate_commands(node_context(node), scope_json=scope_json,
                                                only=only, current=current)
     except Exception as exc:
-        from src.safeguards.redact import redact_command
+        from src.safeguards.redact import clean_error
         log.exception("regenerate-commands failed for %s/%s", engagement_id, value)
         raise HTTPException(status_code=502,
-                            detail=f"AI regenerate failed: {type(exc).__name__}: {redact_command(str(exc))[:160]}")
+                            detail=f"AI regenerate failed: {type(exc).__name__}: {clean_error(exc, 160)}")
     if result.get("error"):
         raise HTTPException(status_code=502, detail=f"AI regenerate failed: {result['error']}")
     cmds = result.get("commands")

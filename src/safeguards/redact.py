@@ -37,6 +37,15 @@ _RULES = [
     (re.compile(
         r"((?:authorization|x-api-key|x-auth-token|x-goog-api-key)\s*:\s*)(?:(bearer|basic|token)\s+)?([^\s\"'\n]+)", re.I),
      _auth_repl),
+    # Same sensitive headers rendered as a QUOTED dict/JSON key, e.g. a provider error that
+    # str()s the request headers: {'x-goog-api-key': 'AIza…'} or "authorization": "Bearer …".
+    # The quote between key and colon defeats the raw-header rule above, so handle it too.
+    # Group 1 keeps the key + colon + opening value-quote; the value token (stopping at the
+    # closing quote) is masked, leaving e.g. 'x-goog-api-key': '***'.
+    (re.compile(
+        r"(['\"](?:authorization|x-api-key|x-auth-token|x-goog-api-key)['\"]\s*:\s*['\"]?)"
+        r"(?:(bearer|basic|token)\s+)?([^\s\"'\n]+)", re.I),
+     _auth_repl),
     # Cookie header, QUOTED (`-H "Cookie: a=1; b=2"`): several `name=value; …` pairs share the
     # one arg, so mask the whole value up to the matching closing quote (kept via \1).
     (re.compile(r"([\"'])(cookie\s*:\s*)[^\"'\n]*\1", re.I), r"\1\2" + _MASK + r"\1"),
@@ -58,3 +67,27 @@ def redact_command(command: str) -> str:
     for pattern, repl in _RULES:
         out = pattern.sub(repl, out)
     return out
+
+
+def clean_error(exc: Exception | str, limit: int = 300) -> str:
+    """A compact, secret-masked one-liner from a provider/transport exception, safe to return
+    to a client or UI. Collapses whitespace, then layers two redactors: the structural one
+    above (URL creds, auth/cookie headers, query-string keys) AND the curated secret-pattern
+    redactor (AIza… Google keys, sk-…/ghp_… tokens, JWTs, …). The structural rules only catch a
+    secret in a recognised shape; a provider that drops the key into free-form prose
+    (`API key AIza… is invalid`) or a quoted dict value defeats them, so the pattern pass is what
+    actually closes that leak. Never raises; the pattern redactor is imported lazily to avoid an
+    import cycle (secret_scan pulls in the HTTP client)."""
+    msg = " ".join(str(exc).split()).strip() or (
+        exc.__class__.__name__ if isinstance(exc, Exception) else "error")
+    # Bound the redaction work on a pathological payload (e.g. a provider returning a multi-KB
+    # HTML error page as the exception text). The result is truncated to `limit` below, and any
+    # secret that overlaps the kept window [0, limit) is far shorter than this cap, so only
+    # scanning the head can never let a secret slip into the output unmasked.
+    msg = msg[:max(limit * 8, 4096)]
+    try:
+        from src.webscan.secret_scan import redact_text
+        masked = redact_text(redact_command(msg))
+    except Exception:
+        masked = redact_command(msg)   # structural pass still applies if patterns are unavailable
+    return masked[:limit]

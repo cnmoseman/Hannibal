@@ -339,5 +339,5 @@ async def regenerate_commands(node_context: dict, *, scope_json: str = "",
         # Redact at the source: this string is surfaced to the client via the route's
         # result["error"] branch, and a provider auth error can embed the API key
         # (e.g. Gemini `?key=…`). Masking here covers every downstream path at once.
-        from src.safeguards.redact import redact_command
-        return {"error": redact_command(str(exc))[:160], "commands": []}
+        from src.safeguards.redact import clean_error
+        return {"error": clean_error(exc, 160), "commands": []}
