@@ -215,7 +215,7 @@ export function SurusPanel({ engagement }: Props) {
       {done && (
         <div style={{ fontSize: 'var(--text-base)', fontFamily: 'var(--font-mono)', color: 'var(--bronze-bright)', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           <span>Surus {done.status}{done.reason ? ` (${done.reason})` : ''}.</span>
-          {runId && <a href={autopilotReportUrl(runId, engagement?.id ?? '')} target="_blank" rel="noreferrer" style={{ color: 'var(--bronze-bright)' }}>▤ View run report</a>}
+          {runId && engagement && <a href={autopilotReportUrl(runId, engagement.id)} target="_blank" rel="noreferrer" style={{ color: 'var(--bronze-bright)' }}>▤ View run report</a>}
           {engagement && <a onClick={() => openSurusReport(engagement.id)} style={{ color: 'var(--bronze-bright)', cursor: 'pointer' }}>‡ Surus findings report</a>}
         </div>
       )}
