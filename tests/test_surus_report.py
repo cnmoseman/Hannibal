@@ -35,6 +35,18 @@ def test_surus_report_empty_state(monkeypatch):
     assert "Targets assessed" not in html          # nothing assessed → no scope line
 
 
+def test_surus_section_in_technical_report(monkeypatch):
+    """The technical report's Surus section must honor the report_full._surus_findings
+    patch seam. Regression for the report_surus split: _surus_section_html's own
+    _surus_findings lookup moved to another module, so _build_report_html now fetches the
+    findings itself (in report_full's namespace) and passes them in — without that, this
+    stub would be bypassed and the section would silently read the real (locked) DB."""
+    monkeypatch.setattr(rf, "_surus_findings", lambda eid, *a, **k: list(_SURUS))
+    html = rf._build_report_html({"id": "e1", "name": "Acme"}, [], [], commands=[])
+    assert "Surus / Offensive Scan" in html
+    assert "SQLi in search" in html
+
+
 def _exec_html(monkeypatch, surus):
     # exec_report imports _surus_findings lazily from report_full at call time, so patch
     # it at the source module.

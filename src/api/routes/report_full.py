@@ -38,6 +38,9 @@ from src.api.routes.report_blocks import (  # noqa: F401  re-exported + used int
 from src.api.routes.report_dork import (  # noqa: F401  re-exported + used internally
     _dork_findings_body, _manual_dork_entries, _manual_dork_body, _dork_verified_body,
 )
+from src.api.routes.report_surus import (  # all used internally; also re-exported for exec_report
+    _surus_findings, _surus_commands, _surus_section_html,
+)
 
 log = logging.getLogger(__name__)
 
@@ -802,110 +805,6 @@ def _promoted_findings_html(engagement_id: str) -> tuple[int, str]:
     return len(items), "".join(h)
 
 
-# ── Surus (loud offensive scan) section — shared by every report + the standalone ──
-# Driven by the findings-bridge, not raw osint_findings blobs: the store already
-# normalizes both Surus paths (deterministic /run and AI-driven /run/start) into
-# surus-nuclei / surus-cve / surus-path findings, so this reads one consistent shape.
-_SURUS_SOURCES = ("surus-nuclei", "surus-cve", "surus-path")
-
-
-def _surus_findings(engagement_id: str) -> list[dict]:
-    """Every active Surus-derived finding for the engagement (nuclei vulns, correlated CVEs,
-    exposed paths), most-severe first. Empty on any load error so callers drop the section."""
-    if not engagement_id:
-        return []
-    try:
-        from src import findings_store
-        items = findings_store.list_findings(engagement_id)
-    except Exception:
-        log.warning("could not load Surus findings", exc_info=True)
-        return []
-    return [f for f in items if (f.get("source") or "") in _SURUS_SOURCES]
-
-
-def _surus_commands(engagement_id: str) -> list[dict]:
-    """Every tool command the Surus pass recorded to the audit trail for this engagement, in
-    execution order. Surus scopes its subprocess auditing under agent_name 'surus' (see
-    src/api/routes/surus.py → audit_context), so we select exactly those 'executed' rows.
-    Returns [{command, target, timestamp}]. Empty on any error, so the caller drops the
-    section."""
-    if not engagement_id:
-        return []
-    try:
-        from src.database import get_conn
-        with get_conn() as conn:
-            rows = conn.execute(
-                "SELECT command, target, timestamp FROM audit_log "
-                "WHERE engagement_id=? AND event_type='executed' AND agent_name LIKE 'surus%' "
-                "ORDER BY timestamp ASC, id ASC",
-                (engagement_id,)).fetchall()
-        return [dict(r) for r in rows]
-    except Exception:
-        log.warning("could not load Surus commands", exc_info=True)
-        return []
-
-
-def _surus_section_html(engagement_id: str, items: list[dict] | None = None) -> tuple[int, str]:
-    """(count, html) for the Surus / Offensive Scan section: a severity roll-up strip, then
-    Nuclei vulnerabilities, correlated CVEs, and exposed paths as separate tables. Returns
-    (0, '') when Surus produced nothing, so the caller can drop the section."""
-    items = _surus_findings(engagement_id) if items is None else items
-    if not items:
-        return 0, ""
-    sev_color = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
-                 "low": "var(--sev-low)", "info": "var(--sev-info)"}
-    nuclei = [f for f in items if f.get("source") == "surus-nuclei"]
-    cves = [f for f in items if f.get("source") == "surus-cve"]
-    paths = [f for f in items if f.get("source") == "surus-path"]
-
-    # Severity roll-up across all Surus findings.
-    counts: dict[str, int] = {}
-    for f in items:
-        s = (f.get("severity") or "info").lower()
-        counts[s] = counts.get(s, 0) + 1
-    strip = " · ".join(f"<span style='color:{sev_color.get(s, 'var(--muted)')};font-weight:600'>"
-                       f"{counts[s]} {_esc(s)}</span>"
-                       for s in ("critical", "high", "medium", "low", "info") if counts.get(s))
-    parts = [f"<div class='dim' style='margin-bottom:8px'>{len(items)} finding(s) from the loud "
-             f"offensive pass · {strip}</div>"]
-
-    def _sev_cell(f) -> str:
-        s = (f.get("severity") or "info").lower()
-        return (f"<span style='color:{sev_color.get(s, 'var(--muted)')};font-weight:600;"
-                f"text-transform:uppercase'>{_esc(s)}</span>")
-
-    if nuclei:
-        rows = "".join(
-            "<tr class='srow'>"
-            f"<td>{_sev_cell(f)}</td>"
-            f"<td>{_esc(f.get('title', ''))}</td>"
-            f"<td>{_esc(f.get('asset', ''))}</td>"
-            f"<td style='word-break:break-all'>{_esc(f.get('endpoint', ''))}</td></tr>"
-            for f in nuclei)
-        parts.append("<h3>Vulnerabilities (Nuclei)</h3>")
-        parts.append(_table(["severity", "finding", "host", "endpoint"], rows))
-    if cves:
-        rows = "".join(
-            "<tr class='srow'>"
-            f"<td>{_cve_id_link((f.get('cve_ids') or [f.get('unique_id_from_tool', '')])[0])}</td>"
-            f"<td>{_sev_cell(f)}</td>"
-            f"<td>{_esc(str(f.get('cvss')) if f.get('cvss') is not None else '')}</td>"
-            f"<td>{_esc(f.get('asset', ''))}</td></tr>"
-            for f in cves)
-        parts.append("<h3>Correlated CVEs</h3>")
-        parts.append(_table(["cve", "severity", "cvss", "host"], rows))
-    if paths:
-        rows = "".join(
-            "<tr class='srow'>"
-            f"<td>{_esc(f.get('title', '').replace('Exposed path ', '')) or '/'}</td>"
-            f"<td>{_esc(f.get('asset', ''))}</td>"
-            f"<td style='word-break:break-all'>{_esc(f.get('endpoint', ''))}</td></tr>"
-            for f in paths)
-        parts.append("<h3>Exposed Paths</h3>")
-        parts.append(_table(["path", "host", "endpoint"], rows))
-    return len(items), "".join(parts)
-
-
 def _node_findings_count(n) -> int:
     """Per-host finding tally the loud Deep stage produced — nuclei matches + exposed common
     paths + ffuf content hits. Mirrors the Active tab's per-row count (active_funnel._node_dict)."""
@@ -1526,7 +1425,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
 
     # Surus / Offensive Scan — the loud pass's own findings (nuclei vulns, CVEs, exposed
     # paths), sourced from the findings-bridge so both Surus paths render identically.
-    _surus_n, _surus_body = _surus_section_html(eng_id)
+    _surus_n, _surus_body = _surus_section_html(_surus_findings(eng_id))
     if _surus_n:
         sections.append(("Surus / Offensive Scan", _surus_n, _surus_body, True))
 
@@ -1998,7 +1897,7 @@ def _build_surus_report_html(eng: dict, theme: dict | None = None, want_print: b
     report chrome + the bronze client-facing palette so it prints/PDFs cleanly."""
     eng_id = eng.get("id", "")
     items = _surus_findings(eng_id)
-    count, body = _surus_section_html(eng_id, items)
+    count, body = _surus_section_html(items)
 
     css = (_report_root_css(theme) + _REPORT_RULES + _SURUS_REPORT_CSS
            + _REPORT_THEME_CSS + _REPORT_PRINT_CSS)
