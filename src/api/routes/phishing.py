@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from src.database import get_conn
 from src.integrations import gophish
+from src.safeguards.redact import clean_error
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +62,7 @@ def launch_campaign(engagement_id: str, req: LaunchCampaignRequest):
     except gophish.PhishingNotAuthorized as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"GoPhish error: {str(exc)[:160]}")
+        raise HTTPException(status_code=502, detail=f"GoPhish error: {clean_error(exc, 160)}")
 
     phishing = scope.setdefault("phishing", {})
     campaigns = phishing.setdefault("campaigns", [])

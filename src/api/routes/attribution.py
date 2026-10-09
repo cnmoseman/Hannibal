@@ -14,9 +14,10 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.api.routes._sse import _SSE_HEADERS, _sse
 from src.osint import attribution
 from src.osint.audit_exec import audit_context
-from src.api.routes._sse import _SSE_HEADERS, _sse
+from src.safeguards.redact import clean_error
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ async def run_attribution(req: AttributeRequest):
                     yield _sse(ev)
         except Exception as exc:                       # never break the stream mid-flight
             log.warning("attribution stream failed: %s", exc)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         yield _sse({'type': 'done'})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
@@ -98,7 +99,7 @@ async def verify_batch(req: VerifyBatchRequest):
                     yield _sse(ev)
         except Exception as exc:
             log.warning("attribution verify-batch failed: %s", exc)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         yield _sse({'type': 'done'})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",

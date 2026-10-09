@@ -10,10 +10,12 @@ from fastapi import File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.database import get_conn
-from src.osint import screenshots as screenshot_svc
 from src.api.routes.report_common import _now
 from src.api.routes.report_full import _aggregate_findings
+from src.database import get_conn
+from src.osint import screenshots as screenshot_svc
+from src.safeguards.redact import clean_error
+
 from ._common import _SSE_HEADERS, _sse
 from ._router import router
 
@@ -48,7 +50,7 @@ async def _ia_rank_stream(engagement_id: str, agg: dict, intel: dict, apex: str)
         result = task.result()
     except Exception as exc:
         log.warning("initial-access ranking failed for %s", engagement_id, exc_info=True)
-        yield _sse({"type": "error", "error": str(exc)[:200]})
+        yield _sse({"type": "error", "error": clean_error(exc, 200)})
         return
     store_ranking(engagement_id, result)
     yield _sse({"type": "done", "result": result})

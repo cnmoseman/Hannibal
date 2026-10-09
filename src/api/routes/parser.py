@@ -18,20 +18,30 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
-from src import findings_store
+from src import findings_store, secrets_scan
+from src.api.routes.posture_report import posture_html as _posture_html
+from src.api.routes.report_common import _BRAND, _esc, _mitre_url, _now
+from src.api.routes.report_full import (
+    _REDACT_BANNER_MARK,
+    _REPORT_PRINT_CSS,
+    _REPORT_RULES,
+    _REPORT_SCRIPT,
+    _REPORT_THEME_CSS,
+    _chip_grid,
+    _report_root_css,
+    _sec,
+    _table,
+)
 from src.database import get_conn
 from src.integrations.pentesttools import (
-    parse_export, store_osint_findings, store_subdomains_as_passive, severity_counts,
+    parse_export,
+    severity_counts,
+    store_osint_findings,
+    store_subdomains_as_passive,
 )
 from src.parsers import analyze_uploads, classify_upload, discover
 from src.parsers.ai_extract import ALLOWED_DATA_FIELDS, OVERRIDE_FIELDS
-from src.api.routes.posture_report import posture_html as _posture_html
-from src.api.routes.report_common import _esc, _now, _BRAND, _mitre_url
-from src.api.routes.report_full import (
-    _sec, _table, _chip_grid, _REDACT_BANNER_MARK,
-    _report_root_css, _REPORT_RULES, _REPORT_SCRIPT, _REPORT_THEME_CSS, _REPORT_PRINT_CSS,
-)
-from src import secrets_scan
+from src.safeguards.redact import clean_error
 
 log = logging.getLogger(__name__)
 
@@ -113,7 +123,7 @@ async def analyze(
             result["breach"] = await correlate_breaches(result)
         except Exception as exc:           # never let an API hiccup fail the whole parse
             log.warning("Breach correlation failed: %s", exc)
-            result["breach"] = {"checked": False, "available": True, "error": str(exc)}
+            result["breach"] = {"checked": False, "available": True, "error": clean_error(exc)}
     log.info("Parser analyzed %d file(s): %d targets, sources=%s, breach=%s",
              len(payload), result["target_count"], result["sources"], bool(check_breaches))
     return ParseResult(**result)
@@ -203,7 +213,7 @@ async def auto_parse(
                 result["breach"] = await correlate_breaches(result)
             except Exception as exc:
                 log.warning("Breach correlation failed: %s", exc)
-                result["breach"] = {"checked": False, "available": True, "error": str(exc)}
+                result["breach"] = {"checked": False, "available": True, "error": clean_error(exc)}
         out.parse = ParseResult(**result)
 
     if pt_files:
@@ -308,7 +318,7 @@ async def ai_extract(
                 yield f"data: {json.dumps(ev)}\n\n"
         except Exception as exc:                        # whole-request abort only
             log.warning("ai-extract stream failed for %s: %s", engagement_id, exc)
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': clean_error(exc)})}\n\n"
 
     log.info("AI parser extract: %d file(s) for engagement %s", len(payload), engagement_id)
     return StreamingResponse(_sse(), media_type="text/event-stream")
