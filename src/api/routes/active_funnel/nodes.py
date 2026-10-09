@@ -11,16 +11,16 @@ from fastapi import Body, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from src.api.routes._sse import _SSE_HEADERS, _sse
 from src.database import get_conn
-from src.osint.audit_exec import audit_context
 from src.osint.active_funnel import get_profile
 from src.osint.active_funnel.scoring import score_node
 from src.osint.active_funnel.store import load_funnel, save_funnel
+from src.osint.audit_exec import audit_context
+from src.safeguards.redact import clean_error
 
-from src.api.routes._sse import _SSE_HEADERS, _sse
-
-from ._router import router
 from ._common import _node_dict, _require_engagement
+from ._router import router
 
 log = logging.getLogger(__name__)
 
@@ -212,7 +212,6 @@ async def node_regenerate_commands(engagement_id: str, value: str,
             result = await regenerate_commands(node_context(node), scope_json=scope_json,
                                                only=only, current=current)
     except Exception as exc:
-        from src.safeguards.redact import clean_error
         log.exception("regenerate-commands failed for %s/%s", engagement_id, value)
         raise HTTPException(status_code=502,
                             detail=f"AI regenerate failed: {type(exc).__name__}: {clean_error(exc, 160)}")
@@ -409,8 +408,8 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
             return
         try:
           with audit_context(engagement_id, "active-funnel"):
-            from src.osint.active_probe import nmap_deep_scan
             from src.osint import http_client
+            from src.osint.active_probe import nmap_deep_scan
             res = await nmap_deep_scan(node.value, profile=profile, tcp=tcp, udp=udp,
                                        sudo_password=sudo_session.get_password(),
                                        ua=http_client.random_user_agent())
@@ -436,7 +435,7 @@ async def node_nmap_scan(engagement_id: str, value: str, body: NmapScanRequest):
             yield _sse({'type': 'output', 'text': output})
         except Exception as exc:                           # never leave the stream hanging
             log.warning("node nmap-scan failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         yield _sse({'type': 'done', 'stage': 'nmap', **_node_dict(node)})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",

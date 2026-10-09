@@ -7,20 +7,31 @@ import logging
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from src.api.routes._sse import _SSE_HEADERS, _sse
 from src.database import get_conn
-from src.osint.audit_exec import audit_context
 from src.osint.active_funnel import Stage, get_profile
 from src.osint.active_funnel.governor import StealthGovernor
-from src.osint.active_funnel.store import load_funnel, save_funnel
 from src.osint.active_funnel.stages import (
-    run_fingerprint, run_liveness, run_resolve, run_select, run_shodan,
-    run_takeover, run_visual,
+    run_fingerprint,
+    run_liveness,
+    run_resolve,
+    run_select,
+    run_shodan,
+    run_takeover,
+    run_visual,
 )
+from src.osint.active_funnel.store import load_funnel, save_funnel
+from src.osint.audit_exec import audit_context
+from src.safeguards.redact import clean_error
 
-from src.api.routes._sse import _SSE_HEADERS, _sse
-
+from ._common import (
+    _QUIET,
+    AdvanceRequest,
+    EnrichScopeRequest,
+    _require_engagement,
+    _state_dict,
+)
 from ._router import router
-from ._common import _QUIET, _require_engagement, _state_dict, AdvanceRequest, EnrichScopeRequest
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +55,7 @@ async def _advance_takeover(engagement_id: str, body: AdvanceRequest):
         except Exception as exc:
             errored = True
             log.warning("active-funnel takeover failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         finally:
             funnel.total_requests += governor.sent
             funnel.total_blocks += governor.blocks
@@ -104,7 +115,7 @@ async def advance_stage(engagement_id: str, body: AdvanceRequest):
                 yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
             log.warning("active-funnel advance failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         finally:
             # Persist progress even when the operator HALTS mid-scan (client abort → the stream
             # is cancelled and this finally still runs), so hosts already probed aren't lost.
@@ -152,7 +163,7 @@ async def enrich_shodan(engagement_id: str, body: EnrichScopeRequest | None = No
                 yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
             log.warning("active-funnel shodan failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         with get_conn() as conn:
             save_funnel(funnel, conn=conn)
         done = {"type": "done", "stage": "shodan", **_state_dict(funnel)}

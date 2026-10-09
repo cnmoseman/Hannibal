@@ -7,16 +7,16 @@ import logging
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from src.database import get_conn
-from src.osint.audit_exec import audit_context
-from src.osint.active_funnel.store import load_funnel, save_funnel
-from src.osint.active_funnel.stages import enrich_cve_severity, enrich_version_cves
-from src.osint.active_funnel.typer import classify_types
-
 from src.api.routes._sse import _SSE_HEADERS, _sse
+from src.database import get_conn
+from src.osint.active_funnel.stages import enrich_cve_severity, enrich_version_cves
+from src.osint.active_funnel.store import load_funnel, save_funnel
+from src.osint.active_funnel.typer import classify_types
+from src.osint.audit_exec import audit_context
+from src.safeguards.redact import clean_error
 
+from ._common import EnrichScopeRequest, _require_engagement, _state_dict
 from ._router import router
-from ._common import _require_engagement, _state_dict, EnrichScopeRequest
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ async def cve_db_build_route(incremental: bool = False):
                 yield _sse({'type': 'progress', **ev})
         except Exception as exc:
             log.warning("cve-db build failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         yield _sse({'type': 'done', **cve_db.status()})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream",
@@ -74,7 +74,7 @@ async def enrich_cve_severity_route(engagement_id: str, body: EnrichScopeRequest
         except Exception as exc:                       # never leave the stream hanging
             errored = True
             log.warning("active-funnel cve-severity failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         finally:
             # Persist partial work on ANY exit — including a client disconnect / cancellation
             # mid-pass (CancelledError bypasses the except), so folded grades aren't lost.
@@ -114,7 +114,7 @@ async def enrich_version_cves_route(engagement_id: str, body: EnrichScopeRequest
         except Exception as exc:                       # never leave the stream hanging
             errored = True
             log.warning("active-funnel version-cves failed", exc_info=True)
-            yield _sse({'type': 'error', 'error': str(exc)[:200]})
+            yield _sse({'type': 'error', 'error': clean_error(exc, 200)})
         finally:
             # Persist partial work on ANY exit — including a client disconnect / cancellation
             # mid-pass (CancelledError bypasses the except), so folded CVEs aren't lost.
@@ -142,7 +142,6 @@ async def classify_types_route(engagement_id: str, body: EnrichScopeRequest | No
         with audit_context(engagement_id, "active-funnel"):
             summary = await classify_types(funnel, only=only)
     except Exception as exc:
-        from src.safeguards.redact import clean_error
         log.exception("classify-types failed for engagement %s", engagement_id)
         raise HTTPException(status_code=500,
                             detail=f"classify failed: {type(exc).__name__}: {clean_error(exc, 200)}")

@@ -14,6 +14,7 @@ import re
 import httpx
 
 from src.osint import audit_exec, http_client
+from src.safeguards.redact import clean_error
 
 from ._common import (
     _TIMEOUT,
@@ -129,7 +130,7 @@ async def internetdb_host(ip: str) -> dict:
             return {"error": f"InternetDB HTTP {r.status_code}"}
         d = r.json()
     except Exception as exc:
-        return {"error": str(exc)[:120]}
+        return {"error": clean_error(exc, 120)}
     return {
         "ip": d.get("ip", ip),
         "ports": sorted(d.get("ports", []) or []),
@@ -180,7 +181,7 @@ async def shodan_host(target: str, ip: str | None = None) -> dict:
             return {"configured": True, "error": f"Shodan HTTP {r.status_code}"}
         data = r.json()
     except Exception as exc:
-        return {"configured": True, "error": str(exc)[:120]}
+        return {"configured": True, "error": clean_error(exc, 120)}
     return _extract_shodan_host(data, ip)
 
 
@@ -216,7 +217,7 @@ async def censys_host(target: str, ip: str | None = None) -> dict:
             return {"configured": True, "error": f"Censys HTTP {r.status_code}"}
         result = r.json().get("result", {}) or {}
     except Exception as exc:
-        return {"configured": True, "error": str(exc)[:120]}
+        return {"configured": True, "error": clean_error(exc, 120)}
     asys = result.get("autonomous_system") or {}
     loc = result.get("location") or {}
     return {
@@ -263,7 +264,7 @@ async def abuseipdb_host(target: str, ip: str | None = None) -> dict:
             return {"configured": True, "error": f"AbuseIPDB HTTP {r.status_code}"}
         data = (r.json() or {}).get("data", {}) or {}
     except Exception as exc:
-        return {"configured": True, "error": str(exc)[:120]}
+        return {"configured": True, "error": clean_error(exc, 120)}
     return {
         "configured": True, "ip": ip,
         "abuse_score": data.get("abuseConfidenceScore", 0),

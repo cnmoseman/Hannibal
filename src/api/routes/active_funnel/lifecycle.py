@@ -14,12 +14,17 @@ from src.osint.active_funnel import PROFILES, Stage, estimate_seconds, get_profi
 from src.osint.active_funnel.scope import ScopeGate
 from src.osint.active_funnel.seed import surface_from_events, surface_from_lines
 from src.osint.active_funnel.store import load_funnel, save_funnel
+from src.safeguards.redact import clean_error
 
-from ._router import router
 from ._common import (
-    _REQ_PER_HOST, _require_engagement, _state_dict,
-    AddTargetsRequest, BulkSelectRequest, ConfigRequest,
+    _REQ_PER_HOST,
+    AddTargetsRequest,
+    BulkSelectRequest,
+    ConfigRequest,
+    _require_engagement,
+    _state_dict,
 )
+from ._router import router
 
 log = logging.getLogger(__name__)
 
@@ -93,7 +98,7 @@ async def seed_funnel(engagement_id: str):
         # Surface the real cause: log the full traceback server-side and return a
         # readable reason instead of an opaque 500 the operator can't act on.
         log.exception("seed_funnel failed for engagement %s", engagement_id)
-        raise HTTPException(status_code=500, detail=f"seed failed: {type(exc).__name__}: {str(exc)[:200]}")
+        raise HTTPException(status_code=500, detail=f"seed failed: {type(exc).__name__}: {clean_error(exc, 200)}")
 
 
 @router.post("/{engagement_id}/add-targets")
