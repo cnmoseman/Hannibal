@@ -101,15 +101,20 @@ def create_run_record(
     step_cap: Optional[int] = None,
     time_cap_secs: Optional[float] = None,
     run_id: Optional[str] = None,
+    kind: str = "autopilot",
+    autonomy: Optional[str] = None,
 ) -> str:
-    """Persist a new autopilot run row, returning its id."""
+    """Persist a new autonomous run row, returning its id. `kind` selects the run flavour in
+    the shared table ('autopilot' default keeps existing callers unchanged; 'recon' for the
+    recon engine, ADR R7); `autonomy` records a recon run's dial level (NULL for autopilot)."""
     rid = run_id or uuid.uuid4().hex
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO autopilot_runs "
-            "(id, engagement_id, target, engagement_type, status, step_cap, time_cap_secs, started_at) "
-            "VALUES (?,?,?,?,?,?,?,?)",
-            (rid, engagement_id, target, engagement_type, "running",
+            "(id, engagement_id, target, engagement_type, kind, autonomy, status, "
+            " step_cap, time_cap_secs, started_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (rid, engagement_id, target, engagement_type, kind, autonomy, "running",
              step_cap, time_cap_secs, _now()),
         )
     return rid
@@ -129,19 +134,31 @@ def get_run(run_id: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
-def get_engagement_runs(engagement_id: str) -> list[dict]:
+def get_engagement_runs(engagement_id: str, *, kind: Optional[str] = None) -> list[dict]:
+    """Runs for an engagement, newest first. `kind` optionally filters the shared table to one
+    flavour ('autopilot'/'recon', ADR R7); omitted returns every kind."""
     with get_conn() as conn:
-        rows = conn.execute(
-            "SELECT * FROM autopilot_runs WHERE engagement_id=? ORDER BY started_at DESC",
-            (engagement_id,),
-        ).fetchall()
+        if kind is None:
+            rows = conn.execute(
+                "SELECT * FROM autopilot_runs WHERE engagement_id=? ORDER BY started_at DESC",
+                (engagement_id,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM autopilot_runs WHERE engagement_id=? AND kind=? "
+                "ORDER BY started_at DESC",
+                (engagement_id, kind),
+            ).fetchall()
     return [dict(r) for r in rows]
 
 
 # ─── findings ─────────────────────────────────────────────────────────────────
-def record_finding(engagement_id: str, run_id: str, finding: dict) -> None:
-    """Persist an autopilot finding (tagged source='autopilot' + run_id), including the
-    command that proved it so provenance survives into the DB."""
+def record_finding(engagement_id: str, run_id: str, finding: dict,
+                   *, source: str = _SOURCE) -> None:
+    """Persist an autonomous-run finding (tagged `source` + run_id), including the command
+    that proved it so provenance survives into the DB. `source` defaults to 'autopilot' so
+    existing callers are unchanged; recon runs pass source='recon_run' (ADR R7) so a
+    source-keyed consumer classifies them correctly — the read side must use the same source."""
     with get_conn() as conn:
         conn.execute(
             "INSERT INTO findings "
@@ -152,22 +169,27 @@ def record_finding(engagement_id: str, run_id: str, finding: dict) -> None:
              finding.get("description", ""), finding.get("severity", "info"),
              finding.get("target", ""), finding.get("evidence", ""),
              finding.get("command", ""),
-             _SOURCE, run_id, _now()),
+             source, run_id, _now()),
         )
 
 
-def verify_run_findings(run_id: str) -> list[dict]:
-    """Integrity check — "no trust-me findings": return any persisted autopilot findings for
-    this run that lack provenance (an empty evidence citation). Cite-or-omit should keep this
-    list empty; a non-empty result flags a regression or a finding written without proof, so
-    it can gate a report/CI ('a claim that can't be reproduced doesn't ship')."""
-    return [r for r in get_run_findings(run_id) if not (r.get("evidence") or "").strip()]
+def verify_run_findings(run_id: str, *, source: str = _SOURCE) -> list[dict]:
+    """Integrity check — "no trust-me findings": return any persisted findings for this run
+    that lack provenance (an empty evidence citation). Cite-or-omit should keep this list
+    empty; a non-empty result flags a regression or a finding written without proof, so it
+    can gate a report/CI ('a claim that can't be reproduced doesn't ship'). `source` matches
+    the write side (recon passes 'recon_run')."""
+    return [r for r in get_run_findings(run_id, source=source)
+            if not (r.get("evidence") or "").strip()]
 
 
-def get_run_findings(run_id: str) -> list[dict]:
+def get_run_findings(run_id: str, *, source: str = _SOURCE) -> list[dict]:
+    """A run's findings. `source` must match what record_finding wrote ('autopilot' default;
+    'recon_run' for recon runs) — run_id alone is unique, but the source filter keeps the two
+    flavours cleanly separable for their respective report views."""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM findings WHERE source=? AND run_id=? ORDER BY id",
-            (_SOURCE, run_id),
+            (source, run_id),
         ).fetchall()
     return [dict(r) for r in rows]

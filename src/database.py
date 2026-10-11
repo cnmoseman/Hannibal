@@ -112,13 +112,18 @@ CREATE TABLE IF NOT EXISTS findings (
     FOREIGN KEY (engagement_id) REFERENCES engagements(id)
 );
 
--- L3 autopilot runs (ADR 0005/0006). One row per autonomous run; its receipts-grounded
--- findings live in `findings` tagged source='autopilot' + run_id.
+-- Autonomous run records (ADR 0005/0006; generalized by recon-engine ADR R7). One row per
+-- autonomous run of any kind; its receipts-grounded findings live in `findings` tagged
+-- source + run_id. `kind` distinguishes offensive autopilot runs ('autopilot') from recon
+-- runs ('recon') in this one shared table — no parallel table. `autonomy` records the dial
+-- level a recon run ran under (NULL for autopilot).
 CREATE TABLE IF NOT EXISTS autopilot_runs (
     id              TEXT PRIMARY KEY,
     engagement_id   TEXT NOT NULL,
     target          TEXT,
     engagement_type TEXT,
+    kind            TEXT NOT NULL DEFAULT 'autopilot',
+    autonomy        TEXT,
     status          TEXT NOT NULL DEFAULT 'running',
     step_cap        INTEGER,
     time_cap_secs   REAL,
@@ -501,6 +506,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE findings ADD COLUMN {col} {decl}")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_eng ON findings(engagement_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_findings_fp ON findings(engagement_id, fingerprint)")
+
+    # autopilot_runs: generalized into a shared autonomous-run record (recon-engine ADR R7).
+    # `kind` separates recon runs from offensive autopilot runs in one table; `autonomy`
+    # records the dial level a recon run ran under. Both defaulted/nullable so existing
+    # autopilot rows and writers are unchanged.
+    apcols = {r[1] for r in conn.execute("PRAGMA table_info(autopilot_runs)").fetchall()}
+    if apcols:  # table exists
+        if "kind" not in apcols:
+            conn.execute("ALTER TABLE autopilot_runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'autopilot'")
+        if "autonomy" not in apcols:
+            conn.execute("ALTER TABLE autopilot_runs ADD COLUMN autonomy TEXT")
 
     # active_funnel_state: footprint meter columns added after the table shipped.
     afcols = {r[1] for r in conn.execute("PRAGMA table_info(active_funnel_state)").fetchall()}

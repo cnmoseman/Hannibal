@@ -109,8 +109,11 @@ def autopilot_report_html(eng_name: str, run: dict, findings: list[dict],
 
 @router.get("/runs/{engagement_id}")
 def list_runs(engagement_id: str):
-    """List an engagement's autonomous runs (newest first), with finding counts."""
-    runs = get_engagement_runs(engagement_id)
+    """List an engagement's offensive autopilot runs (newest first), with finding counts.
+
+    Kind-scoped to 'autopilot' so recon runs — which now share the autopilot_runs table
+    (ADR R7) — never leak into the offensive report's run list; recon has its own view."""
+    runs = get_engagement_runs(engagement_id, kind="autopilot")
     for r in runs:
         r["finding_count"] = len(get_run_findings(r["id"]))
     return {"runs": runs}
