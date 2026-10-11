@@ -144,3 +144,24 @@ def _md_lite(text: str) -> str:
         out.append(f"<p>{_fmt(s)}</p>")
     _close()
     return "\n".join(out)
+
+
+# ── Report v2 navigation layer (additive, revertible) ────────────────────────
+# Flip to False to render the classic report (no clickable summary tiles, no
+# severity roll-up, no sticky table-of-contents rail). Everything the flag gates
+# is purely additive chrome — the 35 data sections render identically either way,
+# so turning this off is a complete, safe revert with no data-path changes.
+REPORT_V2 = True
+
+# Fold repeated findings so the report shrinks instead of just scrolling further.
+# When on, a Nuclei template that fired on N hosts renders as ONE collapsible group
+# ("<template> — N hosts") instead of N near-identical rows. This changes what the
+# section *shows*, so it is a separate, independently-revertible flag from REPORT_V2:
+# no data is dropped (every host stays in the DOM, searchable, and force-expanded in
+# print), only folded behind a disclosure. Flip to False for the classic flat table.
+REPORT_DEDUPE = True
+
+# Omit sections that have no content (count 0) — including "tool not installed" notices —
+# so the report shows only sections with real data. Flip to False for the full, always-
+# every-section layout.
+REPORT_HIDE_EMPTY = True
