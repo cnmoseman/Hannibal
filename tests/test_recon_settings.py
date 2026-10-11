@@ -1,0 +1,100 @@
+"""Recon Engine P1 slice 2a — the autonomy-dial config section + settings route.
+
+ReconConfig surfaces the graded-autonomy default (dial level) and the SELECT top-N cap in
+config.yaml; the /api/settings/recon route reads/writes them. A bad dial value degrades to
+the safe default rather than failing validation (matches the runtime normalize()).
+"""
+import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+import src.api.routes.settings as settings_mod
+from src.api.routes.settings import router
+from src.config import AppConfig, load_config
+from src.recon.autonomy import DEFAULT_AUTONOMY, DEFAULT_SELECT_TOP_N
+
+
+# ── config model ───────────────────────────────────────────────────────────────
+def test_recon_config_defaults():
+    cfg = AppConfig()
+    assert cfg.recon.autonomy == DEFAULT_AUTONOMY.value
+    assert cfg.recon.autonomy == "approve-per-phase"
+    assert cfg.recon.select_top_n == DEFAULT_SELECT_TOP_N == 10
+
+
+def test_recon_config_normalizes_autonomy_value():
+    cfg = AppConfig.model_validate({"recon": {"autonomy": "  Auto-Within-Scope "}})
+    assert cfg.recon.autonomy == "auto-within-scope"
+
+
+def test_recon_config_garbage_autonomy_degrades_to_default():
+    cfg = AppConfig.model_validate({"recon": {"autonomy": "nonsense"}})
+    assert cfg.recon.autonomy == DEFAULT_AUTONOMY.value
+
+
+def test_recon_config_select_top_n_floored_at_one():
+    cfg = AppConfig.model_validate({"recon": {"select_top_n": 0}})
+    assert cfg.recon.select_top_n == 1
+
+
+def test_recon_config_null_values_degrade_not_raise():
+    # A YAML-null key nested in recon (`autonomy:` / `select_top_n:` with no value) must NOT
+    # fail the whole config load — mode="before" validators salvage it to the safe default.
+    cfg = AppConfig.model_validate({"recon": {"autonomy": None, "select_top_n": None}})
+    assert cfg.recon.autonomy == DEFAULT_AUTONOMY.value
+    assert cfg.recon.select_top_n == DEFAULT_SELECT_TOP_N
+
+
+def test_recon_config_wrong_type_values_degrade_not_raise():
+    cfg = AppConfig.model_validate({"recon": {"autonomy": 42, "select_top_n": "lots"}})
+    assert cfg.recon.autonomy == DEFAULT_AUTONOMY.value
+    assert cfg.recon.select_top_n == DEFAULT_SELECT_TOP_N
+
+
+# ── settings route ──────────────────────────────────────────────────────────────
+def _client(cfgfile, monkeypatch):
+    monkeypatch.setattr(settings_mod, "_CONFIG_PATH", cfgfile)
+    monkeypatch.setattr(settings_mod, "get_config", lambda: load_config(str(cfgfile)))
+    app = FastAPI()
+    app.include_router(router)
+    return TestClient(app)
+
+
+def _seed(tmp_path, recon=None):
+    cfg = tmp_path / "config.yaml"
+    body = {"llm": {"provider": "openai", "model": "gpt-4o", "api_key_env": "X"}}
+    if recon is not None:
+        body["recon"] = recon
+    cfg.write_text(yaml.safe_dump(body))
+    return cfg
+
+
+def test_get_defaults(tmp_path, monkeypatch):
+    cfg = _seed(tmp_path)
+    r = _client(cfg, monkeypatch).get("/api/settings/recon")
+    assert r.status_code == 200
+    assert r.json() == {"autonomy": "approve-per-phase", "select_top_n": 10}
+
+
+def test_patch_sets_autonomy_and_cap_and_persists(tmp_path, monkeypatch):
+    cfg = _seed(tmp_path)
+    r = _client(cfg, monkeypatch).patch(
+        "/api/settings/recon", json={"autonomy": "auto-within-scope", "select_top_n": 25})
+    assert r.status_code == 200
+    assert r.json() == {"autonomy": "auto-within-scope", "select_top_n": 25}
+    raw = yaml.safe_load(cfg.read_text())
+    assert raw["recon"]["autonomy"] == "auto-within-scope"
+    assert raw["recon"]["select_top_n"] == 25
+    assert raw["llm"]["provider"] == "openai"   # other sections preserved
+
+
+def test_patch_bad_autonomy_normalizes_to_default(tmp_path, monkeypatch):
+    cfg = _seed(tmp_path)
+    r = _client(cfg, monkeypatch).patch("/api/settings/recon", json={"autonomy": "nope"})
+    assert r.json()["autonomy"] == "approve-per-phase"
+
+
+def test_patch_omitted_fields_is_noop(tmp_path, monkeypatch):
+    cfg = _seed(tmp_path, recon={"autonomy": "approve-each", "select_top_n": 5})
+    r = _client(cfg, monkeypatch).patch("/api/settings/recon", json={})
+    assert r.json() == {"autonomy": "approve-each", "select_top_n": 5}

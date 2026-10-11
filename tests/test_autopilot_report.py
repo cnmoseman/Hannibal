@@ -75,6 +75,26 @@ def test_report_route_is_engagement_scoped(client):
     assert ok.status_code == 200 and "Scoped Finding" in ok.text
 
 
+def test_report_route_404_for_recon_run_kind(client):
+    """A recon run shares autopilot_runs (ADR R7) but must not render through the offensive
+    report route — even with the matching engagement_id, its kind='recon' → 404."""
+    recon_id = F.create_run_record("e1", target="acme.com", engagement_type="recon",
+                                   kind="recon")
+    r = client.get(f"/api/autopilot/report/{recon_id}?engagement_id=e1")
+    assert r.status_code == 404
+
+
+def test_list_runs_excludes_recon_runs(client):
+    """list_runs is kind-scoped: only offensive autopilot runs appear, not recon runs."""
+    F.create_run_record("e1", target="t", engagement_type="pentest")
+    F.create_run_record("e1", target="acme.com", engagement_type="recon", kind="recon")
+    r = client.get("/api/autopilot/runs/e1")
+    assert r.status_code == 200
+    runs = r.json()["runs"]
+    assert len(runs) == 1
+    assert runs[0]["kind"] == "autopilot"
+
+
 def test_runs_list_includes_finding_counts(client):
     run_id = F.create_run_record("e1", target="t", engagement_type="pentest")
     F.record_finding("e1", run_id, {"title": "f", "severity": "low", "target": "t",

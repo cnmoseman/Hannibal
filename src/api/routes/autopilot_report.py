@@ -128,7 +128,10 @@ def run_report(run_id: str, engagement_id: str = Query(...), redact: str = "1") 
     ``?redact=0`` (or false/no) opts out to raw values.
     """
     run = get_run(run_id)
-    if run is None or run.get("engagement_id") != engagement_id:
+    # Kind-scoped to 'autopilot' (ADR R7): recon runs share autopilot_runs but must not render
+    # through the offensive report route — treat a recon run_id as not found here, mirroring
+    # list_runs. The 404 (not 403) also avoids leaking that the id exists under another kind.
+    if run is None or run.get("engagement_id") != engagement_id or run.get("kind") != "autopilot":
         raise HTTPException(status_code=404, detail="run not found")
     findings = get_run_findings(run_id)
     do_redact = redact not in ("0", "false", "no")

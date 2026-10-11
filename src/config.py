@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Callable, Optional
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from src.recon.autonomy import DEFAULT_AUTONOMY, DEFAULT_SELECT_TOP_N, normalize
 
 
 class LLMConfig(BaseModel):
@@ -179,6 +181,34 @@ class DefectDojoConfig(BaseModel):
     close_old_findings: bool = False
 
 
+class ReconConfig(BaseModel):
+    """Recon Engine autonomy settings (docs/prd/recon-engine.md, ADR R3/R4).
+
+    `autonomy` is the default graded-autonomy dial level for a recon run — approve-each |
+    approve-per-phase | auto-within-scope. An unknown/garbage value degrades to the safe
+    default (same normalize() the runtime uses) instead of failing config load. `select_top_n`
+    caps how many top-scored hosts SELECT auto-promotes into active scanning under
+    auto-within-scope; floored at 1 (0 would make the dial auto-promote nothing)."""
+    autonomy: str = DEFAULT_AUTONOMY.value
+    select_top_n: int = DEFAULT_SELECT_TOP_N
+
+    # mode="before": these run BEFORE pydantic's str/int type check, so a null, wrong-type, or
+    # garbage value in config.yaml is salvaged to a safe value rather than raising a
+    # ValidationError that would fail the whole config load.
+    @field_validator("autonomy", mode="before")
+    @classmethod
+    def _normalize_autonomy(cls, v):
+        return normalize(v).value   # normalize() handles None / non-str → DEFAULT_AUTONOMY
+
+    @field_validator("select_top_n", mode="before")
+    @classmethod
+    def _floor_select_top_n(cls, v):
+        try:
+            return max(1, int(v))
+        except (TypeError, ValueError):
+            return DEFAULT_SELECT_TOP_N   # null / non-numeric → the default cap
+
+
 class AppConfig(BaseModel):
     llm: LLMConfig = Field(default_factory=LLMConfig)
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
@@ -192,6 +222,7 @@ class AppConfig(BaseModel):
     gophish: GophishConfig = Field(default_factory=GophishConfig)
     command_post: CommandPostConfig = Field(default_factory=CommandPostConfig)
     defectdojo: DefectDojoConfig = Field(default_factory=DefectDojoConfig)
+    recon: ReconConfig = Field(default_factory=ReconConfig)
 
     @model_validator(mode="before")
     @classmethod
