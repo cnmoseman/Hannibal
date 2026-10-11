@@ -30,6 +30,19 @@ DEFAULT_AUTONOMY = Autonomy.APPROVE_PER_PHASE
 # ADR R4 — under auto-within-scope, SELECT auto-promotes at most the top-N live hosts by
 # funnel score into active scanning; the rest go to the operator.
 DEFAULT_SELECT_TOP_N = 10
+# Hard ceiling on that cap. The cap's purpose is to BOUND unattended active scanning, so it
+# must itself be bounded — without a ceiling a config/API value like 1e8 would auto-promote
+# effectively every host and defeat the dial. Generous (most funnels have far fewer live
+# hosts) but finite.
+MAX_SELECT_TOP_N = 500
+
+
+def clamp_select_top_n(value) -> int:
+    """Coerce a top-N cap to the valid range [1, MAX_SELECT_TOP_N]; non-numeric → default."""
+    try:
+        return max(1, min(MAX_SELECT_TOP_N, int(value)))
+    except (TypeError, ValueError):
+        return DEFAULT_SELECT_TOP_N
 
 
 def normalize(value) -> Autonomy:

@@ -37,6 +37,12 @@ def test_recon_config_select_top_n_floored_at_one():
     assert cfg.recon.select_top_n == 1
 
 
+def test_recon_config_select_top_n_capped_at_ceiling():
+    from src.recon.autonomy import MAX_SELECT_TOP_N
+    cfg = AppConfig.model_validate({"recon": {"select_top_n": 100_000_000}})
+    assert cfg.recon.select_top_n == MAX_SELECT_TOP_N   # a huge value can't defeat the cap
+
+
 def test_recon_config_null_values_degrade_not_raise():
     # A YAML-null key nested in recon (`autonomy:` / `select_top_n:` with no value) must NOT
     # fail the whole config load — mode="before" validators salvage it to the safe default.
@@ -92,6 +98,15 @@ def test_patch_bad_autonomy_normalizes_to_default(tmp_path, monkeypatch):
     cfg = _seed(tmp_path)
     r = _client(cfg, monkeypatch).patch("/api/settings/recon", json={"autonomy": "nope"})
     assert r.json()["autonomy"] == "approve-per-phase"
+
+
+def test_patch_select_top_n_clamped_to_ceiling(tmp_path, monkeypatch):
+    from src.recon.autonomy import MAX_SELECT_TOP_N
+    cfg = _seed(tmp_path)
+    r = _client(cfg, monkeypatch).patch("/api/settings/recon", json={"select_top_n": 100_000_000})
+    assert r.json()["select_top_n"] == MAX_SELECT_TOP_N
+    raw = yaml.safe_load(cfg.read_text())
+    assert raw["recon"]["select_top_n"] == MAX_SELECT_TOP_N   # the clamped value is persisted
 
 
 def test_patch_omitted_fields_is_noop(tmp_path, monkeypatch):

@@ -10,7 +10,7 @@ from typing import Callable, Optional
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from src.recon.autonomy import DEFAULT_AUTONOMY, DEFAULT_SELECT_TOP_N, normalize
+from src.recon.autonomy import DEFAULT_AUTONOMY, DEFAULT_SELECT_TOP_N, clamp_select_top_n, normalize
 
 
 class LLMConfig(BaseModel):
@@ -202,11 +202,10 @@ class ReconConfig(BaseModel):
 
     @field_validator("select_top_n", mode="before")
     @classmethod
-    def _floor_select_top_n(cls, v):
-        try:
-            return max(1, int(v))
-        except (TypeError, ValueError):
-            return DEFAULT_SELECT_TOP_N   # null / non-numeric → the default cap
+    def _clamp_select_top_n(cls, v):
+        # Clamp to [1, MAX_SELECT_TOP_N]; null / non-numeric → the default cap. The ceiling
+        # keeps the safety cap itself bounded (a 1e8 value can't defeat the dial).
+        return clamp_select_top_n(v)
 
 
 class AppConfig(BaseModel):

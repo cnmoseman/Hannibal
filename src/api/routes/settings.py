@@ -18,7 +18,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from src.config import ConfigNotMapping, get_config, patch_config_file
-from src.recon.autonomy import normalize
+from src.recon.autonomy import clamp_select_top_n, normalize
 from src.safeguards import secrets
 from src.safeguards.llm_secret import is_safe_env_name
 
@@ -329,7 +329,7 @@ async def update_recon_settings(payload: ReconSettingsUpdate) -> ReconSettings:
             # the two can't drift) — config.yaml never stores a garbage dial level.
             recon["autonomy"] = normalize(payload.autonomy).value
         if payload.select_top_n is not None:
-            recon["select_top_n"] = max(1, int(payload.select_top_n))
+            recon["select_top_n"] = clamp_select_top_n(payload.select_top_n)   # floor 1, ceiling MAX
         raw["recon"] = recon
 
     await _patch_config(_apply)
