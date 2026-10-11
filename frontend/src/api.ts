@@ -2073,6 +2073,34 @@ export async function updateExecutionSettings(payload: Partial<ExecutionSettings
   return r.json();
 }
 
+// Recon Engine autonomy dial — the default graded-autonomy level for a recon run + the
+// SELECT top-N auto-promotion cap (docs/prd/recon-engine.md, ADR R3/R4).
+export type ReconAutonomy = 'approve-each' | 'approve-per-phase' | 'auto-within-scope';
+
+export interface ReconSettings {
+  autonomy: ReconAutonomy;
+  select_top_n: number;
+}
+
+export async function fetchReconSettings(): Promise<ReconSettings> {
+  const r = await fetch(`${BASE}/settings/recon`);
+  if (!r.ok) throw new Error(`Recon settings fetch failed: ${r.status}`);
+  return r.json();
+}
+
+export async function updateReconSettings(payload: Partial<ReconSettings>): Promise<ReconSettings> {
+  const r = await fetch(`${BASE}/settings/recon`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Recon settings update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
 // Operator identity — the human's name (set at install, editable in Settings), shown as
 // the Operator on hand-run commands in the audit log's spreadsheet export.
 export interface OperatorSettings {
