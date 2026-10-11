@@ -52,9 +52,26 @@ async def drive_recon(
     (a stage boundary, or operator SELECT). Resuming is re-entry with `from_stage` set to the
     stage the cohort has reached — the caller (manager) tracks and supplies it. `select_top_n`
     is the auto-select cap (ADR R4) forwarded to run_select for scored auto-promotion; the
-    caller clamps it to [1, MAX_SELECT_TOP_N] via autonomy.clamp_select_top_n."""
+    caller clamps it to [1, MAX_SELECT_TOP_N] via autonomy.clamp_select_top_n.
+
+    If a stage runner raises mid-stage, the funnel is still persisted (partial node results + the
+    runner's folded footprint), a recon_error event is emitted, and the exception propagates to
+    the caller (the run manager) rather than being swallowed — work is never silently lost."""
     level = normalize(level)
     current = from_stage or Stage.SEED
+
+    async def _run_and_persist(run, stage_value: str) -> None:
+        """Run one stage body, then persist. On a mid-stage error, STILL persist (so the partial
+        node results + the runner's folded footprint reach storage), surface a recon_error, then
+        re-raise for the caller/manager to handle — a crash must never silently discard work."""
+        try:
+            await run()
+        except Exception:
+            await persist(funnel)
+            await emit({"type": "recon_error", "stage": stage_value})
+            raise
+        await persist(funnel)
+
     while True:
         plan = plan_next(current, level)
 
@@ -72,8 +89,7 @@ async def drive_recon(
 
         if plan.action is ReconAction.SELECT_AUTO:
             await emit({"type": "recon_stage", "event": "start", "stage": Stage.SELECT.value})
-            await run_select(funnel, select_top_n)
-            await persist(funnel)
+            await _run_and_persist(lambda: run_select(funnel, select_top_n), Stage.SELECT.value)
             current = Stage.SELECT
             await emit({"type": "recon_stage", "event": "done", "stage": Stage.SELECT.value})
             continue
@@ -81,7 +97,6 @@ async def drive_recon(
         # RUN_STAGE — an active objective/enrich stage.
         stage = plan.stage
         await emit({"type": "recon_stage", "event": "start", "stage": stage.value})
-        await run_stage(stage, funnel)
-        await persist(funnel)
+        await _run_and_persist(lambda stage=stage: run_stage(stage, funnel), stage.value)
         current = stage
         await emit({"type": "recon_stage", "event": "done", "stage": stage.value})

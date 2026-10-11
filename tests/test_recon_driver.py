@@ -99,3 +99,25 @@ async def test_garbage_level_degrades_to_default_and_pauses():
     # default = approve-per-phase → pauses before RESOLVE, runs nothing.
     assert status == "paused"
     assert rec.stages == []
+
+
+async def test_mid_stage_error_persists_partial_progress_then_reraises():
+    # A stage runner that blows up mid-run must not cost us the partial work: the driver persists
+    # before surfacing the error, emits recon_error, and re-raises for the manager to handle.
+    import pytest
+
+    rec = _Rec()
+    events, emit = _emitter()
+
+    async def boom(stage, funnel):
+        rec.stages.append(stage)
+        raise RuntimeError("probe blew up")
+
+    with pytest.raises(RuntimeError):
+        await D.drive_recon(FUNNEL, level="auto-within-scope",
+                            run_stage=boom, run_select=rec.run_select,
+                            emit=emit, persist=rec.persist)
+    assert rec.stages == [Stage.RESOLVE]                 # failed on the first active stage
+    assert rec.persists == 1                             # persisted the partial progress anyway
+    assert {"type": "recon_error", "stage": "resolve"} in events
+    assert not any(e.get("type") == "recon_done" for e in events)   # no 'done' on a failed run
