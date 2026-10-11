@@ -4,7 +4,7 @@ report_full.py (stage 5 of its decomposition).
 Renders the three dork surfaces as report bodies: automated saved-dork runs
 (_dork_findings_body), operator-logged manual findings (_manual_dork_entries /
 _manual_dork_body), and verified dork findings (_dork_verified_body). Depends only
-on _esc/_safe_href (report_common) and _table/_SEV_RANK (report_blocks); no state,
+on _esc/_safe_href (report_common) and _table/_SEV_RANK/_SEV_COLOR (report_blocks); no state,
 no I/O.
 
 report_full.py imports these back and re-exports them, so existing
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 
-from src.api.routes.report_blocks import _SEV_RANK, _table
+from src.api.routes.report_blocks import _SEV_COLOR, _SEV_RANK, _table
 from src.api.routes.report_common import _esc, _safe_href
 
 
@@ -112,10 +112,6 @@ def _manual_dork_body(manual_findings: list[dict]) -> tuple[str, int]:
         f"<td><a href='{_safe_href(e['link'])}' target='_blank' rel='noopener'>{_esc(e['link'] or '—')}</a></td></tr>"
         for e in entries)
     return _table(["severity", "file / finding", "dork used", "link"], rows), len(entries)
-
-
-_SEV_COLOR = {"critical": "var(--sev-critical)", "high": "var(--sev-high)",
-              "medium": "var(--sev-medium)", "low": "var(--sev-low)"}
 
 
 def _dork_verified_body(verified_findings: list[dict]) -> tuple[str, int]:

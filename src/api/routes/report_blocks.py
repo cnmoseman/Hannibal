@@ -26,6 +26,13 @@ from src.api.routes.report_common import _esc
 # and report_findings_body (nuclei/CVE grouping) both import this.
 _SEV_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4, "": 5}
 
+# Canonical severity → CSS-var colour for severity labels/badges across report
+# surfaces (critical…info). Call sites supply their own fallback (var(--muted) /
+# var(--text-muted)) for unknown/empty bands. Imported by report_full and report_dork.
+_SEV_COLOR = {"critical": "var(--sev-critical)", "high": "var(--sev-high)",
+              "medium": "var(--sev-medium)", "low": "var(--sev-low)",
+              "info": "var(--sev-info)"}
+
 
 def _sec_id(title: str) -> str:
     """Stable #anchor id for a section title, so summary tiles and the TOC rail

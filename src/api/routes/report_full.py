@@ -32,7 +32,7 @@ from src.api.routes.report_scan_commands import (  # noqa: F401  re-exported + u
 )
 from src.api.routes.report_blocks import (  # noqa: F401  re-exported + used internally
     _sec_id, _REPORT_SECTION_GROUPS, report_section_catalogue,
-    _sec, _table, _chip_grid, _md_lite, _SEV_RANK,
+    _sec, _table, _chip_grid, _md_lite, _SEV_RANK, _SEV_COLOR,
 )
 from src.api.routes.report_dork import (  # noqa: F401  re-exported + used internally
     _dork_findings_body, _manual_dork_entries, _manual_dork_body, _dork_verified_body,
@@ -523,11 +523,9 @@ def rewrite_screenshot_urls(html_str: str, eng_id: str) -> str:
     return html_str.replace(f"/api/osint/screenshot/{eng_id}/", "screenshots/")
 
 
-_FIND_SEV_COLOR = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
-                   "low": "var(--sev-low)", "info": "var(--sev-info)"}
-
-# Rating-badge colours with HARD fallbacks so the CVSS/severity chip renders identically in
-# the exec (bronze) and full (dark) reports, whichever CSS var set is in scope.
+# Shared severity palette with HARD hex fallbacks so severity/CVSS chips, the attack-surface
+# leaderboard and the initial-access tier labels render identically in the exec (bronze) and
+# full (dark) reports, whichever CSS var set is in scope.
 _RATING_COLOR = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)",
                  "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)",
                  "info": "var(--sev-info, #0063a6)"}
@@ -592,7 +590,7 @@ def _promoted_findings_html(engagement_id: str) -> tuple[int, str]:
     h = ["<div class='block'>"]
     for f in items:
         sev = (f.get("severity") or "info").lower()
-        color = _FIND_SEV_COLOR.get(sev, "var(--text-muted)")
+        color = _SEV_COLOR.get(sev, "var(--text-muted)")
         h.append(f"<div style='margin:0 0 12px;padding:8px 10px;border:1px solid var(--border);"
                  f"background:color-mix(in srgb, {color} 8%, var(--surface));border-radius:6px'>")
         # When the finding maps to a CVE, present it professionally: the CVE id (linked) and a
@@ -960,14 +958,13 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         from src.scoring.persist import load_surface
         _surf = load_surface(eng.get("id", ""))
         if _surf["assets"]:
-            _bandcol = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)", "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)"}
             note = (f"<div class='dim' style='margin-bottom:6px'>Attack-surface score "
                     f"<b>{_surf['report_score']}</b>/100 (mean of the top-5 assets). Per-asset score = "
                     f"summed, capped Sensitivity + Exposure + Hygiene signals; top signals shown.</div>")
             rows = "".join(
                 "<tr>"
                 f"<td><b>{_esc(a.get('host', ''))}</b>{' · apex' if a.get('is_apex') else ''}</td>"
-                f"<td><b style='color:{_bandcol.get(a.get('band'), '#7f8c8d')}'>{a.get('score', 0)}</b>"
+                f"<td><b style='color:{_RATING_COLOR.get(a.get('band'), '#7f8c8d')}'>{a.get('score', 0)}</b>"
                 f" <span class='dim'>({_esc(a.get('band', ''))})</span></td>"
                 f"<td class='pw'>{_esc(', '.join(b['desc'] for b in (a.get('breakdown') or [])[:6]) or '—')}</td>"
                 "</tr>"
@@ -982,14 +979,13 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         from src.scoring.persist import load_ranking
         _ia = load_ranking(eng.get("id", ""))
         if _ia.get("targets"):
-            _tiercol = {"critical": "var(--sev-critical, #cc1b28)", "high": "var(--sev-high, #b45000)", "medium": "var(--sev-medium, #8a7000)", "low": "var(--sev-low, #00795a)"}
             note = ("<div class='dim' style='margin-bottom:6px'>Ranked by what a red-team operator "
                     "should hit first for initial access (screenshot + recon evidence).</div>")
             if _ia.get("analysis_mode") == "metadata_only" and _ia.get("warning"):
                 note += f"<div class='dim' style='margin-bottom:6px'>⚠ {_esc(_ia['warning'])}</div>"
             rows = "".join(
                 "<tr>"
-                f"<td><b style='color:{_tiercol.get(t.get('tier'), '#7f8c8d')}'>{_esc(str(t.get('tier', '')).upper())}</b></td>"
+                f"<td><b style='color:{_RATING_COLOR.get(t.get('tier'), '#7f8c8d')}'>{_esc(str(t.get('tier', '')).upper())}</b></td>"
                 f"<td><b>{_esc(t.get('host', ''))}</b>{'' if t.get('is_web') else ' · non-web'}</td>"
                 f"<td>{_esc(t.get('reason', '')) or '—'}</td>"
                 f"<td class='pw'>{_esc(t.get('angle', '')) or '—'}</td>"
@@ -1005,12 +1001,11 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # name; rows are ranked high-priority first so the juicy targets surface at the top.
     if subs:
         _PRANK = {"high": 0, "medium": 1, "low": 2}
-        _PCOL = {"high": "var(--sev-high)", "medium": "var(--sev-medium)", "low": "var(--sev-low)"}
         ordered = sorted(subs.items(), key=lambda kv: (_PRANK.get(infer_role(kv[0])[1], 1), kv[0]))
         srows = []
         for host, e in ordered:
             role, prio = infer_role(host)
-            cat = (f"<span style='color:{_PCOL.get(prio, 'var(--muted)')}'>{_esc(prio)}</span>"
+            cat = (f"<span style='color:{_SEV_COLOR.get(prio, 'var(--muted)')}'>{_esc(prio)}</span>"
                    + (f" · {_esc(role)}" if role != "unknown" else ""))
             srows.append(
                 f"<tr class='srow'><td>{_esc(host)}</td>"
@@ -1118,8 +1113,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
 
     # Nuclei findings (vulnerabilities / misconfigurations) — severity-coloured
     if a["nuclei"]:
-        sev_color = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
-                     "low": "var(--sev-low)", "info": "var(--sev-info)"}
+        sev_color = _SEV_COLOR
         sev_counts: dict[str, int] = {}
         for f in a["nuclei"]:
             sev_counts[f.get("severity", "info")] = sev_counts.get(f.get("severity", "info"), 0) + 1
@@ -1144,8 +1138,7 @@ def _build_report_html(eng: dict, runs: list[dict], findings: list[dict],
         note = ("<div class='dim' style='margin-bottom:6px'>Real CVE lookup for the "
                 "fingerprinted product/version (NVD / Exploit-DB) — validate applicability.</div>")
         if REPORT_DEDUPE:
-            sev_color = {"critical": "var(--sev-critical)", "high": "var(--sev-high)", "medium": "var(--sev-medium)",
-                         "low": "var(--sev-low)", "info": "var(--sev-info)"}
+            sev_color = _SEV_COLOR
             cve_body, cve_count = _cve_grouped_body(a["cves"], sev_color)
             body = note + cve_body
         else:
