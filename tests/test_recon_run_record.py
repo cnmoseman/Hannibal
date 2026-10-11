@@ -47,9 +47,10 @@ def test_get_engagement_runs_filters_by_kind(isolated_db):
     F.create_run_record("e1", target="t", engagement_type="pentest")
     F.create_run_record("e1", target="t", engagement_type="recon", kind="recon")
 
-    assert len(F.get_engagement_runs("e1")) == 3                    # unfiltered = all kinds
-    assert len(F.get_engagement_runs("e1", kind="recon")) == 1
+    assert len(F.get_engagement_runs("e1")) == 2                    # default = autopilot-only
     assert len(F.get_engagement_runs("e1", kind="autopilot")) == 2
+    assert len(F.get_engagement_runs("e1", kind="recon")) == 1
+    assert len(F.get_engagement_runs("e1", kind=None)) == 3         # explicit all-kinds view
 
 
 def test_recon_findings_round_trip_scoped_to_run(isolated_db):

@@ -134,9 +134,11 @@ def get_run(run_id: str) -> Optional[dict]:
     return dict(row) if row else None
 
 
-def get_engagement_runs(engagement_id: str, *, kind: Optional[str] = None) -> list[dict]:
-    """Runs for an engagement, newest first. `kind` optionally filters the shared table to one
-    flavour ('autopilot'/'recon', ADR R7); omitted returns every kind."""
+def get_engagement_runs(engagement_id: str, *, kind: Optional[str] = "autopilot") -> list[dict]:
+    """Runs for an engagement, newest first. `kind` filters the shared table to one flavour
+    ('autopilot'/'recon', ADR R7). Defaults to 'autopilot' so an unscoped caller keeps the
+    pre-shared-table invariant (every row is an autopilot run) rather than silently getting
+    recon rows mixed in; pass kind=None explicitly for an all-kinds view."""
     with get_conn() as conn:
         if kind is None:
             rows = conn.execute(

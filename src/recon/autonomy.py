@@ -44,7 +44,9 @@ def normalize(value) -> Autonomy:
 
 
 def passive_runs_auto(level) -> bool:
-    """ADR R2: passive OSINT sends no target traffic, so it is auto at every level."""
+    """ADR R2: passive OSINT sends no target traffic, so it is auto at EVERY level. `level` is
+    accepted for symmetry with the level-varying predicates (a caller can query every seam
+    uniformly) but is intentionally ignored — this seam is invariant by ADR R2."""
     return True
 
 
@@ -64,5 +66,7 @@ def select_auto(level) -> bool:
 
 
 def scope_expansion_pauses(level) -> bool:
-    """ADR R5: new adjacent domains/ASNs never widen scope silently — always a pause."""
+    """ADR R5: new adjacent domains/ASNs never widen scope silently — always a pause, at EVERY
+    level. `level` is accepted for symmetry with the level-varying predicates but is
+    intentionally ignored — this seam is invariant by ADR R5."""
     return True
