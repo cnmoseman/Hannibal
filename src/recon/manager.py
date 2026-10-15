@@ -44,6 +44,7 @@ from src.recon.autonomy import (
     Autonomy,
     clamp_select_top_n,
     normalize,
+    select_auto,
 )
 from src.recon.driver import _default_persist, drive_recon, run_stage_live
 from src.recon.runners import build_recon_runners, stream_select
@@ -85,6 +86,41 @@ class ReconManager:
         with self._lock:
             self._runs.pop(run_id, None)
 
+    def active_for(self, engagement_id: str) -> ReconRun | None:
+        """The registered run for `engagement_id`, or None. Terminal runs are pruned on completion,
+        so any registered run is still active (running/paused). The funnel is per-engagement, so the
+        start route uses this to refuse a second concurrent run that would race on the same funnel."""
+        with self._lock:
+            return next((r for r in self._runs.values() if r.engagement_id == engagement_id), None)
+
+    def start_if_free(self, engagement_id: str,
+                      factory: Callable[[], ReconRun]) -> tuple[ReconRun, bool]:
+        """ATOMICALLY reserve the single run slot for `engagement_id`. If none is active, call
+        `factory()` to build+persist a run, register it, and return (run, True); if one is already
+        active, return (that_run, False) WITHOUT creating a second. The active check and the register
+        share the lock (reentrant with active_for) so two concurrent starts can't both pass the guard
+        and race on the shared funnel — unlike a separate active_for()-then-register check-then-act
+        race under FastAPI's threadpool. `factory` runs under the lock (its DB insert is brief;
+        recon starts are rare). Returning the existing run lets the caller hand its id back for
+        recovery rather than wedging the engagement."""
+        with self._lock:
+            existing = self.active_for(engagement_id)
+            if existing is not None:
+                return existing, False
+            run = factory()
+            self._runs[run.run_id] = run
+            return run, True
+
+
+class ReconRunActive(RuntimeError):
+    """Raised by start_recon_run when a run is already active for the engagement (one per engagement
+    — the funnel is shared). Carries the active run's id so the start route's 409 can name the run to
+    halt, giving the operator a recovery path instead of a wedged engagement."""
+
+    def __init__(self, run_id: str) -> None:
+        self.run_id = run_id
+        super().__init__(f"a recon run ({run_id}) is already active for this engagement")
+
 
 # Process-wide singleton.
 manager = ReconManager()
@@ -106,15 +142,19 @@ def start_recon_run(
     No time cap is accepted here: the driver has no time bound yet, so persisting one would record
     a limit nothing enforces. A time cap belongs with driver-level enforcement when that lands.
 
-    This does NOT guard against two concurrent runs on one engagement (they would race on the same
-    persisted funnel, last-writer-wins). Nothing creates a run in P2.3a — the single-active-run-per-
-    engagement rule is enforced at the wiring layer that starts runs (the /ws/recon + start route in
-    P2.3b), matching the autopilot engine this parallels."""
+    Only ONE run may be active per engagement (the funnel is shared), enforced atomically via
+    `manager.start_if_free`: if one is already active this raises `ReconRunActive` (the start route
+    maps it to 409) rather than creating a second run that would race on the same persisted funnel."""
     level = normalize(autonomy)
     cap = clamp_select_top_n(select_top_n)
-    rid = create_recon_run(engagement_id, target=target, autonomy=level, run_id=run_id)
-    run = ReconRun(run_id=rid, engagement_id=engagement_id, level=level, select_top_n=cap)
-    manager.register(run)
+
+    def _factory() -> ReconRun:
+        rid = create_recon_run(engagement_id, target=target, autonomy=level, run_id=run_id)
+        return ReconRun(run_id=rid, engagement_id=engagement_id, level=level, select_top_n=cap)
+
+    run, created = manager.start_if_free(engagement_id, _factory)
+    if not created:
+        raise ReconRunActive(run.run_id)
     return run
 
 
@@ -326,9 +366,12 @@ async def advance(
 
     async def _body() -> None:
         if pending is Stage.SELECT:
-            # Operator-approved SELECT: run the bare judgment gate on the operator's hand-picks (the
-            # funnel UI set node.selected); no scored auto-promotion.
-            await select_stream(funnel, emit_safe)
+            # SELECT honors the run's dial (not a fixed bare gate): auto-within-scope auto-promotes
+            # the scored top-N, the approve levels run the bare gate on the operator's hand-picks
+            # (the funnel UI set node.selected). This keeps advance's SELECT consistent with the
+            # driver's SELECT_AUTO / SELECT_OPERATOR split when an auto run is stepped here.
+            top_n = run.select_top_n if select_auto(run.level) else None
+            await select_stream(funnel, emit_safe, top_n=top_n)
         else:
             await run_stage(pending, funnel)
 
@@ -346,3 +389,32 @@ async def advance(
     run.reached = pending
     return await _drive_loaded(run, funnel, run_stage, run_select, emit_safe=emit_safe,
                                drive_fn=drive_fn, persist=persist, finish=finish, registry=registry)
+
+
+async def halt(
+    run: ReconRun,
+    *,
+    emit: Emit,
+    finish: Callable[..., None] | None = None,
+    registry: ReconManager = manager,
+) -> str:
+    """Stop a run the operator halted. Called by the WS handler AFTER it has cancelled the in-flight
+    drive/advance task: cancellation raises CancelledError (a BaseException the drive loops don't
+    catch), so the run would otherwise be left dangling in 'running' — its record never finished,
+    its registry slot never freed, and `active_for` would wedge the engagement at a permanent 409.
+    This marks it 'halted', emits the run-terminal event, finishes the record, and prunes it, so the
+    operator gets confirmation and can start a fresh run. Per-stage progress already persisted by the
+    driver is kept; only the interrupted stage's partial work is lost.
+
+    If the run already finished while the WS handler was awaiting the task cancellation — the drive
+    task ran to 'done'/'failed' and pruned itself — this no-ops: the run is no longer registered, so
+    we must NOT re-finish the record (that would flip a just-written 'done' to 'halted') or emit a
+    second terminal event. Returns the run's final status in that case."""
+    if registry.get(run.run_id) is None:
+        return run.status   # already terminal (completed/failed during cancellation) — nothing to halt
+    finish = _resolve_finish(finish)
+    emit_safe = _guarded_emit(emit, run.run_id)
+    run.status = "halted"
+    await emit_safe({"type": "recon_done", "status": "halted"})
+    await _finalize(run, "halted", finish=finish, registry=registry)
+    return "halted"

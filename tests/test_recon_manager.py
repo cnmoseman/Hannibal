@@ -7,6 +7,8 @@ stay offline — no DB, no network, no real funnel runs.
 """
 from __future__ import annotations
 
+import pytest
+
 from src.osint.active_funnel.model import Funnel, Node, NodeType, Stage
 from src.recon import manager as M
 from src.recon.autonomy import DEFAULT_AUTONOMY, MAX_SELECT_TOP_N, Autonomy
@@ -56,6 +58,60 @@ def test_start_recon_run_degrades_garbage_level_and_clamps_cap(monkeypatch):
     assert run.level is DEFAULT_AUTONOMY               # garbage dial → safe default
     assert run.select_top_n == MAX_SELECT_TOP_N        # out-of-range cap clamped to the ceiling
     M.manager.remove("rid-2")
+
+
+def _mk(run_id, engagement_id="eng-1"):
+    return M.ReconRun(run_id=run_id, engagement_id=engagement_id,
+                      level=Autonomy.APPROVE_PER_PHASE, select_top_n=10)
+
+
+def test_start_if_free_is_atomic_one_per_engagement():
+    reg = M.ReconManager()
+    r1, created1 = reg.start_if_free("eng-1", lambda: _mk("a"))
+    assert created1 is True and r1.run_id == "a"
+    r2, created2 = reg.start_if_free("eng-1", lambda: _mk("b"))
+    assert created2 is False and r2 is r1              # second returns the existing, creates nothing
+    _r3, created3 = reg.start_if_free("eng-2", lambda: _mk("c", "eng-2"))
+    assert created3 is True                            # a different engagement is fine
+
+
+def test_start_recon_run_raises_with_active_run_id(monkeypatch):
+    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "rid")
+    existing = _mk("other")
+    monkeypatch.setattr(M.manager, "start_if_free", lambda eng, factory: (existing, False))
+    with pytest.raises(M.ReconRunActive) as exc:
+        M.start_recon_run("eng-1", target="t", autonomy="approve-per-phase")
+    assert exc.value.run_id == "other"                 # carries the active run id for recovery
+
+
+async def test_halt_noops_when_run_already_finished():
+    # If the run completed (and pruned itself) while the WS awaited cancellation, halt must not
+    # re-finish the record (flip done->halted) or emit a second terminal event.
+    finished = []
+    reg = M.ReconManager()
+    run = _run()
+    run.status = "done"                                # already terminal; NOT registered (pruned)
+    events, emit = _emitter()
+    status = await M.halt(run, emit=emit,
+                          finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
+    assert status == "done"                            # returns the final status, unchanged
+    assert finished == []                              # record NOT re-finished
+    assert events == []                                # no second terminal event
+
+
+async def test_halt_finalizes_marks_and_prunes():
+    finished = []
+    reg = M.ReconManager()
+    run = _run(level=Autonomy.APPROVE_PER_PHASE)
+    reg.register(run)
+    events, emit = _emitter()
+    status = await M.halt(run, emit=emit,
+                          finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
+    assert status == "halted"
+    assert run.status == "halted"
+    assert {"type": "recon_done", "status": "halted"} in events   # operator gets confirmation
+    assert finished == [("r", "halted")]
+    assert reg.get("r") is None                                    # record finished + slot freed
 
 
 # ── drive: lifecycle outcomes ────────────────────────────────────────────────────
@@ -379,6 +435,28 @@ async def test_advance_select_uses_operator_gate_not_auto_promotion():
     assert ran == []                           # the probe run_stage was not used for SELECT
     assert status == "done"
     assert finished == [("r", "done")]         # terminal → record finished
+
+
+async def test_advance_select_auto_promotes_for_auto_within_scope():
+    # If an auto-within-scope run is stepped through advance at SELECT, it must still auto-promote
+    # the scored top-N (honor the dial), not fall back to the bare operator gate.
+    select_calls = []
+    funnel = Funnel("eng-1")
+    funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.FINGERPRINT)
+    async def load(_eng):
+        return funnel
+    async def select_stream(f, _emit, *, top_n=None):
+        select_calls.append(top_n)
+        f.nodes["a"].advance_to(Stage.SELECT)
+    async def drive_fn(_funnel, **kw):
+        return "done"
+
+    run = _run(level=Autonomy.AUTO_WITHIN_SCOPE, top_n=7, reached=Stage.FINGERPRINT)
+    _events, emit = _emitter()
+    await M.advance(run, emit=emit, load_funnel=load, build_runners=_advancing_runners([]),
+                    select_stream=select_stream, persist=_noop_persist, drive_fn=drive_fn,
+                    finish=lambda *a, **k: None, registry=M.ReconManager())
+    assert select_calls == [7]                 # auto dial → scored top-N cap, not the bare gate
 
 
 async def test_advance_past_select_resolves_as_done():

@@ -106,6 +106,103 @@ async def autopilot_websocket(websocket: WebSocket) -> None:
             task.cancel()
 
 
+async def recon_websocket(websocket: WebSocket) -> None:
+    """Drive a recon run and stream its stage/node/pause/done/error events.
+
+    The run is created first via POST /api/recon/run/start (which returns run_id); the client then
+    connects here and sends {type, run_id}:
+      - "start"   → drive until the next pause or terminal (auto-within-scope runs straight to
+                    done; an approve-level run pauses before its first stage)
+      - "advance" → operator approved the current pause: run the one gated stage, then continue to
+                    the next pause/terminal (approve-level stepping)
+      - "halt"    → cancel the in-flight driving task; the funnel is persisted per completed stage,
+                    so progress isn't lost and the operator can reconnect and resume
+
+    Driving runs as a background task so the receive loop stays responsive: a "halt" arriving while
+    a stage is in flight is processed immediately. A disconnect cancels every outstanding task. The
+    recon manager owns the run lifecycle (record finish + registry pruning); this handler only wires
+    the socket's send to the manager's emit and manages the per-connection drive tasks.
+    """
+    import asyncio
+
+    from src.recon import manager as recon_manager
+
+    await websocket.accept()
+    log.info("Recon WebSocket connected: %s", websocket.client)
+
+    drive_tasks: dict[str, asyncio.Task] = {}
+    send_lock = asyncio.Lock()
+
+    async def emit(payload: dict) -> None:
+        # Serialize sends: a client may drive more than one run_id on one socket, whose drive tasks
+        # run in parallel; Starlette does not serialize concurrent send_json on a single WebSocket,
+        # so without this an interleaved send raises and a run's events would be silently dropped.
+        async with send_lock:
+            await websocket.send_json(payload)
+
+    def _spawn(run_id: str, coro) -> None:
+        existing = drive_tasks.get(run_id)
+        if existing and not existing.done():
+            coro.close()  # already driving this run — ignore the duplicate
+            return
+        task = asyncio.create_task(coro)
+        drive_tasks[run_id] = task
+
+        def _finished(t: asyncio.Task) -> None:
+            if drive_tasks.get(run_id) is t:
+                drive_tasks.pop(run_id, None)
+            if not t.cancelled() and t.exception() is not None:
+                log.error("Recon drive task for %s failed: %s", run_id, t.exception())
+
+        task.add_done_callback(_finished)
+
+    async def _cancel(run_id: str) -> None:
+        task = drive_tasks.pop(run_id, None)
+        if task and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                data = json.loads(raw)
+            except json.JSONDecodeError:
+                # Error frames go through the locked emit too, so they can't interleave with a
+                # concurrent drive task's send on this socket.
+                await emit({"type": "error", "content": "Invalid JSON"})
+                continue
+
+            msg_type = data.get("type", "")
+            run_id = data.get("run_id", "")
+            run = recon_manager.manager.get(run_id)
+            if run is None:
+                await emit({"type": "error", "content": "unknown run_id"})
+                continue
+
+            if msg_type in ("start", "drive"):
+                _spawn(run_id, recon_manager.drive(run, emit=emit))
+            elif msg_type == "advance":
+                _spawn(run_id, recon_manager.advance(run, emit=emit))
+            elif msg_type == "halt":
+                await _cancel(run_id)             # stop the in-flight stage (progress persisted per stage)
+                await recon_manager.halt(run, emit=emit)  # finalize: mark halted, finish record, prune, emit
+            else:
+                await emit({"type": "error", "content": f"unknown message type: {msg_type}"})
+    except WebSocketDisconnect:
+        log.info("Recon WebSocket disconnected: %s", websocket.client)
+    finally:
+        # Cancel in-flight stages but DON'T finalize the run: a disconnect is transient, and a recon
+        # run outlives one socket — the funnel is persisted per stage, so the operator reconnects and
+        # resumes from the reached stage (or, to start a different run, recovers via the run_id named
+        # in the start route's 409). Only an explicit "halt" finalizes. (A TTL reaper for a run that
+        # is never reconnected is a follow-up; for now the 409 gives the recovery handle.)
+        for task in list(drive_tasks.values()):
+            task.cancel()
+
 
 async def chat_websocket(websocket: WebSocket) -> None:
     await websocket.accept()

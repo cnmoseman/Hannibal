@@ -50,8 +50,9 @@ from src.api.routes import (
     team_server as team_server_route,
     templates as templates_route,
     schedule as schedule_route,
+    recon as recon_route,
 )
-from src.api.websocket import chat_websocket, autopilot_websocket
+from src.api.websocket import chat_websocket, autopilot_websocket, recon_websocket
 
 logging.basicConfig(
     level=logging.INFO,
@@ -293,6 +294,7 @@ def create_app() -> FastAPI:
     app.include_router(doctor_route.router)
     app.include_router(team_server_route.router)
     app.include_router(schedule_route.router)
+    app.include_router(recon_route.router)
     app.include_router(auth_router)
 
     from src.api.auth import require_ws
@@ -316,6 +318,16 @@ def create_app() -> FastAPI:
             await websocket.close(code=1008)  # policy violation; do NOT accept()
             return
         await autopilot_websocket(websocket)
+
+    # WebSocket: recon engine run driving/streaming.
+    # NOTE: the HTTP auth middleware does NOT cover WebSocket scope — any new WS
+    # endpoint MUST call require_ws() and close(1008) before accepting, like this.
+    @app.websocket("/ws/recon")
+    async def ws_recon(websocket: WebSocket):
+        if not require_ws(websocket):
+            await websocket.close(code=1008)  # policy violation; do NOT accept()
+            return
+        await recon_websocket(websocket)
 
     # Serve built React frontend if available
     cfg = get_config()
