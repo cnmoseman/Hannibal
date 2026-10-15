@@ -49,6 +49,10 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
     is unknown, 409 if a recon run is already active for it (one per engagement — shared funnel).
     `autonomy`/`select_top_n` default to the engagement's configured recon dial when omitted; the
     manager normalizes the dial and clamps the cap."""
+    if not req.target.strip():
+        # The passive-seed FRONT phase runs OSINT against this target; an empty one would sweep
+        # garbage. Validate at the boundary (CLAUDE.md) rather than seed from "".
+        raise HTTPException(status_code=400, detail="target is required")
     if not _engagement_exists(req.engagement_id):
         raise HTTPException(status_code=404, detail="engagement not found")
 

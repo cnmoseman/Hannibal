@@ -21,6 +21,12 @@ def _emitter():
     return events, emit
 
 
+async def _noop_seed(engagement_id, target, funnel, *, emit):
+    """No-op passive seed for drive() tests that don't exercise the FRONT phase (default seed_phase
+    would do real passive OSINT + DB)."""
+    return 0
+
+
 def _runners_stub(emit):
     """A build_recon_runners stand-in: returns two inert async runners (the driver is stubbed too,
     so these are never actually called — the factory just has to hand back a (run_stage, run_select)
@@ -35,26 +41,30 @@ def _runners_stub(emit):
 # ── start_recon_run: persist + register ─────────────────────────────────────────
 
 def test_start_recon_run_persists_registers_and_normalizes(monkeypatch):
+    monkeypatch.setattr(M, "manager", M.ReconManager())   # isolate the process-wide singleton
     seen = {}
     def fake_create(engagement_id, *, target, autonomy, time_cap_secs=None, run_id=None):
-        seen.update(engagement_id=engagement_id, target=target, autonomy=autonomy)
+        seen.update(engagement_id=engagement_id, target=target, autonomy=autonomy, run_id=run_id)
         return "rid-1"
     monkeypatch.setattr(M, "create_recon_run", fake_create)
 
     run = M.start_recon_run("eng-1", target="example.com", autonomy="auto-within-scope",
-                            select_top_n=5)
-    assert run.run_id == "rid-1"
+                            select_top_n=5, run_id="rid-1")
+    assert run.run_id == "rid-1"                            # run_id pre-generated, passed to the record
     assert run.level is Autonomy.AUTO_WITHIN_SCOPE
     assert run.select_top_n == 5
+    assert run.target == "example.com"
     assert seen["autonomy"] is Autonomy.AUTO_WITHIN_SCOPE   # normalized dial reaches the record
+    assert seen["run_id"] == "rid-1"                        # same id in-memory and in the record
     assert M.manager.get("rid-1") is run                    # registered in the singleton
     M.manager.remove("rid-1")
 
 
 def test_start_recon_run_degrades_garbage_level_and_clamps_cap(monkeypatch):
-    monkeypatch.setattr(M, "create_recon_run",
-                        lambda *a, **k: "rid-2")
-    run = M.start_recon_run("eng-1", target="t", autonomy="nonsense", select_top_n=10**9)
+    monkeypatch.setattr(M, "manager", M.ReconManager())   # isolate the process-wide singleton
+    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "rid-2")
+    run = M.start_recon_run("eng-1", target="t", autonomy="nonsense", select_top_n=10**9,
+                            run_id="rid-2")
     assert run.level is DEFAULT_AUTONOMY               # garbage dial → safe default
     assert run.select_top_n == MAX_SELECT_TOP_N        # out-of-range cap clamped to the ceiling
     M.manager.remove("rid-2")
@@ -65,23 +75,33 @@ def _mk(run_id, engagement_id="eng-1"):
                       level=Autonomy.APPROVE_PER_PHASE, select_top_n=10)
 
 
-def test_start_if_free_is_atomic_one_per_engagement():
+def test_register_exclusive_is_atomic_one_per_engagement():
     reg = M.ReconManager()
-    r1, created1 = reg.start_if_free("eng-1", lambda: _mk("a"))
-    assert created1 is True and r1.run_id == "a"
-    r2, created2 = reg.start_if_free("eng-1", lambda: _mk("b"))
-    assert created2 is False and r2 is r1              # second returns the existing, creates nothing
-    _r3, created3 = reg.start_if_free("eng-2", lambda: _mk("c", "eng-2"))
-    assert created3 is True                            # a different engagement is fine
+    a = _mk("a")
+    assert reg.register_exclusive(a) is None               # registered
+    assert reg.register_exclusive(_mk("b")) is a           # contention → returns the EXISTING run
+    assert reg.register_exclusive(_mk("c", "eng-2")) is None  # a different engagement is fine
 
 
 def test_start_recon_run_raises_with_active_run_id(monkeypatch):
-    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "rid")
     existing = _mk("other")
-    monkeypatch.setattr(M.manager, "start_if_free", lambda eng, factory: (existing, False))
+    monkeypatch.setattr(M.manager, "register_exclusive", lambda run: existing)   # contention
+    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "rid")
     with pytest.raises(M.ReconRunActive) as exc:
         M.start_recon_run("eng-1", target="t", autonomy="approve-per-phase")
-    assert exc.value.run_id == "other"                 # carries the active run id for recovery
+    assert exc.value.run_id == "other"                 # names the REAL active run, not the new id
+
+
+def test_start_recon_run_rolls_back_reservation_on_record_failure(monkeypatch):
+    removed = []
+    monkeypatch.setattr(M.manager, "register_exclusive", lambda run: None)   # reserve succeeds
+    monkeypatch.setattr(M.manager, "remove", lambda rid: removed.append(rid))
+    def boom(*a, **k):
+        raise RuntimeError("db insert failed")
+    monkeypatch.setattr(M, "create_recon_run", boom)
+    with pytest.raises(RuntimeError):
+        M.start_recon_run("eng-1", target="t", autonomy="approve-per-phase", run_id="rX")
+    assert removed == ["rX"]                            # reservation rolled back, engagement not wedged
 
 
 async def test_halt_noops_when_run_already_finished():
@@ -130,7 +150,7 @@ async def test_drive_done_finishes_record_done():
 
     run = _run()
     _events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=drive_fn, finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "done"
     assert run.status == "done"
@@ -146,7 +166,7 @@ async def test_drive_paused_does_not_finish_record():
 
     run = _run(level=Autonomy.APPROVE_PER_PHASE)
     _events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=drive_fn, finish=lambda *a, **k: finished.append(a))
     assert status == "paused"
     assert run.status == "paused"
@@ -163,7 +183,7 @@ async def test_drive_failure_marks_failed_and_swallows():
     run = _run()
     _events, emit = _emitter()
     # The re-raised driver error must NOT propagate out of the manager.
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=drive_fn, finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "failed"
     assert run.status == "failed"
@@ -181,7 +201,7 @@ async def test_drive_threads_from_stage_level_and_cap():
 
     run = _run(level=Autonomy.APPROVE_EACH, reached=Stage.LIVENESS, top_n=3)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                   drive_fn=drive_fn, finish=lambda *a, **k: None)
     assert captured["level"] is Autonomy.APPROVE_EACH       # the run's dial reaches the driver
     assert captured["from_stage"] is Stage.LIVENESS          # resume point handed back as from_stage
@@ -200,7 +220,7 @@ async def test_drive_setup_failure_emits_terminal_fails_and_prunes():
     run = _run()
     reg.register(run)
     events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=lambda *a, **k: None, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "failed"
@@ -221,7 +241,7 @@ async def test_drive_driver_failure_refreshes_reached_and_emits_terminal():
 
     run = _run(reached=Stage.RESOLVE)                  # was at RESOLVE when the stage started
     events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=drive_fn, finish=lambda *a, **k: None)
     assert status == "failed"
     assert run.reached is Stage.LIVENESS               # refreshed from the partial funnel, not stale RESOLVE
@@ -241,7 +261,7 @@ async def test_drive_terminal_emit_failure_still_finishes_and_prunes():
 
     run = _run()
     reg.register(run)
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=lambda *a, **k: None, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "failed"
@@ -261,7 +281,7 @@ async def test_drive_record_finish_db_error_is_swallowed_and_still_prunes():
     run = _run()
     reg.register(run)
     _events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=lambda *a, **k: _done(), registry=reg, finish=boom_finish)
     assert status == "done"                 # outcome unchanged despite the finish failure
     assert reg.get("r") is None             # pruned anyway — the registry slot is freed
@@ -283,7 +303,7 @@ async def test_drive_streaming_emit_failure_does_not_fail_the_run():
     run = _run()
     reg = M.ReconManager()
     reg.register(run)
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=drive_fn, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "done"                 # transport failure != run outcome
@@ -297,7 +317,7 @@ async def test_drive_done_prunes_registry():
     run = _run()
     reg.register(run)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                   drive_fn=lambda *a, **k: _done(), registry=reg, finish=lambda *a, **k: None)
     assert reg.get("r") is None                        # a completed run is pruned
 
@@ -309,7 +329,7 @@ async def test_drive_paused_stays_registered():
     run = _run(level=Autonomy.APPROVE_PER_PHASE)
     reg.register(run)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                   drive_fn=lambda *a, **k: _paused(), registry=reg, finish=lambda *a, **k: None)
     assert reg.get("r") is run                         # a paused run is still live — not pruned
 
@@ -339,7 +359,7 @@ async def test_drive_reached_is_least_advanced_alive_node_ignoring_dead():
 
     run = _run(reached=None)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                   drive_fn=drive_fn, finish=lambda *a, **k: None)
     assert run.reached is Stage.RESOLVE                # least-advanced alive node; dead node ignored
 
@@ -357,13 +377,139 @@ async def test_drive_unexpected_terminal_status_is_finished_and_pruned():
     run = _run()
     reg.register(run)
     events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
                            drive_fn=drive_fn, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "weird"
     assert {"type": "recon_done", "status": "weird"} in events  # terminal event for a non-'done' status
     assert finished == [("r", "weird")]                # finished with whatever terminal status came back
     assert reg.get("r") is None                        # and pruned, not left registered
+
+
+# ── drive: passive seed FRONT phase on a fresh run ───────────────────────────────
+
+async def test_drive_reconciles_reached_from_resumed_funnel():
+    # An interrupted run reconnects with a stale in-memory reached (None after a mid-flight cancel);
+    # drive must resume from the funnel's real progress, not re-walk from SEED.
+    captured = {}
+    async def load(_eng):
+        f = Funnel("eng-1")
+        f.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.LIVENESS)   # persisted progress
+        return f
+    async def drive_fn(_f, *, from_stage, **kw):
+        captured["from_stage"] = from_stage
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=None)           # stale in-memory reached
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+                  drive_fn=drive_fn, finish=lambda *a, **k: None, registry=M.ReconManager())
+    assert captured["from_stage"] is Stage.LIVENESS   # resumed from the funnel, not SEED/None
+
+
+async def test_drive_seeds_fresh_funnel_then_drives():
+    seeded = []
+    async def load(_eng):
+        return Funnel("eng-1")                 # empty = fresh run
+    async def seed(engagement_id, target, funnel, *, emit):
+        seeded.append((engagement_id, target))
+        funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.SEED)
+        return 1
+    async def drive_fn(_f, **kw):
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE)
+    run.target = "example.com"
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           seed_phase=seed, drive_fn=drive_fn, finish=lambda *a, **k: None,
+                           registry=M.ReconManager())
+    assert seeded == [("eng-1", "example.com")]   # fresh run ran the passive seed first
+    assert status == "paused"
+
+
+async def test_drive_skips_seed_when_funnel_already_populated():
+    seeded = []
+    async def load(_eng):
+        f = Funnel("eng-1")
+        f.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.SEED)   # already seeded
+        return f
+    async def seed(*_a, **_k):
+        seeded.append(1)
+        return 0
+    async def drive_fn(_f, **kw):
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE)
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  seed_phase=seed, drive_fn=drive_fn, finish=lambda *a, **k: None,
+                  registry=M.ReconManager())
+    assert seeded == []                            # pre-seeded funnel → passive seed skipped
+
+
+async def test_drive_skips_seed_when_already_seeded_even_if_funnel_empty():
+    # A run that already ran the passive phase (seeded=True) must NOT re-sweep on resume, even when
+    # the sweep surfaced zero in-scope hosts so the funnel stayed empty — the reconnect idempotency.
+    seeded = []
+    async def load(_eng):
+        return Funnel("eng-1")                     # still empty (a 0-seed run)
+    async def seed(*_a, **_k):
+        seeded.append(1)
+        return 0
+    async def drive_fn(_f, **kw):
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE)
+    run.seeded = True
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  seed_phase=seed, drive_fn=drive_fn, finish=lambda *a, **k: None,
+                  registry=M.ReconManager())
+    assert seeded == []                            # already seeded → no re-sweep
+
+
+async def test_drive_seeds_fresh_run_through_stale_dead_cohort():
+    # A funnel left with only ELIMINATED nodes from a prior run must not block a fresh run's seed —
+    # the guard checks alive-ness, not mere node presence.
+    seeded = []
+    async def load(_eng):
+        f = Funnel("eng-1")
+        dead = Node("old", NodeType.HOST, stage=Stage.SEED)
+        dead.eliminate(Stage.SEED, "out of scope")          # dead node from a prior run
+        f.nodes["old"] = dead
+        return f
+    async def seed(engagement_id, _target, funnel, *, emit):
+        seeded.append(engagement_id)
+        return 0
+    async def drive_fn(_f, **kw):
+        return "done"
+
+    run = _run()                                   # fresh run: seeded=False
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  seed_phase=seed, drive_fn=drive_fn, finish=lambda *a, **k: None,
+                  registry=M.ReconManager())
+    assert seeded == ["eng-1"]                     # dead-only cohort → fresh sweep still runs
+
+
+async def test_drive_seed_failure_marks_failed():
+    finished = []
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def seed(*_a, **_k):
+        raise RuntimeError("passive blew up")
+
+    run = _run()
+    reg = M.ReconManager()
+    reg.register(run)
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           seed_phase=seed, drive_fn=lambda *a, **k: _done(),
+                           finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
+    assert status == "failed"                      # a passive-seed failure fails the run
+    assert finished == [("r", "failed")]
+    assert reg.get("r") is None
 
 
 # ── advance: operator-approved single-stage step (the approve-* levels) ──────────
@@ -469,14 +615,14 @@ async def test_advance_past_select_resolves_as_done():
         return Funnel("eng-1")
 
     run = _run(reached=Stage.SELECT)
+    run.seeded = True                                        # a run at SELECT already seeded
     reg = M.ReconManager()
     reg.register(run)
     events, emit = _emitter()
     status = await M.advance(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
-                             persist=_noop_persist,
+                             seed_phase=_noop_seed, persist=_noop_persist,
                              finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
     assert status == "done"
-    assert loaded == []                                      # nothing to probe past SELECT — no load
     assert {"type": "recon_done", "status": "done"} in events  # operator gets a terminal event
     assert finished == [("r", "done")]
     assert reg.get("r") is None                              # resolved + pruned, not dangling
@@ -510,6 +656,28 @@ async def test_advance_progresses_when_stage_eliminates_all_nodes():
     assert run.reached is Stage.LIVENESS             # moved forward despite every node eliminated
     assert captured["from_stage"] is Stage.LIVENESS  # re-drove from LIVENESS, not stuck at RESOLVE
     assert status == "paused"
+
+
+async def test_advance_seeds_a_fresh_run_before_stepping():
+    # A fresh run advanced without a prior drive() must still run the passive-seed FRONT phase, so
+    # discovery never silently skips on a non-start-then-advance caller order.
+    seeded = []
+    funnel = Funnel("eng-1")
+    async def load(_eng):
+        return funnel                              # empty = fresh
+    async def seed(engagement_id, _target, f, *, emit):
+        seeded.append(engagement_id)
+        f.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.SEED)
+        return 1
+    async def drive_fn(_f, **kw):
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=None)
+    _events, emit = _emitter()
+    await M.advance(run, emit=emit, load_funnel=load, build_runners=_advancing_runners([]),
+                    seed_phase=seed, drive_fn=drive_fn, persist=_noop_persist,
+                    finish=lambda *a, **k: None, registry=M.ReconManager())
+    assert seeded == ["eng-1"]                     # advance ran the seed for the fresh run
 
 
 async def test_advance_stage_failure_marks_failed_and_emits_terminal():

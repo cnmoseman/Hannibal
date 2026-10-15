@@ -25,9 +25,16 @@ def _run(level=Autonomy.AUTO_WITHIN_SCOPE, top_n=5):
     return ReconRun(run_id="r1", engagement_id="eng-1", level=level, select_top_n=top_n)
 
 
+def test_start_400_missing_target(monkeypatch):
+    monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: True)
+    r = _client().post("/api/recon/run/start", json={"engagement_id": "eng-1"})   # no target
+    assert r.status_code == 400
+    assert "target" in r.json()["detail"]
+
+
 def test_start_404_unknown_engagement(monkeypatch):
     monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: False)
-    r = _client().post("/api/recon/run/start", json={"engagement_id": "nope"})
+    r = _client().post("/api/recon/run/start", json={"engagement_id": "nope", "target": "ex.com"})
     assert r.status_code == 404
 
 
@@ -36,7 +43,7 @@ def test_start_409_names_the_active_run_for_recovery(monkeypatch):
     def _already_active(*a, **k):
         raise ReconRunActive("run-xyz")     # atomic start refuses a second concurrent run
     monkeypatch.setattr(recon_mod, "start_recon_run", _already_active)
-    r = _client().post("/api/recon/run/start", json={"engagement_id": "eng-1"})
+    r = _client().post("/api/recon/run/start", json={"engagement_id": "eng-1", "target": "ex.com"})
     assert r.status_code == 409
     assert "run-xyz" in r.json()["detail"]  # names the run so the operator can halt/resume it
 
@@ -78,6 +85,6 @@ def test_start_defaults_dial_and_cap_from_config(monkeypatch):
         return _run(level=Autonomy.APPROVE_PER_PHASE, top_n=select_top_n)
     monkeypatch.setattr(recon_mod, "start_recon_run", fake_start)
 
-    r = _client().post("/api/recon/run/start", json={"engagement_id": "eng-1"})
+    r = _client().post("/api/recon/run/start", json={"engagement_id": "eng-1", "target": "ex.com"})
     assert r.status_code == 200
     assert seen == {"autonomy": "approve-per-phase", "select_top_n": 10}   # from config, not the body

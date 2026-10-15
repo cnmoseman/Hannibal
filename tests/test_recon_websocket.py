@@ -92,6 +92,17 @@ async def test_unknown_run_id_yields_error_frame(monkeypatch):
     assert {"type": "error", "content": "unknown run_id"} in ws.sent
 
 
+async def test_halt_on_gone_run_acks_not_errors(monkeypatch):
+    # A halt for a run that already finished + pruned must acknowledge, not emit "unknown run_id":
+    # the operator's intent (stop it) is already satisfied.
+    monkeypatch.setattr(recon_manager.manager, "get", lambda run_id: None)
+    ws = FakeWS([_msg("halt", "gone")])
+    await _drain(ws_mod.recon_websocket(ws))
+    # Standard terminal status (not a one-off 'already_stopped'), tagged with the run_id.
+    assert {"type": "recon_done", "status": "halted", "run_id": "gone"} in ws.sent
+    assert not any(f.get("type") == "error" for f in ws.sent)   # no error frame for halt
+
+
 async def test_disconnect_cancels_in_flight_drive(monkeypatch):
     cancelled = []
     async def fake_drive(run, *, emit, **kw):
@@ -135,6 +146,7 @@ async def test_emit_forwards_to_socket(monkeypatch, a_run):
         await emit({"type": "recon_stage", "event": "start", "stage": "resolve"})
     monkeypatch.setattr(recon_manager, "drive", fake_drive)
 
-    ws = FakeWS([_msg("start")])
+    ws = FakeWS([_msg("start")])   # _msg default run_id is "r1"
     await _drain(ws_mod.recon_websocket(ws))
-    assert {"type": "recon_stage", "event": "start", "stage": "resolve"} in ws.sent
+    # Run-scoped frames are tagged with the run_id so a multi-run socket can attribute them.
+    assert {"type": "recon_stage", "event": "start", "stage": "resolve", "run_id": "r1"} in ws.sent

@@ -140,6 +140,14 @@ async def recon_websocket(websocket: WebSocket) -> None:
         async with send_lock:
             await websocket.send_json(payload)
 
+    def _tagged_emit(run_id: str):
+        """Wrap `emit` so every run-scoped frame carries its run_id. The driver/manager emit flat
+        dicts with no run_id, so when several runs share one socket the client can attribute each
+        frame to its run (and single-run clients simply ignore it)."""
+        async def _e(payload: dict) -> None:
+            await emit({**payload, "run_id": run_id})
+        return _e
+
     def _spawn(run_id: str, coro) -> None:
         existing = drive_tasks.get(run_id)
         if existing and not existing.done():
@@ -179,17 +187,26 @@ async def recon_websocket(websocket: WebSocket) -> None:
             msg_type = data.get("type", "")
             run_id = data.get("run_id", "")
             run = recon_manager.manager.get(run_id)
-            if run is None:
+            # A gone run_id is an error for start/advance (can't drive it) but NOT for halt: the run
+            # may have finished + pruned itself just before the halt arrived, so acknowledge rather
+            # than error — the operator's intent (stop it) is already satisfied.
+            if run is None and msg_type != "halt":
                 await emit({"type": "error", "content": "unknown run_id"})
                 continue
 
             if msg_type in ("start", "drive"):
-                _spawn(run_id, recon_manager.drive(run, emit=emit))
+                _spawn(run_id, recon_manager.drive(run, emit=_tagged_emit(run_id)))
             elif msg_type == "advance":
-                _spawn(run_id, recon_manager.advance(run, emit=emit))
+                _spawn(run_id, recon_manager.advance(run, emit=_tagged_emit(run_id)))
             elif msg_type == "halt":
                 await _cancel(run_id)             # stop the in-flight stage (progress persisted per stage)
-                await recon_manager.halt(run, emit=emit)  # finalize: mark halted, finish record, prune, emit
+                if run is not None:
+                    await recon_manager.halt(run, emit=_tagged_emit(run_id))  # finalize: mark halted, finish, prune
+                else:
+                    # Already finished + pruned before the halt arrived. Use the standard 'halted'
+                    # terminal status (the run is stopped) so a client switching on the known
+                    # done/failed/halted vocabulary clears its state.
+                    await emit({"type": "recon_done", "status": "halted", "run_id": run_id})
             else:
                 await emit({"type": "error", "content": f"unknown message type: {msg_type}"})
     except WebSocketDisconnect:
