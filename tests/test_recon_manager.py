@@ -1,0 +1,308 @@
+"""Recon Engine P2.3a — the recon run manager (src.recon.manager).
+
+start_recon_run persists a kind='recon' record and registers a process-local ReconRun; drive()
+wires the pure driver to the live runners and owns the record's terminal state. These tests drive
+the lifecycle with injected seams (loader / runner factory / driver / record-finisher), so they
+stay offline — no DB, no network, no real funnel runs.
+"""
+from __future__ import annotations
+
+from src.osint.active_funnel.model import Funnel, Node, NodeType, Stage
+from src.recon import manager as M
+from src.recon.autonomy import DEFAULT_AUTONOMY, MAX_SELECT_TOP_N, Autonomy
+
+
+def _emitter():
+    events: list[dict] = []
+    async def emit(ev):
+        events.append(ev)
+    return events, emit
+
+
+def _runners_stub(emit):
+    """A build_recon_runners stand-in: returns two inert async runners (the driver is stubbed too,
+    so these are never actually called — the factory just has to hand back a (run_stage, run_select)
+    pair)."""
+    async def run_stage(stage, funnel):  # pragma: no cover - never invoked (drive_fn is stubbed)
+        pass
+    async def run_select(funnel, top_n):  # pragma: no cover
+        pass
+    return run_stage, run_select
+
+
+# ── start_recon_run: persist + register ─────────────────────────────────────────
+
+def test_start_recon_run_persists_registers_and_normalizes(monkeypatch):
+    seen = {}
+    def fake_create(engagement_id, *, target, autonomy, time_cap_secs=None, run_id=None):
+        seen.update(engagement_id=engagement_id, target=target, autonomy=autonomy)
+        return "rid-1"
+    monkeypatch.setattr(M, "create_recon_run", fake_create)
+
+    run = M.start_recon_run("eng-1", target="example.com", autonomy="auto-within-scope",
+                            select_top_n=5)
+    assert run.run_id == "rid-1"
+    assert run.level is Autonomy.AUTO_WITHIN_SCOPE
+    assert run.select_top_n == 5
+    assert seen["autonomy"] is Autonomy.AUTO_WITHIN_SCOPE   # normalized dial reaches the record
+    assert M.manager.get("rid-1") is run                    # registered in the singleton
+    M.manager.remove("rid-1")
+
+
+def test_start_recon_run_degrades_garbage_level_and_clamps_cap(monkeypatch):
+    monkeypatch.setattr(M, "create_recon_run",
+                        lambda *a, **k: "rid-2")
+    run = M.start_recon_run("eng-1", target="t", autonomy="nonsense", select_top_n=10**9)
+    assert run.level is DEFAULT_AUTONOMY               # garbage dial → safe default
+    assert run.select_top_n == MAX_SELECT_TOP_N        # out-of-range cap clamped to the ceiling
+    M.manager.remove("rid-2")
+
+
+# ── drive: lifecycle outcomes ────────────────────────────────────────────────────
+
+def _run(level=Autonomy.AUTO_WITHIN_SCOPE, reached=None, top_n=7):
+    return M.ReconRun(run_id="r", engagement_id="eng-1", level=level,
+                      select_top_n=top_n, reached=reached)
+
+
+async def test_drive_done_finishes_record_done():
+    finished = []
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def drive_fn(funnel, **kw):
+        return "done"
+
+    run = _run()
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=drive_fn, finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "done"
+    assert run.status == "done"
+    assert finished == [("r", "done")]                 # record finished exactly once, as done
+
+
+async def test_drive_paused_does_not_finish_record():
+    finished = []
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def drive_fn(funnel, **kw):
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE)
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=drive_fn, finish=lambda *a, **k: finished.append(a))
+    assert status == "paused"
+    assert run.status == "paused"
+    assert finished == []                              # a paused run is still live — never finished
+
+
+async def test_drive_failure_marks_failed_and_swallows():
+    finished = []
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def drive_fn(funnel, **kw):
+        raise RuntimeError("probe blew up mid-stage")
+
+    run = _run()
+    _events, emit = _emitter()
+    # The re-raised driver error must NOT propagate out of the manager.
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=drive_fn, finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "failed"
+    assert run.status == "failed"
+    assert finished == [("r", "failed")]               # record finished 'failed', never left 'running'
+
+
+async def test_drive_threads_from_stage_level_and_cap():
+    captured = {}
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def drive_fn(funnel, *, level, run_stage, run_select, emit, from_stage, select_top_n):
+        captured.update(level=level, from_stage=from_stage, select_top_n=select_top_n)
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_EACH, reached=Stage.LIVENESS, top_n=3)
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  drive_fn=drive_fn, finish=lambda *a, **k: None)
+    assert captured["level"] is Autonomy.APPROVE_EACH       # the run's dial reaches the driver
+    assert captured["from_stage"] is Stage.LIVENESS          # resume point handed back as from_stage
+    assert captured["select_top_n"] == 3                     # the clamped cap is forwarded
+
+
+async def test_drive_setup_failure_emits_terminal_fails_and_prunes():
+    # A failure loading the funnel happens BEFORE the driver runs, so the driver never emitted —
+    # the manager must still send a run-terminal event, mark the run failed, and prune it from its
+    # (injected) registry.
+    finished = []
+    reg = M.ReconManager()
+    async def load(_eng):
+        raise RuntimeError("sqlite is locked")
+
+    run = _run()
+    reg.register(run)
+    events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=lambda *a, **k: None, registry=reg,
+                           finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "failed"
+    assert {"type": "recon_done", "status": "failed"} in events   # operator's stream isn't left silent
+    assert finished == [("r", "failed")]
+    assert reg.get("r") is None                                   # pruned from the injected registry
+
+
+async def test_drive_driver_failure_refreshes_reached_and_emits_terminal():
+    # A mid-stage driver crash: the driver already emitted a per-stage recon_error (not stubbed
+    # here); the manager adds the run-terminal recon_done{failed} and refreshes the resume point.
+    async def load(_eng):
+        f = Funnel("eng-1")
+        f.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.LIVENESS)  # advanced before the crash
+        return f
+    async def drive_fn(funnel, **kw):
+        raise RuntimeError("probe blew up mid-stage")
+
+    run = _run(reached=Stage.RESOLVE)                  # was at RESOLVE when the stage started
+    events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=drive_fn, finish=lambda *a, **k: None)
+    assert status == "failed"
+    assert run.reached is Stage.LIVENESS               # refreshed from the partial funnel, not stale RESOLVE
+    assert {"type": "recon_done", "status": "failed"} in events
+    assert not any(e.get("type") == "recon_error" for e in events)  # manager adds no per-stage error
+
+
+async def test_drive_terminal_emit_failure_still_finishes_and_prunes():
+    # If emitting the terminal event fails (dead socket), the record must still be finished and the
+    # run pruned — the guarded emit can't block the bookkeeping.
+    finished = []
+    reg = M.ReconManager()
+    async def load(_eng):
+        raise RuntimeError("load blew up")
+    async def emit(_ev):
+        raise RuntimeError("socket is gone")
+
+    run = _run()
+    reg.register(run)
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=lambda *a, **k: None, registry=reg,
+                           finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "failed"
+    assert finished == [("r", "failed")]
+    assert reg.get("r") is None
+
+
+async def test_drive_record_finish_db_error_is_swallowed_and_still_prunes():
+    # A transient DB error while finishing the record must NOT escape drive() or leak the run:
+    # the error is logged, the run pruned, the caller's task survives.
+    reg = M.ReconManager()
+    async def load(_eng):
+        return Funnel("eng-1")
+    def boom_finish(rid, *, status):
+        raise RuntimeError("database is locked")
+
+    run = _run()
+    reg.register(run)
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=lambda *a, **k: _done(), registry=reg, finish=boom_finish)
+    assert status == "done"                 # outcome unchanged despite the finish failure
+    assert reg.get("r") is None             # pruned anyway — the registry slot is freed
+
+
+async def test_drive_streaming_emit_failure_does_not_fail_the_run():
+    # A dropped display socket mid-run must NOT mark an otherwise-successful, persisted run failed:
+    # the manager hands the driver a GUARDED emit, so a transport error is swallowed, not conflated
+    # with a stage failure.
+    finished = []
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def emit(_ev):
+        raise RuntimeError("display socket dropped")
+    async def drive_fn(funnel, *, emit, **kw):
+        await emit({"type": "recon_node", "node": "a"})   # transport blows up here
+        return "done"                                      # ...but the backend stage succeeded
+
+    run = _run()
+    reg = M.ReconManager()
+    reg.register(run)
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=drive_fn, registry=reg,
+                           finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "done"                 # transport failure != run outcome
+    assert finished == [("r", "done")]
+
+
+async def test_drive_done_prunes_registry():
+    reg = M.ReconManager()
+    async def load(_eng):
+        return Funnel("eng-1")
+    run = _run()
+    reg.register(run)
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  drive_fn=lambda *a, **k: _done(), registry=reg, finish=lambda *a, **k: None)
+    assert reg.get("r") is None                        # a completed run is pruned
+
+
+async def test_drive_paused_stays_registered():
+    reg = M.ReconManager()
+    async def load(_eng):
+        return Funnel("eng-1")
+    run = _run(level=Autonomy.APPROVE_PER_PHASE)
+    reg.register(run)
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  drive_fn=lambda *a, **k: _paused(), registry=reg, finish=lambda *a, **k: None)
+    assert reg.get("r") is run                         # a paused run is still live — not pruned
+
+
+async def _done():
+    return "done"
+
+
+async def _paused():
+    return "paused"
+
+
+async def test_drive_reached_is_least_advanced_alive_node_ignoring_dead():
+    # The resume point must be the LEAST-advanced ALIVE node, so a retry re-runs the next stage for
+    # the laggard rather than skipping it (resuming from the furthest node would strand 'b'). Dead
+    # nodes are out of the funnel and must not drag the resume point forward.
+    async def load(_eng):
+        f = Funnel("eng-1")
+        f.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.FINGERPRINT)   # furthest alive
+        f.nodes["b"] = Node("b", NodeType.HOST, stage=Stage.RESOLVE)       # laggard alive
+        dead = Node("c", NodeType.HOST, stage=Stage.VISUAL)
+        dead.eliminate(Stage.LIVENESS, "no response")                      # excluded despite VISUAL
+        f.nodes["c"] = dead
+        return f
+    async def drive_fn(funnel, **kw):
+        return "done"
+
+    run = _run(reached=None)
+    _events, emit = _emitter()
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                  drive_fn=drive_fn, finish=lambda *a, **k: None)
+    assert run.reached is Stage.RESOLVE                # least-advanced alive node; dead node ignored
+
+
+async def test_drive_unexpected_terminal_status_is_finished_and_pruned():
+    # Defensive: any non-'paused' return (the expected 'done', or an unforeseen status from a future
+    # driver) is terminal — finish the record with it and prune, never leave the row in 'running'.
+    finished = []
+    reg = M.ReconManager()
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def drive_fn(funnel, **kw):
+        return "weird"
+
+    run = _run()
+    reg.register(run)
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           drive_fn=drive_fn, registry=reg,
+                           finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "weird"
+    assert finished == [("r", "weird")]                # finished with whatever terminal status came back
+    assert reg.get("r") is None                        # and pruned, not left registered
