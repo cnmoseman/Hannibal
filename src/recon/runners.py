@@ -25,15 +25,6 @@ from src.osint.audit_exec import audit_context
 
 log = logging.getLogger(__name__)
 
-# Private aliases for the real funnel runners. Bound here (not aliased in the import) so the
-# public `run_stage` / `run_select` the factory returns can't be confused with them, and so these
-# are monkeypatchable seams in tests. `_stage_gen` / `run_select` read them at call time.
-_run_resolve = _stages.run_resolve
-_run_liveness = _stages.run_liveness
-_run_fingerprint = _stages.run_fingerprint
-_run_visual = _stages.run_visual
-_run_select = _stages.run_select
-
 Emit = Callable[[dict], Awaitable[None]]
 
 
@@ -46,28 +37,6 @@ def _schedule_reindex(engagement_id: str) -> None:
         schedule_reindex(engagement_id)
     except Exception:  # pragma: no cover - reindex is advisory
         log.debug("recon intel reindex trigger failed after stage", exc_info=True)
-
-
-def _stage_gen(stage: Stage, funnel: Funnel, governor: StealthGovernor | None):
-    """The active-funnel runner generator for `stage`. RESOLVE/LIVENESS/FINGERPRINT send paced
-    requests through the shared governor; VISUAL is concurrency-bound (it reads the stealth
-    profile off the funnel itself and takes `engagement_id`, not a governor). SELECT is handled
-    by the dedicated run_select adapter, and SEED never runs — so any other stage is a bug.
-
-    NOTE: this stage->runner mapping overlaps the one in the SSE advance route
-    (api/routes/active_funnel/advance.py). Not yet extracted to a shared primitive: that route
-    also drives SELECT/takeover/shodan and threads rerun/only into its own SSE event shapes, so
-    the genuinely-shared kernel is thin. Keep the two in lockstep if a runner signature changes;
-    revisit extraction if the mapping grows."""
-    if stage is Stage.RESOLVE:
-        return _run_resolve(funnel, governor=governor)
-    if stage is Stage.LIVENESS:
-        return _run_liveness(funnel, governor=governor)
-    if stage is Stage.FINGERPRINT:
-        return _run_fingerprint(funnel, governor=governor)
-    if stage is Stage.VISUAL:
-        return _run_visual(funnel, funnel.engagement_id)
-    raise ValueError(f"not a driver-run stage: {stage!r}")
 
 
 def _auto_promote_top_n(funnel: Funnel, top_n: int) -> None:
@@ -97,7 +66,10 @@ def build_recon_runners(emit: Emit) -> tuple[Callable, Callable]:
                     else StealthGovernor(get_profile(funnel.stealth_profile)))
         try:
             with audit_context(funnel.engagement_id, "recon"):
-                async for ev in _stage_gen(stage, funnel, governor):
+                # The probe/enrich stages dispatch through the shared stage_runner mapping (the
+                # single source the SSE advance route also uses). SELECT never reaches here — the
+                # driver routes it to run_select below; stage_runner raises for it and for SEED.
+                async for ev in _stages.stage_runner(stage, funnel, governor=governor):
                     await emit({"type": "recon_node", **ev})
         finally:
             # Fold the footprint meter even if the runner halts mid-stage, so requests already
@@ -114,7 +86,7 @@ def build_recon_runners(emit: Emit) -> tuple[Callable, Callable]:
         # now flagged selected and eliminates the rest. No target contact in either step.
         _auto_promote_top_n(funnel, top_n)
         with audit_context(funnel.engagement_id, "recon"):
-            async for ev in _run_select(funnel):
+            async for ev in _stages.run_select(funnel):
                 await emit({"type": "recon_node", **ev})
         _schedule_reindex(funnel.engagement_id)
 

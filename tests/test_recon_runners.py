@@ -7,8 +7,14 @@ into the funnel — with the underlying runners stubbed, so they stay offline (n
 """
 from __future__ import annotations
 
+from src.osint.active_funnel import stages as S
 from src.osint.active_funnel.model import Funnel, Node, NodeType, Stage
 from src.recon import runners as R
+
+# The real stage->runner mapping lives in active_funnel.stages.stage_runner (the single source the
+# recon driver and the SSE advance route share), so the leaf-runner seams these tests stub are the
+# functions on the stages module (patched via `S`); the recon-only seams (_auto_promote_top_n,
+# _schedule_reindex) stay on the runners module (`R`).
 
 
 def _fingerprinted(funnel: Funnel, value: str, score, *, alive: bool = True) -> Node:
@@ -81,7 +87,7 @@ async def test_run_stage_forwards_events_and_folds_governor_footprint(monkeypatc
         governor.blocks += 1
         yield {"node": "a", "stage": "resolve", "passed": True, "reason": ""}
         yield {"node": "b", "stage": "resolve", "passed": False, "reason": "no DNS resolution"}
-    monkeypatch.setattr(R, "_run_resolve", fake_resolve)
+    monkeypatch.setattr(S, "run_resolve", fake_resolve)
 
     f = Funnel("e1")
     events, emit = _emitter()
@@ -99,7 +105,7 @@ async def test_run_stage_visual_takes_no_governor_and_does_not_touch_meter(monke
     async def fake_visual(funnel, engagement_id, *, rerun=False, only=None):
         seen["engagement_id"] = engagement_id
         yield {"node": "a", "stage": "visual", "passed": True, "reason": ""}
-    monkeypatch.setattr(R, "_run_visual", fake_visual)
+    monkeypatch.setattr(S, "run_visual", fake_visual)
 
     f = Funnel("eng-77")
     events, emit = _emitter()
@@ -116,7 +122,7 @@ async def test_run_stage_folds_footprint_even_when_runner_raises(monkeypatch):
         governor.sent += 2
         yield {"node": "a", "stage": "liveness", "passed": True, "reason": ""}
         raise RuntimeError("probe blew up mid-stage")
-    monkeypatch.setattr(R, "_run_liveness", boom)
+    monkeypatch.setattr(S, "run_liveness", boom)
 
     f = Funnel("e1")
     _events, emit = _emitter()
@@ -136,7 +142,7 @@ async def test_run_select_promotes_then_runs_gate_and_emits(monkeypatch):
         # By the time the gate runs, the adapter has already marked the cohort.
         drained["selected"] = {v for v, n in funnel.nodes.items() if n.selected}
         yield {"node": "a", "stage": "select", "passed": True, "reason": ""}
-    monkeypatch.setattr(R, "_run_select", fake_select)
+    monkeypatch.setattr(S, "run_select", fake_select)
 
     f = Funnel("e1")
     _fingerprinted(f, "a", 90)
@@ -160,8 +166,8 @@ async def test_run_stage_and_run_select_trigger_intel_reindex(monkeypatch):
         yield {"node": "a", "stage": "resolve", "passed": True, "reason": ""}
     async def fake_select(funnel, *, rerun=False, only=None):
         yield {"node": "a", "stage": "select", "passed": True, "reason": ""}
-    monkeypatch.setattr(R, "_run_resolve", fake_resolve)
-    monkeypatch.setattr(R, "_run_select", fake_select)
+    monkeypatch.setattr(S, "run_resolve", fake_resolve)
+    monkeypatch.setattr(S, "run_select", fake_select)
 
     f = Funnel("eng-9")
     _events, emit = _emitter()
@@ -178,7 +184,7 @@ async def test_run_stage_reindex_fires_even_on_error(monkeypatch):
     async def boom(funnel, *, governor=None, rerun=False, only=None):
         yield {"node": "a", "stage": "liveness", "passed": True, "reason": ""}
         raise RuntimeError("mid-stage crash")
-    monkeypatch.setattr(R, "_run_liveness", boom)
+    monkeypatch.setattr(S, "run_liveness", boom)
 
     f = Funnel("eng-9")
     _events, emit = _emitter()

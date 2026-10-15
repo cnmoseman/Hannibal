@@ -443,3 +443,27 @@ async def run_select(funnel: Funnel, *, rerun: bool = False,
                "passed": passed, "reason": reason, "score": node.data.get("score")}
 
 
+def stage_runner(stage: Stage, funnel: Funnel, *,
+                 governor: Optional[StealthGovernor] = None,
+                 rerun: bool = False,
+                 only: Optional[Iterable[str]] = None) -> AsyncIterator[dict]:
+    """Single source of the quiet probe/enrich stage -> runner-generator mapping — RESOLVE,
+    LIVENESS, FINGERPRINT, VISUAL — shared by the SSE advance route (api/routes/active_funnel/
+    advance.py) and the recon driver (recon/runners.py) so the two callers cannot drift when a
+    runner signature changes. RESOLVE/LIVENESS/FINGERPRINT are governor-paced; VISUAL is
+    concurrency-bound (takes the funnel's engagement_id, no governor). rerun/only scope a re-run or
+    a hand-picked subset (the recon driver leaves both at their defaults).
+
+    SELECT and SEED are deliberately NOT handled here: SELECT is caller-specific (the advance route
+    runs the bare judgment gate; the recon driver runs scored auto-promotion first, then the gate),
+    so unifying it would be a shallow abstraction, and SEED never runs. Both raise ValueError, so a
+    stage misrouted into this probe/enrich dispatch is caught rather than silently mis-run."""
+    if stage is Stage.RESOLVE:
+        return run_resolve(funnel, governor=governor, rerun=rerun, only=only)
+    if stage is Stage.LIVENESS:
+        return run_liveness(funnel, governor=governor, rerun=rerun, only=only)
+    if stage is Stage.FINGERPRINT:
+        return run_fingerprint(funnel, governor=governor, rerun=rerun, only=only)
+    if stage is Stage.VISUAL:
+        return run_visual(funnel, funnel.engagement_id, rerun=rerun, only=only)
+    raise ValueError(f"not a probe/enrich stage: {stage!r}")

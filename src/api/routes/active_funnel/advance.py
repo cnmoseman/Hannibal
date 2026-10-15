@@ -12,13 +12,10 @@ from src.database import get_conn
 from src.osint.active_funnel import Stage, get_profile
 from src.osint.active_funnel.governor import StealthGovernor
 from src.osint.active_funnel.stages import (
-    run_fingerprint,
-    run_liveness,
-    run_resolve,
     run_select,
     run_shodan,
     run_takeover,
-    run_visual,
+    stage_runner,
 )
 from src.osint.active_funnel.store import load_funnel, save_funnel
 from src.osint.audit_exec import audit_context
@@ -101,16 +98,14 @@ async def advance_stage(engagement_id: str, body: AdvanceRequest):
             # selected" toolbar action); the runner reinstates any dropped-at-this-stage pick and
             # decides advance/eliminate per host, so a mixed selection is handled in one pass.
             only = [h for h in (body.only or []) if h] or None
-            if stage == Stage.RESOLVE:
-                gen = run_resolve(funnel, governor=governor, rerun=rerun, only=only)
-            elif stage == Stage.LIVENESS:
-                gen = run_liveness(funnel, governor=governor, rerun=rerun, only=only)
-            elif stage == Stage.FINGERPRINT:
-                gen = run_fingerprint(funnel, governor=governor, rerun=rerun, only=only)
-            elif stage == Stage.SELECT:
+            if stage == Stage.SELECT:
+                # SELECT is the caller-specific judgment gate (here: bare; the recon driver runs
+                # scored auto-promotion first), so it's not part of the shared stage_runner mapping.
                 gen = run_select(funnel, rerun=rerun, only=only)
             else:
-                gen = run_visual(funnel, engagement_id, rerun=rerun, only=only)
+                # The probe/enrich stages share one stage->runner mapping with the recon driver
+                # (active_funnel.stages.stage_runner), so the two can't drift.
+                gen = stage_runner(stage, funnel, governor=governor, rerun=rerun, only=only)
             async for ev in gen:
                 yield _sse({'type': 'node', **ev})
         except Exception as exc:                       # never leave the stream hanging
