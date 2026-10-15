@@ -118,7 +118,8 @@ async def test_drive_threads_from_stage_level_and_cap():
     captured = {}
     async def load(_eng):
         return Funnel("eng-1")
-    async def drive_fn(funnel, *, level, run_stage, run_select, emit, from_stage, select_top_n):
+    async def drive_fn(funnel, *, level, run_stage, run_select, emit, from_stage, select_top_n,
+                       persist):
         captured.update(level=level, from_stage=from_stage, select_top_n=select_top_n)
         return "paused"
 
@@ -299,10 +300,162 @@ async def test_drive_unexpected_terminal_status_is_finished_and_pruned():
 
     run = _run()
     reg.register(run)
-    _events, emit = _emitter()
+    events, emit = _emitter()
     status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
                            drive_fn=drive_fn, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "weird"
+    assert {"type": "recon_done", "status": "weird"} in events  # terminal event for a non-'done' status
     assert finished == [("r", "weird")]                # finished with whatever terminal status came back
     assert reg.get("r") is None                        # and pruned, not left registered
+
+
+# ── advance: operator-approved single-stage step (the approve-* levels) ──────────
+
+async def _noop_persist(_funnel):
+    pass
+
+
+def _advancing_runners(record):
+    """build_recon_runners stand-in whose run_stage advances every node to the run stage (so the
+    funnel's reached stage moves forward) and records which stage ran; run_select is unused —
+    advance drives SELECT through the injected select_stream, not this."""
+    def factory(_emit):
+        async def run_stage(stage, funnel):
+            record.append(stage)
+            for n in funnel.nodes.values():
+                n.advance_to(stage)
+        async def run_select(funnel, top_n):  # pragma: no cover - not used by advance
+            pass
+        return run_stage, run_select
+    return factory
+
+
+async def test_advance_runs_pending_probe_stage_then_redrives():
+    ran: list[Stage] = []
+    captured = {}
+    funnel = Funnel("eng-1")
+    funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.RESOLVE)
+    async def load(_eng):
+        return funnel
+    async def drive_fn(_funnel, *, from_stage, **kw):
+        captured["from_stage"] = from_stage
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=Stage.RESOLVE)
+    events, emit = _emitter()
+    status = await M.advance(run, emit=emit, load_funnel=load, build_runners=_advancing_runners(ran),
+                             persist=_noop_persist, drive_fn=drive_fn, finish=lambda *a, **k: None,
+                             registry=M.ReconManager())
+    assert ran == [Stage.LIVENESS]                              # ran exactly the one pending stage
+    assert {"type": "recon_stage", "event": "start", "stage": "liveness"} in events
+    assert {"type": "recon_stage", "event": "done", "stage": "liveness"} in events
+    assert run.reached is Stage.LIVENESS                        # resume point moved forward
+    assert captured["from_stage"] is Stage.LIVENESS            # re-drove from the advanced stage
+    assert status == "paused"
+
+
+async def test_advance_select_uses_operator_gate_not_auto_promotion():
+    ran: list[Stage] = []
+    select_calls = []
+    finished = []
+    funnel = Funnel("eng-1")
+    funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.FINGERPRINT)
+    async def load(_eng):
+        return funnel
+    async def select_stream(f, _emit, *, top_n=None):
+        select_calls.append(top_n)
+        f.nodes["a"].advance_to(Stage.SELECT)
+    async def drive_fn(_funnel, **kw):
+        return "done"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=Stage.FINGERPRINT)
+    _events, emit = _emitter()
+    status = await M.advance(run, emit=emit, load_funnel=load, build_runners=_advancing_runners(ran),
+                             select_stream=select_stream, persist=_noop_persist, drive_fn=drive_fn,
+                             finish=lambda rid, *, status: finished.append((rid, status)),
+                             registry=M.ReconManager())
+    assert select_calls == [None]              # operator gate — NO scored auto-promotion cap
+    assert ran == []                           # the probe run_stage was not used for SELECT
+    assert status == "done"
+    assert finished == [("r", "done")]         # terminal → record finished
+
+
+async def test_advance_past_select_resolves_as_done():
+    # A late/duplicate approve on a run already past SELECT must not hang the operator or leak the
+    # run: it resolves as done (terminal event + finish + prune), without loading the funnel.
+    loaded = []
+    finished = []
+    async def load(_eng):
+        loaded.append(_eng)
+        return Funnel("eng-1")
+
+    run = _run(reached=Stage.SELECT)
+    reg = M.ReconManager()
+    reg.register(run)
+    events, emit = _emitter()
+    status = await M.advance(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                             persist=_noop_persist,
+                             finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
+    assert status == "done"
+    assert loaded == []                                      # nothing to probe past SELECT — no load
+    assert {"type": "recon_done", "status": "done"} in events  # operator gets a terminal event
+    assert finished == [("r", "done")]
+    assert reg.get("r") is None                              # resolved + pruned, not dangling
+
+
+async def test_advance_progresses_when_stage_eliminates_all_nodes():
+    # If the approved stage eliminates every host, the resume point must still move FORWARD (to the
+    # stage that ran), so the run keeps progressing to completion instead of stalling on a None
+    # resume point (deriving reached from alive nodes alone would regress and re-pause forever).
+    funnel = Funnel("eng-1")
+    funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.RESOLVE)
+    async def load(_eng):
+        return funnel
+    def eliminating_runners(_emit):
+        async def run_stage(stage, f):
+            for n in f.nodes.values():
+                n.eliminate(stage, "all dead")               # the stage kills everyone
+        async def run_select(f, top_n):  # pragma: no cover
+            pass
+        return run_stage, run_select
+    captured = {}
+    async def drive_fn(_funnel, *, from_stage, **kw):
+        captured["from_stage"] = from_stage
+        return "paused"
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=Stage.RESOLVE)
+    _events, emit = _emitter()
+    status = await M.advance(run, emit=emit, load_funnel=load, build_runners=eliminating_runners,
+                             persist=_noop_persist, drive_fn=drive_fn, finish=lambda *a, **k: None,
+                             registry=M.ReconManager())
+    assert run.reached is Stage.LIVENESS             # moved forward despite every node eliminated
+    assert captured["from_stage"] is Stage.LIVENESS  # re-drove from LIVENESS, not stuck at RESOLVE
+    assert status == "paused"
+
+
+async def test_advance_stage_failure_marks_failed_and_emits_terminal():
+    finished = []
+    funnel = Funnel("eng-1")
+    funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.RESOLVE)
+    async def load(_eng):
+        return funnel
+    def failing_runners(_emit):
+        async def run_stage(stage, _funnel):
+            raise RuntimeError("probe blew up")
+        async def run_select(_funnel, top_n):  # pragma: no cover
+            pass
+        return run_stage, run_select
+
+    run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=Stage.RESOLVE)
+    reg = M.ReconManager()
+    reg.register(run)
+    events, emit = _emitter()
+    status = await M.advance(run, emit=emit, load_funnel=load, build_runners=failing_runners,
+                             persist=_noop_persist,
+                             finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
+    assert status == "failed"
+    assert {"type": "recon_error", "stage": "liveness"} in events   # from the stage envelope's crash path
+    assert {"type": "recon_done", "status": "failed"} in events     # run-terminal failure
+    assert finished == [("r", "failed")]
+    assert reg.get("r") is None

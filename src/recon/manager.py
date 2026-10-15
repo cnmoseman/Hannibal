@@ -32,15 +32,21 @@ import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from src.osint.active_funnel.model import STAGE_ORDER, Funnel, Stage, pipeline_stage
+from src.osint.active_funnel.model import (
+    STAGE_ORDER,
+    Funnel,
+    Stage,
+    next_stage,
+    pipeline_stage,
+)
 from src.recon.autonomy import (
     DEFAULT_SELECT_TOP_N,
     Autonomy,
     clamp_select_top_n,
     normalize,
 )
-from src.recon.driver import drive_recon
-from src.recon.runners import build_recon_runners
+from src.recon.driver import _default_persist, drive_recon, run_stage_live
+from src.recon.runners import build_recon_runners, stream_select
 from src.recon.runs import create_recon_run
 
 log = logging.getLogger(__name__)
@@ -135,6 +141,100 @@ def _reached_stage(funnel: Funnel) -> Stage | None:
     return None if least is Stage.SEED else least
 
 
+def _resolve_finish(finish: Callable[..., None] | None) -> Callable[..., None]:
+    if finish is not None:
+        return finish
+    from src.autopilot.findings import finish_run_record
+    return finish_run_record
+
+
+def _guarded_emit(emit: Emit, run_id: str) -> Emit:
+    """Wrap `emit` so a send failure (e.g. the WS this run streams to has already dropped) is
+    swallowed + logged. The funnel is persisted regardless, so a lost display socket must never fail
+    a run or mask terminal bookkeeping — used for BOTH streaming and terminal events."""
+    async def _emit_safe(payload: dict) -> None:
+        try:
+            await emit(payload)
+        except Exception:
+            log.debug("recon run %s: emit failed for %s", run_id, payload.get("type"), exc_info=True)
+    return _emit_safe
+
+
+async def _finalize(run: ReconRun, status: str, *, finish: Callable[..., None],
+                    registry: ReconManager) -> None:
+    """Best-effort finish the record with `status`, then ALWAYS prune the run. A record-finish DB
+    error (e.g. a transient sqlite lock on this WSL store) is logged, never raised: the run is still
+    pruned so the registry slot is freed and the caller's task survives — terminal bookkeeping never
+    escapes. A row that couldn't be updated is reconciled later."""
+    try:
+        await asyncio.to_thread(finish, run.run_id, status=status)
+    except Exception:
+        log.exception("recon run %s: finishing record as '%s' failed", run.run_id, status)
+    registry.remove(run.run_id)
+
+
+async def _fail(run: ReconRun, emit_safe: Emit, *, finish: Callable[..., None],
+                registry: ReconManager) -> str:
+    """Mark the run failed, always emit the run-terminal `recon_done{status:'failed'}` (the driver
+    emits a per-stage `recon_error` only for a stage-runner crash, so without this a failure in a
+    persist / an event emit / the planner would leave the operator's stream silent), then
+    finish+prune. Shared terminal-failure path for both drive() and advance()."""
+    run.status = "failed"
+    await emit_safe({"type": "recon_done", "status": "failed"})
+    await _finalize(run, "failed", finish=finish, registry=registry)
+    return "failed"
+
+
+async def _drive_loaded(
+    run: ReconRun,
+    funnel: Funnel,
+    run_stage: Callable,
+    run_select: Callable,
+    *,
+    emit_safe: Emit,
+    drive_fn: Callable,
+    persist: Callable[[Funnel], Awaitable[None]] = _default_persist,
+    finish: Callable[..., None],
+    registry: ReconManager,
+) -> str:
+    """Run the pure driver over an ALREADY-loaded funnel + built runners, then apply the terminal
+    bookkeeping. Shared by `drive` (a fresh/auto run) and `advance` (after it has stepped one stage),
+    so the driver call + outcome handling live in one place and `advance` needn't reload+rebuild what
+    it just persisted — which would also risk marking a just-succeeded stage's run 'failed' on a
+    transient reload error. `persist` is forwarded to the driver so a caller's injected persist seam
+    covers the continued stages too. Returns 'done' | 'paused' | 'failed' (or any driver status)."""
+    try:
+        status = await drive_fn(
+            funnel,
+            level=run.level,
+            run_stage=run_stage,
+            run_select=run_select,
+            emit=emit_safe,
+            from_stage=run.reached,
+            select_top_n=run.select_top_n,
+            persist=persist,
+        )
+    except Exception:
+        # A stage-runner crash: the driver persisted the partial funnel + emitted recon_error, then
+        # re-raised. (Other driver exceptions re-raise without that.) Set the resume point to the
+        # least-advanced alive node so a retry re-runs the crashed stage for any laggard, then fail.
+        log.exception("recon run %s failed", run.run_id)
+        run.reached = _reached_stage(funnel) or run.reached
+        return await _fail(run, emit_safe, finish=finish, registry=registry)
+
+    run.reached = _reached_stage(funnel) or run.reached
+    run.status = status
+    if status != "paused":
+        # Terminal. The driver emits recon_done only for its own 'done', so emit a terminal event
+        # here for any OTHER terminal status (an unexpected one from a future/misbehaving driver) to
+        # keep the operator's stream from going silent, without double-emitting on 'done'. Then
+        # finish the record and prune.
+        if status != "done":
+            await emit_safe({"type": "recon_done", "status": status})
+        await _finalize(run, status, finish=finish, registry=registry)
+    return status
+
+
 async def drive(
     run: ReconRun,
     *,
@@ -150,88 +250,99 @@ async def drive(
     and hands them to the pure driver under the run's dial level and SELECT cap.
 
     On a clean outcome the run's `reached`/`status` are refreshed; a 'paused' run stays live, any
-    other (terminal) status finishes the record and prunes the run. On a failure — the funnel load
-    or runner wiring, a stage-runner crash, or any other driver exception — the run is marked
-    'failed' (state + best-effort record finish), always pruned, and the error is swallowed so the
-    caller's task never dies and the registry slot is always freed (a record whose finish itself
-    errored is reconciled later rather than crashing the run). A run-terminal
-    `recon_done{status:'failed'}` is always emitted on failure: the driver emits a per-stage
-    `recon_error` only for a stage-runner crash, so without this a failure in a persist / an event
-    emit / the planner would leave the operator's stream silent. Streaming and terminal events both
-    go through a guarded emit, so a dropped display socket mid-run never fails an otherwise-good run.
-    Returns the outcome: 'done' | 'paused' | 'failed'.
+    other (terminal) status finishes the record, emits a run-terminal event, and prunes the run. On
+    a failure — the funnel load or runner wiring, a stage-runner crash, or any other driver exception
+    — the run is marked 'failed' (state + best-effort record finish), always pruned, and the error is
+    swallowed so the caller's task never dies and the registry slot is always freed. Streaming and
+    terminal events both go through a guarded emit, so a dropped display socket mid-run never fails an
+    otherwise-good run. Under the approve-* dial levels the driver pauses before each stage having run
+    nothing, so `drive` alone cannot step those forward — that is the operator-approved `advance`;
+    `drive` fully carries the auto-within-scope path and resumes an interrupted auto run. Returns the
+    outcome: 'done' | 'paused' | 'failed'.
 
     The funnel loader, runner factory, driver, record-finisher and registry are injected (production
     defaults supplied) so the lifecycle is unit-testable without a DB, network, real funnel, or the
     process-wide registry."""
-    if finish is None:
-        from src.autopilot.findings import finish_run_record
-        finish = finish_run_record
+    finish = _resolve_finish(finish)
+    emit_safe = _guarded_emit(emit, run.run_id)
 
-    async def _emit_safe(payload: dict) -> None:
-        """Emit, swallowing a send failure (e.g. the WS this run streams to has already dropped). The
-        funnel is persisted regardless, so a lost display socket must never fail the run or mask the
-        terminal bookkeeping — this wraps BOTH the driver's streaming events and the terminal ones."""
-        try:
-            await emit(payload)
-        except Exception:
-            log.debug("recon run %s: emit failed for %s", run.run_id, payload.get("type"),
-                      exc_info=True)
-
-    async def _finalize(status: str) -> None:
-        """Best-effort finish the record with `status`, then ALWAYS prune the run. A record-finish DB
-        error (e.g. a transient sqlite lock on this WSL store) is logged, never raised: the run is
-        still pruned so the registry slot is freed and the caller's task survives — drive() never
-        lets terminal bookkeeping escape. A row that couldn't be updated is reconciled later."""
-        try:
-            await asyncio.to_thread(finish, run.run_id, status=status)
-        except Exception:
-            log.exception("recon run %s: finishing record as '%s' failed", run.run_id, status)
-        registry.remove(run.run_id)
-
-    async def _fail() -> str:
-        """Emit the run-terminal failure event, then finish+prune the failed run."""
-        run.status = "failed"
-        await _emit_safe({"type": "recon_done", "status": "failed"})
-        await _finalize("failed")
-        return "failed"
-
-    # Setup (funnel load + runner wiring) runs inside the failure guarantee too — a failure here is
-    # just another path that must leave the operator informed and the record resolved. The runners
-    # and driver stream through _emit_safe, so a transport drop mid-run can't be misread as a stage
-    # failure: the backend run finishes and persists, and the operator sees the results on reconnect.
     try:
         funnel = await load_funnel(run.engagement_id)
-        run_stage, run_select = build_runners(_emit_safe)
+        run_stage, run_select = build_runners(emit_safe)
     except Exception:
         log.exception("recon run %s failed during setup", run.run_id)
-        return await _fail()
+        return await _fail(run, emit_safe, finish=finish, registry=registry)
+
+    return await _drive_loaded(run, funnel, run_stage, run_select, emit_safe=emit_safe,
+                               drive_fn=drive_fn, finish=finish, registry=registry)
+
+
+async def advance(
+    run: ReconRun,
+    *,
+    emit: Emit,
+    load_funnel: Callable[[str], Awaitable[Funnel]] = _default_load_funnel,
+    build_runners: Callable = build_recon_runners,
+    select_stream: Callable = stream_select,
+    persist: Callable[[Funnel], Awaitable[None]] = _default_persist,
+    drive_fn: Callable = drive_recon,
+    finish: Callable[..., None] | None = None,
+    registry: ReconManager = manager,
+) -> str:
+    """Run the ONE stage the operator just approved at a pause, then continue to the next seam.
+
+    The approve-* dial levels pause BEFORE each stage, so this — not `drive` — is how an operator
+    steps such a run forward: it executes the pending stage (the one after the run's reached stage)
+    through the shared stage envelope (recon_stage start/persist/error/done), advancing the funnel
+    one step, then continues on the SAME loaded funnel to emit the next pause / finish a now-terminal
+    run (no reload — see `_drive_loaded`).
+
+    The pending stage is a probe/enrich stage (run via the live funnel runner under a per-run
+    governor) or SELECT — here the operator-approved bare gate on the operator's existing hand-picks
+    (no scored auto-promotion; that is the auto-within-scope path `drive` takes). If nothing remains
+    to advance (the funnel is already past SELECT), the run is resolved as done (terminal event +
+    finish + prune) rather than silently no-op'ing, so a late/duplicate approve never hangs the
+    operator or leaks a registered run. A failure advancing the stage marks the run failed + emits
+    the terminal event + finishes/prunes, exactly like `drive`. Dependencies are injected (production
+    defaults) for offline unit testing."""
+    finish = _resolve_finish(finish)
+    emit_safe = _guarded_emit(emit, run.run_id)
+
+    pending = next_stage(run.reached or Stage.SEED)
+    if pending is None:
+        # Already past the terminal SELECT stage — the funnel is complete. Resolve the run instead
+        # of no-op'ing, so a late/duplicate advance sends a terminal event and frees the record+slot.
+        run.status = "done"
+        await emit_safe({"type": "recon_done", "status": "done"})
+        await _finalize(run, "done", finish=finish, registry=registry)
+        return "done"
 
     try:
-        status = await drive_fn(
-            funnel,
-            level=run.level,
-            run_stage=run_stage,
-            run_select=run_select,
-            emit=_emit_safe,
-            from_stage=run.reached,
-            select_top_n=run.select_top_n,
-        )
+        funnel = await load_funnel(run.engagement_id)
+        run_stage, run_select = build_runners(emit_safe)
     except Exception:
-        # A stage-runner crash: the driver persisted the partial funnel + emitted recon_error, then
-        # re-raised. (Other driver exceptions re-raise without that.) Refresh the resume point from
-        # the partial progress so a retry continues where the cohort actually crashed, then fail.
-        log.exception("recon run %s failed", run.run_id)
-        run.reached = _reached_stage(funnel) or run.reached
-        return await _fail()
+        log.exception("recon run %s failed during advance setup", run.run_id)
+        return await _fail(run, emit_safe, finish=finish, registry=registry)
 
-    # Clean outcome: refresh the resume point from the funnel's real progress and record the state.
-    # Only a 'paused' run stays registered (it has pending work — the operator-approved advance, or
-    # an auto resume, continues it from its reached stage). Any other return value is terminal — the
-    # expected 'done', or an unexpected status from a future/misbehaving driver — so finish the
-    # record and prune it rather than leaving the row stuck in 'running' and the run registered.
-    run.reached = _reached_stage(funnel) or run.reached
-    run.status = status
-    if status != "paused":
-        await _finalize(status)
-    return status
+    async def _body() -> None:
+        if pending is Stage.SELECT:
+            # Operator-approved SELECT: run the bare judgment gate on the operator's hand-picks (the
+            # funnel UI set node.selected); no scored auto-promotion.
+            await select_stream(funnel, emit_safe)
+        else:
+            await run_stage(pending, funnel)
+
+    try:
+        await run_stage_live(_body, pending.value, emit=emit_safe, persist=persist, funnel=funnel)
+    except Exception:
+        log.exception("recon run %s failed advancing %s", run.run_id, pending.value)
+        run.reached = _reached_stage(funnel) or run.reached
+        return await _fail(run, emit_safe, finish=finish, registry=registry)
+
+    # The stage completed, so every ready node advanced (or was eliminated) — the cohort is now at
+    # `pending`. Move the resume point forward monotonically to `pending`; deriving it from alive
+    # nodes would regress to None (stalling the run) when the stage eliminated every host. Then
+    # continue on the SAME funnel + runners (no reload) to the next pause / terminal.
+    run.reached = pending
+    return await _drive_loaded(run, funnel, run_stage, run_select, emit_safe=emit_safe,
+                               drive_fn=drive_fn, persist=persist, finish=finish, registry=registry)

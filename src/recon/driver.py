@@ -35,6 +35,30 @@ async def _default_persist(funnel: Funnel) -> None:
     await asyncio.to_thread(save_funnel, funnel)
 
 
+async def run_stage_live(
+    body: Callable[[], Awaitable[None]],
+    stage_value: str,
+    *,
+    emit: Emit,
+    persist: Persist,
+    funnel: Funnel,
+) -> None:
+    """Execute one funnel stage `body` wrapped in the wire envelope: emit recon_stage 'start', run
+    it, persist, emit recon_stage 'done'. On a mid-stage crash STILL persist first (the partial node
+    results + the runner's folded footprint), surface a recon_error, then re-raise — a crash must
+    never silently discard work. The single place this start/persist/error/done contract lives,
+    shared by drive_recon's auto loop and the run manager's operator-approved advance."""
+    await emit({"type": "recon_stage", "event": "start", "stage": stage_value})
+    try:
+        await body()
+    except Exception:
+        await persist(funnel)
+        await emit({"type": "recon_error", "stage": stage_value})
+        raise
+    await persist(funnel)
+    await emit({"type": "recon_stage", "event": "done", "stage": stage_value})
+
+
 async def drive_recon(
     funnel: Funnel,
     *,
@@ -60,18 +84,6 @@ async def drive_recon(
     level = normalize(level)
     current = from_stage or Stage.SEED
 
-    async def _run_and_persist(run, stage_value: str) -> None:
-        """Run one stage body, then persist. On a mid-stage error, STILL persist (so the partial
-        node results + the runner's folded footprint reach storage), surface a recon_error, then
-        re-raise for the caller/manager to handle — a crash must never silently discard work."""
-        try:
-            await run()
-        except Exception:
-            await persist(funnel)
-            await emit({"type": "recon_error", "stage": stage_value})
-            raise
-        await persist(funnel)
-
     while True:
         plan = plan_next(current, level)
 
@@ -88,15 +100,13 @@ async def drive_recon(
             return "paused"
 
         if plan.action is ReconAction.SELECT_AUTO:
-            await emit({"type": "recon_stage", "event": "start", "stage": Stage.SELECT.value})
-            await _run_and_persist(lambda: run_select(funnel, select_top_n), Stage.SELECT.value)
+            await run_stage_live(lambda: run_select(funnel, select_top_n), Stage.SELECT.value,
+                                 emit=emit, persist=persist, funnel=funnel)
             current = Stage.SELECT
-            await emit({"type": "recon_stage", "event": "done", "stage": Stage.SELECT.value})
             continue
 
         # RUN_STAGE — an active objective/enrich stage.
         stage = plan.stage
-        await emit({"type": "recon_stage", "event": "start", "stage": stage.value})
-        await _run_and_persist(lambda stage=stage: run_stage(stage, funnel), stage.value)
+        await run_stage_live(lambda stage=stage: run_stage(stage, funnel), stage.value,
+                             emit=emit, persist=persist, funnel=funnel)
         current = stage
-        await emit({"type": "recon_stage", "event": "done", "stage": stage.value})

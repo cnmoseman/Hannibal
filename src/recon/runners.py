@@ -82,12 +82,23 @@ def build_recon_runners(emit: Emit) -> tuple[Callable, Callable]:
             _schedule_reindex(funnel.engagement_id)
 
     async def run_select(funnel: Funnel, top_n: int) -> None:
-        # Scored auto-promotion first, THEN the pure judgment gate — the gate advances the hosts
-        # now flagged selected and eliminates the rest. No target contact in either step.
-        _auto_promote_top_n(funnel, top_n)
-        with audit_context(funnel.engagement_id, "recon"):
-            async for ev in _stages.run_select(funnel):
-                await emit({"type": "recon_node", **ev})
-        _schedule_reindex(funnel.engagement_id)
+        # The auto-within-scope SELECT: scored auto-promotion to the top-N cap, then the gate.
+        await stream_select(funnel, emit, top_n=top_n)
 
     return run_stage, run_select
+
+
+async def stream_select(funnel: Funnel, emit: Emit, *, top_n: int | None = None) -> None:
+    """Run the SELECT judgment gate and stream its per-node verdicts to the operator as recon_node
+    events. With `top_n` set (the auto-within-scope path) scored auto-promotion first marks EXACTLY
+    the top-N alive hosts selected; with `top_n=None` (the operator-approved SELECT, after the
+    operator has hand-picked in the funnel UI) their selection stands as-is — no auto-promotion.
+    SELECT sends no target traffic, so there's no governor/footprint, just the gate + an intel
+    reindex. The single place the SELECT streaming contract lives, shared by the driver's auto
+    SELECT and the run manager's operator-approved advance."""
+    if top_n is not None:
+        _auto_promote_top_n(funnel, top_n)
+    with audit_context(funnel.engagement_id, "recon"):
+        async for ev in _stages.run_select(funnel):
+            await emit({"type": "recon_node", **ev})
+    _schedule_reindex(funnel.engagement_id)
