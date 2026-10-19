@@ -51,6 +51,7 @@ from src.api.routes import (
     templates as templates_route,
     schedule as schedule_route,
     recon as recon_route,
+    recon_report as recon_report_route,
 )
 from src.api.websocket import chat_websocket, autopilot_websocket, recon_websocket
 
@@ -295,6 +296,7 @@ def create_app() -> FastAPI:
     app.include_router(team_server_route.router)
     app.include_router(schedule_route.router)
     app.include_router(recon_route.router)
+    app.include_router(recon_report_route.router)
     app.include_router(auth_router)
 
     from src.api.auth import require_ws
