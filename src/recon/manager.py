@@ -40,6 +40,7 @@ from src.osint.active_funnel.model import (
     next_stage,
     pipeline_stage,
 )
+from src.recon.attribution import run_attribution_phase
 from src.recon.autonomy import (
     DEFAULT_SELECT_TOP_N,
     Autonomy,
@@ -213,12 +214,20 @@ async def _finalize(run: ReconRun, status: str, *, finish: Callable[..., None],
     """Best-effort finish the record with `status`, then ALWAYS prune the run. A record-finish DB
     error (e.g. a transient sqlite lock on this WSL store) is logged, never raised: the run is still
     pruned so the registry slot is freed and the caller's task survives — terminal bookkeeping never
-    escapes. A row that couldn't be updated is reconciled later."""
+    escapes. A row that couldn't be updated is reconciled later.
+
+    The prune is in a `finally` so it runs even if the finish await is interrupted by task
+    cancellation (CancelledError is a BaseException the `except Exception` wouldn't catch): a 'halt'
+    that cancels the drive task mid-finish must not leave the just-completed run registered, or
+    halt()'s is-gone guard would wrongly proceed to flip a 'done' record to 'halted' and double-emit a
+    terminal event. The finish runs in a worker thread, so the cancellation abandons the await but the
+    row still lands; pruning here keeps the registry consistent with that."""
     try:
         await asyncio.to_thread(finish, run.run_id, status=status)
     except Exception:
         log.exception("recon run %s: finishing record as '%s' failed", run.run_id, status)
-    registry.remove(run.run_id)
+    finally:
+        registry.remove(run.run_id)
 
 
 async def _fail(run: ReconRun, emit_safe: Emit, *, finish: Callable[..., None],
@@ -284,17 +293,29 @@ async def _drive_loaded(
 
 
 async def _seed_if_fresh(run: ReconRun, funnel: Funnel, *, emit_safe: Emit,
-                         seed_phase: Callable) -> None:
-    """Run the passive-OSINT seed FRONT phase iff this run hasn't seeded AND the funnel holds no
-    alive cohort — i.e. a fresh run, or one on a stale all-DEAD funnel, but NOT a manual/alive-pre-
-    seeded one (which the operator supplied, so it's used as-is). `run.seeded` is set once it runs so
-    a resume never re-sweeps, even a 0-seed run (no alive nodes) that the alive-check alone couldn't
-    tell apart from a fresh run on a dead cohort. Raises on a passive failure for the caller to fail
-    the run. Shared by drive() and advance() so discovery happens at whichever entry point first
-    touches a fresh run, not only start-then-advance."""
+                         seed_phase: Callable, attr_phase: Callable) -> None:
+    """Run the fresh-run FRONT phase — passive-OSINT seed THEN owner-attribution — iff this run
+    hasn't seeded AND the funnel holds no alive cohort: a fresh run, or one on a stale all-DEAD
+    funnel, but NOT a manual/alive-pre-seeded one (which the operator supplied, so it's used as-is).
+    `run.seeded` is set once the seed runs so a resume never re-sweeps, even a 0-seed run (no alive
+    nodes) the alive-check alone couldn't tell from a fresh run on a dead cohort.
+
+    The passive seed (ADR R2 — no target contact, auto at every dial level, no scope gate) seeds the
+    active cohort; a seed failure RAISES for the caller to fail the run (a half-gathered sweep is not
+    a usable cohort). Attribution then runs as part of the same FRONT phase (also passive/R2): it
+    surfaces sibling owned-domains + owner ASNs as scope-EXPANSION candidates for operator review and
+    the recon report, and NEVER touches the funnel or scope (ADR R5 — the operator expands
+    separately). It is BEST-EFFORT: unlike the seed it is enrichment, not the cohort, so a failure is
+    logged and the run continues; it runs after `run.seeded` is set so it too runs exactly once.
+    Shared by drive() and advance() so discovery happens at whichever entry point first touches a
+    fresh run, not only start-then-advance."""
     if not run.seeded and not any(n.alive for n in funnel.nodes.values()):
         await seed_phase(run.engagement_id, run.target, funnel, emit=emit_safe)
         run.seeded = True
+        try:
+            await attr_phase(run.engagement_id, run.target, emit=emit_safe)
+        except Exception:
+            log.exception("recon run %s: attribution enrichment failed (continuing)", run.run_id)
 
 
 async def drive(
@@ -305,6 +326,7 @@ async def drive(
     build_runners: Callable = build_recon_runners,
     drive_fn: Callable = drive_recon,
     seed_phase: Callable = run_passive_seed,
+    attr_phase: Callable = run_attribution_phase,
     finish: Callable[..., None] | None = None,
     registry: ReconManager = manager,
 ) -> str:
@@ -345,7 +367,8 @@ async def drive(
     run.reached = _reached_stage(funnel) or run.reached
 
     try:
-        await _seed_if_fresh(run, funnel, emit_safe=emit_safe, seed_phase=seed_phase)
+        await _seed_if_fresh(run, funnel, emit_safe=emit_safe,
+                             seed_phase=seed_phase, attr_phase=attr_phase)
     except Exception:
         log.exception("recon run %s failed during passive seed", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)
@@ -364,6 +387,7 @@ async def advance(
     persist: Callable[[Funnel], Awaitable[None]] = _default_persist,
     drive_fn: Callable = drive_recon,
     seed_phase: Callable = run_passive_seed,
+    attr_phase: Callable = run_attribution_phase,
     finish: Callable[..., None] | None = None,
     registry: ReconManager = manager,
 ) -> str:
@@ -389,9 +413,10 @@ async def advance(
     try:
         funnel = await load_funnel(run.engagement_id)
         run_stage, run_select = build_runners(emit_safe)
-        # A fresh run advanced without a prior drive() still gets its passive-seed FRONT phase, so
+        # A fresh run advanced without a prior drive() still gets its seed+attribution FRONT phase, so
         # discovery never silently skips on a non-start-then-advance caller order.
-        await _seed_if_fresh(run, funnel, emit_safe=emit_safe, seed_phase=seed_phase)
+        await _seed_if_fresh(run, funnel, emit_safe=emit_safe,
+                             seed_phase=seed_phase, attr_phase=attr_phase)
     except Exception:
         log.exception("recon run %s failed during advance setup/seed", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)

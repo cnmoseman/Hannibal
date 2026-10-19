@@ -203,10 +203,13 @@ async def recon_websocket(websocket: WebSocket) -> None:
                 if run is not None:
                     await recon_manager.halt(run, emit=_tagged_emit(run_id))  # finalize: mark halted, finish, prune
                 else:
-                    # Already finished + pruned before the halt arrived. Use the standard 'halted'
-                    # terminal status (the run is stopped) so a client switching on the known
-                    # done/failed/halted vocabulary clears its state.
-                    await emit({"type": "recon_done", "status": "halted", "run_id": run_id})
+                    # Already finished + pruned before the halt arrived. The drive/advance task that
+                    # pruned it ALREADY emitted the run's real terminal event (recon_done{done|failed},
+                    # or halted if a prior halt finalized it) over this same locked socket, so the
+                    # client's state is already cleared. We cannot know that status here (the run is
+                    # gone), so acknowledge the halt WITHOUT a second, possibly-contradictory terminal
+                    # frame — fabricating 'halted' would misreport a run that actually finished 'done'.
+                    await emit({"type": "recon_halt_ack", "run_id": run_id})
             else:
                 await emit({"type": "error", "content": f"unknown message type: {msg_type}"})
     except WebSocketDisconnect:

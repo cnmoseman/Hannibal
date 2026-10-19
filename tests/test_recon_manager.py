@@ -27,6 +27,12 @@ async def _noop_seed(engagement_id, target, funnel, *, emit):
     return 0
 
 
+async def _noop_attr(engagement_id, target, *, emit):
+    """No-op attribution enrichment for drive()/advance() tests that don't exercise the FRONT phase
+    (the default attr_phase would do real attribution + network)."""
+    return {"candidates": 0, "owned": 0, "asns": 0}
+
+
 def _runners_stub(emit):
     """A build_recon_runners stand-in: returns two inert async runners (the driver is stubbed too,
     so these are never actually called — the factory just has to hand back a (run_stage, run_select)
@@ -134,6 +140,32 @@ async def test_halt_finalizes_marks_and_prunes():
     assert reg.get("r") is None                                    # record finished + slot freed
 
 
+async def test_finalize_prunes_even_when_cancelled_mid_finish():
+    # A 'halt' cancels the in-flight drive task; if the cancellation lands while _finalize is awaiting
+    # the record-finish, the prune must STILL run — else the just-completed run stays registered and
+    # halt()'s is-gone guard wrongly flips its 'done' record to 'halted' and double-emits. The prune
+    # is in a finally because CancelledError is a BaseException the except-Exception won't catch.
+    import asyncio
+    import threading
+
+    reg = M.ReconManager()
+    run = _run()
+    reg.register(run)
+    release = threading.Event()
+    def blocking_finish(_rid, *, status):     # runs in a worker thread, blocks until released
+        release.wait(timeout=5)
+
+    task = asyncio.create_task(
+        M._finalize(run, "done", finish=blocking_finish, registry=reg))
+    for _ in range(5):
+        await asyncio.sleep(0)                # let the task reach the finish await
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert reg.get("r") is None               # pruned despite the cancellation mid-finish
+    release.set()                             # unblock the worker thread so it doesn't linger
+
+
 # ── drive: lifecycle outcomes ────────────────────────────────────────────────────
 
 def _run(level=Autonomy.AUTO_WITHIN_SCOPE, reached=None, top_n=7):
@@ -150,7 +182,7 @@ async def test_drive_done_finishes_record_done():
 
     run = _run()
     _events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=drive_fn, finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "done"
     assert run.status == "done"
@@ -166,7 +198,7 @@ async def test_drive_paused_does_not_finish_record():
 
     run = _run(level=Autonomy.APPROVE_PER_PHASE)
     _events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=drive_fn, finish=lambda *a, **k: finished.append(a))
     assert status == "paused"
     assert run.status == "paused"
@@ -183,7 +215,7 @@ async def test_drive_failure_marks_failed_and_swallows():
     run = _run()
     _events, emit = _emitter()
     # The re-raised driver error must NOT propagate out of the manager.
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=drive_fn, finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "failed"
     assert run.status == "failed"
@@ -201,7 +233,7 @@ async def test_drive_threads_from_stage_level_and_cap():
 
     run = _run(level=Autonomy.APPROVE_EACH, reached=Stage.LIVENESS, top_n=3)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                   drive_fn=drive_fn, finish=lambda *a, **k: None)
     assert captured["level"] is Autonomy.APPROVE_EACH       # the run's dial reaches the driver
     assert captured["from_stage"] is Stage.LIVENESS          # resume point handed back as from_stage
@@ -220,7 +252,7 @@ async def test_drive_setup_failure_emits_terminal_fails_and_prunes():
     run = _run()
     reg.register(run)
     events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=lambda *a, **k: None, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "failed"
@@ -241,7 +273,7 @@ async def test_drive_driver_failure_refreshes_reached_and_emits_terminal():
 
     run = _run(reached=Stage.RESOLVE)                  # was at RESOLVE when the stage started
     events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=drive_fn, finish=lambda *a, **k: None)
     assert status == "failed"
     assert run.reached is Stage.LIVENESS               # refreshed from the partial funnel, not stale RESOLVE
@@ -261,7 +293,7 @@ async def test_drive_terminal_emit_failure_still_finishes_and_prunes():
 
     run = _run()
     reg.register(run)
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=lambda *a, **k: None, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "failed"
@@ -281,7 +313,7 @@ async def test_drive_record_finish_db_error_is_swallowed_and_still_prunes():
     run = _run()
     reg.register(run)
     _events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=lambda *a, **k: _done(), registry=reg, finish=boom_finish)
     assert status == "done"                 # outcome unchanged despite the finish failure
     assert reg.get("r") is None             # pruned anyway — the registry slot is freed
@@ -303,7 +335,7 @@ async def test_drive_streaming_emit_failure_does_not_fail_the_run():
     run = _run()
     reg = M.ReconManager()
     reg.register(run)
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=drive_fn, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "done"                 # transport failure != run outcome
@@ -317,7 +349,7 @@ async def test_drive_done_prunes_registry():
     run = _run()
     reg.register(run)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                   drive_fn=lambda *a, **k: _done(), registry=reg, finish=lambda *a, **k: None)
     assert reg.get("r") is None                        # a completed run is pruned
 
@@ -329,7 +361,7 @@ async def test_drive_paused_stays_registered():
     run = _run(level=Autonomy.APPROVE_PER_PHASE)
     reg.register(run)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                   drive_fn=lambda *a, **k: _paused(), registry=reg, finish=lambda *a, **k: None)
     assert reg.get("r") is run                         # a paused run is still live — not pruned
 
@@ -359,7 +391,7 @@ async def test_drive_reached_is_least_advanced_alive_node_ignoring_dead():
 
     run = _run(reached=None)
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                   drive_fn=drive_fn, finish=lambda *a, **k: None)
     assert run.reached is Stage.RESOLVE                # least-advanced alive node; dead node ignored
 
@@ -377,7 +409,7 @@ async def test_drive_unexpected_terminal_status_is_finished_and_pruned():
     run = _run()
     reg.register(run)
     events, emit = _emitter()
-    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                            drive_fn=drive_fn, registry=reg,
                            finish=lambda rid, *, status: finished.append((rid, status)))
     assert status == "weird"
@@ -402,7 +434,7 @@ async def test_drive_reconciles_reached_from_resumed_funnel():
 
     run = _run(level=Autonomy.APPROVE_PER_PHASE, reached=None)           # stale in-memory reached
     _events, emit = _emitter()
-    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed,
+    await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub, seed_phase=_noop_seed, attr_phase=_noop_attr,
                   drive_fn=drive_fn, finish=lambda *a, **k: None, registry=M.ReconManager())
     assert captured["from_stage"] is Stage.LIVENESS   # resumed from the funnel, not SEED/None
 
@@ -620,7 +652,7 @@ async def test_advance_past_select_resolves_as_done():
     reg.register(run)
     events, emit = _emitter()
     status = await M.advance(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
-                             seed_phase=_noop_seed, persist=_noop_persist,
+                             seed_phase=_noop_seed, attr_phase=_noop_attr, persist=_noop_persist,
                              finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
     assert status == "done"
     assert {"type": "recon_done", "status": "done"} in events  # operator gets a terminal event

@@ -92,15 +92,17 @@ async def test_unknown_run_id_yields_error_frame(monkeypatch):
     assert {"type": "error", "content": "unknown run_id"} in ws.sent
 
 
-async def test_halt_on_gone_run_acks_not_errors(monkeypatch):
+async def test_halt_on_gone_run_acks_without_fabricating_terminal(monkeypatch):
     # A halt for a run that already finished + pruned must acknowledge, not emit "unknown run_id":
-    # the operator's intent (stop it) is already satisfied.
+    # the operator's intent (stop it) is already satisfied. But it must NOT emit a second terminal
+    # recon_done — the run already sent its real terminal status (done/failed/halted) before pruning,
+    # and the handler can't know which, so fabricating 'halted' here would misreport a 'done' run.
     monkeypatch.setattr(recon_manager.manager, "get", lambda run_id: None)
     ws = FakeWS([_msg("halt", "gone")])
     await _drain(ws_mod.recon_websocket(ws))
-    # Standard terminal status (not a one-off 'already_stopped'), tagged with the run_id.
-    assert {"type": "recon_done", "status": "halted", "run_id": "gone"} in ws.sent
-    assert not any(f.get("type") == "error" for f in ws.sent)   # no error frame for halt
+    assert {"type": "recon_halt_ack", "run_id": "gone"} in ws.sent        # non-terminal ack
+    assert not any(f.get("type") == "recon_done" for f in ws.sent)        # no fabricated terminal
+    assert not any(f.get("type") == "error" for f in ws.sent)             # no error frame for halt
 
 
 async def test_disconnect_cancels_in_flight_drive(monkeypatch):
