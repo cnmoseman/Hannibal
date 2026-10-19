@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from src.database import get_conn
 from src.recon.manager import ReconRunActive, start_recon_run
+from src.recon.runs import get_recon_runs
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +35,19 @@ class StartReconResponse(BaseModel):
     run_id: str
     status: str
     autonomy: str
+
+
+class ReconRunSummary(BaseModel):
+    target: Optional[str] = None
+    autonomy: Optional[str] = None
+    status: Optional[str] = None
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+
+
+class ReconRunsResponse(BaseModel):
+    runs: list[ReconRunSummary]
+    count: int
 
 
 def _engagement_exists(engagement_id: str) -> bool:
@@ -76,3 +90,17 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
     log.info("Recon run %s started for engagement %s (autonomy=%s)",
              run.run_id, req.engagement_id, run.level.value)
     return StartReconResponse(run_id=run.run_id, status=run.status, autonomy=run.level.value)
+
+
+@router.get("/runs/{engagement_id}", response_model=ReconRunsResponse)
+def list_recon_runs(engagement_id: str) -> ReconRunsResponse:
+    """The engagement's recon runs (newest first), trimmed to display fields. Gates the Recon Report
+    action in the UI (the report 404s when no recon run exists) and lists what has run so far. 404 if
+    the engagement is unknown, so the UI can tell 'no such engagement' apart from 'no runs yet'."""
+    if not _engagement_exists(engagement_id):
+        raise HTTPException(status_code=404, detail="engagement not found")
+    runs = get_recon_runs(engagement_id)   # kind='recon' only; newest-first
+    summaries = [ReconRunSummary(target=r.get("target"), autonomy=r.get("autonomy"),
+                                 status=r.get("status"), started_at=r.get("started_at"),
+                                 finished_at=r.get("finished_at")) for r in runs]
+    return ReconRunsResponse(runs=summaries, count=len(summaries))

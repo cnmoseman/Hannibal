@@ -170,6 +170,37 @@ def test_route_redact_opt_out(monkeypatch):
     assert R._REDACT_BANNER_MARK not in r.text           # placeholder resolved either way
 
 
+def test_route_passes_theme_and_redact_to_builder(monkeypatch):
+    # The remaining (non-redact/print/tz/hour) query params are the live UI theme colours and must
+    # reach the builder, so the recon report matches the operator's system theme (like the other
+    # report routes); redact is parsed out separately and NOT treated as a colour key.
+    _patch_data(monkeypatch, eng={"id": "eng-1", "name": "Acme"}, recon_runs=[_run()])
+    captured = {}
+    def _fake_builder(eng, runs, *, active_recon, attribution_events, passive_agg, theme=None, redact=True):
+        captured["theme"] = theme
+        captured["redact"] = redact
+        return "<html>ok</html>"
+    monkeypatch.setattr(R, "recon_report_html", _fake_builder)
+    r = _client().get("/api/recon/report/eng-1?bg=%23123456&bronze=%23c08a3e&redact=0&tz=UTC&hour=24")
+    assert r.status_code == 200
+    assert captured["redact"] is False                        # ?redact=0 opted out
+    assert captured["theme"] == {"bg": "#123456", "bronze": "#c08a3e"}   # colours passed, knobs stripped
+
+
+def test_route_no_theme_params_passes_none(monkeypatch):
+    # No colour params → theme=None so the builder uses its default palette (not an empty dict that
+    # would blank every CSS var).
+    _patch_data(monkeypatch, eng={"id": "eng-1", "name": "Acme"}, recon_runs=[_run()])
+    captured = {}
+    def _fake_builder(eng, runs, *, active_recon, attribution_events, passive_agg, theme=None, redact=True):
+        captured["theme"] = theme
+        return "<html>ok</html>"
+    monkeypatch.setattr(R, "recon_report_html", _fake_builder)
+    r = _client().get("/api/recon/report/eng-1")
+    assert r.status_code == 200
+    assert captured["theme"] is None
+
+
 def test_route_newest_run_verdict_wins_across_runs(monkeypatch):
     # Regression: osint_runs come newest-first; the route must feed events oldest-first so the
     # NEWEST run's verdict wins the dedup. A domain NO_MATCH in an old run and VERIFIED in the newest

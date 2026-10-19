@@ -1889,6 +1889,28 @@ export async function fetchSurusStatus(engagementId: string): Promise<{ has_run:
   return r.json();
 }
 
+// ── Recon Report ─────────────────────────────────────────────────────────────
+// The engagement's recon runs (newest first), trimmed to display fields — gates the
+// Recon Report action (the report 404s until a recon run exists).
+export interface ReconRunSummary {
+  target: string | null; autonomy: string | null; status: string | null;
+  started_at: string | null; finished_at: string | null;
+}
+export async function fetchReconRuns(engagementId: string): Promise<ReconRunSummary[]> {
+  const r = await fetch(`${BASE}/recon/runs/${engagementId}`);
+  if (!r.ok) throw new Error(`Recon runs fetch failed: ${r.status}`);
+  return (await r.json()).runs as ReconRunSummary[];
+}
+
+// Open the standalone Recon Report (the active-recon funnel summary, owner-attribution
+// candidates for scope review, and the engagement's passive OSINT) in a new tab. Carries
+// the live theme + time prefs like the other reports; redact is default-ON.
+export function openReconReport(engagementId: string, redact: boolean = true): void {
+  const params = new URLSearchParams({ ...currentReportTheme(), ...reportTimeParams() });
+  if (!redact) params.set('redact', '0');
+  window.open(`${BASE}/recon/report/${engagementId}?${params.toString()}`, '_blank');
+}
+
 export async function deleteOsintRun(runId: number, engagementId: string): Promise<void> {
   const r = await fetch(`${BASE}/osint/run/${runId}?engagement_id=${encodeURIComponent(engagementId)}`, { method: 'DELETE' });
   if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.detail ?? `Delete failed: ${r.status}`); }

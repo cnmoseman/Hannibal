@@ -24,7 +24,7 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from src import secrets_scan
@@ -223,12 +223,22 @@ def _load_recon_osint_runs(engagement_id: str, mode: str) -> list[dict]:
 
 
 @router.get("/report/{engagement_id}", response_class=HTMLResponse)
-def recon_report(engagement_id: str, redact: str = "1") -> HTMLResponse:
+def recon_report(engagement_id: str, request: Request) -> HTMLResponse:
     """Render the Recon Report for an engagement.
 
     Scoped to recon: a recon run (kind='recon') must exist for the engagement, else 404 — so this
     route renders only recon engagements and never doubles as an OSINT report backdoor. Secrets
-    redaction is default-ON; ``?redact=0`` (or false/no) opts out to raw values."""
+    redaction is default-ON; ``?redact=0`` (or false/no) opts out to raw values. The remaining query
+    params carry the live UI theme colours (bg, panel, bronze, ...), as for the other report routes,
+    so the recon report matches the operator's system theme at generation time."""
+    params = dict(request.query_params)
+    # Pop the known non-theme keys BEFORE treating the remainder as theme colour overrides, so
+    # redact/print/tz/hour are never mistaken for a colour key. Only "0"/"false"/"no" opts out.
+    do_redact = params.pop("redact", "1") not in ("0", "false", "no")
+    for k in ("print", "tz", "hour", "_bust"):
+        params.pop(k, None)
+    theme = params or None   # remaining keys = theme colour overrides (None → default palette)
+
     eng = _load_engagement(engagement_id)
     if eng is None:
         raise HTTPException(status_code=404, detail="engagement not found")
@@ -250,8 +260,7 @@ def recon_report(engagement_id: str, redact: str = "1") -> HTMLResponse:
                         engagement_id)
 
     active_recon = _active_recon_html(engagement_id)
-    do_redact = redact not in ("0", "false", "no")
     html = recon_report_html(eng, recon_runs, active_recon=active_recon,
                              attribution_events=attribution_events, passive_agg=passive_agg,
-                             redact=do_redact)
+                             theme=theme, redact=do_redact)
     return HTMLResponse(content=html)

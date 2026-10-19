@@ -5,6 +5,7 @@ import {
   downloadOsintReport, downloadOsintReportBundle, openOsintExecReport,
   fetchOsintHistory, openOsintRunReport, deleteOsintRun, type OsintRun,
   openSurusReport, fetchSurusStatus,
+  fetchReconRuns, openReconReport,
 } from '../api';
 import { FindingsTriage } from './FindingsTriage';
 import { ExecReportEditor } from './ExecReportEditor';
@@ -33,6 +34,7 @@ export function ReportPanel({ engagement }: Props) {
   const [showReportEditor, setShowReportEditor] = useState(false);
   const [history, setHistory] = useState<OsintRun[]>([]);
   const [surusRun, setSurusRun] = useState(false);   // has a Surus pass run? gates its report
+  const [reconRunCount, setReconRunCount] = useState(0);   // # recon runs; gates the Recon Report
   // Redact secrets before export (default ON, default-deny): masks breach passwords/hashes
   // and embedded API keys/tokens/private keys in the generated report + offline bundle.
   // Each deliverable card owns its own toggle — they used to share one state, so flipping
@@ -40,6 +42,7 @@ export function ReportPanel({ engagement }: Props) {
   // below it (a technical/offensive export with no toggle of its own).
   const [findingsRedact, setFindingsRedact] = useState(true);
   const [techRedact, setTechRedact] = useState(true);
+  const [reconRedact, setReconRedact] = useState(true);   // Recon Report owns its redact toggle
   useTimePrefVersion();   // re-render when the user's time-format preference changes
 
   useEffect(() => {
@@ -69,6 +72,15 @@ export function ReportPanel({ engagement }: Props) {
     let live = true;
     setSurusRun(false);
     fetchSurusStatus(engagement.id).then(s => { if (live) setSurusRun(s.has_run); }).catch(() => {});
+    return () => { live = false; };
+  }, [engagement?.id]);
+
+  // Recon-report gating: the report 404s until a recon run exists, so disable the action until one has.
+  useEffect(() => {
+    if (!engagement) { setReconRunCount(0); return; }
+    let live = true;
+    setReconRunCount(0);
+    fetchReconRuns(engagement.id).then(r => { if (live) setReconRunCount(r.length); }).catch(() => {});
     return () => { live = false; };
   }, [engagement?.id]);
 
@@ -230,6 +242,31 @@ export function ReportPanel({ engagement }: Props) {
         <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
           {surusRun ? 'opens in a new tab · Save as PDF'
                     : 'Run Surus first: this report unlocks once a Surus pass has run'}
+        </span>
+      </Card>
+
+      {/* ── Recon Report — standalone deliverable for the autonomous recon engine. ── */}
+      <div>
+        <div style={{ fontFamily:'var(--font-sans)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)' }}>
+          ◎ Recon Report
+        </div>
+        <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
+          The recon engine's deliverable for <strong style={{ color:'var(--text-primary)' }}>{engagement.name}</strong>:
+          the active-recon funnel summary, the owner-attribution candidates surfaced for scope review
+          (review-only — never auto-scoped), and the engagement's passive OSINT.
+        </div>
+      </div>
+
+      <Card>
+        <Toggle checked={reconRedact} onChange={setReconRedact} label="Redact secrets" description="masks passwords, hashes & keys in the export" style={{ marginBottom:'var(--space-1-5)' }} />
+        <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }}
+          disabled={reconRunCount === 0}
+          title={reconRunCount > 0 ? "Open this engagement's Recon Report"
+                                   : 'Run the recon engine first: no recon run has been started for this engagement yet'}
+          onClick={() => openReconReport(engagement.id, reconRedact)}>↓ Generate Recon Report</Button>
+        <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
+          {reconRunCount > 0 ? 'opens in a new tab · Save as PDF'
+                             : 'Run the recon engine first: this report unlocks once a recon run has started'}
         </span>
       </Card>
 

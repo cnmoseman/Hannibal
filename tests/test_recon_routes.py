@@ -88,3 +88,38 @@ def test_start_defaults_dial_and_cap_from_config(monkeypatch):
     r = _client().post("/api/recon/run/start", json={"engagement_id": "eng-1", "target": "ex.com"})
     assert r.status_code == 200
     assert seen == {"autonomy": "approve-per-phase", "select_top_n": 10}   # from config, not the body
+
+
+# ── GET /api/recon/runs/{engagement_id}: the Recon Report gate ───────────────────
+
+def test_list_recon_runs_returns_trimmed_summaries(monkeypatch):
+    monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: True)
+    # get_recon_runs rows carry more columns; the endpoint trims to the display fields only.
+    monkeypatch.setattr(recon_mod, "get_recon_runs", lambda e: [
+        {"id": "r2", "target": "acme.com", "autonomy": "auto-within-scope", "status": "done",
+         "started_at": "2026-10-19T10:00:00Z", "finished_at": "2026-10-19T10:05:00Z", "kind": "recon"},
+        {"id": "r1", "target": "acme-old.com", "autonomy": "approve-per-phase", "status": "halted",
+         "started_at": "2026-10-18T09:00:00Z", "finished_at": None, "kind": "recon"},
+    ])
+    r = _client().get("/api/recon/runs/eng-1")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["count"] == 2
+    assert body["runs"][0] == {"target": "acme.com", "autonomy": "auto-within-scope",
+                               "status": "done", "started_at": "2026-10-19T10:00:00Z",
+                               "finished_at": "2026-10-19T10:05:00Z"}   # 'id'/'kind' trimmed out
+    assert body["runs"][1]["finished_at"] is None   # an in-flight/halted run has no finish time
+
+
+def test_list_recon_runs_404_unknown_engagement(monkeypatch):
+    monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: False)
+    r = _client().get("/api/recon/runs/nope")
+    assert r.status_code == 404   # distinguishes 'no such engagement' from an empty run list
+
+
+def test_list_recon_runs_empty_is_count_zero(monkeypatch):
+    monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: True)
+    monkeypatch.setattr(recon_mod, "get_recon_runs", lambda e: [])
+    r = _client().get("/api/recon/runs/eng-1")
+    assert r.status_code == 200
+    assert r.json() == {"runs": [], "count": 0}   # engagement exists but nothing has run → gate closed
