@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.database import get_conn
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
 from src.osint.dorks import normalize_category, normalize_severity
 from src.osint.report_overrides import (load_overrides, load_history, save_overrides,
                                         reset_overrides, clean_overrides)
@@ -333,7 +333,10 @@ async def exec_report_chat(req: ExecChatRequest):
         if not eng:
             raise HTTPException(status_code=404, detail="Engagement not found")
         runs = conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? ORDER BY started_at DESC",
+            # Exclude recon-only modes (attribution): the Findings-Report editor previews the same
+            # scan set as the report, not the recon engine's internal phase rows.
+            f"SELECT * FROM osint_runs WHERE engagement_id=?{EXCLUDE_RECON_REPORT_MODES_SQL} "
+            "ORDER BY started_at DESC",
             (req.engagement_id,)).fetchall()
         findings = conn.execute(
             "SELECT * FROM osint_findings WHERE engagement_id=? ORDER BY created_at DESC",

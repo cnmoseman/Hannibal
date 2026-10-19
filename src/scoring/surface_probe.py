@@ -153,10 +153,13 @@ async def probe_engagement_surface(engagement_id: str) -> dict:
     — returns {} on any failure so the scan lifecycle is never sunk."""
     try:
         from src.api.routes.report_full import _aggregate_findings
-        from src.database import get_conn
+        from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
         with get_conn() as conn:
             runs = [dict(r) for r in conn.execute(
-                "SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'",
+                # Exclude recon-only modes (attribution): surface scoring reads scan findings, not
+                # the recon engine's phase rows.
+                f"SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'"
+                f"{EXCLUDE_RECON_REPORT_MODES_SQL}",
                 (engagement_id,)).fetchall()]
         if not runs:
             return {}

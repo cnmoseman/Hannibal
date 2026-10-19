@@ -219,3 +219,16 @@ def test_route_newest_run_verdict_wins_across_runs(monkeypatch):
     r = _client().get("/api/recon/report/eng-1")
     assert r.status_code == 200
     assert "Verified owned" in r.text and "No match" not in r.text   # newest verdict wins
+
+
+def test_route_tolerates_non_list_attribution_findings_json(monkeypatch):
+    # A bad/legacy attribution row whose findings_json is valid JSON but NOT a list (object/scalar)
+    # must be skipped, not reach _attribution_html as non-dicts (which would raise -> 500).
+    import json
+    _patch_data(monkeypatch, eng={"id": "eng-1", "name": "Acme"}, recon_runs=[_run()])
+    monkeypatch.setattr(R, "_load_recon_osint_runs",
+                        lambda e, mode: ([{"findings_json": json.dumps({"not": "a list"})}]
+                                         if mode == "attribution" else []))
+    r = _client().get("/api/recon/report/eng-1")
+    assert r.status_code == 200                           # skipped the non-list row, no 500
+    assert "Owner Attribution" not in r.text              # nothing usable parsed -> section dropped

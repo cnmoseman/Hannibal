@@ -62,7 +62,9 @@ async def passive_seed(
     events: list[dict] = []
     async for finding in run_passive(target, engagement_id):
         events.append(finding)
-        await emit({"type": "recon_node", "stage": "passive", **finding})
+        # Spread the finding payload FIRST, then set the framing keys, so a finding that happens to
+        # carry its own "type"/"stage" can't clobber the recon_node envelope (mirrors attribution_phase).
+        await emit({**finding, "type": "recon_node", "stage": "passive"})
 
     if persist is not None:
         try:

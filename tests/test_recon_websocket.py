@@ -85,6 +85,27 @@ async def test_advance_spawns_advance(monkeypatch, a_run):
     assert calls == [("advance", a_run)]
 
 
+async def test_duplicate_start_while_driving_is_acknowledged(monkeypatch, a_run):
+    # A second start/advance for a run whose drive task is still in flight (double-click, or an
+    # approval sent mid-stage) must NOT spawn a second task, and must tell the operator it was
+    # ignored rather than dropping it silently.
+    calls = []
+    gate = asyncio.Event()
+    async def fake_drive(run, *, emit, **kw):
+        calls.append(run)
+        await gate.wait()            # stay in-flight so the 2nd start hits the duplicate guard
+    monkeypatch.setattr(recon_manager, "drive", fake_drive)
+
+    ws = FakeWS([_msg("start"), _msg("start")])
+    try:
+        await _drain(ws_mod.recon_websocket(ws))
+    finally:
+        gate.set()                   # belt-and-suspenders: release in case cleanup didn't cancel it
+    assert len(calls) == 1           # the duplicate did NOT spawn a second drive
+    assert {"type": "recon_busy", "run_id": "r1",
+            "content": "a stage is already running for this run; duplicate request ignored"} in ws.sent
+
+
 async def test_unknown_run_id_yields_error_frame(monkeypatch):
     monkeypatch.setattr(recon_manager.manager, "get", lambda run_id: None)
     ws = FakeWS([_msg("start", "nope")])

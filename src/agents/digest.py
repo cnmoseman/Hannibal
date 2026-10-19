@@ -16,6 +16,7 @@ import json
 import logging
 import sqlite3
 
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL
 from src.database import Error as _DB_ERR   # union of stdlib + sqlcipher3 DB errors (see src.database)
 from pathlib import Path
 from typing import Any, Optional
@@ -151,7 +152,10 @@ def _osint_section(conn: sqlite3.Connection, engagement_id: str) -> list[str]:
         "GROUP BY finding_type ORDER BY n DESC", (engagement_id,),
     ).fetchall()
     runs = conn.execute(
-        "SELECT COUNT(*) FROM osint_runs WHERE engagement_id=?", (engagement_id,),
+        # Exclude recon-only modes (attribution) so the digest counts scans the operator ran, not the
+        # recon engine's internal phase rows.
+        f"SELECT COUNT(*) FROM osint_runs WHERE engagement_id=?{EXCLUDE_RECON_REPORT_MODES_SQL}",
+        (engagement_id,),
     ).fetchone()[0]
     if not rows and not runs:
         return []

@@ -40,6 +40,22 @@ DatabaseError = _exc("DatabaseError")
 IntegrityError = _exc("IntegrityError")
 OperationalError = _exc("OperationalError")
 
+# osint_runs.mode for a recon owner-attribution phase (src/recon/attribution.py writes it).
+RECON_ATTRIBUTION_MODE = "attribution"
+# osint_runs.mode values the recon engine writes that are NOT manual-OSINT-shaped — their
+# findings_json holds recon phase events, not {check,data} scan findings — and MUST be excluded from
+# the generic osint_runs readers (Scan History, the OSINT report + offline bundle + exec editor,
+# /osint/diff, RAG ingest, scoring, the run count, per-target screenshots) so a recon run never shows
+# up there as a scan the operator ran. The recon PASSIVE seed deliberately writes mode='passive'
+# (manual-shaped, ADR R7, indistinguishable from a hand-run sweep) and is therefore NOT listed here.
+RECON_REPORT_ONLY_MODES: tuple[str, ...] = (RECON_ATTRIBUTION_MODE,)
+# A parameter-free SQL predicate excluding those modes, e.g. " AND mode NOT IN ('attribution')".
+# Safe to inline into a query string: the values are a fixed, code-defined list, never user input. It
+# begins with " AND " so it appends after an existing WHERE condition (before any ORDER/GROUP/LIMIT).
+EXCLUDE_RECON_REPORT_MODES_SQL: str = (
+    " AND mode NOT IN (" + ", ".join(f"'{m}'" for m in RECON_REPORT_ONLY_MODES) + ")"
+)
+
 _db_path: str = "./hannibal.db"
 
 # Set True only while the one-time plaintext->encrypted migration is rewriting the file. During that

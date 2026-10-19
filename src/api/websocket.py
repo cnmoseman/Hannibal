@@ -148,10 +148,14 @@ async def recon_websocket(websocket: WebSocket) -> None:
             await emit({**payload, "run_id": run_id})
         return _e
 
-    def _spawn(run_id: str, coro) -> None:
+    async def _spawn(run_id: str, coro) -> None:
         existing = drive_tasks.get(run_id)
         if existing and not existing.done():
             coro.close()  # already driving this run — ignore the duplicate
+            # Acknowledge the ignored request rather than dropping it silently: a double-click, or an
+            # approval issued while the prior stage is still running, should get feedback, not nothing.
+            await emit({"type": "recon_busy", "run_id": run_id,
+                        "content": "a stage is already running for this run; duplicate request ignored"})
             return
         task = asyncio.create_task(coro)
         drive_tasks[run_id] = task
@@ -197,9 +201,9 @@ async def recon_websocket(websocket: WebSocket) -> None:
                 continue
 
             if msg_type in ("start", "drive"):
-                _spawn(run_id, recon_manager.drive(run, emit=_tagged_emit(run_id)))
+                await _spawn(run_id, recon_manager.drive(run, emit=_tagged_emit(run_id)))
             elif msg_type == "advance":
-                _spawn(run_id, recon_manager.advance(run, emit=_tagged_emit(run_id)))
+                await _spawn(run_id, recon_manager.advance(run, emit=_tagged_emit(run_id)))
             elif msg_type == "halt":
                 await _cancel(run_id)             # stop the in-flight stage (progress persisted per stage)
                 if run is not None:

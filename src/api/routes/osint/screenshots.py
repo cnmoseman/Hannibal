@@ -6,7 +6,7 @@ import logging
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from src.database import get_conn
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
 from src.osint import screenshots as screenshot_svc
 from src.osint.audit_exec import audit_context
 from src.api.routes.report_full import _aggregate_findings
@@ -30,8 +30,10 @@ async def osint_screenshot(body: ScreenshotRequest):
     urls = [f"https://{host}", f"http://{host}"]
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? AND target=? AND status='complete' "
-            "ORDER BY started_at DESC LIMIT 1",
+            # Exclude recon-only modes (attribution) so the newest-run lookup lands on the real
+            # passive/manual scan whose findings carry the web URLs + subs to screenshot.
+            f"SELECT * FROM osint_runs WHERE engagement_id=? AND target=? AND status='complete'"
+            f"{EXCLUDE_RECON_REPORT_MODES_SQL} ORDER BY started_at DESC LIMIT 1",
             (body.engagement_id, body.target),
         ).fetchall()
     if rows:

@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL
 from src.database import Error as _DB_ERR   # union of stdlib + sqlcipher3 DB errors (see src.database)
 
 from src.rag.sanitize import sanitize_ingested
@@ -181,8 +182,11 @@ def chunks_from_osint_runs(conn: sqlite3.Connection, engagement_id: str) -> list
     event with a data payload."""
     out: list[Chunk] = []
     rows = conn.execute(
+        # Exclude recon-only modes (attribution): the RAG index holds scan findings ({check,data}),
+        # not the recon engine's phase events, whose shape the per-finding chunker can't parse.
         "SELECT id, target, findings_json FROM osint_runs "
-        "WHERE engagement_id=? AND findings_json IS NOT NULL ORDER BY id", (engagement_id,),
+        f"WHERE engagement_id=? AND findings_json IS NOT NULL{EXCLUDE_RECON_REPORT_MODES_SQL} "
+        "ORDER BY id", (engagement_id,),
     ).fetchall()
     for r in rows:
         events = _loads(r["findings_json"])

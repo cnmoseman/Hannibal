@@ -9,7 +9,7 @@ from fastapi import HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from src.database import get_conn
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
 from src.osint.runner import run_osint
 from src.osint.breach import search_dehashed, search_hibp, MANUAL_LINKS
 from src.api.routes.report_common import _now
@@ -154,7 +154,10 @@ async def osint_breach_check(body: BreachCheckRequest):
 async def osint_history(engagement_id: str):
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? ORDER BY started_at DESC LIMIT 20",
+            # Exclude recon-only modes (e.g. attribution): the Scan History lists scans the operator
+            # ran, not the recon engine's internal phase rows (whose findings_json isn't scan-shaped).
+            f"SELECT * FROM osint_runs WHERE engagement_id=?{EXCLUDE_RECON_REPORT_MODES_SQL} "
+            "ORDER BY started_at DESC LIMIT 20",
             (engagement_id,),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -167,8 +170,10 @@ async def osint_diff(engagement_id: str, target: str):
     Turns repeat scans into attack-surface monitoring."""
     with get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? AND target=? AND status='complete' "
-            "ORDER BY started_at DESC LIMIT 2",
+            # Exclude recon-only modes so the diff compares two real passive/manual scans — never an
+            # attribution phase row (its events aren't scan-shaped and would diff as an empty surface).
+            f"SELECT * FROM osint_runs WHERE engagement_id=? AND target=? AND status='complete'"
+            f"{EXCLUDE_RECON_REPORT_MODES_SQL} ORDER BY started_at DESC LIMIT 2",
             (engagement_id, target),
         ).fetchall()
     runs = [dict(r) for r in rows]

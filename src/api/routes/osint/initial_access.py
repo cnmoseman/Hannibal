@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from src.api.routes.report_common import _now
 from src.api.routes.report_full import _aggregate_findings
-from src.database import get_conn
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
 from src.osint import screenshots as screenshot_svc
 from src.safeguards.redact import clean_error
 
@@ -66,7 +66,10 @@ async def osint_initial_access(body: InitialAccessRequest):
         if not conn.execute("SELECT id FROM engagements WHERE id=?", (body.engagement_id,)).fetchone():
             raise HTTPException(status_code=404, detail="Engagement not found")
         runs = [dict(r) for r in conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'",
+            # Exclude recon-only modes (attribution): ranking reads scan surface, never the recon
+            # engine's phase rows (whose candidates are review-only and must not drive capture).
+            f"SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'"
+            f"{EXCLUDE_RECON_REPORT_MODES_SQL}",
             (body.engagement_id,)).fetchall()]
     if not runs:
         raise HTTPException(status_code=400, detail="Run a recon scan first")
@@ -99,7 +102,10 @@ async def osint_initial_access_import(file: UploadFile = File(...), engagement_i
             raise HTTPException(status_code=404, detail="Engagement not found")
         scope_json = eng["scope_json"]
         runs = [dict(r) for r in conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'",
+            # Exclude recon-only modes (attribution): ranking reads scan surface, never the recon
+            # engine's phase rows (whose candidates are review-only and must not drive capture).
+            f"SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'"
+            f"{EXCLUDE_RECON_REPORT_MODES_SQL}",
             (engagement_id,)).fetchall()]
     data = await file.read()
     if not data:

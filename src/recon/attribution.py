@@ -116,8 +116,9 @@ def _record_attribution_run(engagement_id: str, target: str, events: list[dict])
     recon report reads the candidates the same way it reads the passive sweep. A thin seam over the
     shared recon->osint_runs writer (kept as its own function so tests can stub it). Blocking sqlite —
     call off the event loop."""
+    from src.database import RECON_ATTRIBUTION_MODE
     from src.recon.runs import record_recon_osint_run
-    record_recon_osint_run(engagement_id, target, "attribution", events)
+    record_recon_osint_run(engagement_id, target, RECON_ATTRIBUTION_MODE, events)
 
 
 async def run_attribution_phase(engagement_id: str, target: str, *, emit: Emit) -> dict:

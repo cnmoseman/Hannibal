@@ -12,7 +12,7 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from src.database import get_conn
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
 from src.scoring.extract import _host_of, score_surface
 
 log = logging.getLogger(__name__)
@@ -48,7 +48,10 @@ def rescore_engagement(engagement_id: str, extra: dict | None = None) -> dict:
         from src.api.routes.report_full import _aggregate_findings
         with get_conn() as conn:
             runs = [dict(r) for r in conn.execute(
-                "SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'",
+                # Exclude recon-only modes (attribution): asset scoring aggregates scan findings, not
+                # the recon engine's phase rows (which add nothing to the aggregate and skew apex).
+                f"SELECT * FROM osint_runs WHERE engagement_id=? AND status='complete'"
+                f"{EXCLUDE_RECON_REPORT_MODES_SQL}",
                 (engagement_id,)).fetchall()]
         if not runs:
             return {"apex": "", "report_score": 0.0, "assets": []}

@@ -80,7 +80,11 @@ export function ReportPanel({ engagement }: Props) {
     if (!engagement) { setReconRunCount(0); return; }
     let live = true;
     setReconRunCount(0);
-    fetchReconRuns(engagement.id).then(r => { if (live) setReconRunCount(r.length); }).catch(() => {});
+    fetchReconRuns(engagement.id)
+      .then(r => { if (live) setReconRunCount(r.length); })
+      // Surface a transient failure instead of swallowing it — otherwise the button stays disabled
+      // with a misleading "run recon first" hint and the user has no idea the check simply failed.
+      .catch(e => { if (live) toast.error(`Could not check recon runs: ${e instanceof Error ? e.message : String(e)}`); });
     return () => { live = false; };
   }, [engagement?.id]);
 

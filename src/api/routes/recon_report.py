@@ -254,8 +254,14 @@ def recon_report(engagement_id: str, request: Request) -> HTMLResponse:
     # keeps the NEWEST run's verdict for a domain/ASN re-attributed across runs.
     for r in reversed(attr_runs):
         try:
-            attribution_events.extend(json.loads(r.get("findings_json") or "[]"))
+            parsed = json.loads(r.get("findings_json") or "[]")
         except (ValueError, TypeError):
+            parsed = None
+        # Only a JSON list is a usable event set; a scalar/object (bad/legacy row) would otherwise
+        # reach _attribution_html as non-dicts and raise. The sole writer always dumps a list.
+        if isinstance(parsed, list):
+            attribution_events.extend(parsed)
+        else:
             log.warning("recon report: skipping unreadable attribution findings_json (engagement %s)",
                         engagement_id)
 

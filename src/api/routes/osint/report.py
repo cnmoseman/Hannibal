@@ -6,7 +6,7 @@ import re
 from fastapi import HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
-from src.database import get_conn
+from src.database import EXCLUDE_RECON_REPORT_MODES_SQL, get_conn
 from src.osint.report_overrides import load_overrides
 from src.api.routes.exec_report import (_build_exec_report_html, exec_pdf_templates,
                                         exec_report_section_catalogue)
@@ -56,7 +56,10 @@ async def osint_report(engagement_id: str, request: Request):
         if not eng:
             raise HTTPException(status_code=404, detail="Engagement not found")
         runs = conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? ORDER BY started_at DESC",
+            # Exclude recon-only modes (attribution): the OSINT report covers scans the operator ran,
+            # not the recon engine's phase rows, which carry non-scan-shaped findings_json.
+            f"SELECT * FROM osint_runs WHERE engagement_id=?{EXCLUDE_RECON_REPORT_MODES_SQL} "
+            "ORDER BY started_at DESC",
             (engagement_id,),
         ).fetchall()
         findings = conn.execute(
@@ -145,7 +148,10 @@ async def osint_report_bundle(engagement_id: str, request: Request):
         if not eng:
             raise HTTPException(status_code=404, detail="Engagement not found")
         runs = conn.execute(
-            "SELECT * FROM osint_runs WHERE engagement_id=? ORDER BY started_at DESC",
+            # Exclude recon-only modes (attribution): the OSINT report covers scans the operator ran,
+            # not the recon engine's phase rows, which carry non-scan-shaped findings_json.
+            f"SELECT * FROM osint_runs WHERE engagement_id=?{EXCLUDE_RECON_REPORT_MODES_SQL} "
+            "ORDER BY started_at DESC",
             (engagement_id,),
         ).fetchall()
         findings = conn.execute(
