@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-from datetime import UTC
 
 from src.osint.attribution_model import VERIFIED
 
@@ -79,10 +78,11 @@ async def attribution_phase(
         events.append(ev)
         # Keep the node's type="recon_node" identity (an attribution event carries its OWN "type",
         # which a bare **ev spread would clobber — unlike a seed finding) and carry the attribution
-        # subtype as "kind", spreading the rest of the payload flat for the operator view.
+        # subtype as "kind". Spread the payload FIRST, then set the framing keys, so a future event
+        # that happens to carry its own "stage"/"kind" can't override the recon_node envelope.
         etype = ev.get("type")
-        await emit({"type": "recon_node", "stage": "attribution", "kind": etype,
-                    **{k: v for k, v in ev.items() if k != "type"}})
+        await emit({**{k: v for k, v in ev.items() if k != "type"},
+                    "type": "recon_node", "stage": "attribution", "kind": etype})
         if etype == "candidate":
             domain = ev.get("domain")
             if domain:
@@ -113,20 +113,11 @@ def _has_candidates(events: list[dict]) -> bool:
 
 def _record_attribution_run(engagement_id: str, target: str, events: list[dict]) -> None:
     """Persist the recon attribution phase as a completed osint_runs row (mode='attribution'), so the
-    recon report reads the candidates the same way it reads the passive sweep. Blocking sqlite — call
-    off the event loop."""
-    import json
-    from datetime import datetime
-
-    from src.database import get_conn
-    now = datetime.now(UTC).isoformat()
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO osint_runs "
-            "(engagement_id, target, mode, status, findings_json, started_at, finished_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (engagement_id, target, "attribution", "complete", json.dumps(events), now, now),
-        )
+    recon report reads the candidates the same way it reads the passive sweep. A thin seam over the
+    shared recon->osint_runs writer (kept as its own function so tests can stub it). Blocking sqlite —
+    call off the event loop."""
+    from src.recon.runs import record_recon_osint_run
+    record_recon_osint_run(engagement_id, target, "attribution", events)
 
 
 async def run_attribution_phase(engagement_id: str, target: str, *, emit: Emit) -> dict:

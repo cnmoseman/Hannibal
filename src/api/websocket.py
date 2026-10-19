@@ -191,7 +191,9 @@ async def recon_websocket(websocket: WebSocket) -> None:
             # may have finished + pruned itself just before the halt arrived, so acknowledge rather
             # than error — the operator's intent (stop it) is already satisfied.
             if run is None and msg_type != "halt":
-                await emit({"type": "error", "content": "unknown run_id"})
+                # Tag the error with the run_id the client sent (one socket can drive several runs),
+                # so the client can attribute it — matching the run-scoped _tagged_emit frames.
+                await emit({"type": "error", "content": "unknown run_id", "run_id": run_id})
                 continue
 
             if msg_type in ("start", "drive"):
@@ -211,7 +213,8 @@ async def recon_websocket(websocket: WebSocket) -> None:
                     # frame — fabricating 'halted' would misreport a run that actually finished 'done'.
                     await emit({"type": "recon_halt_ack", "run_id": run_id})
             else:
-                await emit({"type": "error", "content": f"unknown message type: {msg_type}"})
+                await emit({"type": "error", "content": f"unknown message type: {msg_type}",
+                            "run_id": run_id})
     except WebSocketDisconnect:
         log.info("Recon WebSocket disconnected: %s", websocket.client)
     finally:

@@ -1,8 +1,14 @@
 """Recon Report (Recon Engine P3c).
 
-A standalone, client-facing report for a recon engagement, composed of the three things a recon run
-produces: the active-recon funnel summary, the owner-attribution candidates it surfaced for scope
-review, and what the passive-OSINT seed gathered. Scoped to kind='recon' (ADR R7 — recon runs share
+A standalone, client-facing report for a recon engagement, composed of the active-recon funnel
+summary, the owner-attribution candidates surfaced for scope review, and the engagement's passive
+OSINT. Note the scoping is not uniform: the funnel and the attribution block are recon-only (nothing
+but a recon run writes a funnel or mode='attribution' rows), but the recon passive seed deliberately
+writes STANDARD mode='passive' osint_runs rows (ADR R7 — indistinguishable from a manual passive
+sweep, so a re-seed and the manual OSINT view read them identically), so the Passive OSINT section
+reflects the engagement's passive OSINT as a whole — the seed plus any hand-run passive sweeps — not
+the seed in isolation. The report itself is still gated on a recon run existing (kind='recon', ADR
+R7 — recon runs share
 the autopilot_runs table but must NOT render through the offensive autopilot report, and this route
 must not become a backdoor OSINT report for a non-recon engagement). Mirrors autopilot_report.py
 (ADR 0005): a pure builder + a thin route, reusing the shared report CSS + leaf helpers and the
@@ -45,6 +51,15 @@ _VERDICT_LABEL = {VERIFIED: "Verified owned", NEEDS_REVIEW: "Needs review", NO_M
 _VERDICT_COLOR = {VERIFIED: "var(--green)", NEEDS_REVIEW: "var(--yellow)", NO_MATCH: "var(--muted)"}
 
 
+def _asn_num(asn: object) -> int:
+    """An ASN's numeric value for sorting (AS64500 / '64500' / 64500 -> 64500). Non-numeric values
+    sort last via a large sentinel, so a malformed row never breaks the table order."""
+    try:
+        return int(str(asn).upper().removeprefix("AS").strip())
+    except (ValueError, AttributeError):
+        return 2**32
+
+
 def _attribution_html(events: list[dict]) -> tuple[int, str]:
     """(count, html) for the Owner Attribution section: the sibling owned-domain candidates and the
     owner-registered ASNs the attribution phase surfaced. Candidates are deduped by domain (a later
@@ -83,11 +98,12 @@ def _attribution_html(events: list[dict]) -> tuple[int, str]:
         parts.append(_table(["Domain", "Verdict", "Score"], rows))
 
     if asns:
-        # Strong matches first, then by ASN — mirrors asn_orgname's own ordering and keeps the table
-        # stable/prioritized like the score-sorted candidate table above (not run-arrival order).
+        # Strong matches first, then by ASN NUMBER (numeric, so AS900 sorts before AS64500 — a
+        # lexicographic sort would put '64500' before '900'); keeps the table stable/prioritized like
+        # the score-sorted candidate table above (not run-arrival order).
         ordered_asns = sorted(
             asns.values(),
-            key=lambda a: (0 if a.get("match_quality") == "strong" else 1, str(a.get("asn"))))
+            key=lambda a: (0 if a.get("match_quality") == "strong" else 1, _asn_num(a.get("asn"))))
         arows = "".join(
             f"<tr><td style='font-family:var(--mono)'>AS{_esc(str(a.get('asn')))}</td>"
             f"<td>{_esc(a.get('as_name') or a.get('descr') or '—')}</td>"
@@ -101,10 +117,11 @@ def _attribution_html(events: list[dict]) -> tuple[int, str]:
 
 
 def _passive_html(agg: dict) -> tuple[int, str]:
-    """(count, html) for the Passive OSINT section: the resolved subdomains and emails the passive
-    seed surfaced — the passive output that isn't already covered by the funnel summary (which owns
-    the active hosts/ports/web). Subdomains are filtered to those that RESOLVED to an IP, matching
-    the full report's IP-centric filter. Returns (0, '') when the seed found nothing."""
+    """(count, html) for the Passive OSINT section: the resolved subdomains and emails from the
+    engagement's passive OSINT (the recon seed writes standard mode='passive' rows, so this aggregates
+    the seed plus any hand-run passive sweeps) — the passive output that isn't already covered by the
+    funnel summary (which owns the active hosts/ports/web). Subdomains are filtered to those that
+    RESOLVED to an IP, matching the full report's IP-centric filter. Returns (0, '') when none."""
     subs = {h: e for h, e in (agg.get("subs") or {}).items() if e.get("ips")}
     emails = agg.get("emails") or []
     if not subs and not emails:

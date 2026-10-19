@@ -4,7 +4,7 @@ Exercises the handler with a fake WebSocket transport and a fake recon manager, 
 per-connection drive-task lifecycle:
   (a) "start" spawns manager.drive(run, emit=...);
   (b) "advance" spawns manager.advance(run, emit=...);
-  (c) an unknown run_id yields the {"type":"error","content":"unknown run_id"} frame;
+  (c) an unknown run_id yields a run_id-tagged {"type":"error","content":"unknown run_id"} frame;
   (d) a disconnect cancels every outstanding drive task.
 
 manager + drive/advance are imported INSIDE recon_websocket(), so we monkeypatch the source
@@ -89,7 +89,8 @@ async def test_unknown_run_id_yields_error_frame(monkeypatch):
     monkeypatch.setattr(recon_manager.manager, "get", lambda run_id: None)
     ws = FakeWS([_msg("start", "nope")])
     await _drain(ws_mod.recon_websocket(ws))
-    assert {"type": "error", "content": "unknown run_id"} in ws.sent
+    # tagged with the run_id the client sent, so a multi-run socket can attribute the error
+    assert {"type": "error", "content": "unknown run_id", "run_id": "nope"} in ws.sent
 
 
 async def test_halt_on_gone_run_acks_without_fabricating_terminal(monkeypatch):

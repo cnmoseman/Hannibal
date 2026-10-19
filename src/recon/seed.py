@@ -102,20 +102,11 @@ def _load_scope_json(engagement_id: str):
 
 def _record_passive_run(engagement_id: str, target: str, events: list[dict]) -> None:
     """Persist the recon passive phase as a completed osint_runs row (mode='passive'), so the recon
-    report + a funnel re-seed read the same findings any manual passive run would have written.
+    report + a funnel re-seed read the same findings any manual passive run would have written. A thin
+    seam over the shared recon->osint_runs writer (kept as its own function so tests can stub it).
     Blocking sqlite — call off the event loop."""
-    import json
-    from datetime import datetime, timezone
-
-    from src.database import get_conn
-    now = datetime.now(timezone.utc).isoformat()
-    with get_conn() as conn:
-        conn.execute(
-            "INSERT INTO osint_runs "
-            "(engagement_id, target, mode, status, findings_json, started_at, finished_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (engagement_id, target, "passive", "complete", json.dumps(events), now, now),
-        )
+    from src.recon.runs import record_recon_osint_run
+    record_recon_osint_run(engagement_id, target, "passive", events)
 
 
 async def run_passive_seed(engagement_id: str, target: str, funnel: Funnel, *, emit: Emit) -> int:

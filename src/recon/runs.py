@@ -62,3 +62,23 @@ def verify_recon_run_findings(run_id: str) -> list[dict]:
 def get_recon_runs(engagement_id: str) -> list[dict]:
     """An engagement's recon runs (newest first), excluding offensive autopilot runs."""
     return get_engagement_runs(engagement_id, kind=RECON_KIND)
+
+
+def record_recon_osint_run(engagement_id: str, target: str, mode: str, events: list[dict]) -> None:
+    """Persist one recon FRONT-phase's output as a completed `osint_runs` row (mode='passive' for the
+    seed, 'attribution' for the owner-attribution phase), so the recon report + a funnel re-seed read
+    it exactly as they read any OSINT run. The single source of truth for the recon->osint_runs write:
+    both phase recorders (seed, attribution) delegate here, so the 7-column INSERT and the UTC
+    timestamp convention live in one place. Blocking sqlite — call off the event loop."""
+    import json
+    from datetime import datetime, timezone
+
+    from src.database import get_conn
+    now = datetime.now(timezone.utc).isoformat()
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO osint_runs "
+            "(engagement_id, target, mode, status, findings_json, started_at, finished_at) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (engagement_id, target, mode, "complete", json.dumps(events), now, now),
+        )
