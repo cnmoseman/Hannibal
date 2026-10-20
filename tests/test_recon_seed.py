@@ -49,6 +49,22 @@ async def test_passive_seed_seeds_streams_and_scope_gates():
     assert persisted == [findings]                        # the finding events were handed to persist
 
 
+async def test_passive_seed_counts_mixed_case_hosts():
+    # The reported 'seeded' count normalizes the lookup like funnel.seed (strip().lower()), so a
+    # mixed-case / whitespaced surfaced host is counted, not undercounted, in the recon_stage
+    # done{seeded} the ReconRunner shows.
+    findings = [{"check": "cert_transparency",
+                 "data": {"subdomains": ["WWW.Example.com", " api.example.com "]}}]
+    funnel = Funnel("eng-1")
+    events, emit = _emitter()
+    async def _persist(_evs):
+        pass
+    added = await S.passive_seed("eng-1", "example.com", funnel, {"domains": ["example.com"]},
+                                 emit=emit, run_passive=_stub_passive(findings), persist=_persist)
+    assert added == 2                                       # both in-scope hosts counted
+    assert events[-1]["seeded"] == 2                        # count not deflated by case/whitespace
+
+
 async def test_passive_seed_persist_error_does_not_sink_seed():
     findings = [{"check": "subdomains", "data": {"subdomains": ["a.example.com"]}}]
     funnel = Funnel("eng-1")

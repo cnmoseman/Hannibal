@@ -81,7 +81,10 @@ async def passive_seed(
     # Report the count of hosts/IPs THIS sweep surfaced that are alive in-scope (the cohort that
     # actually enters the active funnel) — scoped to the seeded values, not every alive node, so the
     # number is right even if the funnel already held nodes and never counts out-of-scope drops.
-    seeded_values = set(hosts) | set(ips)
+    # funnel.seed() keys nodes by (value).strip().lower() (active_funnel/model.py), so the lookup
+    # must normalize identically — otherwise a mixed-case/whitespaced surfaced host (e.g.
+    # 'WWW.Example.com') misses its lowercased node and the reported count undercounts the cohort.
+    seeded_values = {(v or "").strip().lower() for v in (set(hosts) | set(ips))}
     in_scope = sum(1 for v in seeded_values
                    if (node := funnel.nodes.get(v)) is not None and node.alive)
     await emit({"type": "recon_stage", "event": "done", "stage": "passive", "seeded": in_scope})

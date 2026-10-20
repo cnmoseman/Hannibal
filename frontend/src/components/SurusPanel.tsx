@@ -199,11 +199,14 @@ export function SurusPanel({ engagement }: Props) {
   function approveStage() { if (runId) { setPaused(null); send({ type: 'advance', run_id: runId }); } }
   function halt() { if (runId) { setPaused(null); send({ type: 'halt', run_id: runId }); } }
 
-  async function authorizeSelect(promote: boolean) {
+  // Promote the operator's checked hosts and advance past the SELECT gate. The unchecked ones are
+  // eliminated at the gate (SELECT is terminal), so this is gated on picks.size > 0 in the UI — to
+  // stop WITHOUT dropping the cohort, the operator halts (the funnel persists for a later run).
+  async function authorizeSelect() {
     if (!runId || !engagement) return;
     const all = (cands || []).map(n => n.value);
-    const chosen = promote ? all.filter(v => picks.has(v)) : [];
-    const rest = all.filter(v => !chosen.includes(v));
+    const chosen = all.filter(v => picks.has(v));
+    const rest = all.filter(v => !picks.has(v));
     try {
       if (chosen.length) await bulkSelectFunnel(engagement.id, chosen, true);
       if (rest.length) await bulkSelectFunnel(engagement.id, rest, false);
@@ -294,8 +297,8 @@ export function SurusPanel({ engagement }: Props) {
                 Promoting <b style={{ color: 'var(--bronze-bright)' }}>{picks.size}</b> of {cands.length}.
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button variant="primary" onClick={() => authorizeSelect(true)}>Authorize + continue</Button>
-                <Button onClick={() => authorizeSelect(false)}>Hold all</Button>
+                <Button variant="primary" onClick={authorizeSelect} disabled={picks.size === 0}>Authorize + continue</Button>
+                <Button onClick={halt}>Halt</Button>
               </div>
             </div>
           )}
@@ -322,7 +325,7 @@ export function SurusPanel({ engagement }: Props) {
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--bronze-bright)' }}>
             <span>Recon {terminal}{terminal === 'disconnected' ? ' — reopen the engagement to reconnect' : ''}.</span>
             {pillOk && <a onClick={() => openReconReport(engagement.id)} style={{ color: 'var(--bronze-bright)', cursor: 'pointer' }}>Open Recon Report ↗</a>}
-            <a onClick={() => { setRunId(null); setDone(null); setEvents([]); setStages({}); setCounts({}); setElapsed(0); }} style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>New run</a>
+            <a onClick={() => { setRunId(null); setDone(null); setEvents([]); setStages({}); setCounts({}); setElapsed(0); setPaused(null); setCands(null); setPicks(new Set()); setError(null); }} style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>New run</a>
           </div>
         )}
       </div>
