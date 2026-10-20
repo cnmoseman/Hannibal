@@ -88,7 +88,7 @@ const BLANK_TAB_MSG: Record<string, string> = {
   command: 'Select an engagement to issue commands.',
   osint: 'Select an engagement to begin reconnaissance.',
   active: 'Select an engagement to run the active-recon funnel.',
-  surus: 'Select an engagement to unleash Surus on a target.',
+  surus: 'Select an engagement to run reconnaissance with Surus.',
   parser: 'Select an engagement to parse files into a target list.',
   report: 'Select an engagement to assemble the report.',
 };

@@ -70,6 +70,8 @@ class ReconRun:
     reached: Stage | None = None
     status: str = "running"   # running | paused | done | failed
     seeded: bool = False      # passive FRONT phase has run — don't re-sweep on resume (even if 0 seeded)
+    passive_only: bool = False  # ReconRunner "autonomous passive" mode: run the passive FRONT phase
+                                # (seed + attribution) and finish — NEVER enter the active funnel (R2)
 
 
 class ReconManager:
@@ -134,6 +136,7 @@ def start_recon_run(
     target: str,
     autonomy,
     select_top_n: int = DEFAULT_SELECT_TOP_N,
+    passive_only: bool = False,
     run_id: str | None = None,
 ) -> ReconRun:
     """Persist a recon run record (kind='recon') and register a process-local `ReconRun`, returned
@@ -153,7 +156,7 @@ def start_recon_run(
     cap = clamp_select_top_n(select_top_n)
     rid = run_id or uuid.uuid4().hex
     run = ReconRun(run_id=rid, engagement_id=engagement_id, level=level,
-                   select_top_n=cap, target=target)
+                   select_top_n=cap, target=target, passive_only=passive_only)
 
     active = manager.register_exclusive(run)
     if active is not None:
@@ -373,6 +376,19 @@ async def drive(
         log.exception("recon run %s failed during passive seed", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)
 
+    if run.passive_only:
+        # "Autonomous passive" mode (ADR R2): the passive FRONT phase (seed + attribution) IS the
+        # whole run — it sends no target traffic, so the active funnel is never entered and the
+        # dial/cap are irrelevant (nothing to gate). The FRONT phase has completed above, so finish
+        # the run exactly as a clean funnel completion would: refresh the resume point, emit the
+        # run-terminal event, finish the record 'done', and prune. (A seed failure already returned
+        # 'failed' above, so reaching here means the passive sweep succeeded.)
+        run.reached = _reached_stage(funnel) or run.reached
+        run.status = "done"
+        await emit_safe({"type": "recon_done", "status": "done"})
+        await _finalize(run, "done", finish=finish, registry=registry)
+        return "done"
+
     return await _drive_loaded(run, funnel, run_stage, run_select, emit_safe=emit_safe,
                                drive_fn=drive_fn, finish=finish, registry=registry)
 
@@ -420,6 +436,17 @@ async def advance(
     except Exception:
         log.exception("recon run %s failed during advance setup/seed", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)
+
+    if run.passive_only:
+        # Mirror drive()'s R2 short-circuit: a passive-only run NEVER enters the active funnel. advance
+        # is not normally reached for one (drive() completes it in a single call), but guard here too so
+        # the zero-target-traffic invariant can't be broken if the flow ever makes a passive run
+        # pausable/advanceable — otherwise this would fall through and run the next active stage.
+        run.reached = _reached_stage(funnel) or run.reached
+        run.status = "done"
+        await emit_safe({"type": "recon_done", "status": "done"})
+        await _finalize(run, "done", finish=finish, registry=registry)
+        return "done"
 
     # Reconcile the resume point with the persisted funnel BEFORE choosing the stage to advance, so a
     # reconnected run whose in-memory reached went stale steps the right stage (not a re-run).

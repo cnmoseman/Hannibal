@@ -2123,6 +2123,35 @@ export async function updateReconSettings(payload: Partial<ReconSettings>): Prom
   return r.json();
 }
 
+// Start a Recon Engine run and return its id — the ReconRunner then drives it over /ws/recon.
+// `passiveOnly` is the "autonomous passive" mode (passive OSINT + attribution, zero target traffic,
+// no active funnel); for it the backend ignores the dial/cap, so the UI omits them. For active runs
+// `autonomy`/`selectTopN` default to the engagement's configured recon dial when omitted (sent null).
+export interface ReconStartResult { run_id: string; status: string; autonomy: string }
+export async function reconRunStart(
+  engagementId: string,
+  target: string,
+  opts?: { autonomy?: ReconAutonomy; selectTopN?: number; passiveOnly?: boolean; phrase?: string },
+): Promise<ReconStartResult> {
+  const r = await fetch(`${BASE}/recon/run/start`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      engagement_id: engagementId,
+      target,
+      autonomy: opts?.autonomy ?? null,
+      select_top_n: opts?.selectTopN ?? null,
+      passive_only: opts?.passiveOnly ?? false,
+      authorization_phrase: opts?.phrase ?? '',   // the typed oath — the server gates on it too
+    }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Recon start failed: ${r.status}`);
+  }
+  return r.json();
+}
+
 // Operator identity — the human's name (set at install, editable in Settings), shown as
 // the Operator on hand-run commands in the audit log's spreadsheet export.
 export interface OperatorSettings {

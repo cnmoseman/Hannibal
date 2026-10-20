@@ -15,6 +15,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.autopilot.gate import AUTHORIZATION_PHRASE
 from src.database import get_conn
 from src.recon.manager import ReconRunActive, start_recon_run
 from src.recon.runs import get_recon_runs
@@ -24,11 +25,33 @@ log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/recon", tags=["recon"])
 
 
+def _phrase_ok(typed: str) -> bool:
+    """Match the typed oath against the authorization phrase, tolerant of case/whitespace —
+    the same normalization the offensive Surus route used (src/api/routes/surus.py)."""
+    norm = lambda s: " ".join((s or "").strip().split()).lower()
+    return norm(typed) == norm(AUTHORIZATION_PHRASE)
+
+
+def _target_in_scope(engagement_id: str, target: str) -> bool:
+    """Whether `target` is inside the engagement's authorized scope. A separate, monkeypatchable
+    helper (like `_engagement_exists`) so the route stays unit-testable offline."""
+    from src.osint.active_funnel.scope import ScopeGate
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT scope_json FROM engagements WHERE id=?", (engagement_id,)
+        ).fetchone()
+    if not row:
+        return False
+    return ScopeGate.from_engagement(row["scope_json"], target).allows(target)
+
+
 class StartReconRequest(BaseModel):
     engagement_id: str
     target: str = ""
     autonomy: Optional[str] = None       # dial level; falls back to the configured default
     select_top_n: Optional[int] = None   # SELECT auto-promotion cap; falls back to the config
+    passive_only: bool = False           # "autonomous passive" mode: passive FRONT phase only, no funnel
+    authorization_phrase: str = ""       # the typed "Hannibal ad portas" oath — gates the WHOLE run
 
 
 class StartReconResponse(BaseModel):
@@ -69,6 +92,19 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
         raise HTTPException(status_code=400, detail="target is required")
     if not _engagement_exists(req.engagement_id):
         raise HTTPException(status_code=404, detail="engagement not found")
+    # The typed oath gates the WHOLE run (passive included) as a deliberate-intent signal, and is
+    # enforced HERE — not just in the UI — so a direct/scripted/replayed call can't start a run
+    # without it (the offensive Surus route gated server-side too; this restores that). Independent
+    # of the scope gate: the oath is "I mean to", scope is "which target".
+    if not _phrase_ok(req.authorization_phrase):
+        raise HTTPException(
+            status_code=403,
+            detail=f"authorization oath required. Type '{AUTHORIZATION_PHRASE}' to launch")
+    # An ACTIVE run sends packets to the target's resolved hosts, so the apex must be in the
+    # engagement's authorized scope. A PASSIVE run sends NO target traffic (ADR R2), so it is
+    # exempt from the scope gate — only the oath gates it.
+    if not req.passive_only and not _target_in_scope(req.engagement_id, req.target):
+        raise HTTPException(status_code=403, detail=f"target '{req.target}' is out of scope")
 
     from src.config import get_config
     rc = get_config().recon
@@ -79,7 +115,8 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
     # lock), so the 409 guard can't be lost to a check-then-act race between two concurrent starts.
     try:
         run = start_recon_run(req.engagement_id, target=req.target,
-                              autonomy=autonomy, select_top_n=top_n)
+                              autonomy=autonomy, select_top_n=top_n,
+                              passive_only=req.passive_only)
     except ReconRunActive as exc:
         # Name the active run so the operator can recover (connect /ws/recon and halt it, or resume
         # it) instead of being wedged — a disconnected run stays registered and resumable.

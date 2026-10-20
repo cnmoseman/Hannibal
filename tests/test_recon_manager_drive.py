@@ -44,9 +44,9 @@ def _runners_stub(emit):
     return run_stage, run_select
 
 
-def _run(level=Autonomy.AUTO_WITHIN_SCOPE, reached=None, top_n=7):
+def _run(level=Autonomy.AUTO_WITHIN_SCOPE, reached=None, top_n=7, passive_only=False):
     return M.ReconRun(run_id="r", engagement_id="eng-1", level=level,
-                      select_top_n=top_n, reached=reached)
+                      select_top_n=top_n, reached=reached, passive_only=passive_only)
 
 
 async def _done():
@@ -401,6 +401,67 @@ async def test_drive_seeds_fresh_run_through_stale_dead_cohort():
                   seed_phase=seed, attr_phase=_noop_attr, drive_fn=drive_fn,
                   finish=lambda *a, **k: None, registry=M.ReconManager())
     assert seeded == ["eng-1"]                     # dead-only cohort → fresh sweep still runs
+
+
+# ── drive: passive-only mode (ReconRunner "autonomous passive") ───────────────────
+
+async def test_drive_passive_only_seeds_then_done_without_entering_funnel():
+    # The "autonomous passive" mode: run the passive FRONT phase (seed + attribution), then finish
+    # 'done' WITHOUT ever driving the active funnel — zero target traffic (ADR R2). The driver must
+    # never be invoked, the record is finished 'done', the run-terminal event is emitted, and the run
+    # is pruned (it is terminal, not paused).
+    seeded, attributed, drove = [], [], []
+    finished = []
+    reg = M.ReconManager()
+    async def load(_eng):
+        return Funnel("eng-1")                     # fresh run
+    async def seed(engagement_id, target, funnel, *, emit):
+        seeded.append((engagement_id, target))
+        funnel.nodes["a"] = Node("a", NodeType.HOST, stage=Stage.SEED)
+        return 1
+    async def attr(engagement_id, target, *, emit):
+        attributed.append((engagement_id, target))
+        return {"candidates": 1, "owned": 1, "asns": 0}
+    async def drive_fn(*_a, **_k):                 # must NOT be called for a passive-only run
+        drove.append(1)
+        return "done"
+
+    run = _run(passive_only=True)
+    run.target = "example.com"
+    reg.register(run)
+    events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           seed_phase=seed, attr_phase=attr, drive_fn=drive_fn, registry=reg,
+                           finish=lambda rid, *, status: finished.append((rid, status)))
+    assert status == "done"
+    assert run.status == "done"
+    assert seeded == [("eng-1", "example.com")]    # passive seed ran
+    assert attributed == [("eng-1", "example.com")]  # attribution ran
+    assert drove == []                             # the active funnel was NEVER entered
+    assert {"type": "recon_done", "status": "done"} in events
+    assert finished == [("r", "done")]             # record finished 'done'
+    assert reg.get("r") is None                    # terminal → pruned
+
+
+async def test_drive_passive_only_seed_failure_still_fails():
+    # A passive-only run whose seed blows up must fail exactly like a full run — a half-gathered
+    # sweep is not a usable result, so it never silently reports 'done'.
+    finished = []
+    reg = M.ReconManager()
+    async def load(_eng):
+        return Funnel("eng-1")
+    async def seed(*_a, **_k):
+        raise RuntimeError("passive blew up")
+
+    run = _run(passive_only=True)
+    reg.register(run)
+    _events, emit = _emitter()
+    status = await M.drive(run, emit=emit, load_funnel=load, build_runners=_runners_stub,
+                           seed_phase=seed, attr_phase=_noop_attr, drive_fn=lambda *a, **k: _done(),
+                           finish=lambda rid, *, status: finished.append((rid, status)), registry=reg)
+    assert status == "failed"
+    assert finished == [("r", "failed")]
+    assert reg.get("r") is None
 
 
 async def test_drive_seed_failure_marks_failed():
