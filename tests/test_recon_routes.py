@@ -140,6 +140,37 @@ def test_start_passive_only_passthrough(monkeypatch):
     assert seen["passive_only"] is True   # the mode flag threads through to the run
 
 
+def test_start_trims_target_at_the_boundary(monkeypatch):
+    # A padded target passes the non-empty check but must be trimmed before it's scope-checked,
+    # persisted and seeded — otherwise ' ex.com ' is stored/displayed verbatim in the run record and
+    # osint_runs rows (CLAUDE.md: validate input at the boundary).
+    monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: True)
+    scoped = {}
+    monkeypatch.setattr(recon_mod, "_target_in_scope",
+                        lambda e, t: scoped.update(target=t) or True)
+    seen = {}
+    def fake_start(engagement_id, *, target, autonomy, select_top_n, passive_only=False):
+        seen.update(target=target)
+        return _run()
+    monkeypatch.setattr(recon_mod, "start_recon_run", fake_start)
+
+    r = _client().post("/api/recon/run/start", json={
+        "engagement_id": "eng-1", "target": "  ex.com  ", "authorization_phrase": OATH})
+    assert r.status_code == 200
+    assert scoped["target"] == "ex.com"   # scope gate sees the trimmed apex
+    assert seen["target"] == "ex.com"     # and so does the run (record + seed)
+
+
+def test_start_400_on_whitespace_only_target(monkeypatch):
+    # A target that is only whitespace is empty once trimmed → the same 400 as a missing target,
+    # not a run seeded from "".
+    monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: True)
+    r = _client().post("/api/recon/run/start", json={
+        "engagement_id": "eng-1", "target": "   ", "authorization_phrase": OATH})
+    assert r.status_code == 400
+    assert "target" in r.json()["detail"]
+
+
 def test_start_defaults_dial_and_cap_from_config(monkeypatch):
     monkeypatch.setattr(recon_mod, "_engagement_exists", lambda e: True)
     _allow_scope(monkeypatch)

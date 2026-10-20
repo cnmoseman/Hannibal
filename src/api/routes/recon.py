@@ -86,9 +86,12 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
     is unknown, 409 if a recon run is already active for it (one per engagement — shared funnel).
     `autonomy`/`select_top_n` default to the engagement's configured recon dial when omitted; the
     manager normalizes the dial and clamps the cap."""
-    if not req.target.strip():
+    target = req.target.strip()
+    if not target:
         # The passive-seed FRONT phase runs OSINT against this target; an empty one would sweep
-        # garbage. Validate at the boundary (CLAUDE.md) rather than seed from "".
+        # garbage. Validate at the boundary (CLAUDE.md) rather than seed from "". Use the trimmed
+        # value from here on so a padded target isn't persisted/displayed verbatim (the run record
+        # and the mode='passive'/'attribution' osint_runs rows store it).
         raise HTTPException(status_code=400, detail="target is required")
     if not _engagement_exists(req.engagement_id):
         raise HTTPException(status_code=404, detail="engagement not found")
@@ -103,8 +106,8 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
     # An ACTIVE run sends packets to the target's resolved hosts, so the apex must be in the
     # engagement's authorized scope. A PASSIVE run sends NO target traffic (ADR R2), so it is
     # exempt from the scope gate — only the oath gates it.
-    if not req.passive_only and not _target_in_scope(req.engagement_id, req.target):
-        raise HTTPException(status_code=403, detail=f"target '{req.target}' is out of scope")
+    if not req.passive_only and not _target_in_scope(req.engagement_id, target):
+        raise HTTPException(status_code=403, detail=f"target '{target}' is out of scope")
 
     from src.config import get_config
     rc = get_config().recon
@@ -114,7 +117,7 @@ def run_start(req: StartReconRequest) -> StartReconResponse:
     # start_recon_run enforces one-active-run-per-engagement ATOMICALLY (check + register under one
     # lock), so the 409 guard can't be lost to a check-then-act race between two concurrent starts.
     try:
-        run = start_recon_run(req.engagement_id, target=req.target,
+        run = start_recon_run(req.engagement_id, target=target,
                               autonomy=autonomy, select_top_n=top_n,
                               passive_only=req.passive_only)
     except ReconRunActive as exc:

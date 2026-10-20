@@ -55,6 +55,19 @@ _VERDICT_LABEL = {VERIFIED: "Verified owned", NEEDS_REVIEW: "Needs review", NO_M
 _VERDICT_COLOR = {VERIFIED: "var(--green)", NEEDS_REVIEW: "var(--yellow)", NO_MATCH: "var(--muted)"}
 
 
+def _num_score(score: object) -> int | float | None:
+    """A candidate's score as a real number, or None when it isn't one. Excludes bool explicitly: a
+    bool is an int subclass, so a stray True/False would otherwise pass an (int, float) check and
+    render as 'True' (sorting as 1) — 'numeric only' must mean numeric only."""
+    return score if isinstance(score, (int, float)) and not isinstance(score, bool) else None
+
+
+def _fmt_score(score: object) -> str:
+    """The score cell's text: the number, or an em-dash when there's no numeric score."""
+    n = _num_score(score)
+    return str(n) if n is not None else "—"
+
+
 def _asn_num(asn: object) -> int:
     """An ASN's numeric value for sorting (AS64500 / '64500' / 64500 -> 64500). Non-numeric values
     sort last via a large sentinel, so a malformed row never breaks the table order."""
@@ -90,13 +103,13 @@ def _attribution_html(events: list[dict]) -> tuple[int, str]:
     if cands:
         ordered = sorted(
             cands.values(),
-            key=lambda c: c.get("score") if isinstance(c.get("score"), (int, float)) else -1,
+            key=lambda c: s if (s := _num_score(c.get("score"))) is not None else -1,
             reverse=True)
         rows = "".join(
             f"<tr><td style='font-family:var(--mono)'>{_esc(c.get('domain'))}</td>"
             f"<td style='color:{_VERDICT_COLOR.get(c.get('verdict'), 'var(--muted)')}'>"
             f"{_esc(_VERDICT_LABEL.get(c.get('verdict'), c.get('verdict') or '—'))}</td>"
-            f"<td>{c['score'] if isinstance(c.get('score'), (int, float)) else '—'}</td></tr>"
+            f"<td>{_fmt_score(c.get('score'))}</td></tr>"
             for c in ordered)
         parts.append(f"<h3>Owned-domain candidates ({len(cands)})</h3>")
         parts.append(_table(["Domain", "Verdict", "Score"], rows))

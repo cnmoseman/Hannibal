@@ -297,7 +297,10 @@ export function SurusPanel({ engagement }: Props) {
                 Promoting <b style={{ color: 'var(--bronze-bright)' }}>{picks.size}</b> of {cands.length}.
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button variant="primary" onClick={authorizeSelect} disabled={picks.size === 0}>Authorize + continue</Button>
+                {/* Disabled only when there ARE candidates but none are picked (authorizing zero would
+                    eliminate the whole cohort at this terminal gate). An EMPTY cohort is not a
+                    dead-end: Authorize advances to finish the run, matching the on-screen hint. */}
+                <Button variant="primary" onClick={authorizeSelect} disabled={cands.length > 0 && picks.size === 0}>Authorize + continue</Button>
                 <Button onClick={halt}>Halt</Button>
               </div>
             </div>

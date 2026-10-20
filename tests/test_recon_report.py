@@ -54,6 +54,18 @@ def test_attribution_html_no_match_colour():
     assert "No match" in html and "var(--muted)" in html
 
 
+def test_attribution_html_bool_score_is_not_treated_as_numeric():
+    # A bool is an int subclass, so a stray score=True must NOT render as 'True' in the Score column
+    # (nor sort as 1) — the numeric-score guard excludes bool. A real 0.0 still renders, proving the
+    # guard didn't over-reject falsy numbers.
+    _c, html = R._attribution_html([
+        {"type": "candidate", "domain": "weird.com", "verdict": VERIFIED, "score": True},
+        {"type": "candidate", "domain": "real.com", "verdict": VERIFIED, "score": 0.0},
+    ])
+    assert ">True<" not in html and ">False<" not in html   # bool never shown as a score
+    assert ">0.0<" in html                                   # genuine numeric score still rendered
+
+
 # ── _passive_html ──────────────────────────────────────────────────────────────
 
 def test_passive_html_renders_resolved_subs_and_emails():
