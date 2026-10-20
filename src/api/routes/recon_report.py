@@ -24,10 +24,16 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from src import secrets_scan
+# The Recon Report route is registered on recon.py's shared /api/recon router — one router per
+# prefix (the unique-prefix rule; see project_router_prefix_gotcha). Importing `router` here and
+# decorating /report onto it is what attaches the route to the app; this module defines no router
+# of its own. The pure builder + DB helpers below stay here (the route + tests reference them as
+# module globals), so the monkeypatch seams are unchanged.
+from src.api.routes.recon import router
 from src.api.routes.report_blocks import _chip_grid, _sec, _table
 from src.api.routes.report_common import _BRAND, _esc, _now, report_head_open
 from src.api.routes.report_full import (
@@ -43,8 +49,6 @@ from src.osint.attribution_model import NEEDS_REVIEW, NO_MATCH, VERIFIED
 from src.recon.runs import get_recon_runs
 
 log = logging.getLogger(__name__)
-
-router = APIRouter(prefix="/api/recon", tags=["recon"])
 
 # Attribution verdict → label + colour (a verdict, NOT a severity, so it doesn't use _SEV_COLOR).
 _VERDICT_LABEL = {VERIFIED: "Verified owned", NEEDS_REVIEW: "Needs review", NO_MATCH: "No match"}

@@ -51,8 +51,11 @@ from src.api.routes import (
     templates as templates_route,
     schedule as schedule_route,
     recon as recon_route,
-    recon_report as recon_report_route,
 )
+# recon_report defines no router of its own: it decorates its /report route onto recon_route.router
+# at import time (one shared /api/recon router — the unique-prefix rule). Importing it here is what
+# registers that route, so recon_route.router carries it when included below.
+from src.api.routes import recon_report as _recon_report  # noqa: F401  (route-registration side effect)
 from src.api.websocket import chat_websocket, autopilot_websocket, recon_websocket
 
 logging.basicConfig(
@@ -295,8 +298,7 @@ def create_app() -> FastAPI:
     app.include_router(doctor_route.router)
     app.include_router(team_server_route.router)
     app.include_router(schedule_route.router)
-    app.include_router(recon_route.router)
-    app.include_router(recon_report_route.router)
+    app.include_router(recon_route.router)   # carries the recon_report /report route too (shared router)
     app.include_router(auth_router)
 
     from src.api.auth import require_ws
