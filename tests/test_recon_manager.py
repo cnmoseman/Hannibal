@@ -91,6 +91,79 @@ def test_start_recon_run_rolls_back_reservation_on_record_failure(monkeypatch):
     assert removed == ["rX"]                            # reservation rolled back, engagement not wedged
 
 
+# ── start_recon_run: TTL reaper for abandoned runs ──────────────────────────────
+
+def test_start_reaps_stale_active_run_then_starts(monkeypatch):
+    # A registered run that has shown no activity within the TTL is abandoned → reaped (record
+    # finished 'expired', pruned) so the new run isn't wedged behind a permanent 409.
+    monkeypatch.setattr(M, "manager", M.ReconManager())
+    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "new")
+    finished = []
+    stale = _mk("stale")
+    stale.last_activity = 0.0                    # cold — far outside the TTL relative to `now`
+    M.manager.register(stale)
+
+    run = M.start_recon_run("eng-1", target="t", autonomy="approve-per-phase", run_id="new",
+                            ttl_secs=1800, now=10_000.0,
+                            finish=lambda rid, *, status: finished.append((rid, status)))
+    assert run.run_id == "new"
+    assert M.manager.get("new") is run           # new run claimed the freed slot
+    assert M.manager.get("stale") is None        # abandoned run reaped from the registry
+    assert finished == [("stale", "expired")]    # its record finished 'expired'
+    assert stale.status == "expired"
+
+
+def test_start_does_not_reap_fresh_active_run(monkeypatch):
+    # A run that showed activity within the TTL is live, not abandoned → the start still 409s (naming
+    # the live run for recovery) and never touches its record.
+    monkeypatch.setattr(M, "manager", M.ReconManager())
+    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "new")
+    finished = []
+    fresh = _mk("fresh")
+    fresh.last_activity = 9_950.0                 # 50s before `now` — well inside the 1800s TTL
+    M.manager.register(fresh)
+
+    with pytest.raises(M.ReconRunActive) as exc:
+        M.start_recon_run("eng-1", target="t", autonomy="approve-per-phase", run_id="new",
+                          ttl_secs=1800, now=10_000.0,
+                          finish=lambda rid, *, status: finished.append((rid, status)))
+    assert exc.value.run_id == "fresh"            # the live run is named, not reaped
+    assert M.manager.get("fresh") is fresh        # untouched
+    assert finished == []                         # record never finished
+
+
+def test_reap_failure_to_register_after_race_raises(monkeypatch):
+    # If another start claims the freed slot between reaping the stale run and re-registering, the
+    # loser must 409 naming the NEW winner — never silently proceed to a second run on the funnel.
+    monkeypatch.setattr(M, "manager", M.ReconManager())
+    monkeypatch.setattr(M, "create_recon_run", lambda *a, **k: "mine")
+    stale = _mk("stale"); stale.last_activity = 0.0
+    M.manager.register(stale)
+    winner = _mk("winner")
+    orig_remove = M.manager.remove
+    def remove_then_let_winner_in(rid):           # simulate a concurrent winner slipping in at reap
+        orig_remove(rid)
+        M.manager.register(winner)
+    monkeypatch.setattr(M.manager, "remove", remove_then_let_winner_in)
+
+    with pytest.raises(M.ReconRunActive) as exc:
+        M.start_recon_run("eng-1", target="t", autonomy="approve-per-phase", run_id="mine",
+                          ttl_secs=1800, now=10_000.0, finish=lambda *a, **k: None)
+    assert exc.value.run_id == "winner"           # loser names the run that actually holds the slot
+
+
+async def test_emit_bumps_last_activity_keeping_a_live_run_off_the_reaper():
+    # A driven run refreshes last_activity on every emitted frame — this is what guarantees the reaper
+    # can never kill a run with a long-but-live stage (the manager can't see the WS drive task).
+    run = _run()
+    run.last_activity = 0.0
+    async def _sink(_ev):
+        pass
+    emit_safe = M._guarded_emit(_sink, run)
+    await emit_safe({"type": "recon_node", "node": "a"})
+    assert run.last_activity > 0.0                 # the frame refreshed the activity clock (monotonic)
+
+
 # ── halt / _finalize: terminal bookkeeping ───────────────────────────────────────
 
 async def test_halt_noops_when_run_already_finished():

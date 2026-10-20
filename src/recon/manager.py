@@ -29,9 +29,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.osint.active_funnel.model import (
     STAGE_ORDER,
@@ -68,10 +69,14 @@ class ReconRun:
     select_top_n: int
     target: str = ""          # operator-named target; drives the passive-seed FRONT phase
     reached: Stage | None = None
-    status: str = "running"   # running | paused | done | failed
+    status: str = "running"   # running | paused | done | failed | halted | expired
     seeded: bool = False      # passive FRONT phase has run — don't re-sweep on resume (even if 0 seeded)
     passive_only: bool = False  # ReconRunner "autonomous passive" mode: run the passive FRONT phase
                                 # (seed + attribution) and finish — NEVER enter the active funnel (R2)
+    # Monotonic timestamp of the last sign of life (creation, then every emitted frame). The TTL
+    # reaper uses it to tell a live run — which bumps this on each node/stage emit, so it stays well
+    # inside the TTL — from an abandoned one (POSTed-never-driven, or a dropped socket) that goes cold.
+    last_activity: float = field(default_factory=time.monotonic)
 
 
 class ReconManager:
@@ -129,6 +134,12 @@ class ReconRunActive(RuntimeError):
 # Process-wide singleton.
 manager = ReconManager()
 
+# How long a registered run may show NO activity before a contending start treats it as abandoned
+# and reaps it (ADR follow-up). Generous enough that it can never fire on a live run — one bumps
+# last_activity on every emit, so it stays seconds-fresh — but short enough that an abandoned run
+# (POSTed but never driven, or a socket that dropped and never reconnected) stops wedging new starts.
+RECON_RUN_TTL_SECS: float = 1800.0   # 30 minutes
+
 
 def start_recon_run(
     engagement_id: str,
@@ -138,6 +149,9 @@ def start_recon_run(
     select_top_n: int = DEFAULT_SELECT_TOP_N,
     passive_only: bool = False,
     run_id: str | None = None,
+    ttl_secs: float = RECON_RUN_TTL_SECS,
+    now: float | None = None,
+    finish: Callable[..., None] | None = None,
 ) -> ReconRun:
     """Persist a recon run record (kind='recon') and register a process-local `ReconRun`, returned
     to the caller. The autonomy dial degrades to the safe default on a garbage/absent value
@@ -157,10 +171,26 @@ def start_recon_run(
     rid = run_id or uuid.uuid4().hex
     run = ReconRun(run_id=rid, engagement_id=engagement_id, level=level,
                    select_top_n=cap, target=target, passive_only=passive_only)
+    if now is not None:
+        run.last_activity = now   # keep the fresh run's clock on the injected timeline (tests)
 
     active = manager.register_exclusive(run)
     if active is not None:
-        raise ReconRunActive(active.run_id)   # a real, registered run (decided under one lock)
+        # Contention: a run is already registered for this engagement (the funnel is shared). If that
+        # run has shown NO activity within the TTL it is almost certainly abandoned — POSTed but never
+        # driven, or a dropped socket that never reconnected (a disconnect is deliberately
+        # non-finalizing so a run stays resumable, which is exactly what lets one linger at a permanent
+        # 409). Reap it and claim the slot: the funnel is persisted per stage, so the new run RESUMES
+        # the prior progress rather than losing it. A genuinely live run bumps last_activity on every
+        # emit, so it stays well inside the TTL and is never reaped — the 409 still stands for it.
+        clk = now if now is not None else time.monotonic()
+        if clk - active.last_activity > ttl_secs:
+            _reap_stale(active, finish=finish)
+            active = manager.register_exclusive(run)
+            if active is not None:
+                raise ReconRunActive(active.run_id)   # another start claimed the freed slot in the race
+        else:
+            raise ReconRunActive(active.run_id)   # a real, LIVE run (decided under one lock)
 
     try:
         create_recon_run(engagement_id, target=target, autonomy=level, run_id=rid)
@@ -168,6 +198,21 @@ def start_recon_run(
         manager.remove(rid)   # roll back the reservation so a failed insert doesn't wedge the engagement
         raise
     return run
+
+
+def _reap_stale(run: ReconRun, *, finish: Callable[..., None] | None = None) -> None:
+    """Prune an abandoned run from the registry and best-effort finish its record 'expired'. Sync
+    (the start path is sync): the record-finish is a direct call and a DB error is logged, never
+    raised, so a transient failure can't block a new run from starting. The funnel is left untouched,
+    so the run that replaces this one resumes the persisted progress. No terminal event is emitted —
+    the run is abandoned, so there is no socket listening."""
+    finish = _resolve_finish(finish)
+    run.status = "expired"
+    manager.remove(run.run_id)
+    try:
+        finish(run.run_id, status="expired")
+    except Exception:
+        log.exception("recon run %s: finishing expired record failed", run.run_id)
 
 
 async def _default_load_funnel(engagement_id: str) -> Funnel:
@@ -200,15 +245,20 @@ def _resolve_finish(finish: Callable[..., None] | None) -> Callable[..., None]:
     return finish_run_record
 
 
-def _guarded_emit(emit: Emit, run_id: str) -> Emit:
+def _guarded_emit(emit: Emit, run: ReconRun) -> Emit:
     """Wrap `emit` so a send failure (e.g. the WS this run streams to has already dropped) is
     swallowed + logged. The funnel is persisted regardless, so a lost display socket must never fail
-    a run or mask terminal bookkeeping — used for BOTH streaming and terminal events."""
+    a run or mask terminal bookkeeping — used for BOTH streaming and terminal events.
+
+    Also bumps the run's `last_activity` on every frame: this is the signal the TTL reaper reads to
+    tell a live run (which emits per node/stage, so it keeps refreshing) from an abandoned one. It is
+    set BEFORE the send so a dropped socket (which raises) still counts as a sign the run is driving."""
     async def _emit_safe(payload: dict) -> None:
+        run.last_activity = time.monotonic()
         try:
             await emit(payload)
         except Exception:
-            log.debug("recon run %s: emit failed for %s", run_id, payload.get("type"), exc_info=True)
+            log.debug("recon run %s: emit failed for %s", run.run_id, payload.get("type"), exc_info=True)
     return _emit_safe
 
 
@@ -354,7 +404,7 @@ async def drive(
     defaults supplied) so the lifecycle is unit-testable without a DB, network, real funnel, or the
     process-wide registry."""
     finish = _resolve_finish(finish)
-    emit_safe = _guarded_emit(emit, run.run_id)
+    emit_safe = _guarded_emit(emit, run)
 
     try:
         funnel = await load_funnel(run.engagement_id)
@@ -424,7 +474,7 @@ async def advance(
     the terminal event + finishes/prunes, exactly like `drive`. Dependencies are injected (production
     defaults) for offline unit testing."""
     finish = _resolve_finish(finish)
-    emit_safe = _guarded_emit(emit, run.run_id)
+    emit_safe = _guarded_emit(emit, run)
 
     try:
         funnel = await load_funnel(run.engagement_id)
@@ -509,7 +559,7 @@ async def halt(
     if registry.get(run.run_id) is None:
         return run.status   # already terminal (completed/failed during cancellation) — nothing to halt
     finish = _resolve_finish(finish)
-    emit_safe = _guarded_emit(emit, run.run_id)
+    emit_safe = _guarded_emit(emit, run)
     run.status = "halted"
     await emit_safe({"type": "recon_done", "status": "halted"})
     await _finalize(run, "halted", finish=finish, registry=registry)
