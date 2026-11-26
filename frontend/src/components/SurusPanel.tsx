@@ -41,9 +41,9 @@ const ACTIVE_STAGES: { key: string; label: string }[] = [
 ];
 
 const AUTONOMY_OPTS: { key: ReconAutonomy; label: string; desc: string }[] = [
-  { key: 'approve-each', label: 'approve-each', desc: 'Pause before every probe. Maximum control.' },
-  { key: 'approve-per-phase', label: 'approve-per-phase', desc: 'Pause at each stage boundary.' },
-  { key: 'auto-within-scope', label: 'auto-within-scope', desc: 'Run straight through in scope.' },
+  { key: 'approve-each', label: 'Approve Each', desc: 'Pause before every probe. Maximum control.' },
+  { key: 'approve-per-phase', label: 'Approve Per Phase', desc: 'Pause at each stage boundary.' },
+  { key: 'auto-within-scope', label: 'Auto Within Scope', desc: 'Run straight through in scope.' },
 ];
 
 type StageState = 'pending' | 'active' | 'done' | 'paused' | 'error';
@@ -245,8 +245,8 @@ export function SurusPanel({ engagement }: Props) {
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 16px', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
-          <span>mode <b style={{ color: 'var(--text-secondary)' }}>autonomous {mode}</b></span>
-          {mode === 'active' && <span>autonomy <b style={{ color: 'var(--text-secondary)' }}>{autonomy}</b></span>}
+          <span>mode <b style={{ color: 'var(--text-secondary)' }}>Autonomous {mode === 'passive' ? 'Passive' : 'Active'}</b></span>
+          {mode === 'active' && <span>autonomy <b style={{ color: 'var(--text-secondary)' }}>{AUTONOMY_OPTS.find(o => o.key === autonomy)?.label ?? autonomy}</b></span>}
           <span>elapsed <b style={{ color: 'var(--text-secondary)' }}>{fmtElapsed}</b></span>
           {aliveFromPassive && <span>seed <b style={{ color: 'var(--text-secondary)' }}>{aliveFromPassive}</b></span>}
           {mode === 'active' && <span>SELECT cap <b style={{ color: 'var(--text-secondary)' }}>{selectTopN}</b></span>}
@@ -347,9 +347,9 @@ export function SurusPanel({ engagement }: Props) {
 
       {/* mode picker */}
       <div style={{ display: 'flex', gap: 8 }}>
-        <ModeCard active={mode === 'passive'} onClick={() => setMode('passive')} title="autonomous passive"
+        <ModeCard active={mode === 'passive'} onClick={() => setMode('passive')} title="Autonomous Passive"
           desc="crt.sh · theHarvester · SEC · ARIN · breach + owner attribution. Zero target traffic — safe to run unattended." />
-        <ModeCard active={mode === 'active'} onClick={() => setMode('active')} title="autonomous active"
+        <ModeCard active={mode === 'active'} onClick={() => setMode('active')} title="Autonomous Active"
           desc="Runs passive first (or reuses a recent passive sweep), then drives the active funnel under your autonomy dial + scope gate." />
       </div>
 
