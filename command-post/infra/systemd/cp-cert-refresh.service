@@ -8,5 +8,5 @@ Type=oneshot
 # Runs as the deploy user (must be in the docker group; .env is user-owned). Adjust
 # User= and the paths below if you deployed under a different account/dir.
 User=ubuntu
-WorkingDirectory=/home/ubuntu/command-post
-ExecStart=/home/ubuntu/command-post/scripts/cp-cert-refresh.sh
+WorkingDirectory=/home/ubuntu/Hannibal/command-post
+ExecStart=/home/ubuntu/Hannibal/command-post/scripts/cp-cert-refresh.sh
