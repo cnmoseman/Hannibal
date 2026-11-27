@@ -6,14 +6,18 @@
 
 ## Philosophy: enforced, not disclaimed
 
-Most offensive-security tools put "authorized use only" in a README and leave enforcement to the operator's conscience. Hannibal treats authorization as a runtime property of the system. Every command is checked against the active engagement's authorized scope *before* it runs, the check happens server-side so the UI cannot skip it, and there is no bypass: no `--force` flag, no environment variable, no "advanced mode" that turns it off.
+Most offensive-security tools put "authorized use only" in a README and leave enforcement to the operator's conscience. Hannibal treats authorization as a runtime property of the system. Every command is checked against the active engagement's authorized scope *before* it runs, and the check happens server-side so the UI cannot skip it. For an autonomous recon run there is no bypass: no `--force` flag, no environment variable, no setting that turns it off. The one switch that exists applies only to commands you type yourself, and it is covered [below](#the-operator-scope-switch).
 
-That design choice has a concrete payoff: because there is exactly one execution path (`src/safeguards/executor.py`), there is exactly one place where scope is checked and one audit trail where everything is recorded. An operator command and an autonomous agent step are gated identically. Nothing reaches a Kali binary another way.
+That design choice has a concrete payoff: because there is exactly one execution path (`src/safeguards/executor.py`), there is exactly one place where scope is checked and one audit trail where everything is recorded. An operator command and an autonomous recon step go through the same gate. Nothing reaches a Kali binary another way.
 
 > [!IMPORTANT]
 > The gates are enforced in code, not promised in documentation. If a target is outside the engagement's authorized CIDRs, IPs, domains, and time window, the command is rejected before any tool is touched, and the rejection is written to the audit trail.
 
 The rest of this page walks the gates in the order a command meets them, plus the supporting protections (credential encryption, sudo handling, reference-only tools) that back them up.
+
+## Passive and active
+
+The gates below govern anything that sends traffic to a target. **Passive OSINT never does**: it queries third parties such as certificate logs, search engines, and registries. With no packet going to the target there is nothing for the scope gate to check, so passive collection is not scope-gated. It is still recorded in the audit trail. **Active recon**, meaning the funnel's Resolve, Liveness, Visual, and Fingerprint stages and every per-host scan, runs under the full set of gates.
 
 ## The scope gate
 
@@ -35,37 +39,34 @@ Why it's built this way: extracting targets from the raw command (rather than tr
 
 See [Commands](07-commands.md) for what a block looks like in the UI.
 
-## The methodology gate
+## The operator scope switch
 
-Before an autonomous run may start, the engagement's methodology must be human-approved. The gate is a state machine in `src/methodology.py`:
+Settings → Execution & Security → Command Execution has one switch: **Enforce scope on operator commands** (`execution.enforce_scope`, on by default). An authenticated operator can turn it off to run a command against a target outside the engagement's scope from the Commands tab.
 
-1. **Draft.** The AI generates a phase-by-phase methodology from the engagement config (`generate_methodology`), scaffolded by the matching playbook. Status: `draft`.
-2. **Edit.** You revise the draft. Saving always resets it to a fresh `draft` and clears any prior review or approval; editing invalidates old sign-off.
-3. **AI review.** An AI reviewer checks the methodology for completeness and scope/safety (`review_methodology`) and returns strict JSON. Pass sets `ai_approved`; fail sets `changes_requested` with a concrete issue list to fix.
-4. **Human approval.** Only from `ai_approved` can you approve. Approval pins a hash of the engagement config at that moment. Status: `approved`.
-
-The approved methodology text is embedded in the final report, so the plan that was reviewed is the plan that shipped.
+- While it is off, Settings shows a warning that the command tab will run against any target, and the output stream marks each such command `[SCOPE OFF]` with the out-of-scope targets named.
+- Every command is still written to the audit trail.
+- It never applies to an autonomous recon run or any other unattended step. Those are always scope-gated.
 
 > [!WARNING]
-> Approval is bound to the engagement config it was approved against. If you later change scope or configuration, `is_approved` returns `False` (the approval goes **stale**) and the autonomous run re-locks until you re-review and re-approve. An approved methodology can never drift out of sync with the real scope.
+> With enforcement off, you alone are responsible for what the Commands tab touches. Leave it on unless you have a specific, authorized reason.
 
-The AI review fails closed: a garbled or unparseable review response is treated as *not approved*, never as a pass. The gate can only be opened by a clean approval, never by a malformed one.
+## The oath
 
-Why it's built this way: an unattended offensive run is the highest-stakes action in the app, so it requires the strongest gate: a full generate, edit, AI-review, human-approve cycle, re-run whenever the ground shifts. See [Autonomous mode](16-autonomous-mode.md) for how this gate unlocks a run.
+An autonomous recon run is the one place Hannibal acts without you approving each command, so it has its own gate. Before [Surus](09-surus.md) starts a run you type `Hannibal ad portas` for the run's target.
 
-## The phishing gate
+- The server checks the oath on the start request, in both passive and active mode. A request without it is refused.
+- An active run is also refused if its target is not inside the engagement's scope.
+- Only one run can be in flight per engagement.
 
-Phishing is active, intrusive, and outward-facing, so it carries its own gate (`src/safeguards/phishing_gate.py`) with two hard constraints:
+After that, the **autonomy dial** decides how often the run pauses: before each active stage, or only at Select. Whichever level you pick, the scope gate still checks every active step.
 
-1. **Engagement-type ceiling.** Phishing is permitted only on `pentest` or `red_team` engagements. A `vuln_assessment` is a passive engagement and may not run phishing at all.
-2. **Authorization artifacts.** A campaign requires proof of authorization on the engagement record: a statement-of-work reference (`sow_reference`), the client signatory who authorized it (`authorized_by`), and a rules-of-engagement document (`roe_document`), plus an explicit `authorized=true` flag.
+## The Stealth Governor
 
-The gate validates structure only; it never authors lure content. The operator supplies the approved pretext under the engagement.
+Scope decides *what* may be touched. The Stealth Governor decides *how hard*. Every request in the active funnel passes through one stealth profile, from `paranoid` to `aggressive`, that sets a global requests-per-minute budget, a concurrency cap, and a per-host gap. It backs off when a target answers 403 or 429 and holds the whole sweep for a `Retry-After`. See [OSINT](08-osint.md#the-stealth-governor) for the profiles.
 
-> [!IMPORTANT]
-> Authorization is re-checked at launch. `require_authorized()` demands the full set of artifacts every time a campaign runs, even if the engagement record carried no phishing block when it was created. There is no "authorized once, authorized forever."
+## Scope never widens on its own
 
-Why it's built this way: the same requirements are enforced at engagement-edit time and at campaign-launch time from one module, so the API, the scope logic, and the UI share a single source of truth about what "authorized to phish" means.
+Owner attribution and scope expansion turn up domains and network ranges that may belong to the target. Hannibal treats these as candidates. Nothing joins the engagement's scope until you add it yourself.
 
 ## Command lint and chaining containment
 
@@ -76,7 +77,7 @@ Two more checks sit close to execution.
 **Chaining containment** (`check_command_chaining`) is a hard block, and it is deliberately scoped. The target scan only sees network targets; a chained command with a purely local side-effect, or an obfuscated target hidden in a command substitution, could slip past it. So the executor rejects command separators (`;`, `&&`, `||`, newline), backgrounding `&`, and substitutions (`$(…)`, backticks, process substitution), while still allowing a single pipeline and redirects. One scoped command per step.
 
 > [!NOTE]
-> Chaining containment is **unattended-gated**. It is enforced only when the autopilot is driving with no operator reviewing each step (`unattended=True`). An operator running a command interactively reviews it themselves, so loops, pipes, and `$(…)` stay available to them. The containment exists to stop an *unsupervised* step from smuggling a second command past the target scan.
+> Chaining containment is **unattended-gated**. It is enforced only when an autonomous run is driving with no operator reviewing each step (`unattended=True`). An operator running a command interactively reviews it themselves, so loops, pipes, and `$(…)` stay available to them. The containment exists to stop an *unsupervised* step from smuggling a second command past the target scan.
 
 ## Sudo session
 
@@ -114,19 +115,19 @@ Blocked commands are recorded too, with the block reason, so the trail shows not
 The gates are not layered defenses you can peel back one at a time; they are the only path:
 
 - `check_scope` runs on every command in the one executor. There is no code path that executes a command without it.
-- The methodology gate re-locks on scope change.
-- The phishing gate re-checks at launch.
+- An autonomous recon run is scope-gated whatever the operator switch says, and it cannot start without the oath.
+- Discovered domains and ranges never join scope on their own.
 - Reference-only tools are blocked at the executor even if the binary exists.
 - Approval mode (`execution.require_approval`, [Configuration](03-configuration.md)) can add a *further* human sign-off in front of execution, but it can only make the gate stricter, never looser.
 
 ## Tips & gotchas
 
 - A scope block is not advisory. If a command is rejected, the target is genuinely outside the authorized scope; fix the scope or the target, not the gate.
-- Editing a methodology (or changing scope) invalidates approval. Expect to re-review before the next autonomous run.
-- Phishing needs the SOW reference, signatory, and RoE document on the engagement *and* a `pentest`/`red_team` type: all four, every launch.
+- The oath is per run. Each recon run asks for `Hannibal ad portas` again, for its own target.
+- Turning scope enforcement off affects only the Commands tab. Surus and the funnel stay gated.
 - The sudo password modal appearing means a command needs root; nothing runs until you enter it, and it is never logged.
 - Back up `HANNIBAL_SECRET`. Losing it means re-entering every stored API key.
-- Command chaining works when *you* run it interactively, but is blocked for unattended autopilot steps; that is intentional, not a bug.
+- Command chaining works when *you* run it interactively, but is blocked for unattended steps; that is intentional, not a bug.
 
 ---
-**Related:** [07. Commands](07-commands.md), [14. Audit log](14-audit-log.md), [16. Autonomous mode](16-autonomous-mode.md), [03. Configuration](03-configuration.md)
+**Related:** [07. Commands](07-commands.md), [09. Surus](09-surus.md), [14. Audit log](14-audit-log.md), [03. Configuration](03-configuration.md)

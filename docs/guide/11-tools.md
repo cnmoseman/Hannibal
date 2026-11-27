@@ -38,7 +38,7 @@ However a command is issued, it still passes through the [safety gates](15-autho
 
 ## Smart wordlists for content discovery
 
-When a content-discovery scan runs (`ffuf` or `feroxbuster`) as part of the active-recon funnel or a surus, Hannibal picks the wordlist for you. It matches the target's detected technologies against a set of [seclists](https://github.com/danielmiessler/SecLists) wordlists: a GitLab, WordPress, Drupal, Jenkins, Spring, or similar stack gets that stack's own list, and anything without a specific match falls back to the general `raft-medium` → `raft-small` → `common` lists (or to dirb's `common.txt` if seclists isn't installed). The chat's engagement context also carries a one-line summary of what's on the box, so when you ask the assistant to build a fuzzing command it knows which wordlists actually exist here. The selection logic lives in `src/osint/wordlists.py`.
+When a content-discovery scan runs (`ffuf` or `feroxbuster`) from a host's Scan panel in the active-recon funnel, Hannibal picks the wordlist for you. It matches the target's detected technologies against a set of [seclists](https://github.com/danielmiessler/SecLists) wordlists: a GitLab, WordPress, Drupal, Jenkins, Spring, or similar stack gets that stack's own list, and anything without a specific match falls back to the general `raft-medium` → `raft-small` → `common` lists (or to dirb's `common.txt` if seclists isn't installed). The chat's engagement context also carries a one-line summary of what's on the box, so when you ask the assistant to build a fuzzing command it knows which wordlists actually exist here. The selection logic lives in `src/osint/wordlists.py`.
 
 ## Scanner traffic that looks like a browser
 
@@ -56,7 +56,7 @@ Tools flagged `gui: true` are graphical desktop apps, Burp Suite for instance. W
 
 - **Privileged tools** trigger Hannibal's sudo password modal when run; the password is passed to `sudo -S` over stdin and never written to the audit log (see [Authorization & safety](15-authorization-and-safety.md)).
 - Each tool declares a **platform** (`linux`, `kali`, `windows`, or `cross-platform`). Windows-only tools render with a Windows marker and no Run button on this host.
-- Tools also carry an autopilot **tier**: tier 1 (passive, safe to run unattended) or tier 2 (active/exploitation, pauses for operator confirmation), used by [autonomous mode](16-autonomous-mode.md).
+- Tools also carry a **tier**: tier 1 (passive, safe to run unattended) or tier 2 (active, needs operator confirmation).
 
 ## The APIs tab: OSINT provider keys
 

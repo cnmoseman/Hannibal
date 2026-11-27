@@ -36,8 +36,8 @@ notes: Operator notes shown alongside the tool.
 | `attack_technique_ids` | no | MITRE ATT&CK technique IDs this tool maps to (e.g. `T1046`). A single string is accepted and coerced to a list. |
 | `output_parsing` | no | Notes on how to read the tool's output. |
 | `notes` | no | Free-form operator notes. |
-| `stage` | no | L3 autopilot playbook stage: `recon`, `fingerprint`, `vuln_scan`, `content_discovery`, `cms_enum`, or `exploit`. Omit if not part of the autonomous web-app playbook. |
-| `tier` | no | L3 autopilot safety tier. `1` = passive (runs unattended); `2` = active/exploitation (pauses for operator confirm). Default `2`. |
+| `stage` | no | Playbook stage label: `recon`, `fingerprint`, `vuln_scan`, `content_discovery`, `cms_enum`, or `exploit`. Optional; safe to omit. |
+| `tier` | no | Safety tier. `1` = passive (may run unattended); `2` = active (needs operator confirmation). Default `2`. |
 
 ### Invocations
 
@@ -118,8 +118,8 @@ Tools are grouped by category in the Tools panel. Categories are assigned in `sr
 
 - **Name must be unique and space-free.** The registry keys tools by `name`; a duplicate name overwrites the earlier one, and a name with spaces fails validation.
 - Editing a file re-loads it in place: you can iterate on templates without restarting the server.
-- `runnable`, `gui`, `stage`, and `tier` all have safe defaults: leave them off and you get a runnable, non-GUI, tier-2 (confirm-before-run) tool that isn't part of the autonomous playbook.
-- The full registry ships ~115 tool definitions. Yours joins them as a peer: same schema, same gates.
+- `runnable`, `gui`, `stage`, and `tier` all have safe defaults: leave them off and you get a runnable, non-GUI, tier-2 (confirm-before-run) tool.
+- The full registry ships over 100 tool definitions. Yours joins them as a peer: same schema, same gates.
 - For the deeper checklist when a tool needs matching skill metadata or a reindex, mirror how an existing tool of the same category is wired.
 
 ---

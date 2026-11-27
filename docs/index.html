@@ -3,207 +3,289 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hannibal — AI-driven offensive security assistant</title>
-<meta name="description" content="An offensive-security cockpit with authorization enforced in code: scope gating on every command, multi-agent orchestration, OSINT, and a full audit trail.">
-<meta property="og:title" content="Hannibal — AI-driven offensive security assistant">
-<meta property="og:description" content="Scope-gated recon to report. Authorization is a runtime gate, not a footnote.">
-<meta property="og:image" content="assets/banner.png">
+<title>Hannibal — Offensive Security Assistant</title>
+<meta name="description" content="Passive and active reconnaissance for authorized offensive-security work. Every probe is checked against the engagement's scope before it leaves your box.">
+<meta property="og:title" content="Hannibal — Offensive Security Assistant">
+<meta property="og:description" content="Scope-gated recon, passive and active. Every probe is checked against the engagement's authorized scope before it runs.">
+<meta name="theme-color" content="#171615">
+<meta property="og:image" content="assets/social-card.png">
 <meta property="og:type" content="website">
-<style>
-  :root{
-    --ground:#140404; --ground-2:#170505; --panel:#1f0808; --panel-2:#250b0b;
-    --red:#c0352f; --red-bright:#e35a52; --red-dim:#9b1c1c;
-    --gold:#c08a3e; --gold-bright:#e0b063;
-    --olive:#9aad4e; --ink:#ece2cd; --ink-dim:#b6a892;
-    --line:rgba(224,176,99,.18);
-    --serif:Georgia,"Times New Roman",serif;
-    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-  }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{
-    margin:0; background:
-      radial-gradient(1200px 600px at 50% -10%,rgba(155,28,28,.18),transparent 60%),
-      linear-gradient(180deg,var(--ground-2),var(--ground));
-    color:var(--ink); font-family:var(--sans); line-height:1.6;
-    -webkit-font-smoothing:antialiased;
-  }
-  a{color:var(--gold-bright);text-decoration:none}
-  a:hover{color:var(--ink)}
-  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
-  .band{border-top:1px solid var(--line)}
-
-  /* Hero */
-  header.hero{padding:56px 0 40px;text-align:center}
-  .hero img.banner{width:100%;max-width:900px;border-radius:14px;
-    border:1px solid var(--line);box-shadow:0 24px 60px rgba(0,0,0,.55)}
-  .tagline{font-family:var(--serif);font-size:clamp(20px,3.4vw,30px);
-    color:var(--ink);margin:28px 0 6px;letter-spacing:.2px}
-  .subtag{color:var(--ink-dim);font-size:16px;margin:0 auto 26px;max-width:640px}
-  .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:6px}
-  .btn{display:inline-block;padding:12px 22px;border-radius:10px;font-weight:600;
-    font-size:15px;border:1px solid transparent;transition:.15s}
-  .btn-primary{background:linear-gradient(180deg,var(--red),var(--red-dim));
-    color:#fff;border-color:var(--red-bright)}
-  .btn-primary:hover{filter:brightness(1.12);color:#fff}
-  .btn-ghost{border-color:var(--line);color:var(--gold-bright)}
-  .btn-ghost:hover{border-color:var(--gold);color:var(--ink)}
-
-  /* Section shells */
-  section{padding:52px 0}
-  h2{font-family:var(--serif);font-size:clamp(22px,3vw,28px);color:var(--gold-bright);
-    margin:0 0 6px;letter-spacing:.3px}
-  .lede{color:var(--ink-dim);margin:0 0 30px;max-width:720px}
-
-  /* Feature grid */
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
-  .card{background:linear-gradient(180deg,var(--panel-2),var(--panel));
-    border:1px solid var(--line);border-radius:12px;padding:20px 20px 18px}
-  .card h3{margin:0 0 8px;font-size:16px;color:var(--ink);display:flex;align-items:center;gap:10px}
-  .card p{margin:0;color:var(--ink-dim);font-size:14.5px}
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--red-bright);flex:0 0 auto;
-    box-shadow:0 0 10px var(--red)}
-  .dot.gold{background:var(--gold-bright);box-shadow:0 0 10px var(--gold)}
-  .dot.olive{background:var(--olive);box-shadow:0 0 10px var(--olive)}
-
-  /* Gate highlight */
-  .gate{background:linear-gradient(180deg,rgba(155,28,28,.14),rgba(31,8,8,.6));
-    border:1px solid var(--red-dim);border-radius:14px;padding:26px 28px}
-  .gate p{margin:0 0 14px;font-size:15.5px}
-  .gate ul{margin:0;padding-left:20px;color:var(--ink-dim);font-size:14.5px}
-  .gate li{margin:6px 0}
-  .gate code{background:rgba(0,0,0,.35);border:1px solid var(--line);
-    padding:1px 6px;border-radius:5px;color:var(--gold-bright);font-size:13px}
-
-  /* Screenshot */
-  .shot{width:100%;border-radius:12px;border:1px solid var(--line);
-    box-shadow:0 20px 50px rgba(0,0,0,.5)}
-
-  /* Install */
-  pre{background:#0c0303;border:1px solid var(--line);border-radius:12px;
-    padding:20px 22px;overflow-x:auto;font-size:13.5px;line-height:1.7;
-    color:var(--ink);font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-  pre .c{color:var(--ink-dim)}
-  pre .g{color:var(--olive)}
-
-  footer{padding:40px 0 60px;color:var(--ink-dim);font-size:13.5px;text-align:center}
-  footer strong{color:var(--ink)}
-  .warn{max-width:760px;margin:0 auto 18px;color:var(--ink-dim);font-size:13.5px}
-</style>
+<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:ital,wght@0,600;0,700;1,600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="assets/site.css">
 </head>
 <body>
-
-<header class="hero">
-  <div class="wrap">
-    <img class="banner" src="assets/banner.png" alt="Hannibal — offensive security assistant">
-    <p class="tagline">Scope-gated recon to report.</p>
-    <p class="subtag">A complete offensive-security cockpit in a single FastAPI + React app —
-      where authorization is enforced in code, not disclaimed in a footnote.</p>
-    <div class="cta">
-      <a class="btn btn-primary" href="https://github.com/cnmoseman/Hannibal">View on GitHub</a>
-      <a class="btn btn-ghost" href="#start">Quick start</a>
-    </div>
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <div class="wrap wide">
+    <a class="mk" href="#top" aria-label="Hannibal home">ĦΔΠΠΙΒΔŁ</a>
+    <nav aria-label="Site">
+      <a class="opt" href="#how">How it works</a>
+      <a class="opt" href="#disciplines">Recon</a>
+      <a class="opt" href="#command-post">Command Post</a>
+      <a class="opt" href="#start">Quick start</a>
+      <a href="guide.html">Docs</a>
+      <a class="opt" href="https://github.com/cnmoseman/Hannibal" rel="noopener">GitHub</a>
+      <a class="btn btn-secondary" href="#start">Install</a>
+    </nav>
   </div>
 </header>
 
-<section class="band">
+<main id="main">
+<section class="hero" id="top">
+  <svg class="elephant" viewBox="0 0 656 660" aria-hidden="true"><use href="assets/elephant.svg#el"/></svg>
   <div class="wrap">
-    <h2>Authorization-gated by design</h2>
-    <p class="lede">Most offensive-security tools disclaim "authorized use only" and leave
-      enforcement to the operator's conscience. Hannibal enforces it — every command is
-      validated against the engagement's authorized scope before it runs.</p>
-    <div class="gate">
-      <p>There is no bypass flag, no <code>--force</code>, and no environment variable that
-        disables the gate. It applies identically to operator-typed and agent-issued commands,
-        and it runs server-side where the UI cannot skip it. Three gates stand between intent
-        and execution:</p>
-      <ul>
-        <li><strong>Scope gate</strong> — rejects any command whose target falls outside the
-          authorized CIDRs, domains, and time window.</li>
-        <li><strong>Methodology gate</strong> — an autonomous run executes only a
-          human-approved plan; approval is invalidated if the engagement config changes.</li>
-        <li><strong>Phishing gate</strong> — campaigns require the engagement type plus SOW,
-          signatory, and rules-of-engagement artifacts on file, re-checked at launch.</li>
-      </ul>
+    <p class="oath">Hannibal ad portas</p>
+    <img class="crest" src="assets/crest.webp" width="560" height="589" alt="Hannibal crest: a Carthaginian general with a falcata and an Alps-scene shield under a ĦΔΠΠΙΒΔŁ banner reading Offensive Security Assistant">
+    <h1 class="wordmark" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</h1>
+    <p class="lead">Nothing runs <em>outside scope</em>.</p>
+    <p class="deck">Passive and active reconnaissance for authorized offensive-security work, in one tool. Every probe is checked against the engagement's scope before it leaves your box.</p>
+    <div class="act">
+      <a class="btn btn-primary" href="#start"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 11l5 5 5-5M5 20h14"/></svg>Install Hannibal</a>
+      <a class="btn btn-secondary" href="guide.html">Read the docs</a>
+    </div>
+    <p class="runs">Runs on your Kali box · authorized engagements only</p>
+  </div>
+</section>
+
+<section class="band" id="how" style="padding-top:34px">
+  <div class="wrap">
+    <h2 class="sec-title">Checked before it runs</h2>
+    <p class="sec-sub">The scope gate sits server-side, between every command and the tool it would launch. For an autonomous recon run it is unconditional: no flag, no <code>--force</code>, no setting turns it off.</p>
+    <div class="console">
+      <div class="cbar">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="t">engagement · cannae</span>
+        <span class="sc">scope: 192.0.2.0/24 · cannae.example.com</span>
+      </div>
+<pre><span class="d"># an in-scope sweep</span>
+<span class="p">hannibal&gt;</span> nmap -sV -Pn 192.0.2.41
+<span class="d">   scope-gate ▸ 192.0.2.41 ∈ 192.0.2.0/24</span>   <span class="v ok">✓ ALLOWED</span>
+<span class="ok">   → 22/ssh  443/https  8080/http-proxy · logged to the audit trail</span>
+
+<span class="d"># a target that drifts out of scope</span>
+<span class="p">hannibal&gt;</span> nmap -sV 203.0.113.7
+<span class="d">   scope-gate ▸ 203.0.113.7 ∉ engagement scope</span>   <span class="v no">✕ BLOCKED</span>
+<span class="no">   → refused before execution · nothing sent to the target</span></pre>
+    </div>
+
+    <div class="gates">
+      <div><h3>Scope gate</h3><p>Reads every IP and hostname out of a command and rejects it unless the target sits inside the engagement's authorized CIDRs, domains, and time window.</p></div>
+      <div><h3>Stealth governor</h3><p>One dial, from paranoid to aggressive, paces every active request across the whole sweep. A 403, a 429, or a <code>Retry-After</code> makes it back off.</p></div>
+      <div><h3>The oath</h3><p>An autonomous recon run starts only after you type <i>Hannibal ad portas</i> for its target. Domains it discovers are shown for review and never join scope on their own.</p></div>
+    </div>
+    <p class="fineprint">Passive OSINT never contacts the target, so there is nothing for the gate to check. For active work, an authenticated operator can switch scope enforcement off for their own manual command tab. Doing so raises a persistent warning banner, never applies to an autonomous run, and every command is still recorded. <a href="guide.html?p=15-authorization-and-safety">How the gates work</a></p>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
+  <div class="wrap wide">
+    <figure class="shot">
+      <img src="assets/hannibal-ui-crop.webp" width="1310" height="720" loading="lazy" alt="Hannibal's chat answering how to fingerprint a web stack: it proposes whatweb and httpx commands with ATT&amp;CK technique IDs, each with its own Run button">
+      <figcaption>Ask how to fingerprint a host and the chat proposes grounded commands. Each one passes the gate when you press Run.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<div class="wrap"><div class="rule"><i></i></div></div>
+
+<section class="band" id="disciplines">
+  <div class="wrap">
+    <h2 class="sec-title">Passive first, then active, then the report</h2>
+    <p class="sec-sub">Recon in the order an engagement needs it: learn everything you can without touching the target, then touch it carefully.</p>
+    <div class="entry">
+      <div class="num">I</div>
+      <div><h3>Passive OSINT</h3><p>Certificate transparency, theHarvester, subdomain sources, WHOIS and registry records, breach lookups, and dorks build the picture of an organization. None of it sends a packet to the target.</p><span class="tag">Subdomains · breach data · dorks</span></div>
+    </div>
+    <div class="entry">
+      <div class="num">II</div>
+      <div><h3>Active recon funnel</h3><p>A cohort moves through DNS resolution, liveness, screenshots, and fingerprinting to a selection step where you pick the hosts worth attention. Eliminated hosts drop to a review bucket. Loud scans run only from a selected host's Scan panel.</p><span class="tag">Resolve · liveness · visual · fingerprint · select</span></div>
+    </div>
+    <div class="entry">
+      <div class="num">III</div>
+      <div><h3>Recon report</h3><p>When a run finishes, one click opens its report: the runs, active recon, owner attribution, and passive OSINT, with secrets redacted by default. The audit trail has already recorded each command, target, operator, and timestamp.</p><span class="tag">Recon report · audit trail</span></div>
+    </div>
+
+    <dl class="kit">
+      <div><dt>Recon runs</dt><dd>Surus, the recon engine, drives the whole sequence as one run. An autonomy dial sets whether it pauses for approval at each active stage or runs straight through and promotes the top-scoring hosts.</dd></div>
+      <div><dt>Owner attribution</dt><dd>From an organization's name, Hannibal generates candidate domains and verifies each against RDAP and WHOIS before it counts as theirs.</dd></div>
+      <div><dt>Bring your own model</dt><dd>OpenAI, Anthropic, or any OpenAI-compatible endpoint. Point it at Ollama and nothing leaves the box.</dd></div>
+      <div><dt>Encrypted vault</dt><dd>API keys are encrypted at rest and unlocked once per session. The passphrase stays in memory and is never written to disk.</dd></div>
+      <div><dt>Hot-loading tools</dt><dd>100+ Kali tools, each a YAML file. Drop a new one into <code>tools/</code> and it loads within seconds, no restart.</dd></div>
+      <div><dt>Audit trail</dt><dd>Every executed command is recorded with its resolved target, operator, source IP, and timestamp. Nothing is edited after the fact.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<div class="wrap"><div class="rule"><i></i></div></div>
+
+<section class="band" id="command-post">
+  <div class="wrap">
+    <h2 class="sec-title">Running a team? Add a Command Post</h2>
+    <p class="sec-sub">Hannibal works alone by default. When an engagement has several operators, each one enrolls into an optional Command Post server and pushes findings up, so the lead sees one deduplicated picture of who is on what.</p>
+    <dl class="kit" style="margin-top:0">
+      <div><dt>Data only, one way</dt><dd>Operators push append-only facts up. The server runs no tools, so a compromised Command Post leaks aggregated data and can never run commands on the fleet.</dd></div>
+      <div><dt>Certificate enrollment</dt><dd>An operator joins with a one-time token. Their client generates its own key locally and gets a client certificate back. Unknown certificates are refused, and a lead can revoke one live.</dd></div>
+      <div><dt>Engagement-scoped access</dt><dd>An operator can push only to the engagements they are enrolled in. The lead assigns targets and deconflicts work from the dashboard.</dd></div>
+      <div><dt>Tamper-evident audit</dt><dd>Each operator's command log joins a hash-chained record mirrored off the box, so an edit after the fact breaks verification.</dd></div>
+    </dl>
+    <div class="act" style="margin:34px 0 0">
+      <a class="btn btn-secondary" href="guide.html?p=cp/README">Command Post guide</a>
+      <a class="btn btn-secondary" href="guide.html?p=cp/02-installation">Install the server</a>
     </div>
   </div>
 </section>
 
-<section class="band">
-  <div class="wrap">
-    <h2>What it does</h2>
-    <p class="lede">One process serves the React UI and funnels every action through the same
-      enforcement gates before any tool runs.</p>
-    <div class="grid">
-      <div class="card"><h3><span class="dot"></span>Scope gating</h3>
-        <p>Every command, agent- or operator-issued, is checked against authorized targets
-          before execution. No bypass path.</p></div>
-      <div class="card"><h3><span class="dot gold"></span>Four engagement types</h3>
-        <p>Web App, Penetration Test, Vulnerability Assessment, and Red Team — each fills a
-          methodology template from your scope and objectives.</p></div>
-      <div class="card"><h3><span class="dot olive"></span>Autonomous mode</h3>
-        <p>A graded-autonomy engine runs an engagement end-to-end behind the human-approved
-          methodology gate, tier-capped by engagement type.</p></div>
-      <div class="card"><h3><span class="dot"></span>OSINT suite</h3>
-        <p>Passive and active recon, subdomain enumeration, screenshots, cloud-asset
-          discovery, breach lookups, and DNS maps.</p></div>
-      <div class="card"><h3><span class="dot gold"></span>115 Kali tools</h3>
-        <p>A hot-loading registry defined in YAML — drop in a new file and it loads within
-          seconds, no restart. MITRE ATT&amp;CK mapped.</p></div>
-      <div class="card"><h3><span class="dot olive"></span>Immutable audit log</h3>
-        <p>Every executed command is recorded with its resolved target, operator, source IP,
-          and timestamp — a complete, reviewable trail.</p></div>
-      <div class="card"><h3><span class="dot"></span>Active-recon funnel</h3>
-        <p>A staged, stealth-governed pipeline of quiet stages: passive discovery, resolution,
-          liveness, screenshots, fingerprinting, and hand-pick select. Loud per-host scanning
-          (nmap, nuclei, and the rest) runs from the Scan panel of a selected host.</p></div>
-      <div class="card"><h3><span class="dot gold"></span>Owner attribution</h3>
-        <p>From an organization's name, generate owned-domain candidates and verify each against
-          RDAP/WHOIS, with a web-enabled AI judge issuing the primary verdict.</p></div>
-      <div class="card"><h3><span class="dot olive"></span>Surus</h3>
-        <p>Loud, sequenced web-application and vulnerability testing (webapp and vuln modes)
-          for the phase after quiet recon.</p></div>
-      <div class="card"><h3><span class="dot"></span>Two-report deliverables</h3>
-        <p>A client-facing Findings Report with an AI-Scribe editor, and an internal Technical
-          Report with a deep data dump and offline bundle.</p></div>
-    </div>
-  </div>
-</section>
-
-<section class="band">
-  <div class="wrap">
-    <h2>The cockpit</h2>
-    <p class="lede">A dark, focused workspace: engagement scope, live command streaming, and
-      the enforcement gates visible where you work.</p>
-    <img class="shot" src="assets/hannibal-ui.png" alt="Hannibal engagement workspace">
-  </div>
-</section>
+<div class="wrap"><div class="rule"><i></i></div></div>
 
 <section class="band" id="start">
   <div class="wrap">
-    <h2>Quick start</h2>
-    <p class="lede">Target a fresh Kali Linux box. The only prerequisite is git —
-      <code style="color:var(--gold-bright)">setup.sh</code> installs the runtime and tools,
-      builds the app, and seeds your config.</p>
-    <pre><span class="c"># clone, then one command installs runtime + tools and builds the app</span>
-git clone git@github.com:cnmoseman/Hannibal.git
-cd Hannibal
-./scripts/setup.sh
+    <h2 class="sec-title">From a fresh Kali box to your first recon run</h2>
+    <p class="sec-sub">One script installs the runtime and tools, builds the app, and seeds your config. The only thing you need beforehand is git.</p>
+    <ul class="reqs" aria-label="Requirements">
+      <li><b>OS</b> Kali Linux 2024.x+ (bare metal or VM)</li>
+      <li><b>Need</b> git</li>
+      <li><b>Installed for you</b> uv · Python 3.11+ · Node.js 18+</li>
+      <li><b>Optional</b> Ollama for offline LLM</li>
+    </ul>
 
-<span class="c"># edit config.yaml (LLM provider) and .env (keys), then run:</span>
-uv run hannibal          <span class="c"># → http://localhost:8000</span></pre>
+    <div class="step">
+      <div class="num">01</div>
+      <div>
+        <h3>Clone the repository</h3>
+        <div class="codeblock"><button class="copy" type="button">Copy</button><pre>git clone https://github.com/cnmoseman/Hannibal.git
+cd Hannibal</pre></div>
+      </div>
+    </div>
+    <div class="step">
+      <div class="num">02</div>
+      <div>
+        <h3>Run the installer</h3>
+        <p>Run it as your normal user, not with <code>sudo</code>. It asks for sudo only for the system packages, so your config and virtualenv stay owned by you. Tool installs are best effort: a tool that fails to install disables that one feature and nothing else.</p>
+        <div class="codeblock"><button class="copy" type="button">Copy</button><pre>./scripts/setup.sh</pre></div>
+        <p>At the end it creates <code>config.yaml</code> and <code>.env</code> and sets <code>HANNIBAL_SECRET</code>, from a passphrase you choose or a generated one. Back up <code>.env</code> now: that secret cannot be recovered. <a href="guide.html?p=02-installation#what-setup-does">Everything setup.sh installs</a></p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="num">03</div>
+      <div>
+        <h3>Choose your model</h3>
+        <p>Set the provider in <code>config.yaml</code> at the project root and put the matching API key in <code>.env</code>. A local model needs no key. You can change both later from the Settings tab.</p>
+        <div data-tabs>
+          <div class="tabs" role="tablist" aria-label="LLM provider">
+            <button type="button" role="tab" data-tab="ollama" aria-controls="cfg-ollama" aria-selected="true">Ollama (offline)</button>
+            <button type="button" role="tab" data-tab="anthropic" aria-controls="cfg-anthropic" aria-selected="false" tabindex="-1">Anthropic</button>
+            <button type="button" role="tab" data-tab="openai" aria-controls="cfg-openai" aria-selected="false" tabindex="-1">OpenAI</button>
+          </div>
+          <div class="codeblock"><button class="copy" type="button">Copy</button>
+<pre id="cfg-ollama" role="tabpanel" data-panel="ollama" data-keep="1"><span class="d"># config.yaml — nothing leaves the host</span>
+llm:
+  provider: openai_compatible
+  model: qwen2.5-coder:7b
+  base_url: http://localhost:11434/v1
+  api_key_env: OLLAMA_API_KEY      <span class="d"># can be unset</span></pre>
+<pre id="cfg-anthropic" role="tabpanel" data-panel="anthropic" data-keep="1" hidden><span class="d"># config.yaml — then set ANTHROPIC_API_KEY in .env</span>
+llm:
+  provider: anthropic
+  model: claude-sonnet-4-6
+  api_key_env: ANTHROPIC_API_KEY</pre>
+<pre id="cfg-openai" role="tabpanel" data-panel="openai" data-keep="1" hidden><span class="d"># config.yaml — then set OPENAI_API_KEY in .env</span>
+llm:
+  provider: openai
+  model: gpt-4o
+  api_key_env: OPENAI_API_KEY</pre>
+          </div>
+        </div>
+        <p>Bedrock, Claude Code, and other OpenAI-compatible endpoints are covered in <a href="guide.html?p=18-llm-providers">LLM providers</a>.</p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="num">04</div>
+      <div>
+        <h3>Run it</h3>
+        <p>Start from the project root. The server binds to localhost only and opens your browser already signed in.</p>
+        <div class="codeblock"><button class="copy" type="button">Copy</button><pre>./run.sh          <span class="d"># or: uv run hannibal</span>
+<span class="d"># → http://localhost:8000</span></pre></div>
+        <p>On first load you create the vault passphrase, then land in Cannae, a demo engagement with fictional targets, so there is something safe to click through. Next: <a href="guide.html?p=04-core-concepts">core concepts</a>, then <a href="guide.html?p=05-engagements">your first engagement</a>.</p>
+      </div>
+    </div>
+
+    <ul class="cautions">
+      <li><b>Always run from the project root</b>Config, database, and data paths are relative to the working directory. <code>run.sh</code> handles this for you.</li>
+      <li><b>Back up your secret</b>The vault passphrase and <code>HANNIBAL_SECRET</code> cannot be recovered. Lose them and you re-enter every stored API key.</li>
+      <li><b>The server does not need root</b>Tools that do, like <code>masscan</code> and SYN scans, prompt for your sudo password in the UI. It is never logged.</li>
+      <li><b>Rebuild after you pull</b>The app serves the built frontend. Run <code>npm run build</code> in <code>frontend/</code> after updating.</li>
+    </ul>
   </div>
 </section>
 
-<footer class="band">
+<section class="band" id="docs" style="padding-top:20px">
+  <div class="wrap wide">
+    <h2 class="sec-title">The full guide, one page per tab</h2>
+    <p class="sec-sub">From first install to adding your own tool. Stuck on something? Start with <a href="guide.html?p=21-troubleshooting">Troubleshooting</a>. The team server has its own <a href="guide.html?p=cp/README">Command Post guide</a>.</p>
+    <div class="docidx">
+      <div><h3>Getting started</h3><ul>
+        <li><a href="guide.html?p=01-overview">Overview</a></li>
+        <li><a href="guide.html?p=02-installation">Installation</a></li>
+        <li><a href="guide.html?p=03-configuration">Configuration</a></li>
+        <li><a href="guide.html?p=04-core-concepts">Core concepts</a></li>
+      </ul></div>
+      <div><h3>Working in Hannibal</h3><ul class="two">
+        <li><a href="guide.html?p=05-engagements">Engagements</a></li>
+        <li><a href="guide.html?p=06-hannibal-chat">Hannibal Chat</a></li>
+        <li><a href="guide.html?p=07-commands">Commands</a></li>
+        <li><a href="guide.html?p=08-osint">OSINT &amp; recon funnel</a></li>
+        <li><a href="guide.html?p=09-surus">Surus recon engine</a></li>
+        <li><a href="guide.html?p=10-parser">Parser</a></li>
+        <li><a href="guide.html?p=11-tools">Tools</a></li>
+        <li><a href="guide.html?p=12-report">Report</a></li>
+        <li><a href="guide.html?p=13-settings">Settings</a></li>
+      </ul></div>
+      <div><h3>Safety</h3><ul>
+        <li><a href="guide.html?p=15-authorization-and-safety">Authorization &amp; safety</a></li>
+        <li><a href="guide.html?p=14-audit-log">Audit log</a></li>
+      </ul></div>
+      <div><h3>Reference</h3><ul>
+        <li><a href="guide.html?p=17-keyboard-and-palette">Keyboard &amp; palette</a></li>
+        <li><a href="guide.html?p=18-llm-providers">LLM providers</a></li>
+        <li><a href="guide.html?p=19-adding-a-tool">Adding a tool</a></li>
+        <li><a href="guide.html?p=20-architecture">Architecture</a></li>
+        <li><a href="guide.html?p=21-troubleshooting">Troubleshooting</a></li>
+      </ul></div>
+    </div>
+  </div>
+</section>
+
+<section class="band closing">
   <div class="wrap">
-    <p class="warn"><strong>For authorized engagements only.</strong> Use Hannibal exclusively
-      where you have explicit written permission to test. Unauthorized access to computer
-      systems is a criminal offense in most jurisdictions.</p>
-    <p>Licensed under <strong>Apache 2.0</strong> ·
-      <a href="https://github.com/cnmoseman/Hannibal">github.com/cnmoseman/Hannibal</a></p>
+    <h2>Run your next recon through the gate</h2>
+    <p>One tool on your own Kali box, scope-gated from the first lookup to the recon report.</p>
+    <div class="act" style="margin-bottom:0">
+      <a class="btn btn-primary" href="#start">Install Hannibal</a>
+      <a class="btn btn-secondary" href="https://github.com/cnmoseman/Hannibal" rel="noopener">View on GitHub</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap wide">
+    <svg class="foot-el" viewBox="0 0 656 660" aria-hidden="true"><use href="assets/elephant.svg#el"/></svg>
+    <span class="mk" style="font-size:16px" role="img" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</span>
+    <nav aria-label="Footer">
+      <a href="#how">How it works</a>
+      <a href="#start">Quick start</a>
+      <a href="guide.html">Docs</a>
+      <a href="https://github.com/cnmoseman/Hannibal" rel="noopener">GitHub</a>
+    </nav>
+    <span class="fine">Apache 2.0 · Offensive Security Assistant</span>
+  </div>
+  <div class="wrap wide legal">
+    <p>For authorized security testing only. By using Hannibal you confirm you have explicit written authorization for every target you test and will comply with all applicable laws. Unauthorized access to computer systems is a criminal offense in most jurisdictions.</p>
   </div>
 </footer>
-
+<script src="assets/site.js"></script>
 </body>
 </html>

@@ -29,8 +29,6 @@ The palette is assembled from the live app state, so the exact list reflects you
 | **Switch to dark / light / beige mode** | Changes the appearance mode. Only the modes you are *not* currently in appear. |
 | **Reset panel widths** | Restores the left and right panels to their default widths and expands the left rail. |
 
-If the hidden **Autopilot** tab is enabled (see [Autonomous mode](16-autonomous-mode.md)), a "Go to Autopilot" action appears too.
-
 ## Global keyboard shortcuts
 
 These fire anywhere in the app. Tab switches and the palette work even while a field is focused; the search and audit-close shortcuts are suppressed while you are typing so they don't fight your input.
@@ -81,4 +79,4 @@ The active tab, active engagement, panel widths, and left-collapse state are all
 > _Screenshot pending: the command palette open with a filtered action list._
 
 ---
-**Related:** [01. Overview](01-overview.md), [13. Settings](13-settings.md), [16. Autonomous mode](16-autonomous-mode.md)
+**Related:** [01. Overview](01-overview.md), [13. Settings](13-settings.md)

@@ -19,7 +19,7 @@ Everything else (the `uv` Python runtime, Node.js 18+, and the CLI tools the app
 Clone the repo and run the installer as your **normal user**, not with `sudo`:
 
 ```bash
-git clone git@github.com:<user>/Hannibal.git
+git clone https://github.com/cnmoseman/Hannibal.git
 cd Hannibal
 
 # Installs runtime + tools, builds the app, seeds config, sets HANNIBAL_SECRET.
@@ -58,7 +58,7 @@ uv run hannibal          # or ./run.sh
 # to http://localhost:8000
 ```
 
-By default the server binds to `127.0.0.1:8000` (localhost only). Open that URL in a browser and you'll land on the workspace with the seeded sample engagement already present.
+By default the server binds to `127.0.0.1:8000` (localhost only). Open that URL in a browser and you'll land on the workspace with **Cannae**, a seeded demo engagement with fictional targets, already present.
 
 > _Screenshot pending: the app on first load at localhost:8000 with the sample engagement._
 

@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / LLM providers
 
-**What it is.** Hannibal's AI features (chat, advice, autonomous planning, report writing) run on whatever large-language-model backend you configure. You pick one provider, most easily from the **Settings tab** (a GUI over the same `llm` configuration), and the app builds the right client for it at startup. This page covers every supported provider, how to configure it, and how to keep engagement data offline.
+**What it is.** Hannibal's AI features (chat, advice, command generation, report writing) run on whatever large-language-model backend you configure. You pick one provider, most easily from the **Settings tab** (a GUI over the same `llm` configuration), and the app builds the right client for it at startup. This page covers every supported provider, how to configure it, and how to keep engagement data offline.
 
 ## Choosing a provider
 
@@ -151,7 +151,7 @@ Requirements:
 `base_url`, `api_key_env`, `temperature`, and `max_tokens` are ignored for this provider (the CLI does not expose them).
 
 > [!IMPORTANT]
-> Usage shares your Claude Code rate limits (the rolling 5-hour and weekly windows). Heavy autonomous runs can exhaust the same budget your interactive Claude Code sessions use.
+> Usage shares your Claude Code rate limits (the rolling 5-hour and weekly windows). Heavy use can exhaust the same budget your interactive Claude Code sessions use.
 
 ### The dual-use safeguard gotcha
 

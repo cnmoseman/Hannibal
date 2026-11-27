@@ -8,7 +8,7 @@
 
 Each entry captures:
 
-- **Event type**: `executed`, `blocked`, and (for the autopilot/approval flow) `proposed`, `approved`, `rejected`.
+- **Event type**: `executed`, `blocked`, and (for the approval flow) `proposed`, `approved`, `rejected`.
 - **Command**: the exact command line.
 - **Target**: the resolved target it touched, where known.
 - **Agent**: who ran it: the operator, or a named agent (`surus`, `osint-passive`, `active-funnel`, …). This carries the provenance.
@@ -37,7 +37,7 @@ Not every command reaches the log by the same path, and it's worth knowing the d
 2. **OSINT recon subprocesses.** Passive/active recon and the [Active funnel](08-osint.md) spawn their CLI tools (theHarvester, subfinder, nuclei, and the rest) directly, outside the executor. A dedicated wrapper routes those through the audit trail too, recording the exact argv at spawn time; but because the argv is logged when the process *starts*, these entries carry **no output or exit code** (those fields stay empty). Their provenance is in the agent name.
 3. **Keyed-API calls.** OSINT enrichment that reaches an external service over HTTP rather than a subprocess (Shodan, Censys, AbuseIPDB, Dehashed) is also audited by that same wrapper. It records the service and endpoint URL **only, never the credential**, which travels in headers/params the logger doesn't touch.
 
-A [Surus](09-surus.md) run wraps its whole pass in an audit context, so its tool commands land here attributed to the `surus` agent.
+A [Surus](09-surus.md) recon run drives the same passive and funnel code, so its steps land here through the same wrapper, attributed to the agent that ran them.
 
 > [!NOTE]
 > An `executed` entry with output and an exit code came through the executor. An `executed` entry with a command but no output/exit code is an OSINT subprocess or API call logged at spawn; that's expected, not a gap.

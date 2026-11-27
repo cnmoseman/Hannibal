@@ -51,7 +51,16 @@ The **Command Execution** section governs **scope enforcement** for operator-typ
 Turn **Enforce scope on operator commands** off and the command tab will run against **any** target, including hosts outside the authorized scope. A persistent warning banner stays visible while enforcement is off, and **every command is still written to the [audit log](14-audit-log.md)** either way. The setting is server-side (`execution.enforce_scope` in `config.yaml`), so it persists across restarts and is shared by everyone using this instance.
 
 > [!IMPORTANT]
-> This switch only relaxes *operator-typed* commands. The autonomous engine and any agent-issued command are **always** scope-gated and are not affected by it — turning enforcement off never widens what an agent may touch. You alone are responsible for staying within authorization.
+> This switch only relaxes *operator-typed* commands. An autonomous recon run and any agent-issued command are **always** scope-gated and are not affected by it — turning enforcement off never widens what an agent may touch. You alone are responsible for staying within authorization.
+
+## Recon autonomy
+
+The **Recon Autonomy** section, in the same Execution & Security group, sets the defaults a [Surus](09-surus.md) recon run starts with.
+
+- **Default autonomy level**: *Approve each* (pause before every active probe), *Approve per phase* (pause at each funnel stage, the default), or *Auto within scope* (run the funnel within the stealth budget).
+- **SELECT auto-promotion cap**: how many hosts, ranked by score, an *Auto within scope* run promotes at the Select stage without asking. The default is 10. The field is only enabled under *Auto within scope*.
+
+Both are stored in `config.yaml` under `recon` (see [Configuration](03-configuration.md#recon)). You can still override them for a single run on the Surus tab.
 
 ## Tips & gotchas
 

@@ -2,6 +2,9 @@
 
 > [Documentation](README.md) / Autonomous mode
 
+> [!NOTE]
+> This page describes the older Autopilot tab, a web-application assessment engine that is hidden by default and is not part of Hannibal's recon scope. For autonomous **recon**, see [Surus](09-surus.md).
+
 **What it is.** Hannibal can run a web-application security assessment on its own: point it at an in-scope target and it advances through a staged playbook, running each step itself, pausing for you at the dangerous ones, and distilling findings into a dedicated report. It is hidden behind a flag by default; this page documents it in full.
 
 ## Two autonomy levels

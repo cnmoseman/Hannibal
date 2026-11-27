@@ -8,10 +8,10 @@ Everything Hannibal does, one page per tab and subsystem. New here? Read **[Over
 
 | Page | What it covers |
 |---|---|
-| [01. Overview](01-overview.md) | What Hannibal is, the mental model, the workspace layout. |
+| [01. Overview](01-overview.md) | What Hannibal is: passive and active recon, the mental model, the workspace layout. |
 | [02. Installation](02-installation.md) | From a fresh Kali box to a running app. |
 | [03. Configuration](03-configuration.md) | Every knob in `config.yaml`, `.env`, and `HANNIBAL_SECRET`. |
-| [04. Core concepts](04-core-concepts.md) | Engagement, scope, phase, target, finding, audit trail. |
+| [04. Core concepts](04-core-concepts.md) | Engagement, scope, passive vs active, recon run, finding, audit trail. |
 
 ## Working in Hannibal (the tabs)
 
@@ -20,11 +20,11 @@ Everything Hannibal does, one page per tab and subsystem. New here? Read **[Over
 | [05. Engagements](05-engagements.md) | Create, scope, and manage engagements. |
 | [06. Hannibal Chat](06-hannibal-chat.md) | The AI chat: natural language to grounded commands. |
 | [07. Commands](07-commands.md) | Run a specific command through the safety gates. |
-| [08. OSINT](08-osint.md) | All reconnaissance: the five OSINT sub-tabs and the recon funnel. |
-| [09. Surus](09-surus.md) | Loud, sequenced web-app / vulnerability testing. |
-| [10. Parser](10-parser.md) | Ingest identity/graph dumps into ranked targets and attack paths. |
+| [08. OSINT](08-osint.md) | Passive OSINT (five sub-tabs) and the active recon funnel. |
+| [09. Surus](09-surus.md) | The recon engine: passive and active recon as one supervised run. |
+| [10. Parser](10-parser.md) | Ingest scan and directory dumps into structured results. |
 | [11. Tools](11-tools.md) | The Kali tool registry and how to run tools. |
-| [12. Report](12-report.md) | Assemble the deliverable. |
+| [12. Report](12-report.md) | Triage findings; the Recon, Findings, and Technical reports. |
 | [13. Settings](13-settings.md) | Appearance and LLM/API configuration. |
 | [14. Audit log](14-audit-log.md) | The immutable activity trail. |
 
@@ -32,13 +32,7 @@ Everything Hannibal does, one page per tab and subsystem. New here? Read **[Over
 
 | Page | What it covers |
 |---|---|
-| [15. Authorization & safety](15-authorization-and-safety.md) | The whole enforcement model: scope, methodology, phishing gates, and more. |
-
-## Autonomous operation
-
-| Page | What it covers |
-|---|---|
-| [16. Autonomous mode](16-autonomous-mode.md) | The graded-autonomy / autopilot engine (hidden by default). |
+| [15. Authorization & safety](15-authorization-and-safety.md) | The whole enforcement model: the scope gate, the oath, the Stealth Governor, and more. |
 
 ## Reference
 
@@ -52,4 +46,4 @@ Everything Hannibal does, one page per tab and subsystem. New here? Read **[Over
 
 ---
 
-_Screenshots referenced by these pages live in [`assets/`](assets/) and are captured against the live app; some may be added in a later pass._
+_Running a team? The Command Post, Hannibal's optional team server, has [its own guide](../../command-post/docs/guide/README.md)._

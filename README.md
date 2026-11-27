@@ -2,28 +2,30 @@
 
 <img src=".github/assets/crest-color.png" alt="ĦΔΠΠΙΒΔŁ" width="420">
 
-Command the campaign: scope-gated recon to report.
+Scope-gated reconnaissance, passive and active.
 
 ![License](https://img.shields.io/badge/license-Apache_2.0-c0352f?style=for-the-badge&labelColor=170505&logo=apache&logoColor=e0b063)
 ![Python](https://img.shields.io/badge/python-3.11+-c08a3e?style=for-the-badge&labelColor=170505&logo=python&logoColor=e0b063)
 ![Kali](https://img.shields.io/badge/Kali_Linux-ready-9b1c1c?style=for-the-badge&labelColor=170505&logo=kalilinux&logoColor=e0b063)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE_ATT%26CK-mapped-c0352f?style=for-the-badge&labelColor=170505)
-![Tools](https://img.shields.io/badge/Kali_tools-115-c08a3e?style=for-the-badge&labelColor=170505)
+![Tools](https://img.shields.io/badge/Kali_tools-100+-c08a3e?style=for-the-badge&labelColor=170505)
 <!-- CI badge: re-enable once the repo is PUBLIC — shields.io reads it anonymously and 404s ("repo or workflow not found") on a private repo. Markup is correct as-is:
 [![CI](https://img.shields.io/github/actions/workflow/status/cnmoseman/Hannibal/tests.yml?style=for-the-badge&labelColor=170505&logo=githubactions&logoColor=e0b063&label=CI)](https://github.com/cnmoseman/Hannibal/actions/workflows/tests.yml)
 -->
 
-<img src="docs/assets/hannibal-ui.png" alt="Hannibal — Autonomous Engagement workspace" width="860">
+<img src="docs/assets/hannibal-ui.png" alt="Hannibal workspace: engagement scope on the left, the chat proposing scope-checked recon commands" width="860">
 
 </div>
 
-A complete offensive-security cockpit, packaged as a single **FastAPI** app with a
-**React** UI: scope enforcement on every command, multi-agent orchestration, an
-autonomous engagement mode, OSINT collection, identity attack-path analysis, encrypted
-credential storage, real-time command streaming, and a full audit trail.
+Hannibal is a reconnaissance tool for authorized offensive-security work, packaged as a
+single **FastAPI** app with a **React** UI. It covers both halves of recon: passive OSINT
+that never touches the target, and a staged active funnel that touches it carefully.
+Scope enforcement, a stealth governor, encrypted credential storage, real-time command
+streaming, and a full audit trail are built in.
 
-**Who it's for:** penetration testers and red teams who need to move fast from scope to
-report without ever losing the paper trail that keeps an engagement authorized.
+**Who it's for:** penetration testers and red teams who need a thorough, defensible
+picture of a target before anything louder happens, without losing the paper trail that
+keeps an engagement authorized.
 
 **Solo or team.** Hannibal runs standalone by default, and scales to a team through an
 optional **Command Post** server that aggregates every operator's findings over mutual-TLS.
@@ -32,11 +34,11 @@ See [Team mode](#team-mode-the-command-post).
 ### Why Hannibal
 
 - **Authorization is enforced, not promised.** The scope gate runs server-side before
-  every command, and the autonomous engine has no flag to bypass it.
+  every command that names a target, and an autonomous recon run has no flag to bypass it.
+- **Passive first, then active.** Learn everything you can without contacting the target,
+  then walk the survivors through a quiet, paced funnel and pick the hosts worth attention.
 - **Every action is on the record.** An immutable audit trail captures command, target,
   operator, source IP, and time, so the whole engagement stays reviewable.
-- **One cockpit, recon to report.** OSINT, attribution, a staged active-recon funnel,
-  graded autonomy, and two-audience reporting in one FastAPI + React app.
 
 ### Contents
 
@@ -61,29 +63,30 @@ leave enforcement to the operator's conscience. Hannibal **enforces** it in code
 Authorization is a runtime gate, not a footnote.
 
 > [!IMPORTANT]
-> Every command is validated against the engagement's authorized scope **before**
-> it runs, server-side where the UI can't skip it. For **agent-issued** commands —
-> the autonomous engine — the gate is unconditional: there is no flag, no `--force`,
+> Every command that names a network target is validated against the engagement's
+> authorized scope **before** it runs, server-side where the UI can't skip it. For an
+> **autonomous recon run** the gate is unconditional: there is no flag, no `--force`,
 > and no setting that disables it. For **operator-typed** commands, an authenticated
 > operator can turn scope enforcement off in Settings (Command Execution) when they
-> need to run against out-of-scope targets; doing so surfaces a persistent warning
-> banner, and every command is still recorded in the audit trail either way.
+> need to run against out-of-scope targets; doing so surfaces a warning, and every
+> command is still recorded in the audit trail either way.
 
-Three gates stand between intent and execution:
+Three controls stand between intent and a packet leaving your box:
 
 - **Scope gate** (`src/safeguards/scope_gate.py`): `check_scope()` extracts every
   IP and hostname from a command and rejects it unless the target falls inside the
-  engagement's authorized CIDRs, domains, and time window. Unconditional for the
-  autonomous engine; an operator may disable it for their own command tab in Settings
-  (with a warning banner, and never for agent-issued commands).
-- **Methodology approval gate** (`src/methodology.py`): before an autonomous
-  engagement run, the AI drafts a methodology, you edit it, the AI reviews it, and
-  **a human approves** it. Only the approved plan drives execution, and approval is
-  invalidated automatically if the engagement config changes underneath it.
-- **Phishing authorization gate** (`src/safeguards/phishing_gate.py`): phishing
-  campaigns are permitted only on `pentest` / `red_team` engagements, and only once
-  the SOW, signatory, and rules-of-engagement artifacts are on file. Hannibal
-  re-enforces it at the campaign-launch boundary, not just at setup.
+  engagement's authorized CIDRs, domains, and time window.
+- **Stealth Governor** (`src/osint/active_funnel/governor.py`): one profile, from
+  `paranoid` to `aggressive`, sets a global request budget, a concurrency cap, and a
+  per-host gap for the whole active funnel, and backs off on a 403, a 429, or a
+  `Retry-After`.
+- **The oath**: an autonomous recon run starts only after the operator types
+  `Hannibal ad portas` for its target. The server refuses a run without it, and refuses
+  an active run whose target is outside scope.
+
+Passive OSINT never contacts the target, so there is nothing for the scope gate to check
+there; it is still recorded. Domains and ranges that recon discovers are shown for review
+and never join an engagement's scope on their own.
 
 Everything that runs lands in an immutable **audit trail**: command, resolved
 target, operator, source IP, and timestamp.
@@ -98,53 +101,50 @@ panel output is escaped so a target-derived value can't inject script, and outbo
 integrations verify TLS and keep secrets out of request URLs. The test suite covers each of
 these.
 
-<!-- TODO(Phase II): add docs/assets/auth-gate.png — screenshot of a scope-gate
-     rejection and the methodology approval step — then embed it above this line. -->
-
 ---
 
 ## Features
 
-Grouped by what they do. **Safety & control** is expanded; open the rest as needed.
+Grouped by what they do. **Recon** is expanded; open the rest as needed.
 
 <details open>
-<summary><b>Safety &amp; control</b></summary>
+<summary><b>Recon</b></summary>
 
-- **Scope gating**: every command is validated against the engagement's authorized targets before execution. Unconditional for agent-issued (autonomous) commands; an operator can disable it for their own command tab in Settings (with a persistent warning banner), and it stays server-side and fully audited regardless.
-- **Immutable audit log**: every executed command is recorded with its resolved target, operator, source IP, and timestamp, giving a complete, reviewable trail of everything that ran during an engagement.
-- **Encrypted credentials + per-session vault**: API keys (LLM and OSINT) are stored Fernet-encrypted at rest and unlocked once per session from a full-screen Unlock screen. The operator passphrase stays in memory and is never written to disk. The vault is fail-closed: with no passphrase in effect, it refuses to encrypt or decrypt rather than fall back to plaintext. A `HANNIBAL_SECRET` environment variable is the headless/CI fallback.
-- **Sudo password popup**: privileged tools (`sudo masscan …`) prompt for the sudo password in the UI; it's fed to `sudo -S` over stdin, cached briefly in memory, never logged.
-- **Reference-only tools**: Windows-native tools (e.g. mimikatz) are discussable by the assistant but never runnable on the Linux host.
+- **Passive OSINT**: theHarvester, subfinder, certificate transparency, dnstwist, Google dorks, breach lookups, and DNS maps, across five sub-tabs (Recon, Attrib, Screens, Dorks, Breach). None of it contacts the target.
+- **Owner attribution** (Attrib tab): from a target organization's name, Hannibal generates owned-domain candidates and verifies each against RDAP/WHOIS records, with a web-enabled AI judge issuing the primary keep/drop verdict.
+- **Active-recon funnel** (Active tab): a staged pipeline that carries a cohort through seed → DNS resolution → liveness → screenshots → fingerprinting → selection. Selection is the funnel's terminal stage: a judgment gate where you hand-pick the targets that get loud attention. No cohort stage contacts a target loudly on its own, and eliminated hosts drop to a review bucket rather than vanishing.
+- **Per-host Scan panel**: expand any host to run loud, AI-tailored scan commands against just that host (each one is scope-checked and lint-flagged before it appears). Results persist per host and fold findings and the detected stack back onto the host row.
+- **Surus, the recon engine** (Surus tab): runs passive OSINT and the funnel as one supervised run. Choose a passive-only or active run, set an autonomy dial (approve each stage, or run straight through and auto-promote the top-scoring hosts), and authorize it with the oath.
+- **Recon Report**: the runs, active recon, owner attribution, and passive OSINT for an engagement in one report, with secrets redacted by default.
 
 </details>
 
 <details>
-<summary><b>Recon &amp; OSINT</b></summary>
+<summary><b>Safety &amp; control</b></summary>
 
-- **OSINT suite**: passive and active recon (theHarvester, subfinder, dnstwist, nuclei, gowitness screenshots, s3scanner + cloud-enum cloud-asset discovery), Google dorks, breach lookups, DNS maps.
-- **Owner attribution & verification** (ATTRIB tab): from a target organization's name, Hannibal generates owned-domain candidates and verifies each against RDAP/WHOIS records, with a web-enabled AI judge issuing the primary keep/drop verdict.
-- **Active-recon funnel** (Active tab): a staged pipeline that carries a cohort through passive discovery → DNS resolution → liveness → screenshots → fingerprinting → selection. Selection is the funnel's terminal stage: a judgment gate where you hand-pick the targets that get loud attention. No cohort stage ever contacts a target loudly on its own. Eliminated hosts drop to a review bucket rather than vanishing.
-- **Per-host Scan panel**: expand any host to run loud, AI-tailored scan commands against just that host (each one is scope-checked and lint-flagged before it appears). Results persist per host, the tools that ran fold onto the row as tags, and a hybrid enrichment pass (deterministic parsers with an AI fallback) lifts findings and the detected server/stack onto the host row. In-Select stat tiles summarize the cohort and jump to a host when clicked. Scans send a browser User-Agent (wpscan/curl/wget/sqlmap), nmap runs with `-n`, and WPScan uses a configured API token when one is set.
-- **Surus**: loud, sequenced web-application and vulnerability testing (webapp and vuln modes) for the phase after quiet recon.
+- **Scope gating**: every command is validated against the engagement's authorized targets before execution. Unconditional for an autonomous recon run; an operator can disable it for their own command tab in Settings (with a warning), and it stays server-side and fully audited regardless.
+- **Stealth Governor**: five profiles pace every request in the active funnel and adapt when a target pushes back.
+- **Immutable audit log**: every executed command is recorded with its resolved target, operator, source IP, and timestamp, giving a complete, reviewable trail of everything that ran during an engagement.
+- **Encrypted credentials + per-session vault**: API keys (LLM and OSINT) are stored Fernet-encrypted at rest and unlocked once per session from a full-screen Unlock screen. The operator passphrase stays in memory and is never written to disk. The vault is fail-closed: with no passphrase in effect, it refuses to encrypt or decrypt rather than fall back to plaintext. A `HANNIBAL_SECRET` environment variable is the headless/CI fallback.
+- **Sudo password popup**: privileged tools (`sudo masscan …`) prompt for the sudo password in the UI; it's fed to `sudo -S` over stdin, cached briefly in memory, never logged.
+- **Reference-only tools**: Windows-native tools are discussable by the assistant but never runnable on the Linux host.
 
 </details>
 
 <details>
 <summary><b>Analysis &amp; reporting</b></summary>
 
-- **Two-report deliverables**: a client-facing **Findings Report** (narrative, section-picker, AI-Scribe inline editor) and an internal **Technical Report** (deep data dump plus an offline bundle).
-- **Four engagement types**: Web App Test, Penetration Test, Vulnerability Assessment, and Red Team. Each type selects a methodology template that Hannibal fills from the engagement's scope, objectives, and bounds to build the engagement-specific plan it follows.
-- **Attack-path parsing**: ingest identity and directory-graph dumps → ranked targets, attack-path graph, posture analysis, and ATT&CK mapping.
+- **Findings triage and reports**: promote the findings that matter, then build a client-facing **Findings Report** (section picker, AI-Scribe inline editor) or an internal **Technical Report** (full data dump plus an offline bundle).
+- **Parser**: ingest Nmap, Nessus, Nuclei, and directory dumps (BloodHound, AzureHound, ROADrecon) into structured results.
 
 </details>
 
 <details>
-<summary><b>Autonomy &amp; platform</b></summary>
+<summary><b>Platform</b></summary>
 
-- **Autonomous mode**: a graded-autonomy engine can run an engagement end-to-end (recon → exploitation → reporting) behind a human-approved methodology gate, with the autonomy tier capped by engagement type.
-- **Multi-agent LangGraph**: an orchestrator routes to Recon, Exploitation, Scripting, and Reporting specialists.
-- **MITRE ATT&CK**: bundled Enterprise taxonomy; agents cite technique IDs.
-- **Hot-loading tool registry**: 115 Kali tools defined in `tools/*.yaml`; drop in a new YAML and it loads within seconds, without a restart.
+- **AI chat**: ask in natural language and get scope-aware commands you can run, in Command, Advise, or Research mode.
+- **MITRE ATT&CK**: bundled Enterprise taxonomy; the assistant cites technique IDs.
+- **Hot-loading tool registry**: 100+ Kali tools defined in `tools/*.yaml`; drop in a new YAML and it loads within seconds, without a restart.
 - **Pluggable LLM**: OpenAI, Anthropic, or any OpenAI-compatible endpoint (Ollama, vLLM) for fully offline ops.
 
 </details>
@@ -153,23 +153,22 @@ Grouped by what they do. **Safety & control** is expanded; open the rest as need
 
 ## Architecture
 
-A single FastAPI process serves the React UI, and every operator/agent action funnels
-through the same enforcement gates before any tool runs. Nothing reaches a Kali
-binary without passing the scope gate and landing in the audit trail.
+A single FastAPI process serves the React UI, and every operator and recon-run action
+funnels through the same executor before any tool runs. Nothing reaches a Kali binary
+without passing the scope gate and landing in the audit trail.
 
 <div align="center">
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/enforcement-flow-dark.png">
-  <img src="docs/assets/enforcement-flow-light.png" alt="Enforcement flow: operator and agent commands pass through the scope and methodology gates before reaching Kali binary execution and the immutable audit trail" width="820">
+  <img src="docs/assets/enforcement-flow-light.png" alt="Enforcement flow: operator and recon-run commands pass the scope gate before reaching Kali binary execution and the immutable audit trail" width="820">
 </picture>
 
 </div>
 
-Both command sources — the **operator** and the autonomous **agent** — converge on the same
-enforcement zone. The **scope gate** validates every command; the **methodology gate**
-additionally holds autonomous runs behind a human-approved plan. Execution and the immutable
-audit trail are the only way out.
+Both command sources, the **operator** and an autonomous **recon run**, converge on the
+same enforcement zone. The **scope gate** validates every command. Execution and the
+immutable audit trail are the only way out.
 
 See [Project layout](#project-layout) below for the corresponding source tree.
 
@@ -206,7 +205,7 @@ in [`command-post/`](command-post/), with its own
 > Ollama optional (for offline LLM).
 
 ```bash
-git clone git@github.com:<user>/Hannibal.git
+git clone https://github.com/cnmoseman/Hannibal.git
 cd Hannibal
 
 # One command: installs runtime + tools, builds the app, seeds config, sets
@@ -321,10 +320,11 @@ notes: Operator notes.
 │   ├── safeguards/   # scope_gate, audit_trail, executor, secrets, sudo_session, command_lint
 │   ├── tools/        # schema + hot-loading registry
 │   ├── osint/        # passive/active recon, breach, screenshots, api_services
+│   ├── recon/        # recon engine: planner, autonomy dial, run manager
 │   ├── parsers/      # bloodhound / azurehound / roadrecon (+ posture)
 │   ├── agents/       # LangGraph state, prompts, graph
 │   └── api/          # routes/ + websocket
-├── tools/            # 115 tool definitions (hot-loaded)
+├── tools/            # 100+ tool definitions (hot-loaded)
 ├── skills/           # 290+ bundled technique skills (Apache-2.0 — see NOTICE)
 ├── data/             # attack_enterprise.json, wordlists (runtime data gitignored)
 ├── frontend/         # React + Vite UI (built into frontend/dist)
@@ -342,7 +342,7 @@ A full user guide, one page per tab and subsystem, lives in
 [Installation](docs/guide/02-installation.md) and
 [Configuration](docs/guide/03-configuration.md). The
 [Authorization & safety model](docs/guide/15-authorization-and-safety.md) explains how
-scope, methodology, and audit enforcement work in code. Running a team? The
+scope and audit enforcement work in code. Running a team? The
 **[Command Post](command-post/docs/guide/README.md)** has its own user guide and AWS
 deployment runbook.
 

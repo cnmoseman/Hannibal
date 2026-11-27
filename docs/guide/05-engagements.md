@@ -11,7 +11,7 @@
 3. Give it a **name** (required) and, optionally, a one-line **description**.
 4. Fill in the **engagement brief / objectives**: this seeds the AI context (see [Engagement brief](#the-engagement-brief)).
 5. Add your **authorized targets**: IP addresses, domains, and CIDR ranges (see [Scope](#scope)).
-6. Optionally set an **auto-engagement config**, a **phishing campaign** (pentest/red-team only), a **starting phase**, and a **tool selection**.
+6. Optionally set an **auto-engagement config**, a **starting phase**, and a **tool selection**.
 7. Click **Create**. Hannibal then generates a per-engagement memory file with the AI ("Building context…"); this loads into every chat session for the engagement.
 
 > [!IMPORTANT]
@@ -28,7 +28,10 @@ Four engagement types tune the defaults and the brief prompt. Each carries its o
 | **Vulnerability Assessment** | Vuln Assess (blue) | Non-exploitative risk scoring, compliance-oriented. |
 | **Red Team** | Red Team (red) | Adversary emulation, full kill-chain, stealth ops. |
 
-The type is stored on the engagement's scope and drives the auto-config fields (web-app scans versus pentest playbooks) and which brief placeholder text you see. Phishing campaigns are only offered for Penetration Test and Red Team.
+The type is stored on the engagement's scope and drives the auto-config fields and which brief placeholder text you see. For recon work it is a label; it does not change what the funnel or Surus will do.
+
+> [!NOTE]
+> The form also carries a **Phishing Campaign** section, offered for Penetration Test and Red Team. It is left over from Hannibal's wider scope and is not part of recon. It stays locked until authorization details are entered.
 
 ## Scope
 
@@ -45,9 +48,9 @@ When an engagement is selected, its card expands to show the scope inline (group
 
 ## Phases
 
-An engagement has a **current phase** that you set at creation and change any time from the edit modal. The five phases are:
+An engagement has a **current phase** that you set at creation and change any time from the edit modal. The phases are:
 
-`recon`, `exploitation`, `post-exploitation`, `lateral-movement`, `report`
+**OSINT**, **Scanning**, **Exploiting**, **Report**
 
 The phase shows as a badge on the card and gives the AI situational context for what stage of the operation you are in.
 
@@ -59,7 +62,7 @@ Write it like a rules-of-engagement summary: objectives, methodology (black/gray
 
 ## Auto-engagement config
 
-Below the targets, the **auto-engagement config** fields (shared with the Hannibal chat tab) capture reusable operational details (credentials, wordlists, a login URL, an AD domain, ports, and similar) appropriate to the type. These feed guided and autonomous runs so you do not re-type them each time. See [Autonomous mode](16-autonomous-mode.md).
+Below the targets, the **auto-engagement config** fields (shared with the Hannibal chat tab) capture reusable operational details (credentials, wordlists, a login URL, an AD domain, ports, and similar) appropriate to the type. These are stored with the engagement so you do not re-type them each time.
 
 ## Managing engagements
 
@@ -99,7 +102,7 @@ Each engagement gets its own data directory at `data/engagements/<id>/`, holding
 
 ## Tips & gotchas
 
-- **Findings are triaged in the Report tab, not here.** Scanners (OSINT, Surus) feed the engagement's findings; from the [Report](12-report.md) tab you triage them, add manual findings, and promote which ones enter the Findings and Technical reports.
+- **Findings are triaged in the Report tab, not here.** OSINT, the Active funnel, and recon runs feed the engagement's findings; from the [Report](12-report.md) tab you triage them, add manual findings, and promote which ones enter the Findings and Technical reports.
 - The **brief drives the AI**: a thin brief yields generic suggestions. Spend a minute on it.
 - Newly created engagements auto-select in the workspace and immediately generate their AI memory; wait for "Context ready" before briefing the chat for best results.
 - If context generation fails, Hannibal falls back to defaults and says so; you can still work, just with less tailored suggestions.

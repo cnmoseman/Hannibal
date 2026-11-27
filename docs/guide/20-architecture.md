@@ -10,39 +10,36 @@ Hannibal runs as **one FastAPI process** (`src/main.py`) that serves both the JS
 
 That design is deliberate, and it is the reason the safety model holds. Because every operator and agent action funnels through the same process and the same executor, there is exactly one place where scope is checked and one audit trail where everything is recorded. A distributed design would multiply those choke points; a single process keeps them singular.
 
-At startup (`lifespan` in `src/main.py`) the process initializes the database, configures the audit log, hot-loads the tool registry and skills index, verifies it is running on Linux, seeds a sample engagement if the database is empty, and warms the egress-IP cache.
+At startup (`lifespan` in `src/main.py`) the process initializes the database, configures the audit log, hot-loads the tool registry and skills index, verifies it is running on Linux, seeds a demo engagement if the database is empty, and warms the egress-IP cache.
 
 ## Request flow through the gates
 
-Every path to a Kali binary passes the enforcement gates first. This is the same diagram as the project README, rendered here for reference; it renders natively on GitHub.
+Every command that reaches a target passes the scope gate first.
 
 ```mermaid
 flowchart LR
     subgraph actors["Who acts"]
         direction TB
-        OP["Operator<br/>Command pane"]
-        AG["Agents<br/>LangGraph orchestrator:<br/>Recon, Exploit, Scripting, Reporting"]
+        OP["Operator<br/>Commands tab, Scan panel"]
+        RE["Surus recon run<br/>active funnel stages"]
     end
 
-    subgraph gates["Enforcement gates"]
-        direction TB
-        MG{"Methodology gate<br/>human-approved plan"}
-        PG{"Phishing gate<br/>RoE + engagement type"}
-        SG{"Scope gate<br/>authorized targets only"}
-    end
+    OATH{"Oath<br/>Hannibal ad portas"}
+    SG{"Scope gate<br/>authorized targets only"}
 
     OP --> SG
-    AG -->|autonomous run| MG --> SG
-    OP -->|phishing campaign| PG --> SG
+    RE --> OATH --> SG
 
     SG -->|pass| EX["Executor<br/>sudo prompt, command lint"]
     SG -->|blocked| X["Rejected"]
-    EX --> T["115 Kali tools, OSINT, parsers"]
+    EX --> T["Kali tools"]
     EX --> AUD[("Audit trail")]
     SG --> AUD
 ```
 
-Both operator commands and agent steps converge on the scope gate; a pass reaches the executor, a block is recorded and rejected. The executor writes every result (and every block) to the audit trail. See [Authorization & safety](15-authorization-and-safety.md) for what each gate checks.
+Passive OSINT is not on this diagram's gated path: it never contacts the target, so it is recorded in the audit trail but has nothing for the scope gate to check.
+
+Both operator commands and recon-run steps converge on the scope gate; a pass reaches the executor, a block is recorded and rejected. The executor writes every result (and every block) to the audit trail. See [Authorization & safety](15-authorization-and-safety.md) for what each gate checks.
 
 ## Data model and where data lives
 
@@ -76,19 +73,18 @@ The application mounts 21 routers (`src/main.py`), one per subsystem:
 | `skills` | The bundled technique skills index. |
 | `settings` | Appearance and LLM/API configuration. |
 | `templates` | Reusable engagement and report templates. |
-| `auto` | The L2 guided-loop / advise plumbing. |
+| `auto` | The guided-loop / advise plumbing behind the chat. |
 | `parser` | BloodHound / AzureHound / RoadRecon ingestion. |
-| `autopilot_report` | The dedicated Autonomous Pentest Report. |
-| `phishing` | The phishing authorization gate and campaigns. |
+| `autopilot_report`, `phishing` | Legacy surfaces from Hannibal's wider scope; not part of recon. |
 | `intel` | Engagement-intelligence retrieval (RAG). |
 | `active_funnel` | The staged stealth active-recon funnel. |
 | `attribution` | Name → owned-domain attribution (the ATTRIB tab). |
-| `surus` | The loud, sequenced web-app/vuln pentest surface. |
+| `recon` | The recon engine: run start, the recon report, and settings. |
 | `findings` | The unified findings store and triage. |
 | `doctor` | Environment diagnostics and self-checks (the Doctor panel). |
 | `team_server` | Operator-side Command Post integration: enrollment, push, and connection management. |
 
-Two WebSocket endpoints sit alongside the routers: `/ws/chat` (the Hannibal chat) and `/ws/autopilot` (driving and streaming an L3 autonomous run).
+WebSocket endpoints sit alongside the routers: `/ws/chat` (the Hannibal chat) and `/ws/recon` (driving and streaming a Surus recon run).
 
 ## The execution provider seam
 
@@ -114,7 +110,7 @@ The test suite runs with:
 uv run pytest -q
 ```
 
-The safety-critical logic is deliberately built to be testable: the scope gate, the methodology state machine, and the autopilot loop controller are pure and dependency-injected, so they are unit-tested with stubbed LLMs, executors, and clocks. The autopilot loop in particular proves, every iteration, that an out-of-scope step is blocked and that stop conditions fire, without touching a live target.
+The safety-critical logic is deliberately built to be testable: the scope gate, the recon planner, and the run loop controller are pure and dependency-injected, so they are unit-tested with stubbed LLMs, executors, and clocks. The autopilot loop in particular proves, every iteration, that an out-of-scope step is blocked and that stop conditions fire, without touching a live target.
 
 ## Project layout
 
@@ -125,14 +121,15 @@ The safety-critical logic is deliberately built to be testable: the scope gate, 
 ├── src/
 │   ├── main.py, config.py, database.py
 │   ├── safeguards/   # scope_gate, audit_trail, executor, secrets, sudo_session, command_lint
-│   ├── autopilot/    # L3 loop controller, classifier, findings, gate, runner
+│   ├── recon/        # recon engine: planner, autonomy dial, run manager
+│   ├── autopilot/    # legacy step-loop engine (hidden Autopilot tab)
 │   ├── execution/    # provider seam (LocalKaliProvider)
 │   ├── tools/        # schema + hot-loading registry
 │   ├── osint/        # passive/active recon, breach, screenshots, api_services
 │   ├── parsers/      # bloodhound / azurehound / roadrecon (+ posture)
 │   ├── agents/       # LangGraph state, prompts, graph
 │   └── api/          # routes/ + websocket
-├── tools/            # 115 tool definitions (hot-loaded)
+├── tools/            # 100+ tool definitions (hot-loaded)
 ├── skills/           # 200+ bundled technique skills
 ├── data/             # attack data, wordlists, per-engagement state (runtime gitignored)
 ├── frontend/         # React + Vite UI (built into frontend/dist)

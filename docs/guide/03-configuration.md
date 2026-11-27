@@ -19,7 +19,7 @@ Hannibal splits configuration by sensitivity, so you can share or version-contro
 
 ## The LLM block
 
-Selects the model that powers chat, command generation, and the autonomous engine.
+Selects the model that powers chat, command generation, and report writing.
 
 > [!TIP]
 > You don't have to hand-edit this block. The **Settings tab** has a full LLM configuration form (provider, model, API key, base URL, TLS-verification toggle, and a **Test connection** button), and saving it writes these same fields back to `config.yaml`. The GUI is the easy, everyday way to switch models; editing the file directly is for headless or first-run setup. See [Settings](13-settings.md).
@@ -61,6 +61,21 @@ execution:
 - **`require_approval`** defaults to `false`, so a command runs the moment you click Run. Set it `true` to make every command queue for manual approval first. Either way, the scope gate always enforces server-side; approval mode is an *extra* checkpoint, not a replacement for it. See [Commands](07-commands.md).
 - **`timeout_seconds`** caps runtime so a hung tool can't block forever.
 - **`workspace_dir`** is where generated scripts are written; Hannibal creates a per-engagement subdirectory automatically.
+
+## Recon
+
+Defaults for a [Surus](09-surus.md) recon run. The section is optional; leave it out and the defaults below apply. The Settings tab writes the same keys.
+
+```yaml
+recon:
+  autonomy: approve-per-phase     # approve-each | approve-per-phase | auto-within-scope
+  select_top_n: 10                # hosts auto-promoted at Select under auto-within-scope (1-500)
+```
+
+- **`autonomy`** sets how often an active run pauses for you. Passive OSINT never pauses, because it never contacts the target.
+- **`select_top_n`** only matters under `auto-within-scope`: it is the number of top-scoring hosts promoted at the Select stage without asking.
+
+The stealth profile is not set here. It is chosen per funnel, from the **Stealth** dropdown on the Active tab.
 
 ## Database, audit, tools, and attack data
 
@@ -136,7 +151,6 @@ laptop). Set them in `.env` (or your shell) before starting the server.
 - Keep secrets out of `config.yaml`. It references keys by env-var name only; the values belong in `.env`.
 - Both `config.yaml` and `.env` are gitignored; never commit them.
 - The server logs are quieted for `httpx` at WARNING specifically so API keys passed as URL query parameters don't leak into logs. Keep that in mind if you raise the log level while debugging.
-- Changing an engagement's config can invalidate a previously approved methodology (see [Authorization & safety](15-authorization-and-safety.md)); that's by design, not a bug.
 
 ---
 **Related:** [18. LLM providers](18-llm-providers.md), [15. Authorization & safety](15-authorization-and-safety.md), [13. Settings](13-settings.md)

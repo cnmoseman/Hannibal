@@ -2,16 +2,29 @@
 
 > [Documentation](README.md) / Report
 
-**What it is.** The Report tab is where you assemble the deliverable. It produces two reports from the engagement's recorded activity and findings:
+**What it is.** The Report tab is where recon becomes something you can hand over. It has two sub-tabs. **Findings** is triage: where you collect and promote the findings that are allowed into the reports. **Reports** holds the reports themselves:
 
-- the **Findings Report**, a polished, client-facing document you pick sections for and then refine with the AI Scribe, and
-- the **Technical Report**, the full internal dump you download as HTML or as a self-contained offline bundle.
-
-Above both sits **findings triage**, where you collect and promote the findings that are allowed into the reports. Below them is a **scan history** list for opening or deleting each individual OSINT scan's report.
+- the **Recon Report**, what your [Surus](09-surus.md) recon runs found,
+- the **Findings Report**, a polished, client-facing document you pick sections for and then refine with the AI Scribe,
+- the **Technical Report**, the full internal dump you download as HTML or as a self-contained offline bundle, and
+- **Scan History**, for opening or deleting each individual OSINT scan's report.
 
 ## Findings triage
 
 The triage panel at the top of the tab is the gate for what reaches a report. Promote a finding and it's included; leave it unpromoted and it stays out. Both reports draw from the same promoted set, so triage once and both deliverables reflect it.
+
+## The Recon Report
+
+The Recon Report is the write-up of the engagement's recon runs. Its card is disabled until at least one [Surus](09-surus.md) run exists; after a run finishes, **Open Recon Report** on the Surus tab opens the same report.
+
+It has four sections, and any section with no data is left out:
+
+- **Recon Runs**: each run, its mode, and how it ended.
+- **Active Recon**: what the funnel found.
+- **Owner Attribution**: the domains and ranges attributed to the organization.
+- **Passive OSINT**: what passive collection turned up.
+
+Secrets are redacted by default; the card has a toggle to include them. The report opens as themed HTML in a new tab, so use the browser's **Save as PDF** for a PDF.
 
 ## The Findings Report
 
@@ -22,7 +35,7 @@ This is the client-facing deliverable: a paginated document with a title page, t
 1. Open the **Report** tab with an engagement selected.
 2. Tick the **sections** to include. Every section is on by default, which produces the full report; untick the ones you don't want. Use **Select all / Clear all** to flip everything. The full set is: Executive Summary, Findings, Active Reconnaissance, Scope, Tools and Methodology, Observed Credential Exposure, Manually-Logged Dork Findings, Observed Network Identity, Attack Surface (Hosts and Services), Vulnerability Signals (Nuclei), People and Contacts, Lookalike / Typosquat Domains, Publicly-Archived Sensitive Paths, Observed Emails, and Additional Findings.
 3. Set a **report title** (defaults to the engagement name).
-4. Choose a **Classification** (PUBLIC through TOP SECRET). It's stamped on the title page and every page footer.
+4. Choose a **Classification** (Public, Internal, Confidential, or Highly Confidential). It's stamped on the title page and every page footer.
 5. Set **Prepared for** (the client or recipient).
 6. Click **Generate Findings Report**. It opens in a new browser tab, themed to match the app; use the browser's **Save as PDF** to produce a PDF.
 
@@ -59,11 +72,14 @@ The Technical Report is the complete internal deliverable: every section with fu
 - **Download Technical Report** opens the full HTML report in a new tab, themed to the live app colors.
 - **Download Offline Bundle (.zip)** packages the report's HTML together with its screenshots into a self-contained archive. Unzip it and open `index.html` and the full report renders offline with no server, so you can hand it to anyone.
 
-Where the content comes from: the report aggregates the engagement's OSINT runs, promoted findings, screenshots, and the methodology named for the engagement type, plus any manually-logged findings.
+Where the content comes from: the report aggregates the engagement's OSINT runs, promoted findings, and screenshots, plus any manually-logged findings.
 
 ## Scan history
 
 The **Scan History** card lists each OSINT scan recorded for the engagement, showing its target, mode, status, and start time. **Open** renders that individual scan's report; the **✕** deletes the scan and its report. It's empty until you've run a scan.
+
+> [!NOTE]
+> The Reports sub-tab also shows a **Surus Report** card. It belongs to an earlier, louder Surus scan and stays disabled unless the engagement has data from it. For a recon run, use the Recon Report.
 
 ## Delivery formats at a glance
 
@@ -73,10 +89,10 @@ The **Scan History** card lists each OSINT scan recorded for the engagement, sho
 
 ## Tips & gotchas
 
-- **The two reports are different documents.** The Findings Report is the section-picked, Scribe-editable client deliverable; the Technical Report is the full internal dump plus offline bundle. The AI Scribe edits only the Findings Report.
+- **The Findings and Technical reports are different documents.** The Findings Report is the section-picked, Scribe-editable client deliverable; the Technical Report is the full internal dump plus offline bundle. The AI Scribe edits only the Findings Report.
 - **Reports reflect promoted findings and recorded activity**, so triage what you want included and run your commands *through* Hannibal; anything executed outside it won't be recorded.
 - **CVEs and findings are deduped** (verified findings win over raw hits, merged by URL).
 - **Time formatting follows your Settings**: the 12/24-hour and timezone choice in [Settings](13-settings.md) applies to report timestamps.
 
 ---
-**Related:** [08. OSINT](08-osint.md), [10. Parser](10-parser.md), [14. Audit log](14-audit-log.md), [09. Surus](09-surus.md)
+**Related:** [08. OSINT](08-osint.md), [09. Surus](09-surus.md), [10. Parser](10-parser.md), [14. Audit log](14-audit-log.md)

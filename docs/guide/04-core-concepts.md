@@ -2,7 +2,7 @@
 
 > [Documentation](README.md) / Core concepts
 
-**What it is.** The vocabulary the rest of this guide assumes: engagement, scope, engagement type, phase, target, finding, audit trail, and the methodology gate. Read this once and every other page reads faster.
+**What it is.** The vocabulary the rest of this guide assumes: engagement, scope, passive and active recon, engagement type, phase, target, finding, recon run, and audit trail. Read this once and every other page reads faster.
 
 ## Engagement
 
@@ -23,32 +23,31 @@ Scope is stored as a `scope_json` structure on the engagement with these fields:
 - **`current_phase`**: the engagement's current phase (see below).
 - **`engagement_type`**: the engagement type (see below).
 
-The scope gate extracts *every* IP and hostname from a proposed command and rejects the command unless each target falls inside these authorized CIDRs, IPs, domains, and time window. There is no override. See [Authorization & safety](15-authorization-and-safety.md).
+The scope gate extracts *every* IP and hostname from a proposed command and rejects the command unless each target falls inside these authorized CIDRs, IPs, domains, and time window. See [Authorization & safety](15-authorization-and-safety.md).
+
+## Passive and active recon
+
+This is the distinction the rest of Hannibal is organized around.
+
+- **Passive recon** never contacts the target. It queries third parties: certificate transparency, search engines, registry and WHOIS records, breach data. Because nothing is sent to the target, the scope gate has nothing to check, and the only cost is external API budget.
+- **Active recon** sends packets to the target. That covers the funnel's Resolve, Liveness, Visual, and Fingerprint stages and any per-host scan. Each active step runs under the scope gate, and the funnel is paced by the Stealth Governor.
+
+See [OSINT](08-osint.md) for both halves.
 
 ## Engagement types
 
-Every engagement has one of four **types**, chosen when you create it. The type selects the methodology template Hannibal fills from your scope and objectives, and it caps how far autonomous mode may go (its "tier ceiling").
+Every engagement carries one of four **types**, chosen when you create it. For recon work the type is a label: it sets the badge on the card and tunes the wording of the engagement brief prompt.
 
-| Type | Code | Focus |
-|---|---|---|
-| Web App Test | `web_app` | Web application security testing (OWASP WSTG). |
-| Penetration Test | `pentest` | Systematic, time-boxed exploitation with full coverage. |
-| Vulnerability Assessment | `vuln_assessment` | Non-exploitative: risk scoring, compliance-oriented. |
-| Red Team | `red_team` | Adversary emulation, full kill-chain, stealth ops. |
-
-The type also gates certain features. Phishing campaigns, for instance, are permitted only on `pentest` and `red_team` engagements (see [Authorization & safety](15-authorization-and-safety.md)), and in autonomous mode a `vuln_assessment` is capped at non-intrusive tooling while `pentest` / `red_team` may reach confirm-gated active exploitation (see [Autonomous mode](16-autonomous-mode.md)).
+| Type | Code |
+|---|---|
+| Web App Test | `web_app` |
+| Penetration Test | `pentest` |
+| Vulnerability Assessment | `vuln_assessment` |
+| Red Team | `red_team` |
 
 ## Phases
 
-An engagement moves through **phases**. The current phase is set when you create or edit the engagement and shown as a badge on its card:
-
-1. **Recon**: reconnaissance and enumeration.
-2. **Exploitation**: active exploitation.
-3. **Post-Exploitation**: actions on a compromised host.
-4. **Lateral Movement**: pivoting deeper into the environment.
-5. **Report**: writing up the deliverable.
-
-The phase is a marker of where you are in the engagement; it informs the assistant's advice and the methodology.
+An engagement has a **current phase**, set when you create or edit it and shown as a badge on its card: **OSINT**, **Scanning**, **Exploiting**, or **Report**. The phase is a marker of where you are; it gives the assistant context for its advice. It does not unlock or restrict anything.
 
 ## Targets
 
@@ -66,11 +65,11 @@ The **audit trail** is the durable, append-only record of every proposed and exe
 
 The audit trail is more than a paper record: it's the grounding source the assistant reads when giving tactical advice, and the evidence base findings and reports cite. See [Audit log](14-audit-log.md).
 
-## Methodology gate
+## Recon runs and the oath
 
-Before an **autonomous** engagement run, Hannibal will not simply act on a prompt. It runs a **methodology gate**: the AI drafts a methodology, you edit it, the AI reviews it, and a human approves the plan. Only the approved methodology drives execution, and if the engagement's configuration changes underneath an approved plan, the approval is automatically invalidated and must be re-done.
+A **recon run** is one supervised pass of [Surus](09-surus.md), the recon engine. It runs the passive stages and, in active mode, the funnel, pausing where the **autonomy dial** tells it to.
 
-This is the deliberate seam that keeps autonomy accountable: a human signs off on *what* will happen before anything runs. The full mechanism, including the pre-run authorization step, is on the [Authorization & safety](15-authorization-and-safety.md) and [Autonomous mode](16-autonomous-mode.md) pages.
+Before any run starts you type the **oath**, `Hannibal ad portas`, for its target. The server refuses a run without it. An active run is also refused if its target is outside the engagement's scope.
 
 ## Glossary quick-reference
 
@@ -78,25 +77,29 @@ A one-line index of the terms above and a few you'll meet later:
 
 - **Engagement**: a single authorized testing effort; root of scope, findings, runs, audit log, and reports.
 - **Scope**: the targets/rules an engagement is authorized to test; the authority for in- vs. out-of-scope.
-- **Engagement type**: `web_app` | `pentest` | `vuln_assessment` | `red_team`; drives methodology and the autonomy tier ceiling.
-- **Phase**: recon, exploitation, post-exploitation, lateral-movement, report.
+- **Passive recon**: collection that never contacts the target; not scope-gated because nothing is sent.
+- **Active recon**: the funnel and per-host scans; sends packets, so it is scope-gated and paced.
+- **Engagement type**: `web_app` | `pentest` | `vuln_assessment` | `red_team`; a label that tunes the brief and defaults.
+- **Phase**: OSINT, Scanning, Exploiting, Report; a marker on the engagement card.
 - **Finding**: a structured result (severity, target, evidence citation) distilled from tool output.
 - **Run**: one execution of a command/tool, recorded to the audit log with its output.
 - **Dork**: a crafted search-engine query used for passive recon (see [OSINT](08-osint.md)).
 - **Breach**: credential/exposure data correlated to an engagement's people and domains.
-- **Scope gate**: the per-command check that blocks anything outside scope; authoritative and non-overridable.
+- **Scope gate**: the per-command check that blocks anything outside scope; unconditional for autonomous runs.
 - **Command lint**: the post-generation linter that validates and annotates proposed commands before they can run.
 - **ExecutionProvider**: the abstraction that actually runs commands (local Kali today, resolved via `get_execution_provider()`).
 - **Audit log**: the durable record of proposed/executed commands and output; grounds the advisor and findings.
 - **Advise mode**: a chat mode that gives tactical next-step advice grounded in live audit-log output.
-- **Autonomy levels**: L2 = guided (you approve each next step); L3 = autonomous (the engine runs steps until a stop condition).
-- **Methodology gate**: the AI-draft, human-edit, AI-review, human-approve checkpoint before an autonomous run.
+- **Recon run**: one supervised pass of Surus, the recon engine, in passive or active mode.
+- **Autonomy dial**: how often an active recon run pauses for you: approve each, approve per phase, or auto within scope.
+- **The oath**: typing `Hannibal ad portas` to authorize a recon run on its target.
+- **Stealth Governor**: the profile that paces every request in the active funnel.
 
 ## Tips & gotchas
 
 - Scope is field-wise. When a host is pivoted into scope, only the matching bucket (`cidrs` / `ips` / `domains`) is updated; the rest of the scope is preserved.
 - The `time_window` is enforced. If an engagement has an authorized testing window, commands outside it are rejected just like out-of-scope targets.
-- Engagement type is not just a label. It changes what's allowed (phishing eligibility, autonomy ceiling), so pick it to match your authorization.
+- Passive does not mean unrecorded. Passive runs are not scope-gated, but they are still written to the audit trail.
 
 ---
 **Related:** [05. Engagements](05-engagements.md), [15. Authorization & safety](15-authorization-and-safety.md), [08. OSINT](08-osint.md)

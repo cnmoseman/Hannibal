@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200" role="img" aria-label="Enforcement flow: operator and agent commands pass through the scope and methodology gates before reaching Kali binary execution and the immutable audit trail">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200" role="img" aria-label="Enforcement flow: operator and agent commands pass through the scope gate and the recon-run oath before reaching Kali binary execution and the immutable audit trail">
   <defs>
     <marker id="a" viewBox="0 0 10 7" refX="9" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#ddd6cb"/></marker>
     <marker id="g" viewBox="0 0 10 7" refX="9" refY="3.5" markerWidth="8" markerHeight="6" orient="auto"><polygon points="0 0, 10 3.5, 0 7" fill="#d4a04a"/></marker>
@@ -6,16 +6,16 @@
   <rect x="8" y="42" width="128" height="40" rx="4" fill="none" stroke="#ddd6cb" stroke-width="1.4"/>
   <text x="72" y="67" text-anchor="middle" fill="#ddd6cb" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="12" font-weight="600">OPERATOR</text>
   <rect x="8" y="118" width="128" height="40" rx="4" fill="none" stroke="#ddd6cb" stroke-width="1.4"/>
-  <text x="72" y="143" text-anchor="middle" fill="#ddd6cb" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="12" font-weight="600">AGENT</text>
+  <text x="72" y="143" text-anchor="middle" fill="#ddd6cb" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="12" font-weight="600">RECON RUN</text>
   <line x1="136" y1="62" x2="206" y2="62" stroke="#ddd6cb" stroke-width="1.4" marker-end="url(#a)"/>
   <line x1="136" y1="138" x2="206" y2="138" stroke="#ddd6cb" stroke-width="1.4" marker-end="url(#a)"/>
   <rect x="218" y="14" width="296" height="172" rx="6" fill="rgba(212,160,74,0.09)" stroke="rgba(212,160,74,0.32)" stroke-width="1.4"/>
   <text x="366" y="40" text-anchor="middle" fill="#d4a04a" font-family="'DejaVu Sans', -apple-system, sans-serif" font-size="9.5" font-weight="700" letter-spacing="2.2">ENFORCEMENT</text>
   <line x1="236" y1="52" x2="496" y2="52" stroke="rgba(212,160,74,0.32)" stroke-width="0.6"/>
   <text x="366" y="88" text-anchor="middle" fill="#ddd6cb" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="12.5" font-weight="600">Scope Gate</text>
-  <text x="366" y="104" text-anchor="middle" fill="#9a9186" font-family="'DejaVu Sans', -apple-system, sans-serif" font-size="9.5">every command &#183; always on</text>
-  <text x="366" y="138" text-anchor="middle" fill="#ddd6cb" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="12.5" font-weight="600">Methodology Gate</text>
-  <text x="366" y="154" text-anchor="middle" fill="#9a9186" font-family="'DejaVu Sans', -apple-system, sans-serif" font-size="9.5">autonomous runs &#183; human-approved</text>
+  <text x="366" y="104" text-anchor="middle" fill="#9a9186" font-family="'DejaVu Sans', -apple-system, sans-serif" font-size="9.5">every command &#183; server-side</text>
+  <text x="366" y="138" text-anchor="middle" fill="#ddd6cb" font-family="'DejaVu Sans Mono', ui-monospace, monospace" font-size="12.5" font-weight="600">The Oath</text>
+  <text x="366" y="154" text-anchor="middle" fill="#9a9186" font-family="'DejaVu Sans', -apple-system, sans-serif" font-size="9.5">recon runs &#183; Hannibal ad portas</text>
   <line x1="514" y1="100" x2="608" y2="100" stroke="#d4a04a" stroke-width="1.4" marker-end="url(#g)"/>
   <rect x="620" y="46" width="160" height="108" rx="4" fill="none" stroke="#ddd6cb" stroke-width="1.4"/>
   <line x1="620" y1="100" x2="780" y2="100" stroke="#ddd6cb" stroke-width="0.7" opacity="0.3"/>

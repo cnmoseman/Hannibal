@@ -30,7 +30,7 @@ The gate can be turned off for the Commands tab from **Settings** (`execution.en
 
 > ⚠ Scope enforcement is OFF — commands run against ANY target, in or out of scope. You are responsible for staying within authorization. All commands are still audited.
 
-This is a deliberate operator escape hatch, not a bypass of the audit trail: every run is still recorded. It applies only to the interactive Commands tab. The autonomous engine (autopilot) is **always** scope-gated regardless of this setting.
+This is a deliberate operator escape hatch, not a bypass of the audit trail: every run is still recorded. It applies only to the interactive Commands tab. An autonomous recon run is **always** scope-gated regardless of this setting.
 
 ## Sudo password popup
 

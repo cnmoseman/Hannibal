@@ -18,6 +18,9 @@ The [**Active** funnel](#active-the-recon-funnel) and the [**Report**](#report) 
 
 Set the **target** (a domain, IP, or phone number) at the top of Recon; it flows to the other sub-tabs.
 
+> [!TIP]
+> Everything on this page can be driven by hand, one step at a time. To run passive collection and the funnel as a single supervised run, with pauses where you choose, use [Surus](09-surus.md), the recon engine.
+
 ---
 
 ## Recon (passive)
