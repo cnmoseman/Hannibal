@@ -26,6 +26,8 @@ The passive stages never send traffic to the target, so the scope gate has nothi
 5. Type the oath, `Hannibal ad portas`, to authorize the run on that target. Case and extra spaces don't matter.
 6. Click **Begin passive recon** or **Begin active recon**.
 
+![The Surus set-up screen: mode cards, the target, the autonomy dial, the SELECT auto-promotion cap, and the oath field](assets/hc-surus.webp)
+
 > [!IMPORTANT]
 > The oath is checked by the server, not just the form: a start request without it is refused, in both modes. An active run is also refused if its target is not inside the engagement's scope. Only one run can be in flight per engagement.
 

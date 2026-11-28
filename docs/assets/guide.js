@@ -53,9 +53,11 @@ function inline(s) {
   return s.replace(/\u0000(\d+)\u0000/g, (m, i) => keep[i]);
 }
 
+// Split a table row into cells. Pipes inside code spans and escaped pipes (\|) are parked on a
+// placeholder first, so no regex lookbehind is needed (Safari before 16.4 cannot parse one).
 const cells = (row) => row.trim().replace(/^\||\|$/g, '')
-  .replace(/`[^`]*`/g, (c) => c.replace(/\|/g, '\u0001')).split(/(?<!\\)\|/)
-  .map((c) => c.replace(/\u0001/g, '|').replace(/\\\|/g, '|').trim());
+  .replace(/`[^`]*`/g, (c) => c.replace(/\|/g, '\u0001')).replace(/\\\|/g, '\u0001').split('|')
+  .map((c) => c.replace(/\u0001/g, '|').trim());
 
 const STARTS = /^\s*(```|#{1,4}\s|>|\||([-*]|\d+\.)\s)/;
 
@@ -134,7 +136,8 @@ function blocks(lines) {
     }
     const para = [l.trim()];
     for (i++; i < lines.length && lines[i].trim() && !STARTS.test(lines[i]); i++) para.push(lines[i].trim());
-    out += `<p>${inline(para.join(' '))}</p>`;
+    // A paragraph that is only an image gets a class so it can span the column (no :has() needed).
+    out += `<p${/^!\[[^\]]*\]\([^)\s]+\)$/.test(para.join(' ')) ? ' class="figure"' : ''}>${inline(para.join(' '))}</p>`;
   }
   return out;
 }
@@ -200,7 +203,9 @@ async function search(q) {
   hits.hidden = false;
   hits.innerHTML = found.length ? found.map(({ e }) => {
     const at = Math.max(0, e.text.toLowerCase().indexOf(terms[0]) - 30);
-    const snip = esc(e.text.slice(at, at + 110)).replace(new RegExp('(' + terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'), '<mark>$1</mark>');
+    // Highlight on the raw text and escape each piece, so a term can never land inside an entity.
+    const hit = new RegExp('(' + terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    const snip = e.text.slice(at, at + 110).split(hit).map((part, n) => (n % 2 ? `<mark>${esc(part)}</mark>` : esc(part))).join('');
     return `<li><a href="guide.html?p=${e.id}${e.anchor}"><b>${esc(e.title)}${e.heading ? ' · ' + esc(e.heading) : ''}</b><span>${at ? '…' : ''}${snip}</span></a></li>`;
   }).join('') : `<li class="none">Nothing in the guide matches “${esc(q)}”. Try a tool name or an error message.</li>`;
 }

@@ -132,6 +132,11 @@ except Exception:  # pragma: no cover - branding is optional
     _CREST_URI = ""
 
 try:
+    from command_post.brand_assets import FAVICON_DATAURI as _FAVICON_URI
+except Exception:  # pragma: no cover - the tab icon is optional
+    _FAVICON_URI = ""
+
+try:
     from command_post.fonts import FONT_FACE_CSS as _FONT_FACE_CSS
 except Exception:  # pragma: no cover - self-hosted fonts optional; falls back to the system stack
     _FONT_FACE_CSS = ""
@@ -141,6 +146,7 @@ def render() -> str:  # data comes from /v1/metrics; the shell is data-free
     # One variant per load, used for BOTH friezes (like the app's ACTIVE).
     page = _PAGE.replace("__MEANDER__", _meander_svg())
     page = page.replace("__FONTFACE__", f"<style>{_FONT_FACE_CSS}</style>" if _FONT_FACE_CSS else "")
+    page = page.replace("__FAVICON__", f'<link rel="icon" type="image/png" href="{_FAVICON_URI}">' if _FAVICON_URI else "")
     if CP_BRAND and _ELEPHANT_URI:
         body_attr = " class=\"cp-brand\" style=\"--cp-elephant:url('" + _ELEPHANT_URI + "');--cp-crest:url('" + _CREST_URI + "')\""
     else:
@@ -153,6 +159,7 @@ _PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>COMMΔΠD POST</title>
+__FAVICON__
 <!-- Fonts are self-hosted (inline @font-face data-URIs, injected below) — no Google Fonts CDN. -->
 __FONTFACE__
 <style>

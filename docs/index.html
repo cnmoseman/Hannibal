@@ -10,11 +10,11 @@
 <meta name="theme-color" content="#171615">
 <meta property="og:image" content="assets/social-card.png">
 <meta property="og:type" content="website">
-<link rel="icon" type="image/png" href="assets/favicon.png">
+<link rel="icon" type="image/png" href="assets/favicon.png?v=4">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:ital,wght@0,600;0,700;1,600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/site.css?v=15">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -34,8 +34,8 @@
 </header>
 
 <main id="main">
+<div class="frieze band" aria-hidden="true" style="margin-top:10px"></div>
 <section class="hero" id="top">
-  <svg class="elephant" viewBox="0 0 656 660" aria-hidden="true"><use href="assets/elephant.svg#el"/></svg>
   <div class="wrap">
     <p class="oath">Hannibal ad portas</p>
     <img class="crest" src="assets/crest.webp" width="560" height="589" alt="Hannibal crest: a Carthaginian general with a falcata and an Alps-scene shield under a ĦΔΠΠΙΒΔŁ banner reading Offensive Security Assistant">
@@ -50,26 +50,15 @@
   </div>
 </section>
 
+<div class="march">
 <section class="band" id="how" style="padding-top:34px">
   <div class="wrap">
     <h2 class="sec-title">Checked before it runs</h2>
     <p class="sec-sub">The scope gate sits server-side, between every command and the tool it would launch. For an autonomous recon run it is unconditional: no flag, no <code>--force</code>, no setting turns it off.</p>
-    <div class="console">
-      <div class="cbar">
-        <span class="dots"><i></i><i></i><i></i></span>
-        <span class="t">engagement · cannae</span>
-        <span class="sc">scope: 192.0.2.0/24 · cannae.example.com</span>
-      </div>
-<pre><span class="d"># an in-scope sweep</span>
-<span class="p">hannibal&gt;</span> nmap -sV -Pn 192.0.2.41
-<span class="d">   scope-gate ▸ 192.0.2.41 ∈ 192.0.2.0/24</span>   <span class="v ok">✓ ALLOWED</span>
-<span class="ok">   → 22/ssh  443/https  8080/http-proxy · logged to the audit trail</span>
-
-<span class="d"># a target that drifts out of scope</span>
-<span class="p">hannibal&gt;</span> nmap -sV 203.0.113.7
-<span class="d">   scope-gate ▸ 203.0.113.7 ∉ engagement scope</span>   <span class="v no">✕ BLOCKED</span>
-<span class="no">   → refused before execution · nothing sent to the target</span></pre>
-    </div>
+    <figure class="shot pan" tabindex="0" role="group" aria-label="Screenshot: blocked command, scroll sideways to read">
+      <img src="guide/assets/hc-scope-block.webp" width="1000" height="120" alt="Hannibal's Commands tab on the Cannae demo engagement: the command nmap -sV 203.0.113.7 is marked blocked, with the message: target not in authorized scope 203.0.113.7; authorized scope is 192.0.2.0/24 and barca-logistics.example">
+      <figcaption>From the Commands tab: an out-of-scope <code>nmap</code> refused before it ran, with the engagement's authorized scope spelled out.</figcaption>
+    </figure>
 
     <div class="gates">
       <div><h3>Scope gate</h3><p>Reads every IP and hostname out of a command and rejects it unless the target sits inside the engagement's authorized CIDRs, domains, and time window.</p></div>
@@ -80,21 +69,16 @@
   </div>
 </section>
 
-<section class="band" style="padding-top:0">
-  <div class="wrap wide">
-    <figure class="shot">
-      <img src="assets/hannibal-ui-crop.webp" width="1310" height="720" loading="lazy" alt="Hannibal's chat answering how to fingerprint a web stack: it proposes whatweb and httpx commands with ATT&amp;CK technique IDs, each with its own Run button">
-      <figcaption>Ask how to fingerprint a host and the chat proposes grounded commands. Each one passes the gate when you press Run.</figcaption>
-    </figure>
-  </div>
-</section>
-
-<div class="wrap"><div class="rule"><i></i></div></div>
+<div class="wrap"><div class="frieze" aria-hidden="true"></div></div>
 
 <section class="band" id="disciplines">
   <div class="wrap">
     <h2 class="sec-title">Passive first, then active, then the report</h2>
     <p class="sec-sub">Recon in the order an engagement needs it: learn everything you can without touching the target, then touch it carefully.</p>
+    <figure class="shot ui" style="margin:0 0 40px">
+      <img src="guide/assets/hc-active-funnel.webp" width="1377" height="739" loading="lazy" alt="Hannibal's Active tab on the Cannae demo engagement: 41 hosts seeded, 32 alive, the Seed, Resolve, Liveness, Visual, Fingerprint and Select stages with counts, the stealth profile set to Polite, and a host table with priority scores, findings and CVEs">
+      <figcaption>The active funnel on the Cannae demo engagement: 41 hosts seeded, 32 still standing after liveness, stealth set to Polite.</figcaption>
+    </figure>
     <div class="entry">
       <div class="num">I</div>
       <div><h3>Passive OSINT</h3><p>Certificate transparency, theHarvester, subdomain sources, WHOIS and registry records, breach lookups, and dorks build the picture of an organization. None of it sends a packet to the target.</p><span class="tag">Subdomains · breach data · dorks</span></div>
@@ -108,6 +92,11 @@
       <div><h3>Recon report</h3><p>When a run finishes, one click opens its report: the runs, active recon, owner attribution, and passive OSINT, with secrets redacted by default. The audit trail has already recorded each command, target, operator, and timestamp.</p><span class="tag">Recon report · audit trail</span></div>
     </div>
 
+    <figure class="shot ui" style="margin:40px 0 0">
+      <img src="guide/assets/hc-surus.webp" width="1377" height="739" loading="lazy" alt="The Surus recon engine set-up screen: Autonomous Passive and Autonomous Active mode cards, the target barca-logistics.example, the autonomy dial set to Approve Per Phase, the SELECT auto-promotion cap at 10, and the field for typing the oath Hannibal ad portas">
+      <figcaption>Surus before a run: pick passive or active, set the autonomy dial, then type the oath.</figcaption>
+    </figure>
+
     <dl class="kit">
       <div><dt>Recon runs</dt><dd>Surus, the recon engine, drives the whole sequence as one run. An autonomy dial sets whether it pauses for approval at each active stage or runs straight through and promotes the top-scoring hosts.</dd></div>
       <div><dt>Owner attribution</dt><dd>From an organization's name, Hannibal generates candidate domains and verifies each against RDAP and WHOIS before it counts as theirs.</dd></div>
@@ -119,18 +108,26 @@
   </div>
 </section>
 
-<div class="wrap"><div class="rule"><i></i></div></div>
+<div class="wrap"><div class="frieze" aria-hidden="true"></div></div>
 
 <section class="band" id="command-post">
   <div class="wrap">
     <h2 class="sec-title">Running a team? Add a Command Post</h2>
     <p class="sec-sub">Hannibal works alone by default. When an engagement has several operators, each one enrolls into an optional Command Post server and pushes findings up, so the lead sees one deduplicated picture of who is on what.</p>
+    <figure class="shot ui" style="margin:0 0 40px">
+      <img src="guide/assets/cp-overview.webp" width="1500" height="806" loading="lazy" alt="The Command Post overview for the Cannae demo engagement: 85 findings across 26 assets, a severity breakdown, CVEs, top assets by finding count and findings by tool">
+      <figcaption>The lead's view of the Cannae demo engagement: every operator's findings merged into one board.</figcaption>
+    </figure>
     <dl class="kit" style="margin-top:0">
       <div><dt>Data only, one way</dt><dd>Operators push append-only facts up. The server runs no tools, so a compromised Command Post leaks aggregated data and can never run commands on the fleet.</dd></div>
       <div><dt>Certificate enrollment</dt><dd>An operator joins with a one-time token. Their client generates its own key locally and gets a client certificate back. Unknown certificates are refused, and a lead can revoke one live.</dd></div>
       <div><dt>Engagement-scoped access</dt><dd>An operator can push only to the engagements they are enrolled in. The lead assigns targets and deconflicts work from the dashboard.</dd></div>
       <div><dt>Tamper-evident audit</dt><dd>Each operator's command log joins a hash-chained record mirrored off the box, so an edit after the fact breaks verification.</dd></div>
     </dl>
+    <figure class="shot ui" style="margin:40px 0 0">
+      <img src="guide/assets/cp-coverage.webp" width="1443" height="827" loading="lazy" alt="The Command Post Coverage tab for the Cannae demo engagement: 2 of 25 assets covered, one operator's progress, a list of critical and high assets with no operator, and a table of assets with their coverage status">
+      <figcaption>Coverage: who is on what, and which critical hosts nobody has picked up yet.</figcaption>
+    </figure>
     <div class="act" style="margin:34px 0 0">
       <a class="btn btn-secondary" href="guide.html?p=cp/README">Command Post guide</a>
       <a class="btn btn-secondary" href="guide.html?p=cp/02-installation">Install the server</a>
@@ -138,7 +135,7 @@
   </div>
 </section>
 
-<div class="wrap"><div class="rule"><i></i></div></div>
+<div class="wrap"><div class="frieze" aria-hidden="true"></div></div>
 
 <section class="band" id="start">
   <div class="wrap">
@@ -268,11 +265,13 @@ llm:
     </div>
   </div>
 </section>
+</div>
 </main>
 
 <footer>
+  <div class="frieze band" aria-hidden="true"></div>
   <div class="wrap wide">
-    <svg class="foot-el" viewBox="0 0 656 660" aria-hidden="true"><use href="assets/elephant.svg#el"/></svg>
+    <span class="foot-el" aria-hidden="true"></span>
     <span class="mk" style="font-size:16px" role="img" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</span>
     <nav aria-label="Footer">
       <a href="#how">How it works</a>
@@ -286,6 +285,6 @@ llm:
     <p>For authorized security testing only. By using Hannibal you confirm you have explicit written authorization for every target you test and will comply with all applicable laws. Unauthorized access to computer systems is a criminal offense in most jurisdictions.</p>
   </div>
 </footer>
-<script src="assets/site.js"></script>
+<script src="assets/site.js?v=15"></script>
 </body>
 </html>

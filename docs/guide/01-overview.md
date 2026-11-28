@@ -42,6 +42,8 @@ On first launch Hannibal seeds **Cannae**, a demo engagement whose targets are f
 
 Hannibal is a single-page app with three columns.
 
+![The Hannibal workspace on the Cannae demo engagement: the engagement and its scope on the left, and the chat answering a fingerprinting question with a runnable command in the center](assets/hc-workspace.webp)
+
 - **Left: Engagements.** The list of engagements. Select one to make it active; the panel is resizable and can be collapsed to a thin rail.
 - **Center: the tabs.** The main work surface, one tab per subsystem (see the tour below).
 - **Right: Audit log.** The immutable trail of what has run in the active engagement. Toggle it with the clock icon in the tab bar, or press `Esc` to close it.

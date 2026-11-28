@@ -24,6 +24,8 @@ That inline warning is advisory. The **authoritative** check is server-side: if 
 > [!IMPORTANT]
 > The scope gate is the core safety control. It parses targets out of the command text and rejects the run if any fall outside your CIDRs, IPs, or domains. See [Authorization & safety](15-authorization-and-safety.md) for exactly how targets are extracted and checked.
 
+![The Commands tab on the Cannae demo engagement: an out-of-scope nmap command marked blocked, with the engagement's authorized scope listed in the refusal](assets/hc-scope-block.webp)
+
 ### Disabling scope enforcement
 
 The gate can be turned off for the Commands tab from **Settings** (`execution.enforce_scope`). When it is off, commands run against any target, in or out of scope, and a persistent red banner sits above the command box:
