@@ -60,7 +60,7 @@ The **Recon Autonomy** section, in the same Execution & Security group, sets the
 - **Default autonomy level**: *Approve each* (pause before each host's probe at every active stage), *Approve per phase* (pause at each funnel stage, the default), or *Auto within scope* (run the funnel within the stealth budget).
 - **SELECT auto-promotion cap**: how many hosts, ranked by score, an *Auto within scope* run promotes at the Select stage without asking. The default is 10. The field is only enabled under *Auto within scope*.
 
-- **Run caps**: the time cap, host cap, request cap, consecutive-failure cap, and passive API budget that stop a run on its own. Each is clamped to a safe range and none can be turned off. See [Surus](09-surus.md#run-caps).
+- **Run caps**: the time cap (in minutes), host cap, request cap, consecutive-failure cap, and passive API budget that stop a run on its own. Each is clamped to a safe range and none can be turned off. The same caps can be edited on the Surus tab, from its **Run settings** button. See [Surus](09-surus.md#run-caps).
 
 All of these are stored in `config.yaml` under `recon` (see [Configuration](03-configuration.md#recon)). You can still override them for a single run on the Surus tab.
 

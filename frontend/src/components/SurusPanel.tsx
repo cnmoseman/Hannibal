@@ -10,6 +10,7 @@ import {
   type StageState, type WireEvent,
 } from './SurusParts';
 import { Button, Input } from './ui';
+import { SurusRunSettings } from './SurusRunSettings';
 import TabIcon from './TabIcons';
 import { chime } from '../chime';
 import { parseWireFrame } from '../wireEvent';
@@ -343,11 +344,15 @@ export function SurusPanel({ engagement }: Props) {
   // ── set-up view ────────────────────────────────────────────────────────────
   return (
     <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-md)', color: 'var(--text-primary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 6 }}><TabIcon name="mars" size={13} /> Surus · recon engine</div>
         <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', marginTop: 2, maxWidth: '64ch' }}>
           Two autonomous recon modes from one console — <strong style={{ color: 'var(--text-secondary)' }}>passive</strong> OSINT that touches nothing, and an <strong style={{ color: 'var(--text-secondary)' }}>active</strong> funnel that runs under your gate. Pick the mode, affirm the oath, then watch it run.
         </div>
+      </div>
+        {/* run caps pop-out; saving one invalidates a loaded preview (it shows the caps), so the oath re-locks */}
+        <SurusRunSettings caps={caps} onSaved={c => { setCaps(c); setPreview(null); }} />
       </div>
 
       {/* mode picker */}

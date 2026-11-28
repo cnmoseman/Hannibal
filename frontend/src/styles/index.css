@@ -2341,6 +2341,12 @@ body.af-codex-open .center-watermark { display: none; }
 .enrich-nm { font-size: var(--text-sm); font-weight: 600; color: var(--text-primary); }
 .enrich-ds { font-size: 11px; line-height: 1.35; color: var(--text-muted); }
 .enrich-sep { height: 1px; margin: 5px 9px; background: var(--border); }
+/* Surus "Run settings" pop-out (SurusRunSettings.tsx) reuses .enrich-menu; each cap is a compact row. */
+.runcaps-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 9px; border-radius: 6px; transition: background 100ms ease;
+}
+.runcaps-row:hover, .runcaps-row:focus-within { background: var(--bronze-bg); }
 .enrich-runbar { padding: 6px 5px 4px; }
 .enrich-run {
   width: 100%; padding: 8px 10px; border-radius: 6px; cursor: pointer;

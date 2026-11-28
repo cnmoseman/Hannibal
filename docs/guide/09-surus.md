@@ -72,13 +72,13 @@ Every run is bounded by five caps. A run that reaches one stops on its own: work
 
 | Cap | Default | What it limits |
 |---|---|---|
-| **Time cap** | 3600 s | Time the run spends actually working. Time spent paused, waiting for your approval, does not count. |
+| **Time cap** | 60 min | Time the run spends actually working. Time spent paused, waiting for your approval, does not count. |
 | **Host cap** | 500 | Hosts and IPs a run may carry into the active funnel. A larger cohort stops the run before any active stage sends traffic. |
 | **Request cap** | 5000 | The run's footprint: every request the Stealth Governor paces one by one, plus one per host handed to each batched pass (liveness probe, fingerprint enrichment, screenshots). |
 | **Passive API budget** | 5000 | External calls the passive phase may make: each outbound request (keyed or keyless) and each recon tool it launches. A call over the budget is refused, and the run stops before the active funnel starts. |
 | **Consecutive-failure cap** | 5 | Failures in a row with no passing probe between them: tool errors, or the target pushing back with a 403, a 429, or a WAF challenge. A host that simply does not answer is not a failure. |
 
-Caps can only stop a run sooner. They cannot be switched off, and none of them loosens the scope gate, the oath, or the Stealth Governor. Set them in **Settings → Execution & Security → Recon Autonomy → Run caps**, or in `config.yaml`:
+Caps can only stop a run sooner. They cannot be switched off, and none of them loosens the scope gate, the oath, or the Stealth Governor. Set them right on the Surus tab: the **Run settings** button at the top right opens a menu with all five caps (hover it to see the current values in one line; Escape or a click outside closes it). They are the same values as **Settings → Execution & Security → Recon Autonomy → Run caps**, so a change in either place applies to every run from then on. Editing a cap clears a loaded preview, so load it again before typing the oath. In the app the time cap is entered in minutes (1 to 1440). You can also set the caps in `config.yaml`, where the time cap is in seconds:
 
 ```yaml
 recon:

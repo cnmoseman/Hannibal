@@ -7,10 +7,12 @@ import { Alert, Input, Select } from './ui';
 // StealthGovernor are always enforced and independent of these settings.
 
 // Run-cap fields of GET/PATCH /api/settings/recon. Ranges mirror the server's clamps
-// (src/recon/caps.py); the server clamps again on save.
-const RECON_CAP_FIELDS: { key: keyof ReconCaps; label: string; hint: string; min: number; max: number }[] = [
-  { key: 'time_cap_secs', label: 'Time cap (seconds)', min: 60, max: 86400,
-    hint: 'Limit on the time a run spends working. Time paused waiting for your approval does not count. 60–86400.' },
+// (src/recon/caps.py); the server clamps again on save. `scale` is how many stored units one
+// shown unit is: the time cap is stored in seconds but edited in minutes (min/max are in the
+// shown unit).
+export const RECON_CAP_FIELDS: { key: keyof ReconCaps; label: string; hint: string; min: number; max: number; scale?: number }[] = [
+  { key: 'time_cap_secs', label: 'Time cap (minutes)', min: 1, max: 1440, scale: 60,
+    hint: 'Limit on the time a run spends working. Time paused waiting for your approval does not count. 1–1440 minutes.' },
   { key: 'max_hosts', label: 'Host cap (hosts into the active funnel)', min: 1, max: 10000,
     hint: 'A seeded cohort larger than this ends the run before any active stage sends traffic. 1–10000.' },
   { key: 'max_requests', label: 'Request cap (footprint)', min: 1, max: 1000000,
@@ -20,6 +22,11 @@ const RECON_CAP_FIELDS: { key: keyof ReconCaps; label: string; hint: string; min
   { key: 'max_api_calls', label: 'Passive API budget (external calls)', min: 1, max: 100000,
     hint: 'Most external calls the passive phase may make per run: each outbound request (keyed or keyless) and each recon tool launched. Calls over the budget are refused. 1–100000.' },
 ];
+
+// A stored cap value in the unit the field shows (the time cap: seconds → whole minutes).
+export function toShown(f: { scale?: number }, stored: number): number {
+  return f.scale ? Math.max(1, Math.round(stored / f.scale)) : stored;
+}
 
 export function ReconAutonomySettings() {
   const [recon, setRecon] = useState<ReconSettings | null>(null);
@@ -40,7 +47,7 @@ export function ReconAutonomySettings() {
   }, [recon?.select_top_n]);
   useEffect(() => {
     if (!recon) return;
-    setCapDrafts(Object.fromEntries(RECON_CAP_FIELDS.map(f => [f.key, String(recon[f.key] ?? '')])));
+    setCapDrafts(Object.fromEntries(RECON_CAP_FIELDS.map(f => [f.key, recon[f.key] === undefined ? '' : String(toShown(f, recon[f.key]))])));
   }, [recon?.time_cap_secs, recon?.max_hosts, recon?.max_requests, recon?.max_consecutive_failures, recon?.max_api_calls]);
 
   async function saveRecon(patch: Partial<ReconSettings>) {
@@ -135,11 +142,12 @@ export function ReconAutonomySettings() {
               onChange={e => setCapDrafts(d => ({ ...d, [f.key]: e.target.value }))}
               onBlur={() => {
                 // Clamp into the cap's range (empty / non-numeric reverts), then PATCH on a real change.
-                const current = recon[f.key];
-                if (current === undefined) return;
+                const stored = recon[f.key];
+                if (stored === undefined) return;
+                const current = toShown(f, stored);
                 const n = Math.min(f.max, Math.max(f.min, Math.floor(Number(capDrafts[f.key]) || current)));
                 setCapDrafts(d => ({ ...d, [f.key]: String(n) }));
-                if (n !== current) saveRecon({ [f.key]: n } as Partial<ReconSettings>);
+                if (n !== current) saveRecon({ [f.key]: n * (f.scale ?? 1) } as Partial<ReconSettings>);
               }}
               surface="black"
               style={{ padding: '6px 8px', width: 120 }}
