@@ -366,3 +366,8 @@ Unauthorized access to computer systems is a criminal offense in most jurisdicti
 **License:** Hannibal's own code is licensed under the **Apache License 2.0** (see
 [`LICENSE`](LICENSE)). Bundled third-party skills (`skills/`) are also redistributed
 under Apache 2.0; see [`NOTICE`](NOTICE) and `skills/LICENSE`.
+
+---
+
+**Support Hannibal:** if it's useful to you, you can support its development on
+[Ko-fi](https://ko-fi.com/cnmoseman).
