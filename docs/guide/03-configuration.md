@@ -73,7 +73,7 @@ recon:
   time_cap_secs: 3600             # time a run may spend working; paused time is not counted (60-86400)
   max_hosts: 500                  # hosts a run may carry into the active funnel (1-10000)
   max_requests: 5000              # footprint: paced requests plus one per host per batched pass (1-1000000)
-  max_api_calls: 500              # external calls the passive phase may make (1-100000)
+  max_api_calls: 5000             # external calls the passive phase may make (1-100000)
   max_consecutive_failures: 5     # failures in a row before the run stops (1-100)
 ```
 

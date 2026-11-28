@@ -41,6 +41,7 @@ async def wayback_urls(target: str) -> dict:
     domain = _host_of(target)
     try:
         async with http_client.async_client() as client:
+            audit_exec.count_call("wayback")   # passive API budget (recon run caps)
             r = await client.get(
                 "https://web.archive.org/cdx/search/cdx",
                 params={
@@ -92,6 +93,7 @@ async def phone_lookup(target: str) -> dict:
     number = re.sub(r"[\s().-]", "", (target or "").strip())
     try:
         async with httpx.AsyncClient() as client:
+            audit_exec.count_call("numverify")   # passive API budget (recon run caps)
             r = await client.get(
                 "https://apilayer.net/api/validate",
                 params={"access_key": key, "number": number}, timeout=_TIMEOUT,
@@ -142,8 +144,10 @@ async def darkweb_search(target: str) -> dict:
             follow_redirects=True,
             timeout=httpx.Timeout(20.0),
         ) as client:
+            audit_exec.count_call("ahmia")   # passive API budget (recon run caps)
             home = await client.get("https://ahmia.fi/")
             token = dict(_HIDDEN_INPUT_RE.findall(home.text))
+            audit_exec.count_call("ahmia")   # passive API budget (recon run caps)
             r = await client.get("https://ahmia.fi/search/", params={"q": query, **token})
         # If the token was missing/rejected, Ahmia bounces back to the homepage.
         if r.status_code != 200:
@@ -220,6 +224,7 @@ async def github_osint(target: str, company_name: str = "") -> dict:
     try:
         async with httpx.AsyncClient() as client:
             for page in range(1, 4):                          # up to 3 pages, bounded
+                audit_exec.count_call("github")   # passive API budget (recon run caps)
                 r = await client.get(
                     "https://api.github.com/search/code",
                     params={"q": f'"{domain}"', "per_page": 100, "page": page},
@@ -314,6 +319,7 @@ async def msftrecon(target: str) -> dict:
     out: dict = {"domain": domain, "uses_m365": False}
     try:
         async with httpx.AsyncClient() as client:
+            audit_exec.count_call("microsoft-login")   # passive API budget (recon run caps)
             realm = await client.get(
                 "https://login.microsoftonline.com/getuserrealm.srf",
                 params={"login": f"nobody@{domain}", "xml": "1"},
@@ -339,6 +345,7 @@ async def msftrecon(target: str) -> dict:
     if out["uses_m365"]:
         try:
             async with httpx.AsyncClient() as client:
+                audit_exec.count_call("microsoft-login")   # passive API budget (recon run caps)
                 oidc = await client.get(
                     f"https://login.microsoftonline.com/{domain}/.well-known/openid-configuration",
                     timeout=_TIMEOUT, headers={"User-Agent": "hannibal-osint"})
@@ -360,6 +367,7 @@ async def otx_urls(target: str) -> dict:
     urls: list[str] = []
     try:
         async with httpx.AsyncClient() as client:
+            audit_exec.count_call("otx")   # passive API budget (recon run caps)
             r = await client.get(
                 f"https://otx.alienvault.com/api/v1/indicators/domain/{domain}/url_list",
                 params={"limit": 500, "page": 1},

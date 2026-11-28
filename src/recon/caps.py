@@ -34,9 +34,11 @@ by up to the profile's concurrency. The funnel's own cumulative footprint meter
 
 Passive budget unit (`api_calls`) — one per call that reaches the OSINT audit choke point
 (src.osint.audit_exec) during the run's passive front phase (seed sweep + owner attribution): each
-keyed/enrichment API call recorded via `record_api_call` and each recon tool subprocess spawned via
-`create_subprocess_exec`. A subprocess counts as ONE however many requests the tool makes, and a
-passive source that does not go through that choke point is not counted. A call over budget is
+keyed/enrichment API call recorded via `record_api_call`, each keyless lookup counted via `count_call`
+(DoH, crt.sh, RDAP, ARIN, SEC, Wayback, …; tests/test_recon_passive_budget_coverage.py guards that
+every outbound request in the sweep is counted) and each recon tool subprocess spawned via
+`create_subprocess_exec`. A subprocess counts as ONE however many requests the tool makes; lookups
+through the system DNS resolver are not counted. A call over budget is
 REFUSED before it is made (the choke point raises), and the run ends 'capped' when the phase returns.
 """
 from __future__ import annotations
@@ -53,7 +55,7 @@ DEFAULT_MAX_REQUESTS = 5000
 MIN_MAX_REQUESTS, MAX_MAX_REQUESTS = 1, 1_000_000
 DEFAULT_MAX_CONSECUTIVE_FAILURES = 5
 MIN_MAX_CONSECUTIVE_FAILURES, MAX_MAX_CONSECUTIVE_FAILURES = 1, 100
-DEFAULT_MAX_API_CALLS = 500
+DEFAULT_MAX_API_CALLS = 5000   # every DoH / CT / RDAP lookup counts; dnstwist alone can make ~600
 MIN_MAX_API_CALLS, MAX_MAX_API_CALLS = 1, 100_000
 
 CAP_TIME = "time"

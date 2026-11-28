@@ -118,6 +118,7 @@ _CT_TIMEOUT = httpx.Timeout(25.0)   # CT sources (crt.sh especially) are slow
 async def _ct_crtsh(client: httpx.AsyncClient, domain: str) -> tuple[str, set[str], list[dict]]:
     """crt.sh JSON. Returns (status, SAN names, cert detail)."""
     try:
+        audit_exec.count_call("crt.sh")   # passive API budget (recon run caps)
         r = await client.get(
             f"https://crt.sh/json?q=%.{domain}&deduplicate=Y",
             timeout=_CT_TIMEOUT, headers={"Accept": "application/json"},
@@ -154,6 +155,7 @@ async def _ct_certspotter(client: httpx.AsyncClient, domain: str) -> tuple[str, 
     if key:
         headers["Authorization"] = f"Bearer {key}"
     try:
+        audit_exec.count_call("certspotter")   # passive API budget (recon run caps)
         r = await client.get(
             "https://api.certspotter.com/v1/issuances",
             params={"domain": domain, "include_subdomains": "true",

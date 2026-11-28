@@ -18,7 +18,7 @@ const RECON_CAP_FIELDS: { key: keyof ReconCaps; label: string; hint: string; min
   { key: 'max_consecutive_failures', label: 'Consecutive-failure cap', min: 1, max: 100,
     hint: 'Stop after this many tool errors or target pushbacks (403/429/WAF) in a row. Ordinary eliminations do not count. 1–100.' },
   { key: 'max_api_calls', label: 'Passive API budget (external calls)', min: 1, max: 100000,
-    hint: 'Most external calls the passive phase may make per run: each audited keyed-API call and each recon tool launched. Calls over the budget are refused. 1–100000.' },
+    hint: 'Most external calls the passive phase may make per run: each outbound request (keyed or keyless) and each recon tool launched. Calls over the budget are refused. 1–100000.' },
 ];
 
 export function ReconAutonomySettings() {

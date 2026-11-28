@@ -205,7 +205,8 @@ osint:
 #   max_consecutive_failures: 5
 #
 #   # Passive external-API budget: most external calls the passive phase (OSINT seed and
-#   # owner attribution) may make in one run. Counts each audited keyed-API call and each
-#   # recon tool launched (one per tool run, however many requests the tool makes). Calls
+#   # owner attribution) may make in one run. Counts each outbound request (keyed APIs and
+#   # keyless lookups: DoH, crt.sh, RDAP, ARIN, SEC, Wayback, ...) and each recon tool launched
+#   # (one per tool run, however many requests the tool makes). Calls
 #   # over the budget are refused and the run ends capped. Range 1-100000.
-#   max_api_calls: 500
+#   max_api_calls: 5000

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import httpx
 
+from src.osint import audit_exec
+
 from src.osint import http_client
 
 from ._common import _TIMEOUT, _host_of
@@ -48,6 +50,7 @@ async def rdap_lookup(target: str) -> dict:
     domain = _host_of(target)
     try:
         async with http_client.async_client(follow_redirects=True, timeout=_TIMEOUT) as client:
+            audit_exec.count_call("rdap")   # passive API budget (recon run caps)
             r = await client.get(
                 f"https://rdap.org/domain/{domain}",
                 headers={"Accept": "application/rdap+json"},
@@ -124,6 +127,7 @@ async def reverse_whois(term: str, key: str) -> dict:
         return {"configured": True, "term": "", "domains": [], "count": 0}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+            audit_exec.count_call("reverse-whois")   # passive API budget (recon run caps)
             r = await client.post(
                 "https://reverse-whois.whoisxmlapi.com/api/v2",
                 json={

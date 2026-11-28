@@ -52,6 +52,6 @@ def build_preview(*, target: str, in_scope: bool, funnel: Funnel, autonomy, sele
             "time_cap_secs": "run time; time paused for approval is not counted",
             "max_requests": "governor-metered requests plus one per host in each batched pass "
                             "(liveness, fingerprint, visual)",
-            "max_api_calls": "audited API calls and tool spawns in the passive phase",
+            "max_api_calls": "outbound requests and tool launches in the passive phase",
         },
     }

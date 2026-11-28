@@ -119,6 +119,7 @@ def _sec_reorder(name: str) -> str:
 async def _sec_cik(client: httpx.AsyncClient, company: str) -> tuple[str, str]:
     """Resolve a company name → (CIK, official title) via SEC's ticker index."""
     try:
+        audit_exec.count_call("sec-edgar")   # passive API budget (recon run caps)
         r = await client.get(
             "https://www.sec.gov/files/company_tickers.json",
             headers=_SEC_HEADERS, timeout=_TIMEOUT,
@@ -155,6 +156,7 @@ async def _sec_form4_people(client: httpx.AsyncClient, cik: str, limit: int = 12
     role — a structured, reliable source of named leadership."""
     cik_padded = cik.zfill(10)
     try:
+        audit_exec.count_call("sec-edgar")   # passive API budget (recon run caps)
         r = await client.get(
             f"https://data.sec.gov/submissions/CIK{cik_padded}.json",
             headers=_DATA_SEC_HEADERS, timeout=_TIMEOUT,
@@ -190,6 +192,7 @@ async def _sec_form4_people(client: httpx.AsyncClient, cik: str, limit: int = 12
         url = f"https://www.sec.gov/Archives/edgar/data/{cik_int}/{accn_nodash}/{doc}"
         async with sem:
             try:
+                audit_exec.count_call("sec-edgar")   # passive API budget (recon run caps)
                 rr = await client.get(url, headers=_SEC_HEADERS, timeout=_TIMEOUT)
                 if rr.status_code != 200:
                     return None
@@ -273,6 +276,7 @@ async def _fetch_pocs(client: httpx.AsyncClient, handles: list[tuple[str, str]])
     async def one(h: str, fn: str):
         async with sem:
             try:
+                audit_exec.count_call("arin")   # passive API budget (recon run caps)
                 rr = await client.get(
                     f"https://whois.arin.net/rest/poc/{h}.json",
                     headers=_ARIN_HEADERS, timeout=_TIMEOUT,
@@ -292,6 +296,7 @@ async def _arin_pocs(client: httpx.AsyncClient, ip: str) -> tuple[str, list[dict
     cloud/CDN IP this returns the HOSTING PROVIDER's org + POCs, not the target's —
     _arin_pocs_by_domain complements it for that common case."""
     try:
+        audit_exec.count_call("arin")   # passive API budget (recon run caps)
         r = await client.get(
             f"https://whois.arin.net/rest/ip/{ip}.json",
             headers=_ARIN_HEADERS, timeout=_TIMEOUT,
@@ -309,6 +314,7 @@ async def _arin_pocs(client: httpx.AsyncClient, ip: str) -> tuple[str, list[dict
         return (org_name, [])
 
     try:
+        audit_exec.count_call("arin")   # passive API budget (recon run caps)
         r2 = await client.get(
             f"https://whois.arin.net/rest/org/{handle}/pocs.json",
             headers=_ARIN_HEADERS, timeout=_TIMEOUT,
@@ -328,6 +334,7 @@ async def _arin_pocs_by_domain(client: httpx.AsyncClient, domain: str) -> list[d
     contacts even when the target resolves to a hosting provider's IP (where the
     IP->org path would surface only the provider's POCs)."""
     try:
+        audit_exec.count_call("arin")   # passive API budget (recon run caps)
         r = await client.get(
             f"https://whois.arin.net/rest/pocs;domain={domain}.json",
             headers=_ARIN_HEADERS, timeout=_TIMEOUT,
@@ -448,6 +455,7 @@ async def linkedin_people(company: str, domain: str, harvested: list[str] | None
         # Bing — paginated (10/page); stop when a page adds nothing new.
         try:
             for page in range(max_pages):
+                audit_exec.count_call("bing")   # passive API budget (recon run caps)
                 r = await client.get("https://www.bing.com/search",
                                      params={"q": query, "first": page * 10 + 1})
                 if r.status_code != 200 or _add(_parse_serp_linkedin(r.text)) == 0:
@@ -458,6 +466,7 @@ async def linkedin_people(company: str, domain: str, harvested: list[str] | None
         # DuckDuckGo HTML endpoint — a second engine with different index coverage.
         try:
             for page in range(max_pages):
+                audit_exec.count_call("duckduckgo")   # passive API budget (recon run caps)
                 r = await client.get("https://html.duckduckgo.com/html/",
                                      params={"q": query, "s": str(page * 30)})
                 if r.status_code != 200 or _add(_parse_serp_linkedin(r.text)) == 0:

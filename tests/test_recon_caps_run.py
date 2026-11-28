@@ -269,7 +269,8 @@ async def test_consecutive_failure_cap_trips_on_runner_warnings(monkeypatch):
     events, emit = _emitter()
     status = await M.drive(run, emit=emit, **h.kw(reg, build_runners=R.build_recon_runners))
     assert status == "capped" and run.cap == "failures"
-    assert sum(e.get("type") == "warning" for e in events) == 3   # stopped at the threshold
+    # Runner warnings reach the operator as recon_node frames that keep their own type as `kind`.
+    assert sum(e.get("type") == "recon_node" and e.get("kind") == "warning" for e in events) == 3   # stopped at the threshold
     assert h.finished == [("r", "capped:failures")]
 
 

@@ -91,6 +91,15 @@ async def _resolve_source_ip(ctx: dict) -> Optional[str]:
     return ip
 
 
+def count_call(service: str) -> None:
+    """Count one outbound third-party request against the active call budget, without writing an
+    audit row. For the high-volume, keyless lookups the passive sweep makes (DoH, crt.sh, RDAP,
+    ARIN, SEC, Wayback, …) that are not individually audit-logged. Called BEFORE the request: if a
+    budget observer is active and the budget is spent it raises, and the request is not made.
+    Outside a budgeted phase it is a no-op."""
+    _observe("api", service)
+
+
 async def record_api_call(service: str, endpoint: str, *, target: Optional[str] = None) -> None:
     """Audit a keyed/enrichment API HTTP call (Shodan/Censys/AbuseIPDB/Dehashed/…).
 

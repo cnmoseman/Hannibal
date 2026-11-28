@@ -18,6 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
+from src.osint import audit_exec
+
 _HACKERTARGET = "https://api.hackertarget.com"
 _TIMEOUT = httpx.Timeout(15.0)
 
@@ -88,6 +90,7 @@ _RR_TYPE = {"A": 1, "NS": 2, "CNAME": 5, "SOA": 6, "PTR": 12, "MX": 15, "TXT": 1
 async def _doh(client: httpx.AsyncClient, name: str, rtype: str) -> list[str]:
     """Resolve a record via DoH, returning the data strings for that type only."""
     try:
+        audit_exec.count_call("doh")   # passive API budget (recon run caps)
         r = await client.get(
             _DOH,
             params={"name": name, "type": rtype},
@@ -110,6 +113,7 @@ async def _doh(client: httpx.AsyncClient, name: str, rtype: str) -> list[str]:
 async def _doh_records(client: httpx.AsyncClient, name: str, rtype: str) -> list[dict]:
     """Like _doh but keeps the TTL per record (for detailed DNS output)."""
     try:
+        audit_exec.count_call("doh")   # passive API budget (recon run caps)
         r = await client.get(
             _DOH, params={"name": name, "type": rtype},
             headers={"Accept": "application/dns-json"}, timeout=_TIMEOUT,
@@ -130,6 +134,7 @@ async def _doh_records(client: httpx.AsyncClient, name: str, rtype: str) -> list
 async def _ht_get(client: httpx.AsyncClient, path: str) -> str:
     """Hit a HackerTarget API endpoint, return raw text."""
     try:
+        audit_exec.count_call("hackertarget")   # passive API budget (recon run caps)
         r = await client.get(f"{_HACKERTARGET}{path}", timeout=_TIMEOUT)
         text = r.text.strip()
         if "error check your" in text.lower() or "api count exceeded" in text.lower():

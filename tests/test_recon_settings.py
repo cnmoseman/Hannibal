@@ -16,7 +16,7 @@ from src.recon.autonomy import DEFAULT_AUTONOMY, DEFAULT_SELECT_TOP_N
 
 # The run caps' defaults (ADR R6, src.recon.caps) — every settings response carries them.
 _DEFAULT_CAPS = {"time_cap_secs": 3600, "max_hosts": 500, "max_requests": 5000,
-                 "max_consecutive_failures": 5, "max_api_calls": 500}
+                 "max_consecutive_failures": 5, "max_api_calls": 5000}
 
 
 # ── config model ───────────────────────────────────────────────────────────────

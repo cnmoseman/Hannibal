@@ -33,6 +33,16 @@ Emit = Callable[[dict], Awaitable[None]]
 _BATCHED_STAGES = frozenset({Stage.LIVENESS, Stage.VISUAL, Stage.FINGERPRINT})
 
 
+def _node_frame(ev: dict) -> dict:
+    """Wrap a stage-runner event as a `recon_node` frame. A runner's own status events carry their
+    own "type" ("warning", "info", "error"); that must not replace the frame type the browser keys
+    on, so it is kept as `kind` instead (the same rule seed.py and attribution.py follow)."""
+    frame = {**ev, "type": "recon_node"}
+    if "type" in ev and "kind" not in ev:
+        frame["kind"] = ev["type"]
+    return frame
+
+
 def _schedule_reindex(engagement_id: str) -> None:
     """Best-effort intel-RAG refresh after a recon stage, so the new node data (ports/tech/status,
     and the narrowed alive set after SELECT) reaches chat memory — parity with the manual advance
@@ -103,7 +113,7 @@ def build_recon_runners(emit: Emit) -> tuple[Callable, Callable]:
                 # single source the SSE advance route also uses). SELECT never reaches here — the
                 # driver routes it to run_select below; stage_runner raises for it and for SEED.
                 async for ev in _stages.stage_runner(stage, funnel, governor=governor, only=only):
-                    await emit({"type": "recon_node", **ev})
+                    await emit(_node_frame(ev))
                     if tracker is not None:
                         # Enforce the footprint + consecutive-failure caps after each probe event
                         # (raises CapExceeded, which unwinds through the finally below).
@@ -142,5 +152,5 @@ async def stream_select(funnel: Funnel, emit: Emit, *, top_n: int | None = None)
         _auto_promote_top_n(funnel, top_n)
     with audit_context(funnel.engagement_id, "recon"):
         async for ev in _stages.run_select(funnel):
-            await emit({"type": "recon_node", **ev})
+            await emit(_node_frame(ev))
     _schedule_reindex(funnel.engagement_id)

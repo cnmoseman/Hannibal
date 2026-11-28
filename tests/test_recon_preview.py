@@ -49,7 +49,7 @@ def test_build_preview_reports_cohort_stages_profile_and_caps():
     assert [s["sends_traffic"] for s in p["stages"]] == [True, True, True, True, False]
     assert p["stealth_profile"] == "polite" and p["stealth"]["global_rpm"] == 240
     assert p["caps"] == {"time_cap_secs": 3600, "max_hosts": 50, "max_requests": 5000,
-                         "max_consecutive_failures": 5, "max_api_calls": 500}
+                         "max_consecutive_failures": 5, "max_api_calls": 5000}
     assert set(p["cap_units"]) == {"time_cap_secs", "max_requests", "max_api_calls"}
     assert p["autonomy"] == "approve-each"
 

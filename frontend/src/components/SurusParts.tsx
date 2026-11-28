@@ -123,6 +123,7 @@ export function StageBand({ label, stages, state, counts, dimmed, dimNote }: {
 export function LogLine({ e }: { e: WireEvent }) {
   let tag = e.type.replace('recon_', ''); let color = 'var(--text-secondary)';
   if (e.type === 'recon_stage') { tag = 'stage'; color = 'var(--bronze)'; }
+  else if (e.type === 'recon_node' && (e.kind === 'warning' || e.kind === 'error')) { tag = e.kind === 'error' ? 'error' : 'warn'; color = e.kind === 'error' ? 'var(--red)' : 'var(--yellow)'; }
   else if (e.type === 'recon_node') { tag = 'node'; color = 'var(--text-primary)'; }
   else if (e.type === 'recon_done') { tag = 'done'; color = 'var(--green)'; }
   else if (e.type === 'recon_paused') { tag = 'pause'; color = 'var(--yellow)'; }

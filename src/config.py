@@ -209,7 +209,7 @@ class ReconConfig(BaseModel):
     max_hosts: int = DEFAULT_MAX_HOSTS                                  # alive hosts into the active funnel
     max_requests: int = DEFAULT_MAX_REQUESTS                            # governor requests + batched-pass hosts
     max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES    # failures in a row, no pass between
-    max_api_calls: int = DEFAULT_MAX_API_CALLS                          # audited external calls, passive phase
+    max_api_calls: int = DEFAULT_MAX_API_CALLS                          # outbound requests + tool launches, passive phase
 
     # mode="before": these run BEFORE pydantic's str/int type check, so a null, wrong-type, or
     # garbage value in config.yaml is salvaged to a safe value rather than raising a

@@ -26,7 +26,7 @@ def _funnel(alive: int, dead: int = 0) -> Funnel:
 def test_defaults():
     caps = C.RunCaps()
     assert caps.to_dict() == {"time_cap_secs": 3600, "max_hosts": 500, "max_requests": 5000,
-                              "max_consecutive_failures": 5, "max_api_calls": 500}
+                              "max_consecutive_failures": 5, "max_api_calls": 5000}
     assert C.RunCaps.of() == caps      # every None falls back to the default
 
 
@@ -35,7 +35,7 @@ def test_defaults():
     (C.clamp_max_hosts, 1, 10_000, 500),
     (C.clamp_max_requests, 1, 1_000_000, 5000),
     (C.clamp_max_consecutive_failures, 1, 100, 5),
-    (C.clamp_max_api_calls, 1, 100_000, 500),
+    (C.clamp_max_api_calls, 1, 100_000, 5000),
 ])
 def test_clamp_range_and_garbage(clamp, lo, hi, default):
     assert clamp(0) == lo                  # no "0 = unlimited": the floor applies

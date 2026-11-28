@@ -75,7 +75,7 @@ Every run is bounded by five caps. A run that reaches one stops on its own: work
 | **Time cap** | 3600 s | Time the run spends actually working. Time spent paused, waiting for your approval, does not count. |
 | **Host cap** | 500 | Hosts and IPs a run may carry into the active funnel. A larger cohort stops the run before any active stage sends traffic. |
 | **Request cap** | 5000 | The run's footprint: every request the Stealth Governor paces one by one, plus one per host handed to each batched pass (liveness probe, fingerprint enrichment, screenshots). |
-| **Passive API budget** | 500 | External calls the passive phase may make: each audited keyed-API call and each recon tool it launches. A call over the budget is refused, and the run stops before the active funnel starts. |
+| **Passive API budget** | 5000 | External calls the passive phase may make: each outbound request (keyed or keyless) and each recon tool it launches. A call over the budget is refused, and the run stops before the active funnel starts. |
 | **Consecutive-failure cap** | 5 | Failures in a row with no passing probe between them: tool errors, or the target pushing back with a 403, a 429, or a WAF challenge. A host that simply does not answer is not a failure. |
 
 Caps can only stop a run sooner. They cannot be switched off, and none of them loosens the scope gate, the oath, or the Stealth Governor. Set them in **Settings → Execution & Security → Recon Autonomy → Run caps**, or in `config.yaml`:
@@ -85,12 +85,12 @@ recon:
   time_cap_secs: 3600             # 60-86400
   max_hosts: 500                  # 1-10000
   max_requests: 5000              # 1-1000000
-  max_api_calls: 500              # 1-100000
+  max_api_calls: 5000             # 1-100000
   max_consecutive_failures: 5     # 1-100
 ```
 
 > [!NOTE]
-> The request cap is an approximation. A batched pass is charged one request per host before it starts, though one host can cost several packets (more than one port, both HTTP and HTTPS) or none. If the batch would go over the remaining budget, it is not started. The passive API budget counts calls that go through Hannibal's audited path; a few passive sources, certificate-transparency lookups among them, are not counted yet.
+> The request cap is an approximation. A batched pass is charged one request per host before it starts, though one host can cost several packets (more than one port, both HTTP and HTTPS) or none. If the batch would go over the remaining budget, it is not started. The passive API budget counts every outbound request the passive sweep makes (keyed APIs, and keyless lookups such as DNS-over-HTTPS, certificate transparency, RDAP, ARIN, SEC and Wayback) plus one per recon tool it launches, however many requests that tool makes. Lookups through the system's own DNS resolver are not counted.
 
 > [!TIP]
 > A run stopped by the passive API budget keeps the hosts it had gathered so far. The next run carries on from that partial cohort, so raise the budget and run a fresh passive sweep if you need the full picture.
