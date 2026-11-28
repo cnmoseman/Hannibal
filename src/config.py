@@ -11,6 +11,18 @@ import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.recon.autonomy import DEFAULT_AUTONOMY, DEFAULT_SELECT_TOP_N, clamp_select_top_n, normalize
+from src.recon.caps import (
+    DEFAULT_MAX_API_CALLS,
+    DEFAULT_MAX_CONSECUTIVE_FAILURES,
+    DEFAULT_MAX_HOSTS,
+    DEFAULT_MAX_REQUESTS,
+    DEFAULT_TIME_CAP_SECS,
+    clamp_max_api_calls,
+    clamp_max_consecutive_failures,
+    clamp_max_hosts,
+    clamp_max_requests,
+    clamp_time_cap_secs,
+)
 
 
 class LLMConfig(BaseModel):
@@ -191,6 +203,13 @@ class ReconConfig(BaseModel):
     auto-within-scope; floored at 1 (0 would make the dial auto-promote nothing)."""
     autonomy: str = DEFAULT_AUTONOMY.value
     select_top_n: int = DEFAULT_SELECT_TOP_N
+    # Stop / budget caps (ADR R6, src.recon.caps) — a run that hits one ends 'capped'. Always on:
+    # each is clamped into a finite range with a floor >= 1, so no value disables a cap.
+    time_cap_secs: int = DEFAULT_TIME_CAP_SECS                          # run (driving) time; pauses don't count
+    max_hosts: int = DEFAULT_MAX_HOSTS                                  # alive hosts into the active funnel
+    max_requests: int = DEFAULT_MAX_REQUESTS                            # governor requests + batched-pass hosts
+    max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES    # failures in a row, no pass between
+    max_api_calls: int = DEFAULT_MAX_API_CALLS                          # audited external calls, passive phase
 
     # mode="before": these run BEFORE pydantic's str/int type check, so a null, wrong-type, or
     # garbage value in config.yaml is salvaged to a safe value rather than raising a
@@ -206,6 +225,32 @@ class ReconConfig(BaseModel):
         # Clamp to [1, MAX_SELECT_TOP_N]; null / non-numeric → the default cap. The ceiling
         # keeps the safety cap itself bounded (a 1e8 value can't defeat the dial).
         return clamp_select_top_n(v)
+
+    # Same salvage rule for the run caps: out-of-range → clamped, null / garbage → the default.
+    @field_validator("time_cap_secs", mode="before")
+    @classmethod
+    def _clamp_time_cap_secs(cls, v):
+        return clamp_time_cap_secs(v)
+
+    @field_validator("max_hosts", mode="before")
+    @classmethod
+    def _clamp_max_hosts(cls, v):
+        return clamp_max_hosts(v)
+
+    @field_validator("max_requests", mode="before")
+    @classmethod
+    def _clamp_max_requests(cls, v):
+        return clamp_max_requests(v)
+
+    @field_validator("max_consecutive_failures", mode="before")
+    @classmethod
+    def _clamp_max_consecutive_failures(cls, v):
+        return clamp_max_consecutive_failures(v)
+
+    @field_validator("max_api_calls", mode="before")
+    @classmethod
+    def _clamp_max_api_calls(cls, v):
+        return clamp_max_api_calls(v)
 
 
 class AppConfig(BaseModel):

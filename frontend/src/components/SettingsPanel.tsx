@@ -6,9 +6,10 @@ import { subscribeSidePanel, isSidePanelOpen, setSidePanelOpen } from '../sidepa
 import { emitAppEvent } from '../appEvents';
 import { FRIEZE_CHOICE_KEY, FRIEZE_OPTIONS } from './Phalanx';
 import { INTRO_CHOICE_KEY, INTRO_OPTIONS } from './Splash';
-import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchReconSettings, updateReconSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, regenerateRecoveryCode, type LLMSettings, type LLMTestResult, type ReconSettings, type ReconAutonomy, type UserAgentStatus } from '../api';
+import { fetchLLMSettings, updateLLMSettings, testLLMConnection, fetchExecutionSettings, updateExecutionSettings, fetchOperatorSettings, updateOperatorSettings, fetchUserAgentStatus, refreshUserAgents, regenerateRecoveryCode, type LLMSettings, type LLMTestResult, type UserAgentStatus } from '../api';
 import { Alert, Button, Chevron, Input, Select, Toggle } from './ui';
 import { DoctorPanel } from './DoctorPanel';
+import { ReconAutonomySettings } from './ReconAutonomySettings';
 import SubtabIcon, { type SubIconName } from './SubtabIcon';
 import { toast } from '../toast';
 
@@ -193,13 +194,9 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
   const [enforceScope, setEnforceScope] = useState<boolean | null>(null);
   const [scopeSaving, setScopeSaving] = useState(false);
   const [scopeError, setScopeError] = useState<string | null>(null);
-  const [recon, setRecon] = useState<ReconSettings | null>(null);
-  const [reconSaving, setReconSaving] = useState(false);
-  const [reconError, setReconError] = useState<string | null>(null);
   // Editable text for the top-N cap, kept separate from the persisted number so the field
   // can be cleared/retyped mid-edit without snapping back to 1. Re-synced whenever the
   // persisted value changes (load or a successful save).
-  const [topNDraft, setTopNDraft] = useState<string>('');
   const [operatorDraft, setOperatorDraft] = useState<string | null>(null);
   const [operatorSaving, setOperatorSaving] = useState(false);
   const [operatorSavedAt, setOperatorSavedAt] = useState(0);
@@ -221,18 +218,9 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
     fetchExecutionSettings()
       .then(s => setEnforceScope(s.enforce_scope))
       .catch(err => setScopeError(String(err)));
-    fetchReconSettings()
-      .then(setRecon)
-      .catch(err => setReconError(String(err)));
     fetchOperatorSettings().then(s => setOperatorDraft(s.name)).catch(() => setOperatorDraft('operator'));
     fetchUserAgentStatus().then(setUa).catch(() => {});
   }, []);
-
-  // Keep the top-N draft in sync with the persisted cap (initial load + successful/optimistic
-  // save). During editing only the draft changes, so this never fights an in-progress edit.
-  useEffect(() => {
-    if (recon) setTopNDraft(String(recon.select_top_n));
-  }, [recon?.select_top_n]);
 
   // Auto-dismiss the "✓ Saved" confirmation — it's a render-time comparison, so without a
   // timer to force a re-render it lingers on screen until the next unrelated interaction.
@@ -283,22 +271,6 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
       setScopeError(String(err));
     } finally {
       setScopeSaving(false);
-    }
-  }
-
-  async function saveRecon(patch: Partial<ReconSettings>) {
-    if (recon === null) return;
-    setReconSaving(true);
-    setReconError(null);
-    const prev = recon;
-    setRecon({ ...recon, ...patch });             // optimistic
-    try {
-      setRecon(await updateReconSettings(patch));
-    } catch (err) {
-      setRecon(prev);                             // revert on failure
-      setReconError(String(err));
-    } finally {
-      setReconSaving(false);
     }
   }
 
@@ -1032,75 +1004,7 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
           )}
         </section>
 
-        {/* Recon Engine autonomy dial — the default graded-autonomy level for a recon run
-            and the SELECT auto-promotion cap. The active funnel's hard gates + StealthGovernor
-            are always enforced and independent of this setting. */}
-        <section style={{
-          background: 'var(--bg-surface)', border: '1px solid var(--border)',
-          borderRadius: 8, padding: 20, marginBottom: 16,
-        }}>
-          <div style={{
-            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
-            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
-          }}>
-            Recon Autonomy
-          </div>
-          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
-            How much of a recon run proceeds without a prompt. Passive OSINT always runs on its
-            own (it never contacts the target); this dial governs the active funnel, which sends
-            packets to the target and is always scope-gated regardless of the level.
-          </div>
-
-          {recon === null ? (
-            <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              {reconError ?? 'Loading…'}
-            </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <Select
-                label="Default autonomy level"
-                value={recon.autonomy}
-                disabled={reconSaving}
-                onChange={e => saveRecon({ autonomy: e.target.value as ReconAutonomy })}
-                style={{ maxWidth: 360 }}
-              >
-                <option value="approve-each">Approve each — pause before every active probe</option>
-                <option value="approve-per-phase">Approve per phase — pause at each funnel stage</option>
-                <option value="auto-within-scope">Auto within scope — run the funnel within the stealth budget</option>
-              </Select>
-
-              <Input
-                type="number"
-                min={1}
-                label="SELECT auto-promotion cap (top-N hosts by score)"
-                value={topNDraft}
-                disabled={reconSaving || recon.autonomy !== 'auto-within-scope'}
-                onChange={e => setTopNDraft(e.target.value)}   // raw — may be empty mid-edit
-                onBlur={() => {
-                  // Clamp to a valid integer (empty / 0 / non-numeric revert to the current
-                  // value), normalize the visible field, and PATCH only on a real change.
-                  const n = Math.max(1, Math.floor(Number(topNDraft) || recon.select_top_n));
-                  setTopNDraft(String(n));
-                  if (n !== recon.select_top_n) saveRecon({ select_top_n: n });
-                }}
-                surface="black"
-                style={{ padding: '6px 8px', width: 120 }}
-                hint={recon.autonomy === 'auto-within-scope'
-                  ? 'The highest-scored live hosts are promoted into active scanning automatically; the rest wait for you.'
-                  : 'Only applies under “Auto within scope”.'}
-              />
-
-              {recon.autonomy === 'auto-within-scope' && (
-                <Alert tone="warning">
-                  ⚠ The active funnel will run without a per-stage prompt, within the StealthGovernor
-                  footprint budget. Scope expansion still always pauses, and the typed oath is still
-                  required before a run begins.
-                </Alert>
-              )}
-              {reconError && <Alert tone="error">{reconError}</Alert>}
-            </div>
-          )}
-        </section>
+        <ReconAutonomySettings />
 
         <VaultRecoveryCard />
 

@@ -73,10 +73,10 @@ const STEPS: Step[] = [
   {
     tab: 'surus', selector: '[data-tour="tab-surus"]',
     eyebrow: 'Step 6 · Surus',
-    title: 'The autonomous engine',
-    body: 'Named after Hannibal’s war elephant. Surus runs an adaptive, human-gated offensive ' +
-      'pass on an in-scope target. It picks each next step from what it just found, follows the ' +
-      'Surus methodology, and stops for your confirmation before anything loud.',
+    title: 'The recon engine',
+    body: 'Named after Hannibal’s war elephant. Surus runs passive OSINT and the active funnel ' +
+      'as one supervised recon run on an in-scope target. Pick passive or active, set how often ' +
+      'it pauses for you, and type the oath to start. It never does anything louder than the funnel.',
   },
   {
     tab: 'parser', selector: '[data-tour="tab-parser"]',

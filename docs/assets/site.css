@@ -110,6 +110,9 @@ pre code{all:unset;font:inherit}
 .shot{margin:0;border:1px solid var(--border);border-radius:var(--r);overflow:hidden;background:var(--well);box-shadow:var(--shadow)}
 .shot img{display:block;width:100%;height:auto}
 .shot.pan{max-width:900px;margin-inline:auto}
+.shot a{display:block}
+.shot .full{color:var(--bronze-bright);margin-left:6px;white-space:nowrap}
+.shot .full:hover{text-decoration:underline}
 .shot figcaption{font:12px var(--mono);color:var(--text-3);padding:10px 14px;border-top:1px solid var(--border)}
 
 /* disciplines + kit */
@@ -179,6 +182,7 @@ footer .legal p{max-width:86ch;margin:0}
 .search input:hover{border-color:var(--border-hover)}
 .search kbd{position:absolute;right:8px;top:7px;font:11px var(--mono);color:var(--text-3);border:1px solid var(--border);border-radius:var(--r-xs);padding:1px 6px;pointer-events:none}
 .search input:focus+kbd{display:none}
+@media (pointer:coarse){.search kbd{display:none}}
 .sets{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:0 0 18px;padding:3px;background:var(--well);border:1px solid var(--border);border-radius:var(--r-sm)}
 .side .sets a{margin:0;padding:6px 4px;text-align:center;font-size:12.5px;white-space:nowrap;border-radius:var(--r-xs)}
 .side .sets a[aria-current]{background:var(--elevated);color:var(--text)}
@@ -191,7 +195,9 @@ footer .legal p{max-width:86ch;margin:0}
 .toc{position:sticky;top:calc(var(--bar-h) + 24px);max-height:calc(100vh - var(--bar-h) - 48px);overflow-y:auto;scrollbar-width:thin;scrollbar-gutter:stable;font-size:13px}
 .toc h2{font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-3);margin:0 0 8px}
 .toc a{display:block;padding:4px 0;color:var(--text-2);text-wrap:pretty}
-.toc a:hover{color:var(--bronze-bright)}
+.toc a:hover,.toc a[aria-current]{color:var(--bronze-bright)}
+.toc a[aria-current]{box-shadow:-10px 0 0 -8px var(--bronze)}
+.toc{padding-left:10px}
 .prose{max-width:720px;min-width:0;font-size:16px}
 .prose>p,.prose>ul,.prose>ol,.prose>blockquote{max-width:66ch}
 .prose h1{font-size:clamp(1.8rem,4vw,2.3rem);font-weight:600;letter-spacing:-.015em;line-height:1.15;margin:0 0 14px;text-wrap:balance}
@@ -202,6 +208,7 @@ footer .legal p{max-width:86ch;margin:0}
 .prose :is(h2,h3,h4):hover a.anchor,.prose a.anchor:focus-visible{opacity:1}
 .prose p,.prose li{color:#d6d3cf}
 .prose p{margin:0 0 14px;text-wrap:pretty}
+.gates p,.shot figcaption,.runs,.closing p,.prose li,.cautions li{text-wrap:pretty}
 .prose strong{color:var(--text);font-weight:600}
 .prose ul,.prose ol{margin:0 0 14px;padding-left:22px}
 .prose li{margin:5px 0}
@@ -239,8 +246,14 @@ footer .legal p{max-width:86ch;margin:0}
   .copy{padding:7px 11px}
   .docs{grid-template-columns:1fr;gap:22px;padding-top:20px}
   .side{position:static;max-height:none;overflow-y:visible;scrollbar-gutter:auto;border:1px solid var(--border);border-radius:var(--r-sm);padding:0 14px;background:var(--panel)}
-  .side summary{display:block;cursor:pointer;padding:11px 0;font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--bronze)}
+  .side summary{display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer;padding:14px 0;font:500 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--bronze)}
+  .side summary::after{content:"";width:7px;height:7px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg);flex:none;margin-right:4px}
+  .side details[open] summary::after{transform:rotate(-135deg)}
   .side details[open]{padding-bottom:14px}
+  .side{padding-top:14px}
+  .side .sets a{padding-block:11px}
+  header.bar nav a:not(.btn){padding:15px 4px}
+  .tabs button{padding:11px 12px}
 }
 @media (max-width:680px){
   section.band{padding-block:44px}
@@ -252,8 +265,9 @@ footer .legal p{max-width:86ch;margin:0}
   .codeblock{display:flex;flex-direction:column}
   .codeblock .copy{position:static;align-self:flex-end;margin:8px 8px 0}
   .codeblock pre{padding-top:8px}
-  .shot.ui img{height:300px;object-fit:cover;object-position:0 0}
-  .shot.pan{overflow-x:auto}.shot.pan img{width:720px;max-width:none}.shot.pan figcaption{position:sticky;left:0;width:calc(100vw - 46px)}
+  /* screenshots stay legible on phones: keep them at a readable width and let the frame scroll sideways */
+  .shot.ui,.shot.pan{overflow-x:auto}.shot.ui img,.shot.pan img{width:760px;max-width:none;height:auto}
+  .shot.ui figcaption,.shot.pan figcaption{position:sticky;left:0;width:calc(100vw - 46px)}
   footer .fine{margin-left:0;width:100%}
   .prose td:first-child{white-space:normal}
 }

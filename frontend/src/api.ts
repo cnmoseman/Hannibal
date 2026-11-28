@@ -2099,7 +2099,16 @@ export async function updateExecutionSettings(payload: Partial<ExecutionSettings
 // SELECT top-N auto-promotion cap (docs/prd/recon-engine.md, ADR R3/R4).
 export type ReconAutonomy = 'approve-each' | 'approve-per-phase' | 'auto-within-scope';
 
-export interface ReconSettings {
+// Run caps (stop/budget limits, ADR R6) — a run that hits one ends with status 'capped'.
+export interface ReconCaps {
+  time_cap_secs: number;              // run (driving) time; time paused for approval doesn't count
+  max_hosts: number;                  // alive hosts carried into the active funnel
+  max_requests: number;               // governor-paced requests + one per host in each batched pass
+  max_consecutive_failures: number;   // tool errors / target pushbacks in a row
+  max_api_calls: number;              // audited external calls in the passive phase
+}
+
+export interface ReconSettings extends ReconCaps {
   autonomy: ReconAutonomy;
   select_top_n: number;
 }
@@ -2119,6 +2128,30 @@ export async function updateReconSettings(payload: Partial<ReconSettings>): Prom
   if (!r.ok) {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.detail ?? `Recon settings update failed: ${r.status}`);
+  }
+  return r.json();
+}
+
+// The read-only scope/footprint preview shown before the oath for an ACTIVE run. Fetching it
+// starts nothing and sends nothing to the target.
+export interface ReconPreview {
+  target: string;
+  in_scope: boolean;
+  seeded_hosts: number | null;        // alive hosts already in the funnel; null = seeded at run time
+  over_host_cap: boolean;
+  stages: { stage: string; sends_traffic: boolean; note: string }[];
+  stealth_profile: string;
+  stealth: { global_rpm: number; max_concurrency: number; per_host_gap: number };
+  caps: ReconCaps;
+  cap_units?: Record<string, string>;
+}
+
+export async function fetchReconPreview(engagementId: string, target: string): Promise<ReconPreview> {
+  const q = `engagement_id=${encodeURIComponent(engagementId)}&target=${encodeURIComponent(target)}`;
+  const r = await fetch(`${BASE}/recon/preview?${q}`);
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Recon preview failed: ${r.status}`);
   }
   return r.json();
 }

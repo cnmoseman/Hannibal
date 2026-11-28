@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
 import type { Engagement } from '../types';
 import {
-  reconRunStart, openReconReport, fetchReconSettings, getFunnel, bulkSelectFunnel,
-  type ReconAutonomy, type FunnelNode,
+  reconRunStart, openReconReport, fetchReconSettings, fetchReconPreview, getFunnel, bulkSelectFunnel,
+  type ReconAutonomy, type ReconCaps, type ReconPreview, type FunnelNode,
 } from '../api';
+import {
+  ACTIVE_STAGES, AUTONOMY_OPTS, CAP_LABEL, PASSIVE_STAGES, stepBtn,
+  CapStrip, Cutline, Field, LogLine, ModeCard, Pill, PreviewCard, SecLabel, StageBand,
+  type StageState, type WireEvent,
+} from './SurusParts';
 import { Button, Input } from './ui';
 import TabIcon from './TabIcons';
 import { chime } from '../chime';
@@ -26,43 +30,6 @@ type Mode = 'passive' | 'active';
 const AUTH_PHRASE = 'Hannibal ad portas';
 const normOath = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 
-// Rail bands. The funnel ends at SELECT — the old PORTS/DEEP cohort stages are retired (per-host
-// Scan panel replaced them), so the active band stops there.
-const PASSIVE_STAGES: { key: string; label: string }[] = [
-  { key: 'passive', label: 'Seed' },
-  { key: 'attribution', label: 'Attrib' },
-];
-const ACTIVE_STAGES: { key: string; label: string }[] = [
-  { key: 'resolve', label: 'Resolve' },
-  { key: 'liveness', label: 'Liveness' },
-  { key: 'visual', label: 'Visual' },
-  { key: 'fingerprint', label: 'Finger' },
-  { key: 'select', label: 'Select' },
-];
-
-const AUTONOMY_OPTS: { key: ReconAutonomy; label: string; desc: string }[] = [
-  { key: 'approve-each', label: 'Approve Each', desc: 'Pause before every probe. Maximum control.' },
-  { key: 'approve-per-phase', label: 'Approve Per Phase', desc: 'Pause at each stage boundary.' },
-  { key: 'auto-within-scope', label: 'Auto Within Scope', desc: 'Run straight through in scope.' },
-];
-
-type StageState = 'pending' | 'active' | 'done' | 'paused' | 'error';
-
-// A wire frame from the recon driver/manager over /ws/recon. Flat dicts; run_id is attached by the
-// server for multi-run sockets (we drive one, so it is ignored here).
-interface WireEvent {
-  type: string;          // recon_stage | recon_node | recon_paused | recon_done | recon_error | recon_busy | error
-  event?: string;        // start | done   (recon_stage)
-  stage?: string;        // passive | attribution | resolve | liveness | visual | fingerprint | select
-  kind?: string;         // recon_node sub-kind (seed finding / attribution candidate)
-  pause_kind?: string;   // stage | select  (recon_paused)
-  status?: string;       // done | failed | halted  (recon_done)
-  content?: string;      // error text
-  seeded?: number;       // passive done count
-  owned?: number; candidates?: number; asns?: number;   // attribution done summary
-  value?: string; detail?: string; message?: string;
-}
-
 interface Props { engagement: Engagement | null }
 
 export function SurusPanel({ engagement }: Props) {
@@ -79,7 +46,10 @@ export function SurusPanel({ engagement }: Props) {
   const [paused, setPaused] = useState<WireEvent | null>(null);
   const [cands, setCands] = useState<FunnelNode[] | null>(null);
   const [picks, setPicks] = useState<Set<string>>(new Set());
-  const [done, setDone] = useState<{ status: string } | null>(null);
+  const [done, setDone] = useState<{ status: string; cap?: string; detail?: string } | null>(null);
+  const [caps, setCaps] = useState<ReconCaps | null>(null);
+  const [preview, setPreview] = useState<ReconPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
 
@@ -92,13 +62,18 @@ export function SurusPanel({ engagement }: Props) {
 
   const running = runId !== null && done === null;
   const phraseOk = normOath(phrase) === normOath(AUTH_PHRASE);
-  const canStart = !!engagement && !running && !!target.trim() && phraseOk;
+  // An ACTIVE run sends traffic, so its oath stays locked until the operator has loaded the
+  // scope/footprint preview for exactly this target. Passive sends none, so it needs no preview.
+  const previewOk = mode === 'passive' || (preview !== null && preview.target === target.trim());
+  const canStart = !!engagement && !running && !!target.trim() && phraseOk && previewOk;
 
   // Load the engagement's configured recon dial defaults when a fresh set-up opens.
   useEffect(() => {
     let live = true;
     fetchReconSettings().then(s => {
-      if (!live || dialTouchedRef.current) return;   // operator already adjusted the dial/cap — don't clobber their choice
+      if (!live) return;
+      setCaps({ time_cap_secs: s.time_cap_secs, max_hosts: s.max_hosts, max_requests: s.max_requests, max_consecutive_failures: s.max_consecutive_failures, max_api_calls: s.max_api_calls });
+      if (dialTouchedRef.current) return;   // operator already adjusted the dial/cap — don't clobber their choice
       setAutonomy(s.autonomy); setSelectTopN(s.select_top_n);
     }).catch(() => { /* keep the component defaults if settings fetch fails */ });
     return () => { live = false; };
@@ -121,7 +96,25 @@ export function SurusPanel({ engagement }: Props) {
     setTarget(primaryTarget(engagement));
     setPhrase(''); setRunId(null); setEvents([]); setStages({}); setCounts({});
     setPaused(null); setCands(null); setPicks(new Set()); setDone(null); setError(null); setElapsed(0);
+    setPreview(null);
   }, [engagement?.id]);
+
+  // Load the scope/footprint preview for the current target (read-only: starts nothing, sends nothing).
+  async function loadPreview() {
+    if (!engagement || !target.trim()) return;
+    const forEng = engagement.id;
+    setPreviewBusy(true); setError(null);
+    try {
+      const p = await fetchReconPreview(forEng, target.trim());
+      if (engIdRef.current !== forEng) return;
+      setPreview(p); setCaps(p.caps);
+    } catch (e) {
+      setPreview(null);
+      setError(e instanceof Error ? e.message : 'Preview failed');
+    } finally {
+      setPreviewBusy(false);
+    }
+  }
 
   const send = useCallback((msg: object) => { wsRef.current?.send(JSON.stringify(msg)); }, []);
 
@@ -152,7 +145,7 @@ export function SurusPanel({ engagement }: Props) {
       if (d.stage) setStages(p => ({ ...p, [d.stage!]: 'paused' }));
       if (d.pause_kind === 'select') loadCandidates(engId);
     } else if (d.type === 'recon_done') {
-      setDone({ status: d.status || 'done' });
+      setDone({ status: d.status || 'done', cap: d.cap, detail: d.detail });
       setPaused(null); setCands(null);
       chime('surus');
     } else if (d.type === 'error') {
@@ -196,7 +189,14 @@ export function SurusPanel({ engagement }: Props) {
     }
   }
 
-  function approveStage() { if (runId) { setPaused(null); send({ type: 'advance', run_id: runId }); } }
+  // Approve the current pause. A per-host probe pause (approve-each) echoes the host it approves, so
+  // the server probes exactly that host and nothing else.
+  function approveStage() {
+    if (!runId) return;
+    const node = paused?.pause_kind === 'probe' ? paused.node : undefined;
+    setPaused(null);
+    send(node ? { type: 'advance', run_id: runId, node } : { type: 'advance', run_id: runId });
+  }
   function halt() { if (runId) { setPaused(null); send({ type: 'halt', run_id: runId }); } }
 
   // Promote the operator's checked hosts and advance past the SELECT gate. The unchecked ones are
@@ -238,7 +238,7 @@ export function SurusPanel({ engagement }: Props) {
             <TabIcon name="mars" size={13} /> {target}
           </span>
           <Pill tone={done ? (pillOk ? 'ok' : 'err') : 'paused'} live={!done}>
-            {done ? `Run ${terminal}` : paused ? `Paused · ${paused.pause_kind === 'select' ? 'SELECT' : paused.stage || 'stage'}` : 'Running'}
+            {done ? `Run ${terminal}${terminal === 'capped' && done.cap ? ` · ${CAP_LABEL[done.cap] ?? done.cap}` : ''}` : paused ? `Paused · ${paused.pause_kind === 'select' ? 'SELECT' : paused.stage || 'stage'}` : 'Running'}
           </Pill>
           <span style={{ flex: 1 }} />
           {running && <Button onClick={halt}>Halt</Button>}
@@ -250,6 +250,7 @@ export function SurusPanel({ engagement }: Props) {
           <span>elapsed <b style={{ color: 'var(--text-secondary)' }}>{fmtElapsed}</b></span>
           {aliveFromPassive && <span>seed <b style={{ color: 'var(--text-secondary)' }}>{aliveFromPassive}</b></span>}
           {mode === 'active' && <span>SELECT cap <b style={{ color: 'var(--text-secondary)' }}>{selectTopN}</b></span>}
+          {caps && <CapStrip caps={caps} active={mode === 'active'} />}
         </div>
 
         {/* stage rail — passive + active bands */}
@@ -312,7 +313,9 @@ export function SurusPanel({ engagement }: Props) {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 6,
             border: '1px solid color-mix(in srgb, var(--yellow) 45%, var(--border))', background: 'color-mix(in srgb, var(--yellow) 10%, transparent)' }}>
             <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)' }}>
-              Approve the next active stage:&nbsp;<code style={{ color: 'var(--text-primary)' }}>{paused.stage}</code>. It sends packets to the target under the scope gate.
+              {paused.pause_kind === 'probe'
+                ? <>Approve the next probe:&nbsp;<code style={{ color: 'var(--text-primary)' }}>{paused.stage}</code> on <code style={{ color: 'var(--text-primary)' }}>{paused.node}</code>. Only this host is probed, under the scope gate.{typeof paused.remaining === 'number' ? ` ${paused.remaining} host${paused.remaining === 1 ? '' : 's'} waiting at this stage.` : ''}</>
+                : <>Approve the next active stage:&nbsp;<code style={{ color: 'var(--text-primary)' }}>{paused.stage}</code>. It sends packets to the target under the scope gate.</>}
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <Button variant="primary" onClick={approveStage}>Authorize + run</Button>
@@ -326,9 +329,11 @@ export function SurusPanel({ engagement }: Props) {
         {/* done + report link */}
         {done && (
           <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', color: 'var(--bronze-bright)' }}>
-            <span>Recon {terminal}{terminal === 'disconnected' ? ' — reopen the engagement to reconnect' : ''}.</span>
+            <span>{terminal === 'capped'
+              ? `Recon stopped by the ${CAP_LABEL[done.cap ?? ''] ?? 'run cap'}${done.detail ? ` — ${done.detail}` : ''}. Funnel progress is saved; start a new run to continue.`
+              : `Recon ${terminal}${terminal === 'disconnected' ? ' — reopen the engagement to reconnect' : ''}.`}</span>
             {pillOk && <a onClick={() => openReconReport(engagement.id)} style={{ color: 'var(--bronze-bright)', cursor: 'pointer' }}>Open Recon Report ↗</a>}
-            <a onClick={() => { setRunId(null); setDone(null); setEvents([]); setStages({}); setCounts({}); setElapsed(0); setPaused(null); setCands(null); setPicks(new Set()); setError(null); }} style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>New run</a>
+            <a onClick={() => { setRunId(null); setDone(null); setEvents([]); setStages({}); setCounts({}); setElapsed(0); setPaused(null); setCands(null); setPicks(new Set()); setError(null); setPreview(null); }} style={{ color: 'var(--text-muted)', cursor: 'pointer' }}>New run</a>
           </div>
         )}
       </div>
@@ -394,6 +399,12 @@ export function SurusPanel({ engagement }: Props) {
         <span><b style={{ color: 'var(--text-secondary)' }}>Scope expansion always pauses.</b> Attribution surfaces owned-domain and ASN candidates for review only — they are never pulled into scope automatically.</span>
       </div>
 
+      {/* scope + footprint preview — required before the oath for an ACTIVE run */}
+      {mode === 'active' && (
+        <PreviewCard preview={previewOk ? preview : null} busy={previewBusy} canLoad={!!target.trim()}
+          autonomyLabel={AUTONOMY_OPTS.find(o => o.key === autonomy)?.label ?? autonomy} onLoad={loadPreview} />
+      )}
+
       {/* oath */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 6,
         border: '1px solid color-mix(in srgb, var(--bronze) 32%, transparent)', background: 'color-mix(in srgb, var(--bronze) 7%, transparent)' }}>
@@ -403,8 +414,8 @@ export function SurusPanel({ engagement }: Props) {
             : <>Set a target above, then type <code style={{ color: 'var(--bronze-bright)' }}>{AUTH_PHRASE}</code> to authorize.</>}
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Input value={phrase} onChange={e => setPhrase(e.target.value)}
-            placeholder={AUTH_PHRASE} onKeyDown={e => { if (e.key === 'Enter' && canStart) start(); }}
+          <Input value={phrase} onChange={e => setPhrase(e.target.value)} disabled={!previewOk}
+            placeholder={previewOk ? AUTH_PHRASE : 'Preview scope + footprint first'} onKeyDown={e => { if (e.key === 'Enter' && canStart) start(); }}
             style={{ flex: 1, minWidth: 220, fontFamily: 'var(--font-display, var(--font-mono))', fontSize: 'var(--text-md)', padding: '8px 10px' }} />
           <Button variant="primary" onClick={start} disabled={!canStart}>
             {mode === 'passive' ? 'Begin passive recon' : 'Begin active recon'}
@@ -413,98 +424,6 @@ export function SurusPanel({ engagement }: Props) {
       </div>
 
       {error && <div style={{ fontSize: 'var(--text-base)', color: 'var(--red)', fontFamily: 'var(--font-mono)' }}>{error}</div>}
-    </div>
-  );
-}
-
-// ── small presentational helpers ──────────────────────────────────────────────
-const stepBtn: CSSProperties = { background: 'var(--bg-surface-2, var(--bg-surface))', color: 'var(--text-primary)', border: 0, width: 36, height: 36, fontSize: 18, cursor: 'pointer' };
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-      <label style={{ fontSize: 'var(--text-base)', color: 'var(--text-primary)', fontWeight: 500 }}>{label}</label>
-      {children}
-      {hint && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{hint}</span>}
-    </div>
-  );
-}
-
-function ModeCard({ active, onClick, title, desc }: { active: boolean; onClick: () => void; title: string; desc: string }) {
-  return (
-    <button type="button" onClick={onClick}
-      style={{ flex: 1, textAlign: 'left', padding: 12, borderRadius: 8, cursor: 'pointer', color: 'var(--text-primary)',
-        border: `1px solid ${active ? 'var(--bronze)' : 'var(--border)'}`,
-        background: active ? 'rgba(var(--bronze-rgb),0.12)' : 'var(--bg-surface)' }}>
-      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-base)', fontWeight: 600, color: active ? 'var(--bronze-bright)' : 'var(--text-secondary)' }}>{title}</div>
-      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.45 }}>{desc}</div>
-    </button>
-  );
-}
-
-function SecLabel({ children }: { children: ReactNode }) {
-  return <p style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--text-muted)', margin: '0 0 10px' }}>{children}</p>;
-}
-
-function Cutline({ children }: { children: ReactNode }) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '8px 0', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '.1em', textTransform: 'uppercase' }}>
-      <span style={{ height: 1, background: 'var(--border)', flex: 1 }} />{children}<span style={{ height: 1, background: 'var(--border)', flex: 1 }} />
-    </div>
-  );
-}
-
-function Pill({ tone, live, children }: { tone: 'ok' | 'err' | 'paused'; live?: boolean; children: ReactNode }) {
-  const color = tone === 'ok' ? 'var(--green)' : tone === 'err' ? 'var(--red)' : 'var(--yellow)';
-  return (
-    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '.08em', textTransform: 'uppercase', padding: '4px 9px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 6, color, background: `color-mix(in srgb, ${color} 14%, transparent)`, boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${color} 38%, transparent)` }}>
-      <span aria-hidden style={{ width: 7, height: 7, borderRadius: 999, background: 'currentColor', animation: live ? 'recon-pulse 1.4s ease-in-out infinite' : undefined }} />{children}
-      {live && <style>{'@keyframes recon-pulse{0%,100%{opacity:1}50%{opacity:.3}}'}</style>}
-    </span>
-  );
-}
-
-function StageBand({ label, stages, state, counts, dimmed, dimNote }: {
-  label: string; stages: { key: string; label: string }[]; state: Record<string, StageState>;
-  counts: Record<string, string>; dimmed?: boolean; dimNote?: string;
-}) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--bronze)', paddingLeft: 2 }}>{label}</span>
-      <div style={{ display: 'flex', gap: 6 }}>
-        {stages.map(s => {
-          const st: StageState = dimmed ? 'pending' : (state[s.key] || 'pending');
-          const bar = st === 'done' ? 'var(--green)' : st === 'paused' ? 'var(--yellow)' : st === 'error' ? 'var(--red)' : st === 'active' ? 'var(--bronze)' : 'var(--text-muted)';
-          return (
-            <div key={s.key} style={{ minWidth: 82, border: `1px solid ${st === 'paused' ? 'color-mix(in srgb, var(--yellow) 55%, var(--border))' : 'var(--border)'}`, borderRadius: 7, padding: '9px 10px 10px', background: 'var(--bg-surface)', position: 'relative', opacity: dimmed ? 0.4 : st === 'pending' ? 0.55 : 1 }}>
-              <div style={{ position: 'absolute', left: 10, right: 10, top: 0, height: 2, borderRadius: 2, background: bar }} />
-              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', letterSpacing: '.08em', textTransform: 'uppercase', color: st === 'pending' ? 'var(--text-muted)' : 'var(--text-primary)' }}>{s.label}</div>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 3 }}>{dimmed ? (dimNote || '—') : (counts[s.key] || (st === 'done' ? 'done' : st === 'active' ? '…' : st === 'paused' ? 'awaiting' : '—'))}</div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function LogLine({ e }: { e: WireEvent }) {
-  let tag = e.type.replace('recon_', ''); let color = 'var(--text-secondary)';
-  if (e.type === 'recon_stage') { tag = 'stage'; color = 'var(--bronze)'; }
-  else if (e.type === 'recon_node') { tag = 'node'; color = 'var(--text-primary)'; }
-  else if (e.type === 'recon_done') { tag = 'done'; color = 'var(--green)'; }
-  else if (e.type === 'recon_paused') { tag = 'pause'; color = 'var(--yellow)'; }
-  else if (e.type === 'recon_error' || e.type === 'error') { tag = 'error'; color = 'var(--red)'; }
-  else if (e.type === 'recon_busy') { tag = 'busy'; color = 'var(--yellow)'; }
-  const body = e.type === 'recon_stage'
-    ? `${e.stage} · ${e.event}${typeof e.seeded === 'number' ? ` — seeded ${e.seeded}` : ''}${typeof e.owned === 'number' ? ` — ${e.owned} owned` : ''}`
-    : e.type === 'recon_paused' ? `${e.stage || e.pause_kind} · awaiting operator`
-    : e.type === 'recon_done' ? `run ${e.status}`
-    : (e.value || e.detail || e.content || e.message || e.kind || e.stage || '');
-  return (
-    <div style={{ display: 'flex', gap: 10, padding: '2px 0', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-      <span style={{ color, flex: 'none' }}>{tag}</span>
-      <span style={{ color: 'var(--text-muted)', minWidth: 0 }}>{body}</span>
     </div>
   );
 }

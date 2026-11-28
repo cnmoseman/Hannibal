@@ -15,7 +15,7 @@ import contextlib
 import contextvars
 import logging
 import shlex
-from typing import Optional
+from typing import Callable, Optional
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +47,35 @@ def audit_context(engagement_id: str, agent_name: str = "osint"):
             _ctx.set(None)
 
 
+# An optional per-run observer of every call that reaches this choke point. Set (via
+# `call_observer`) by a caller that budgets external calls — the recon engine's passive phase —
+# and inherited by the tasks that phase spawns. It is called BEFORE the call is made, with
+# ("api" | "subprocess", label); if it raises, the call is NOT made and the exception propagates
+# to the tool, so an over-budget call is refused rather than merely counted. Unset = no-op.
+_observer: contextvars.ContextVar[Optional[Callable[[str, str], None]]] = contextvars.ContextVar(
+    "osint_call_observer", default=None
+)
+
+
+@contextlib.contextmanager
+def call_observer(observer: Callable[[str, str], None]):
+    """Observe (and possibly refuse) every audited API call / tool spawn made inside the block."""
+    token = _observer.set(observer)
+    try:
+        yield
+    finally:
+        try:
+            _observer.reset(token)
+        except ValueError:      # exited in a different context (see audit_context)
+            _observer.set(None)
+
+
+def _observe(kind: str, label: str) -> None:
+    observer = _observer.get()
+    if observer is not None:
+        observer(kind, label)   # may raise to refuse the call
+
+
 async def _resolve_source_ip(ctx: dict) -> Optional[str]:
     """Egress IP a target would see. Resolved once per run, cached on the shared
     context dict so concurrent tools don't each trigger the lookup."""
@@ -71,6 +100,7 @@ async def record_api_call(service: str, endpoint: str, *, target: Optional[str] 
     not format in. Like the subprocess path it's best-effort and a pure no-op
     outside an ``audit_context``, so it's safe to call unconditionally.
     """
+    _observe("api", service)
     ctx = _ctx.get()
     if not ctx:
         return
@@ -91,6 +121,7 @@ async def create_subprocess_exec(program, *args, target: Optional[str] = None, *
     ``target`` kwarg (recorded, not passed through). Outside an ``audit_context``
     it's a pure pass-through, so it's safe everywhere.
     """
+    _observe("subprocess", str(program))
     ctx = _ctx.get()
     if ctx:
         try:

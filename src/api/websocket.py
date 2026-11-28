@@ -114,7 +114,9 @@ async def recon_websocket(websocket: WebSocket) -> None:
       - "start"   → drive until the next pause or terminal (auto-within-scope runs straight to
                     done; an approve-level run pauses before its first stage)
       - "advance" → operator approved the current pause: run the one gated stage, then continue to
-                    the next pause/terminal (approve-level stepping)
+                    the next pause/terminal (approve-level stepping). Under approve-each the pause
+                    is per host (`pause_kind: "probe"`); the client echoes that frame's `node` and
+                    only that host is probed
       - "halt"    → cancel the in-flight driving task; the funnel is persisted per completed stage,
                     so progress isn't lost and the operator can reconnect and resume
 
@@ -203,7 +205,11 @@ async def recon_websocket(websocket: WebSocket) -> None:
             if msg_type in ("start", "drive"):
                 await _spawn(run_id, recon_manager.drive(run, emit=_tagged_emit(run_id)))
             elif msg_type == "advance":
-                await _spawn(run_id, recon_manager.advance(run, emit=_tagged_emit(run_id)))
+                # approve-each echoes back the host it approved (the `node` of the probe pause), so
+                # the manager probes exactly that host and nothing else.
+                node = data.get("node")
+                extra = {"node": node} if isinstance(node, str) and node else {}
+                await _spawn(run_id, recon_manager.advance(run, emit=_tagged_emit(run_id), **extra))
             elif msg_type == "halt":
                 await _cancel(run_id)             # stop the in-flight stage (progress persisted per stage)
                 if run is not None:

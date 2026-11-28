@@ -30,6 +30,9 @@ const slug = (s) => s.toLowerCase().replace(/[^\w\- ]+/g, '').trim().replace(/ /
 // Guide pages link to each other as "NN-name.md"; point those at the viewer instead.
 function href(u) {
   if (/^(https?:|mailto:|#)/.test(u)) return u;
+  // Screenshots live in docs/guide/assets; guide pages in either set may reach them by any relative path.
+  const shot = u.match(/^(?:(?:\.\.\/)+docs\/guide\/)?assets\/([\w.-]+\.(?:webp|png|jpg|svg))$/);
+  if (shot) return 'guide/assets/' + shot[1];
   const m = u.match(/^(?:\.\/|guide\/)?(README|\d{2}-[\w-]+)\.md(#.*)?$/);
   if (m && CP) return 'guide.html?p=cp/' + m[1] + (m[2] || '');
   if (m) return 'guide.html' + (m[1] === 'README' ? '' : '?p=' + m[1]) + (m[2] || '');
@@ -72,9 +75,12 @@ function blocks(lines) {
       const buf = [];
       for (i++; i < lines.length && !/^\s*```\s*$/.test(lines[i]); i++) buf.push(lines[i]);
       i++;
-      out += m[1] === 'mermaid'
-        ? '<figure class="shot"><img src="assets/enforcement-flow-dark.svg" style="padding:18px" alt="Enforcement flow: operator and agent commands pass the gates before execution and the audit trail"></figure>'
-        : `<div class="codeblock"><button class="copy" type="button">Copy</button><pre><code>${esc(buf.join('\n'))}</code></pre></div>`;
+      // Only the enforcement-flow diagram has a drawn equivalent; any other mermaid block stays readable as source.
+      // Shell blocks copy without their "# comment" lines (see site.js); every other language keeps them.
+      const shell = /^(bash|sh|shell|console)$/.test(m[1]);
+      out += m[1] === 'mermaid' && /Scope gate/.test(buf.join(' '))
+        ? '<figure class="shot"><img src="assets/enforcement-flow-dark.svg" style="padding:18px" alt="Enforcement flow: operator commands and recon-run steps pass the scope gate, recon runs also need the oath, then execution and the audit trail"></figure>'
+        : `<div class="codeblock"><button class="copy" type="button">Copy</button><pre${shell ? '' : ' data-keep="1"'}><code>${esc(buf.join('\n'))}</code></pre></div>`;
       continue;
     }
     if ((m = l.match(/^(#{1,4})\s+(.*)$/))) {
@@ -87,9 +93,13 @@ function blocks(lines) {
     if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { out += '<hr>'; i++; continue; }
     if (l.startsWith('>')) {
       const buf = [];
-      while (i < lines.length && lines[i].startsWith('>')) buf.push(lines[i++].replace(/^> ?/, ''));
+      while (i < lines.length && lines[i].startsWith('>')) {
+        const q = lines[i++].replace(/^> ?/, '');
+        if (!/^_Screenshot pending/.test(q)) buf.push(q); // author to-do notes are not reader content
+      }
+      while (buf.length && !buf[0].trim()) buf.shift();
+      if (!buf.length) continue;
       const a = buf[0].match(/^\[!(\w+)\]\s*$/);
-      if (/^_Screenshot pending/.test(buf[0])) continue; // author to-do notes, not reader content
       if (a) out += `<div class="alert ${a[1].toLowerCase()}"><b>${a[1]}</b>${blocks(buf.slice(1))}</div>`;
       else if (/^\[Documentation\]\(README\.md\)/.test(buf[0])) continue; // GitHub breadcrumb; the sidebar already shows position
       else out += `<blockquote>${blocks(buf)}</blockquote>`;
@@ -137,7 +147,7 @@ function blocks(lines) {
     const para = [l.trim()];
     for (i++; i < lines.length && lines[i].trim() && !STARTS.test(lines[i]); i++) para.push(lines[i].trim());
     // A paragraph that is only an image gets a class so it can span the column (no :has() needed).
-    out += `<p${/^!\[[^\]]*\]\([^)\s]+\)$/.test(para.join(' ')) ? ' class="figure"' : ''}>${inline(para.join(' '))}</p>`;
+    out += `<p${/^(\[)?!\[[^\]]*\]\([^)\s]+\)(\]\([^)\s]+\))?$/.test(para.join(' ')) ? ' class="figure"' : ''}>${inline(para.join(' '))}</p>`;
   }
   return out;
 }
@@ -152,10 +162,16 @@ function sidebar(current) {
     + `<a href="guide.html"${CP ? '' : ' aria-current="true"'}>Hannibal</a>`
     + `<a href="guide.html?p=cp/README"${CP ? ' aria-current="true"' : ''}>Command Post</a></div>`;
   const open = window.matchMedia('(min-width: 861px)').matches ? ' open' : '';
+  const group = nav.find(([, items]) => items.some(([id]) => id === current));
+  const here = group ? `${group[0]} · ${group[1].find(([id]) => id === current)[1]}` : `${CP ? 'Command Post' : 'Hannibal'} guide contents`;
   document.getElementById('side').innerHTML =
     '<div class="search"><input id="q" type="search" placeholder="Search the guides" aria-label="Search the guides" autocomplete="off"><kbd>/</kbd></div>'
     + '<ul class="hits" id="hits" hidden></ul>' + sets
-    + `<details${open}><summary>${CP ? 'Command Post' : 'Hannibal'} guide contents</summary>${home}${links}</details>`;
+    + `<details${open}><summary>${here}</summary>${home}${links}</details>`;
+  // Bring the current page's link into view inside the sidebar's own scroll area (never scrolls the page).
+  const side = document.getElementById('side');
+  const active = side.querySelector('details a[aria-current]');
+  if (active) side.scrollTop = Math.max(0, active.offsetTop - side.clientHeight / 2);
 }
 
 function pager(current) {
@@ -223,22 +239,44 @@ function wireSearch() {
 }
 
 async function main() {
-  const asked = new URLSearchParams(location.search).get('p');
+  let asked = new URLSearchParams(location.search).get('p');
+  if (asked === 'README') asked = null; // the index page, same as no ?p= at all
   const known = asked === 'cp/README' || [...PAGES, ...HIDDEN, ...CP_PAGES].some(([id]) => id === asked);
   const page = known ? asked : 'README';
   CP = isCp(page);
   const article = document.getElementById('article');
+  article.setAttribute('aria-busy', 'true');
   sidebar(asked && !known ? '' : page);
   wireSearch();
   if (asked && !known) {
     document.title = 'Page not found · Hannibal docs';
+    article.removeAttribute('aria-busy');
     article.innerHTML = `<h1>No guide page called “${esc(asked)}”</h1>`
       + '<p>The link may be out of date. Pick a page from the contents, search the guides, or start from <a href="guide.html">the full list of pages</a>.</p>';
     return;
   }
+  let res;
   try {
-    const res = await fetch(file(page));
-    if (!res.ok) throw new Error(res.status);
+    res = await fetch(file(page));
+  } catch (err) {
+    res = null; // no response at all: opened from disk, or offline
+  }
+  article.removeAttribute('aria-busy');
+  if (res && !res.ok) {
+    article.innerHTML = '<h1>This guide page is missing</h1>'
+      + `<p>The site has no file for “${esc(page)}” (the server answered ${res.status}). Pick another page from the contents, or start from <a href="guide.html">the full list of pages</a>.</p>`;
+    return;
+  }
+  if (!res) {
+    article.innerHTML = location.protocol === 'file:'
+      ? '<h1>The guide needs a web server</h1>'
+        + '<p>These pages are read from the Markdown files in <code>docs/guide/</code>, which a browser will not load from disk. '
+        + 'From the repository root, run the command below and open <code>http://localhost:8080/guide.html</code>, or read the Markdown files directly.</p>'
+        + '<div class="codeblock"><button class="copy" type="button">Copy</button><pre><code>python3 -m http.server 8080 -d docs</code></pre></div>'
+      : '<h1>The guide could not be loaded</h1><p>The page did not arrive. Check your connection and reload.</p>';
+    return;
+  }
+  try {
     const md = (await res.text()).replace(/\r\n?/g, '\n');
     article.innerHTML = blocks(md.split('\n')) + pager(page);
     const h1 = article.querySelector('h1');
@@ -247,14 +285,20 @@ async function main() {
     if (heads.length > 1) {
       document.getElementById('toc').innerHTML = '<h2>On this page</h2>'
         + heads.map((h) => `<a href="#${h.id}">${esc(h.firstChild.textContent ? h.textContent.replace(/#$/, '') : '')}</a>`).join('');
+      // Mark the section being read: the last heading that has scrolled past the top bar.
+      const links = [...document.querySelectorAll('#toc a')];
+      const mark = () => {
+        let cur = -1;
+        heads.forEach((h, n) => { if (h.getBoundingClientRect().top < 120) cur = n; });
+        links.forEach((a, n) => (n === cur ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current')));
+      };
+      addEventListener('scroll', mark, { passive: true });
+      mark();
     }
     if (location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
   } catch (err) {
-    article.innerHTML = '<h1>The guide could not be loaded</h1>'
-      + '<p>These pages are read from the Markdown files in <code>docs/guide/</code>, which needs the site to be served over HTTP. '
-      + 'From the repository root, run the command below and open <code>http://localhost:8080/guide.html</code>, '
-      + 'or read the Markdown files directly.</p>'
-      + '<div class="codeblock"><button class="copy" type="button">Copy</button><pre><code>python3 -m http.server 8080 -d docs</code></pre></div>';
+    article.innerHTML = '<h1>This page could not be displayed</h1><p>Something in the page tripped the guide viewer. The Markdown source is in <code>docs/guide/</code> of the repository.</p>';
+    console.error(err);
   }
 }
 main();

@@ -18,7 +18,6 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from src.config import ConfigNotMapping, get_config, patch_config_file
-from src.recon.autonomy import clamp_select_top_n, normalize
 from src.safeguards import secrets
 from src.safeguards.llm_secret import is_safe_env_name
 
@@ -293,47 +292,9 @@ async def update_execution_settings(payload: ExecutionSettingsUpdate) -> Executi
     return await get_execution_settings()
 
 
-# ── Recon Engine autonomy (recon.autonomy / recon.select_top_n) ──────────────
-# The default graded-autonomy dial level for a recon run + the SELECT top-N auto-promotion
-# cap (docs/prd/recon-engine.md, ADR R3/R4). A bad dial value degrades to the safe default
-# via the config model's normalizer; the active funnel's hard gates/StealthGovernor are
-# independent of this setting and always enforced.
-
-class ReconSettings(BaseModel):
-    autonomy: str
-    select_top_n: int
-
-
-class ReconSettingsUpdate(BaseModel):
-    autonomy: Optional[str] = None
-    select_top_n: Optional[int] = None
-
-
-@router.get("/recon", response_model=ReconSettings)
-async def get_recon_settings() -> ReconSettings:
-    rc = get_config().recon
-    return ReconSettings(autonomy=rc.autonomy, select_top_n=rc.select_top_n)
-
-
-@router.patch("/recon", response_model=ReconSettings)
-async def update_recon_settings(payload: ReconSettingsUpdate) -> ReconSettings:
-    if payload.autonomy is None and payload.select_top_n is None:
-        return await get_recon_settings()
-
-    def _apply(raw: dict) -> None:
-        # Guard a hand-edited non-mapping `recon:` scalar (dict(scalar) would raise a 500).
-        existing = raw.get("recon")
-        recon = dict(existing) if isinstance(existing, dict) else {}
-        if payload.autonomy is not None:
-            # Canonicalize on disk too (same normalizer the ReconConfig model uses on read, so
-            # the two can't drift) — config.yaml never stores a garbage dial level.
-            recon["autonomy"] = normalize(payload.autonomy).value
-        if payload.select_top_n is not None:
-            recon["select_top_n"] = clamp_select_top_n(payload.select_top_n)   # floor 1, ceiling MAX
-        raw["recon"] = recon
-
-    await _patch_config(_apply)
-    return await get_recon_settings()
+# ── Recon Engine settings (GET/PATCH /api/settings/recon) ────────────────────
+# The autonomy dial + the run caps live in src/api/routes/settings_recon.py; its routes are
+# mounted on this router at the bottom of this module, so the paths are unchanged.
 
 
 # ── Operator identity (operator.name) ────────────────────────────────────────
@@ -851,3 +812,9 @@ async def vault_lock(request: Request) -> VaultStatus:
     secrets.clear_session_passphrase()   # also drops the cached DB key
     return VaultStatus(initialized=secrets.is_initialized(),
                        unlocked=secrets.secret_available())
+
+
+# Mounted last (the module reads this one's get_config/_patch_config at call time).
+from src.api.routes import settings_recon as _settings_recon  # noqa: E402
+
+router.include_router(_settings_recon.router)

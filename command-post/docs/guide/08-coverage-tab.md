@@ -4,6 +4,8 @@
 
 **What it is.** The lead's "are we covering the ground?" view. It answers three questions at a glance: how much of the engagement's asset surface has someone on it, how far each operator has gotten through their assignments, and which high-priority assets have **nobody** on them. It reconciles the metrics, the asset grid, and the assignments into one picture.
 
+[![The Coverage tab for the Cannae demo engagement: assets covered, operator progress, priority gaps and the per-asset coverage table](../../../docs/guide/assets/cp-coverage-crop.webp)](../../../docs/guide/assets/cp-coverage.webp)
+
 ## The coverage board
 
 Across the top:

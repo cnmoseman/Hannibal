@@ -64,7 +64,10 @@ def passive_runs_auto(level) -> bool:
 
 
 def pauses_before_active_probe(level) -> bool:
-    """Pause before each individual active funnel probe — only under approve-each."""
+    """Pause before each individual active funnel probe — only under approve-each. The unit is
+    one HOST at one active stage (the stage runners' `only=[host]` scoping): the driver pauses
+    naming the host, and the approval probes only that host. One host's stage work can be several
+    requests (e.g. liveness tries https then http); the stage runners cannot pause between those."""
     return normalize(level) is Autonomy.APPROVE_EACH
 
 

@@ -113,7 +113,7 @@ async def test_drive_threads_from_stage_level_and_cap():
     async def load(_eng):
         return Funnel("eng-1")
     async def drive_fn(funnel, *, level, run_stage, run_select, emit, from_stage, select_top_n,
-                       persist):
+                       persist, **_caps):
         captured.update(level=level, from_stage=from_stage, select_top_n=select_top_n)
         return "paused"
 

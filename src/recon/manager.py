@@ -1,5 +1,8 @@
 """Recon run manager (P2.3) — process-local lifecycle for an active recon run.
 
+Run caps (ADR R6): drive()/advance() run under `_with_caps`, which enforces the run's time, host,
+footprint and consecutive-failure caps (src.recon.caps) and ends a run that hits one as 'capped'.
+
 `start_recon_run` persists the run record (ADR R7, via src.recon.runs, pinned kind='recon') and
 registers a process-local `ReconRun`. `drive` wires the pure driver (src.recon.driver.drive_recon)
 to the live funnel runners (src.recon.runners) under an injected async `emit`, steps the funnel to
@@ -26,30 +29,36 @@ the final status and refreshed resume point without a by-id lookup.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
-import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
 
-from src.osint.active_funnel.model import (
-    STAGE_ORDER,
-    Funnel,
-    Stage,
-    next_stage,
-    pipeline_stage,
-)
+from src.osint.active_funnel.model import Funnel, Stage, next_stage
 from src.recon.attribution import run_attribution_phase
 from src.recon.autonomy import (
     DEFAULT_SELECT_TOP_N,
-    Autonomy,
+    Autonomy,  # noqa: F401 - re-exported (callers use manager.Autonomy)
     clamp_select_top_n,
     normalize,
+    pauses_before_active_probe,
     select_auto,
 )
-from src.recon.driver import _default_persist, drive_recon, run_stage_live
+from src.recon.caps import CapExceeded, CapTracker, MeteredEmit, RunCaps
+from src.recon.driver import _default_persist, drive_recon, pending_probes, run_stage_live
+from src.recon.lifecycle import (  # noqa: F401 - the private helpers are re-exported for callers/tests
+    _capped,
+    _default_load_funnel,
+    _drive_loaded,
+    _fail,
+    _finalize,
+    _guarded_emit,
+    _reached_stage,
+    _resolve_finish,
+    _seed_if_fresh,
+    _with_caps,
+)
+from src.recon.registry import ReconManager, ReconRun, ReconRunActive  # noqa: F401 - re-exported
 from src.recon.runners import build_recon_runners, stream_select
 from src.recon.runs import create_recon_run
 from src.recon.seed import run_passive_seed
@@ -57,78 +66,6 @@ from src.recon.seed import run_passive_seed
 log = logging.getLogger(__name__)
 
 Emit = Callable[[dict], Awaitable[None]]
-
-
-@dataclass
-class ReconRun:
-    """Process-local state for one active recon run. `reached` is the furthest funnel stage the
-    cohort has passed — the resume point handed back to the driver as `from_stage`."""
-    run_id: str
-    engagement_id: str
-    level: Autonomy
-    select_top_n: int
-    target: str = ""          # operator-named target; drives the passive-seed FRONT phase
-    reached: Stage | None = None
-    status: str = "running"   # running | paused | done | failed | halted | expired
-    seeded: bool = False      # passive FRONT phase has run — don't re-sweep on resume (even if 0 seeded)
-    passive_only: bool = False  # ReconRunner "autonomous passive" mode: run the passive FRONT phase
-                                # (seed + attribution) and finish — NEVER enter the active funnel (R2)
-    # Monotonic timestamp of the last sign of life (creation, then every emitted frame). The TTL
-    # reaper uses it to tell a live run — which bumps this on each node/stage emit, so it stays well
-    # inside the TTL — from an abandoned one (POSTed-never-driven, or a dropped socket) that goes cold.
-    last_activity: float = field(default_factory=time.monotonic)
-
-
-class ReconManager:
-    """Thread-safe registry of active recon runs (process-local, like autopilot's RunManager)."""
-
-    def __init__(self) -> None:
-        self._runs: dict[str, ReconRun] = {}
-        self._lock = threading.RLock()
-
-    def register(self, run: ReconRun) -> None:
-        with self._lock:
-            self._runs[run.run_id] = run
-
-    def get(self, run_id: str) -> ReconRun | None:
-        with self._lock:
-            return self._runs.get(run_id)
-
-    def remove(self, run_id: str) -> None:
-        with self._lock:
-            self._runs.pop(run_id, None)
-
-    def active_for(self, engagement_id: str) -> ReconRun | None:
-        """The registered run for `engagement_id`, or None. Terminal runs are pruned on completion,
-        so any registered run is still active (running/paused). The funnel is per-engagement, so the
-        start route uses this to refuse a second concurrent run that would race on the same funnel."""
-        with self._lock:
-            return next((r for r in self._runs.values() if r.engagement_id == engagement_id), None)
-
-    def register_exclusive(self, run: ReconRun) -> ReconRun | None:
-        """ATOMICALLY register `run` iff no run is active for its engagement. Returns None on success
-        (registered); on contention returns the EXISTING active run WITHOUT registering `run` — so
-        the caller names a real, registered run in its 409, all decided under ONE lock (no out-of-lock
-        re-lookup that could race the active run finishing and surface a never-registered id). Only
-        the in-memory dict op runs under the lock (NO DB/I/O), so the event loop's get()/active_for()
-        never contend with a blocking call. The caller creates the record around this reserve and
-        rolls back on a record-create failure, so two concurrent starts can't both pass the guard."""
-        with self._lock:
-            existing = self.active_for(run.engagement_id)
-            if existing is not None:
-                return existing
-            self._runs[run.run_id] = run
-            return None
-
-
-class ReconRunActive(RuntimeError):
-    """Raised by start_recon_run when a run is already active for the engagement (one per engagement
-    — the funnel is shared). Carries the active run's id so the start route's 409 can name the run to
-    halt, giving the operator a recovery path instead of a wedged engagement."""
-
-    def __init__(self, run_id: str) -> None:
-        self.run_id = run_id
-        super().__init__(f"a recon run ({run_id}) is already active for this engagement")
 
 
 # Process-wide singleton.
@@ -148,6 +85,7 @@ def start_recon_run(
     autonomy,
     select_top_n: int = DEFAULT_SELECT_TOP_N,
     passive_only: bool = False,
+    caps: RunCaps | None = None,
     run_id: str | None = None,
     ttl_secs: float = RECON_RUN_TTL_SECS,
     now: float | None = None,
@@ -158,8 +96,10 @@ def start_recon_run(
     (never raises), and `select_top_n` is clamped to [1, MAX_SELECT_TOP_N] so an out-of-range cap
     can't defeat the bound on unattended active scanning (ADR R4).
 
-    No time cap is accepted here: the driver has no time bound yet, so persisting one would record
-    a limit nothing enforces. A time cap belongs with driver-level enforcement when that lands.
+    `caps` are the run's stop/budget caps (ADR R6); omitted, they come from the `recon` config
+    section (always clamped — see src.recon.caps). The time cap is recorded on the run record, and
+    its clock starts now: drive()/advance() enforce it, together with the host, footprint and
+    consecutive-failure caps, and end the run 'capped' when one is hit.
 
     Only ONE run may be active per engagement (the funnel is shared): the run is reserved in-memory
     atomically via manager.register_exclusive, then its record is created OFF the registry lock and
@@ -169,8 +109,10 @@ def start_recon_run(
     level = normalize(autonomy)
     cap = clamp_select_top_n(select_top_n)
     rid = run_id or uuid.uuid4().hex
+    run_caps = caps if caps is not None else _configured_caps()
     run = ReconRun(run_id=rid, engagement_id=engagement_id, level=level,
-                   select_top_n=cap, target=target, passive_only=passive_only)
+                   select_top_n=cap, target=target, passive_only=passive_only,
+                   tracker=CapTracker(run_caps))
     if now is not None:
         run.last_activity = now   # keep the fresh run's clock on the injected timeline (tests)
 
@@ -193,11 +135,23 @@ def start_recon_run(
             raise ReconRunActive(active.run_id)   # a real, LIVE run (decided under one lock)
 
     try:
-        create_recon_run(engagement_id, target=target, autonomy=level, run_id=rid)
+        create_recon_run(engagement_id, target=target, autonomy=level,
+                         time_cap_secs=float(run_caps.time_cap_secs), run_id=rid)
     except Exception:
         manager.remove(rid)   # roll back the reservation so a failed insert doesn't wedge the engagement
         raise
     return run
+
+
+def _configured_caps() -> RunCaps:
+    """The run caps from the `recon` config section. A config-load failure degrades to the built-in
+    defaults (still finite caps) rather than failing the start."""
+    try:
+        from src.config import get_config
+        return RunCaps.from_config(get_config().recon)
+    except Exception:
+        log.exception("recon caps: config unavailable, using built-in defaults")
+        return RunCaps()
 
 
 def _reap_stale(run: ReconRun, *, finish: Callable[..., None] | None = None) -> None:
@@ -213,162 +167,6 @@ def _reap_stale(run: ReconRun, *, finish: Callable[..., None] | None = None) -> 
         finish(run.run_id, status="expired")
     except Exception:
         log.exception("recon run %s: finishing expired record failed", run.run_id)
-
-
-async def _default_load_funnel(engagement_id: str) -> Funnel:
-    """Load the engagement's funnel off the event loop (load_funnel is blocking sqlite)."""
-    from src.osint.active_funnel.store import load_funnel
-    return await asyncio.to_thread(load_funnel, engagement_id)
-
-
-def _reached_stage(funnel: Funnel) -> Stage | None:
-    """The run's resume point: the stage the LEAST-advanced ALIVE node has passed. Resuming from
-    here re-runs the next stage for every alive node that hasn't passed it yet, so a crash-then-
-    retry never strands a lagging node — resuming from the MOST-advanced node would skip the
-    laggards (a stage runner only processes `ready_for(stage)`, so a node left behind would never
-    get that stage re-run). Dead/eliminated nodes are ignored — they're out of the funnel. None
-    when no alive node has passed an active stage (the cohort is still at SEED), which the driver
-    treats the same as from_stage=SEED. Retired stages fold onto SELECT so the index math holds."""
-    # node.stage is always a Stage (defaults SEED, never None), so pipeline_stage never returns
-    # None here — no None-guard needed before the min().
-    passed = [pipeline_stage(n.stage) for n in funnel.nodes.values() if n.alive]
-    if not passed:
-        return None
-    least = min(passed, key=STAGE_ORDER.index)
-    return None if least is Stage.SEED else least
-
-
-def _resolve_finish(finish: Callable[..., None] | None) -> Callable[..., None]:
-    if finish is not None:
-        return finish
-    from src.autopilot.findings import finish_run_record
-    return finish_run_record
-
-
-def _guarded_emit(emit: Emit, run: ReconRun) -> Emit:
-    """Wrap `emit` so a send failure (e.g. the WS this run streams to has already dropped) is
-    swallowed + logged. The funnel is persisted regardless, so a lost display socket must never fail
-    a run or mask terminal bookkeeping — used for BOTH streaming and terminal events.
-
-    Also bumps the run's `last_activity` on every frame: this is the signal the TTL reaper reads to
-    tell a live run (which emits per node/stage, so it keeps refreshing) from an abandoned one. It is
-    set BEFORE the send so a dropped socket (which raises) still counts as a sign the run is driving."""
-    async def _emit_safe(payload: dict) -> None:
-        run.last_activity = time.monotonic()
-        try:
-            await emit(payload)
-        except Exception:
-            log.debug("recon run %s: emit failed for %s", run.run_id, payload.get("type"), exc_info=True)
-    return _emit_safe
-
-
-async def _finalize(run: ReconRun, status: str, *, finish: Callable[..., None],
-                    registry: ReconManager) -> None:
-    """Best-effort finish the record with `status`, then ALWAYS prune the run. A record-finish DB
-    error (e.g. a transient sqlite lock on this WSL store) is logged, never raised: the run is still
-    pruned so the registry slot is freed and the caller's task survives — terminal bookkeeping never
-    escapes. A row that couldn't be updated is reconciled later.
-
-    The prune is in a `finally` so it runs even if the finish await is interrupted by task
-    cancellation (CancelledError is a BaseException the `except Exception` wouldn't catch): a 'halt'
-    that cancels the drive task mid-finish must not leave the just-completed run registered, or
-    halt()'s is-gone guard would wrongly proceed to flip a 'done' record to 'halted' and double-emit a
-    terminal event. The finish runs in a worker thread, so the cancellation abandons the await but the
-    row still lands; pruning here keeps the registry consistent with that."""
-    try:
-        await asyncio.to_thread(finish, run.run_id, status=status)
-    except Exception:
-        log.exception("recon run %s: finishing record as '%s' failed", run.run_id, status)
-    finally:
-        registry.remove(run.run_id)
-
-
-async def _fail(run: ReconRun, emit_safe: Emit, *, finish: Callable[..., None],
-                registry: ReconManager) -> str:
-    """Mark the run failed, always emit the run-terminal `recon_done{status:'failed'}` (the driver
-    emits a per-stage `recon_error` only for a stage-runner crash, so without this a failure in a
-    persist / an event emit / the planner would leave the operator's stream silent), then
-    finish+prune. Shared terminal-failure path for both drive() and advance()."""
-    run.status = "failed"
-    await emit_safe({"type": "recon_done", "status": "failed"})
-    await _finalize(run, "failed", finish=finish, registry=registry)
-    return "failed"
-
-
-async def _drive_loaded(
-    run: ReconRun,
-    funnel: Funnel,
-    run_stage: Callable,
-    run_select: Callable,
-    *,
-    emit_safe: Emit,
-    drive_fn: Callable,
-    persist: Callable[[Funnel], Awaitable[None]] = _default_persist,
-    finish: Callable[..., None],
-    registry: ReconManager,
-) -> str:
-    """Run the pure driver over an ALREADY-loaded funnel + built runners, then apply the terminal
-    bookkeeping. Shared by `drive` (a fresh/auto run) and `advance` (after it has stepped one stage),
-    so the driver call + outcome handling live in one place and `advance` needn't reload+rebuild what
-    it just persisted — which would also risk marking a just-succeeded stage's run 'failed' on a
-    transient reload error. `persist` is forwarded to the driver so a caller's injected persist seam
-    covers the continued stages too. Returns 'done' | 'paused' | 'failed' (or any driver status)."""
-    try:
-        status = await drive_fn(
-            funnel,
-            level=run.level,
-            run_stage=run_stage,
-            run_select=run_select,
-            emit=emit_safe,
-            from_stage=run.reached,
-            select_top_n=run.select_top_n,
-            persist=persist,
-        )
-    except Exception:
-        # A stage-runner crash: the driver persisted the partial funnel + emitted recon_error, then
-        # re-raised. (Other driver exceptions re-raise without that.) Set the resume point to the
-        # least-advanced alive node so a retry re-runs the crashed stage for any laggard, then fail.
-        log.exception("recon run %s failed", run.run_id)
-        run.reached = _reached_stage(funnel) or run.reached
-        return await _fail(run, emit_safe, finish=finish, registry=registry)
-
-    run.reached = _reached_stage(funnel) or run.reached
-    run.status = status
-    if status != "paused":
-        # Terminal. The driver emits recon_done only for its own 'done', so emit a terminal event
-        # here for any OTHER terminal status (an unexpected one from a future/misbehaving driver) to
-        # keep the operator's stream from going silent, without double-emitting on 'done'. Then
-        # finish the record and prune.
-        if status != "done":
-            await emit_safe({"type": "recon_done", "status": status})
-        await _finalize(run, status, finish=finish, registry=registry)
-    return status
-
-
-async def _seed_if_fresh(run: ReconRun, funnel: Funnel, *, emit_safe: Emit,
-                         seed_phase: Callable, attr_phase: Callable) -> None:
-    """Run the fresh-run FRONT phase — passive-OSINT seed THEN owner-attribution — iff this run
-    hasn't seeded AND the funnel holds no alive cohort: a fresh run, or one on a stale all-DEAD
-    funnel, but NOT a manual/alive-pre-seeded one (which the operator supplied, so it's used as-is).
-    `run.seeded` is set once the seed runs so a resume never re-sweeps, even a 0-seed run (no alive
-    nodes) the alive-check alone couldn't tell from a fresh run on a dead cohort.
-
-    The passive seed (ADR R2 — no target contact, auto at every dial level, no scope gate) seeds the
-    active cohort; a seed failure RAISES for the caller to fail the run (a half-gathered sweep is not
-    a usable cohort). Attribution then runs as part of the same FRONT phase (also passive/R2): it
-    surfaces sibling owned-domains + owner ASNs as scope-EXPANSION candidates for operator review and
-    the recon report, and NEVER touches the funnel or scope (ADR R5 — the operator expands
-    separately). It is BEST-EFFORT: unlike the seed it is enrichment, not the cohort, so a failure is
-    logged and the run continues; it runs after `run.seeded` is set so it too runs exactly once.
-    Shared by drive() and advance() so discovery happens at whichever entry point first touches a
-    fresh run, not only start-then-advance."""
-    if not run.seeded and not any(n.alive for n in funnel.nodes.values()):
-        await seed_phase(run.engagement_id, run.target, funnel, emit=emit_safe)
-        run.seeded = True
-        try:
-            await attr_phase(run.engagement_id, run.target, emit=emit_safe)
-        except Exception:
-            log.exception("recon run %s: attribution enrichment failed (continuing)", run.run_id)
 
 
 async def drive(
@@ -402,13 +200,30 @@ async def drive(
 
     The funnel loader, runner factory, driver, record-finisher and registry are injected (production
     defaults supplied) so the lifecycle is unit-testable without a DB, network, real funnel, or the
-    process-wide registry."""
+    process-wide registry.
+
+    Run caps (ADR R6): the whole call runs under `_with_caps`, so a run that is out of time, over the
+    host cap, out of footprint budget or past the consecutive-failure threshold ends 'capped' — its
+    in-flight work cancelled, the record finished 'capped:<cap>', a terminal
+    `recon_done{status:'capped', cap, detail}` emitted, and the run pruned."""
     finish = _resolve_finish(finish)
     emit_safe = _guarded_emit(emit, run)
 
+    async def _body() -> str:
+        return await _drive_body(run, emit_safe=emit_safe, load_funnel=load_funnel,
+                                 build_runners=build_runners, drive_fn=drive_fn, seed_phase=seed_phase,
+                                 attr_phase=attr_phase, finish=finish, registry=registry)
+
+    return await _with_caps(run, _body, emit_safe=emit_safe, finish=finish, registry=registry)
+
+
+async def _drive_body(run: ReconRun, *, emit_safe: Emit, load_funnel: Callable, build_runners: Callable,
+                      drive_fn: Callable, seed_phase: Callable, attr_phase: Callable,
+                      finish: Callable[..., None], registry: ReconManager) -> str:
+    """drive()'s work, run under the caps deadline by `_with_caps`."""
     try:
         funnel = await load_funnel(run.engagement_id)
-        run_stage, run_select = build_runners(emit_safe)
+        run_stage, run_select = build_runners(MeteredEmit(emit_safe, run.tracker))
     except Exception:
         log.exception("recon run %s failed during setup", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)
@@ -422,6 +237,8 @@ async def drive(
     try:
         await _seed_if_fresh(run, funnel, emit_safe=emit_safe,
                              seed_phase=seed_phase, attr_phase=attr_phase)
+    except CapExceeded:
+        raise   # passive API budget spent — _with_caps ends the run 'capped', not 'failed'
     except Exception:
         log.exception("recon run %s failed during passive seed", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)
@@ -456,8 +273,17 @@ async def advance(
     attr_phase: Callable = run_attribution_phase,
     finish: Callable[..., None] | None = None,
     registry: ReconManager = manager,
+    node: str | None = None,
 ) -> str:
     """Run the ONE stage the operator just approved at a pause, then continue to the next seam.
+
+    Under approve-each the approved unit is ONE HOST's probe at the pending stage, not the whole
+    stage: `node` must name the host the operator approved (the WS handler passes the `node` the
+    client echoes back from the `recon_paused{pause_kind:'probe'}` frame). Only that host is probed
+    (the stage runner scoped with `only=[node]`), then the run pauses again before the next host. An
+    approval that names no host, or one that is not waiting at the pending stage, runs NOTHING and
+    simply re-issues the pause — an unapproved host is never probed. The same run caps as drive()
+    apply (see `_with_caps`), checked before the approved stage/probe runs.
 
     The approve-* dial levels pause BEFORE each stage, so this — not `drive` — is how an operator
     steps such a run forward: it executes the pending stage (the one after the run's reached stage)
@@ -476,13 +302,29 @@ async def advance(
     finish = _resolve_finish(finish)
     emit_safe = _guarded_emit(emit, run)
 
+    async def _body() -> str:
+        return await _advance_body(run, node, emit_safe=emit_safe, load_funnel=load_funnel,
+                                   build_runners=build_runners, select_stream=select_stream,
+                                   persist=persist, drive_fn=drive_fn, seed_phase=seed_phase,
+                                   attr_phase=attr_phase, finish=finish, registry=registry)
+
+    return await _with_caps(run, _body, emit_safe=emit_safe, finish=finish, registry=registry)
+
+
+async def _advance_body(run: ReconRun, node: str | None, *, emit_safe: Emit, load_funnel: Callable,
+                        build_runners: Callable, select_stream: Callable, persist: Callable,
+                        drive_fn: Callable, seed_phase: Callable, attr_phase: Callable,
+                        finish: Callable[..., None], registry: ReconManager) -> str:
+    """advance()'s work, run under the caps deadline by `_with_caps`."""
     try:
         funnel = await load_funnel(run.engagement_id)
-        run_stage, run_select = build_runners(emit_safe)
+        run_stage, run_select = build_runners(MeteredEmit(emit_safe, run.tracker))
         # A fresh run advanced without a prior drive() still gets its seed+attribution FRONT phase, so
         # discovery never silently skips on a non-start-then-advance caller order.
         await _seed_if_fresh(run, funnel, emit_safe=emit_safe,
                              seed_phase=seed_phase, attr_phase=attr_phase)
+    except CapExceeded:
+        raise   # passive API budget spent — _with_caps ends the run 'capped', not 'failed'
     except Exception:
         log.exception("recon run %s failed during advance setup/seed", run.run_id)
         return await _fail(run, emit_safe, finish=finish, registry=registry)
@@ -510,8 +352,34 @@ async def advance(
         await _finalize(run, "done", finish=finish, registry=registry)
         return "done"
 
+    # Run caps: never run an approved stage/probe on a run that is out of time, over the host cap or
+    # out of footprint budget (raises CapExceeded → _with_caps ends the run 'capped').
+    run.tracker.check_stage(pending, funnel)
+
+    # approve-each: the approved unit is one host's probe. Resolve WHICH host the operator approved.
+    probe_node: str | None = None
+    if pauses_before_active_probe(run.level):
+        # Walk past any active stage with no host left to approve — exactly the walk the driver does
+        # before it pauses — so `pending` is the stage the operator's pause actually named (a host
+        # whose spent probe left it behind must not pin the run to an earlier stage).
+        while pending is not Stage.SELECT and not pending_probes(funnel, pending, run.probed):
+            run.reached = pending
+            pending = next_stage(pending) or Stage.SELECT
+        if pending is not Stage.SELECT:
+            if node not in pending_probes(funnel, pending, run.probed):
+                # The approval doesn't name a host waiting here (absent/stale): run NOTHING and let
+                # the driver re-issue the right pause.
+                return await _drive_loaded(run, funnel, run_stage, run_select, emit_safe=emit_safe,
+                                           drive_fn=drive_fn, persist=persist, finish=finish,
+                                           registry=registry)
+            probe_node = node
+
     async def _body() -> None:
-        if pending is Stage.SELECT:
+        if probe_node is not None:
+            # Marked before it runs: an approved probe is spent whether or not it moves the host.
+            run.probed.add((pending.value, probe_node))
+            await run_stage(pending, funnel, only=[probe_node])
+        elif pending is Stage.SELECT:
             # SELECT honors the run's dial (not a fixed bare gate): auto-within-scope auto-promotes
             # the scored top-N, the approve levels run the bare gate on the operator's hand-picks
             # (the funnel UI set node.selected). This keeps advance's SELECT consistent with the
@@ -522,7 +390,11 @@ async def advance(
             await run_stage(pending, funnel)
 
     try:
-        await run_stage_live(_body, pending.value, emit=emit_safe, persist=persist, funnel=funnel)
+        await run_stage_live(_body, pending.value, emit=emit_safe, persist=persist, funnel=funnel,
+                             node=probe_node)
+    except CapExceeded:
+        run.reached = _reached_stage(funnel) or run.reached   # capped mid-stage (funnel persisted)
+        raise
     except Exception:
         log.exception("recon run %s failed advancing %s", run.run_id, pending.value)
         run.reached = _reached_stage(funnel) or run.reached
@@ -532,7 +404,9 @@ async def advance(
     # `pending`. Move the resume point forward monotonically to `pending`; deriving it from alive
     # nodes would regress to None (stalling the run) when the stage eliminated every host. Then
     # continue on the SAME funnel + runners (no reload) to the next pause / terminal.
-    run.reached = pending
+    # After an approve-each probe the stage is only complete once no host is left waiting on it.
+    if probe_node is None or not pending_probes(funnel, pending, run.probed):
+        run.reached = pending
     return await _drive_loaded(run, funnel, run_stage, run_select, emit_safe=emit_safe,
                                drive_fn=drive_fn, persist=persist, finish=finish, registry=registry)
 

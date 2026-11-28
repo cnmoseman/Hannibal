@@ -156,3 +156,56 @@ osint:
 #   minimum_severity: Info
 #   scan_type: SARIF
 #   close_old_findings: false
+
+# Recon engine (Surus) — the autonomy dial and the stop/budget caps for an autonomous recon
+# run. Every key is optional; the values shown are the defaults. All of them can also be
+# edited in Settings -> Recon Autonomy. A bad value never fails config load: an unknown dial
+# level falls back to approve-per-phase, an out-of-range number is clamped into the range
+# shown, and a null / non-numeric number falls back to its default.
+#
+# None of these settings can loosen the scope gate, the typed oath or the stealth profile
+# (StealthGovernor): the dial only chooses where a run pauses, and the caps only stop a run
+# earlier. There is no "0 = unlimited" — every cap is always on.
+# recon:
+#   # Default autonomy level for an active run. Passive OSINT always runs on its own (it
+#   # never contacts the target); scope expansion always pauses at every level.
+#   #   approve-each       pause before each host's probe at every active stage
+#   #   approve-per-phase  pause at each active stage boundary            (default)
+#   #   auto-within-scope  run the active funnel straight through, in scope
+#   autonomy: approve-per-phase
+#
+#   # auto-within-scope only: how many top-scored live hosts SELECT promotes on its own;
+#   # the rest wait for the operator. Range 1-500.
+#   select_top_n: 10
+#
+#   # --- Stop / budget caps. A run that hits one ends with status "capped" (the cap is
+#   # named in the run record and the live stream); in-flight work is cancelled and the
+#   # funnel keeps the progress already saved, exactly as after a Halt.
+#
+#   # Time limit for one run, in seconds. Only time the run spends working counts; time
+#   # it sits paused waiting for your approval does not. Range 60-86400.
+#   time_cap_secs: 3600
+#
+#   # Most alive hosts/IPs a run may carry into the active funnel. A larger seeded cohort
+#   # ends the run before any active stage sends traffic. Range 1-10000.
+#   max_hosts: 500
+#
+#   # Footprint cap: most requests one run may send to the target. Counts every request
+#   # paced by the StealthGovernor (DNS lookups, per-host re-probes and fetches) plus ONE
+#   # per host handed to each batched pass (the liveness probe, the fingerprint enrichment
+#   # and the Visual screenshots). The per-host figure is an approximation: one host in a
+#   # batch can cost several packets. A batch that would not fit is never started.
+#   # Range 1-1000000.
+#   max_requests: 5000
+#
+#   # Stop after this many failures in a row with no passing probe in between. A failure
+#   # is a tool/probe-batch warning or error, or a target pushback (403/429/WAF) recorded
+#   # by the StealthGovernor. An ordinary elimination (no DNS, no HTTP answer) is not a
+#   # failure. Range 1-100.
+#   max_consecutive_failures: 5
+#
+#   # Passive external-API budget: most external calls the passive phase (OSINT seed and
+#   # owner attribution) may make in one run. Counts each audited keyed-API call and each
+#   # recon tool launched (one per tool run, however many requests the tool makes). Calls
+#   # over the budget are refused and the run ends capped. Range 1-100000.
+#   max_api_calls: 500

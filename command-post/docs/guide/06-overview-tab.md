@@ -4,6 +4,8 @@
 
 **What it is.** The default tab: a live scorecard for the selected engagement. A headline **command board** answers "what needs attention right now," and a grid of panels below it breaks the engagement down by severity, exploitability, blast radius, tooling, coverage, tempo, and time. Every figure is computed server-side by the metrics rollup and refreshed on the 8-second poll.
 
+[![The Command Post Overview tab for the Cannae demo engagement: 85 findings across 26 assets, severity breakdown, CVEs, top assets and findings by tool](../../../docs/guide/assets/cp-overview-crop.webp)](../../../docs/guide/assets/cp-overview.webp)
+
 ## The command board
 
 The board across the top is the five-second read:

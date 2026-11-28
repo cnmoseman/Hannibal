@@ -91,7 +91,7 @@ The Active tab is a **staged stealth funnel** that takes the hosts passive recon
 5. **Fingerprint**: computes the EASM priority score from the probe data (login/WAF/TLS/headers) with no new contact. Enrich-only; attaches the score.
 6. **Select**: a judgment gate with no target contact, and the funnel's terminal stage: you hand-pick the hosts worth loud attention. Nothing louder runs cohort-wide.
 
-![The Active tab on the Cannae demo engagement: stage counts from Seed to Select, the stealth profile, and the host table with priority scores](assets/hc-active-funnel.webp)
+[![The Active tab on the Cannae demo engagement: stage counts from Seed to Select, the stealth profile, and the host table with priority scores](assets/hc-active-funnel-crop.webp)](assets/hc-active-funnel.webp)
 
 The funnel itself stays quiet end to end; the loud work moved out of the cohort pipeline and onto individual hosts. Expand a selected host to open its **Scan panel**: per-command, AI-tailored scans (nmap, nuclei, wpscan, and the rest, keyed to that host's fingerprint) that you run one at a time through the same command executor as the Commands tab, scope-gated and audited. Each run persists on the host, tags the row with the tool it ran, feeds the Select box's per-tool counters, and folds its findings back onto the host row.
 

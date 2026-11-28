@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from src.autopilot.gate import AUTHORIZATION_PHRASE
@@ -71,6 +71,33 @@ class ReconRunSummary(BaseModel):
 class ReconRunsResponse(BaseModel):
     runs: list[ReconRunSummary]
     count: int
+
+
+class ReconPreviewStage(BaseModel):
+    stage: str
+    sends_traffic: bool
+    note: str
+
+
+class ReconPreview(BaseModel):
+    target: str
+    in_scope: bool                       # the same scope verdict the start route enforces
+    autonomy: str
+    select_top_n: int
+    seeded_hosts: Optional[int] = None   # alive hosts already in the funnel; None = seeded at run time
+    over_host_cap: bool
+    stages: list[ReconPreviewStage]
+    stealth_profile: str
+    stealth: dict
+    caps: dict                           # time_cap_secs / max_hosts / max_requests / max_consecutive_failures / max_api_calls
+    cap_units: dict = {}                 # what each budget counts, in words
+
+
+def _load_funnel(engagement_id: str):
+    """The engagement's persisted funnel (read-only). Separate + monkeypatchable, like the helpers
+    above."""
+    from src.osint.active_funnel.store import load_funnel
+    return load_funnel(engagement_id)
 
 
 def _engagement_exists(engagement_id: str) -> bool:
@@ -144,3 +171,31 @@ def list_recon_runs(engagement_id: str) -> ReconRunsResponse:
                                  status=r.get("status"), started_at=r.get("started_at"),
                                  finished_at=r.get("finished_at")) for r in runs]
     return ReconRunsResponse(runs=summaries, count=len(summaries))
+
+
+@router.get("/preview", response_model=ReconPreview)
+def run_preview(engagement_id: str = Query(...), target: str = Query("")) -> ReconPreview:
+    """Scope / footprint preview for an ACTIVE run, shown before the oath (PRD "Control / stop").
+    READ-ONLY: it reads the engagement scope, the persisted funnel and the recon config — it does
+    not start or register a run and sends nothing to any target. It reports the same scope verdict
+    the start route enforces (an out-of-scope target previews as `in_scope: false`; the start route
+    still refuses it), the hosts already in the funnel, the stages that send traffic, the stealth
+    profile in effect and the run caps. 400 without a target, 404 for an unknown engagement."""
+    target = target.strip()
+    if not target:
+        raise HTTPException(status_code=400, detail="target is required")
+    if not _engagement_exists(engagement_id):
+        raise HTTPException(status_code=404, detail="engagement not found")
+
+    from src.config import get_config
+    from src.recon.caps import RunCaps
+    from src.recon.preview import build_preview
+    rc = get_config().recon
+    return ReconPreview(**build_preview(
+        target=target,
+        in_scope=_target_in_scope(engagement_id, target),
+        funnel=_load_funnel(engagement_id),
+        autonomy=rc.autonomy,
+        select_top_n=rc.select_top_n,
+        caps=RunCaps.from_config(rc),
+    ))

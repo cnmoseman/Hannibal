@@ -28,6 +28,11 @@ log = logging.getLogger(__name__)
 Emit = Callable[[dict], Awaitable[None]]
 
 
+# Stages whose main traffic is a BATCHED pass (httpx / nmap pre-filter / gowitness) that does not go
+# through a StealthGovernor slot: the footprint cap counts one request per host handed to them.
+_BATCHED_STAGES = frozenset({Stage.LIVENESS, Stage.VISUAL, Stage.FINGERPRINT})
+
+
 def _schedule_reindex(engagement_id: str) -> None:
     """Best-effort intel-RAG refresh after a recon stage, so the new node data (ports/tech/status,
     and the narrowed alive set after SELECT) reaches chat memory — parity with the manual advance
@@ -59,26 +64,63 @@ def build_recon_runners(emit: Emit) -> tuple[Callable, Callable]:
     underlying runner's per-node events stream to the operator (as `recon_node`) alongside the
     driver's own `recon_stage` start/done events."""
 
-    async def run_stage(stage: Stage, funnel: Funnel) -> None:
+    # The run's cap meter (ADR R6), when the manager handed us a MeteredEmit. None in unit tests
+    # that pass a bare emit — then nothing is metered and behaviour is exactly as before.
+    tracker = getattr(emit, "tracker", None)
+
+    def _governor_for(stage: Stage, funnel: Funnel, only) -> StealthGovernor | None:
         # VISUAL reads the profile off the funnel and is concurrency-bound (no request meter);
-        # the other three share one per-run StealthGovernor built from the same stealth dial.
-        governor = (None if stage is Stage.VISUAL
-                    else StealthGovernor(get_profile(funnel.stealth_profile)))
+        # the other three share one per-stage-run StealthGovernor built from the same stealth dial.
+        if stage is Stage.VISUAL:
+            return None
+        profile = get_profile(funnel.stealth_profile)
+        if only is None or tracker is None:
+            return StealthGovernor(profile)
+        # An approve-each probe (one host per call): REUSE one governor across the run's probes so
+        # the pacing state — last-request timestamps, the block backoff, a server Retry-After hold —
+        # carries from one approved probe to the next. A fresh governor per host would forget it,
+        # letting a fast-clicking operator exceed the profile's global rate.
+        gov = tracker.probe_governor
+        if not isinstance(gov, StealthGovernor) or gov.profile is not profile:
+            gov = tracker.probe_governor = StealthGovernor(profile)
+        return gov
+
+    async def run_stage(stage: Stage, funnel: Funnel, only: list[str] | None = None) -> None:
+        """Run one funnel stage over its ready cohort — or, with `only`, over just those hosts (the
+        approve-each per-host probe; `only` is the stage runners' own per-host scoping)."""
+        if tracker is not None and stage in _BATCHED_STAGES:
+            # Footprint cap: these stages hand their cohort to a batched pass the governor doesn't
+            # meter, so charge one request per host up front. Raises CapExceeded (nothing sent) if
+            # the batch wouldn't fit in what is left of the budget.
+            cohort = len(only) if only is not None else len(funnel.ready_for(stage))
+            tracker.reserve_batch(cohort, stage.value)
+        governor = _governor_for(stage, funnel, only)
+        base_sent = governor.sent if governor is not None else 0
+        base_blocks = seen_blocks = governor.blocks if governor is not None else 0
         try:
             with audit_context(funnel.engagement_id, "recon"):
                 # The probe/enrich stages dispatch through the shared stage_runner mapping (the
                 # single source the SSE advance route also uses). SELECT never reaches here — the
                 # driver routes it to run_select below; stage_runner raises for it and for SEED.
-                async for ev in _stages.stage_runner(stage, funnel, governor=governor):
+                async for ev in _stages.stage_runner(stage, funnel, governor=governor, only=only):
                     await emit({"type": "recon_node", **ev})
+                    if tracker is not None:
+                        # Enforce the footprint + consecutive-failure caps after each probe event
+                        # (raises CapExceeded, which unwinds through the finally below).
+                        blocks = governor.blocks if governor is not None else seen_blocks
+                        sent = governor.sent - base_sent if governor is not None else 0
+                        new_blocks, seen_blocks = blocks - seen_blocks, blocks
+                        tracker.observe(ev, sent=sent, new_blocks=new_blocks)
         finally:
             # Fold the footprint meter even if the runner halts mid-stage, so requests already
             # sent aren't lost from the cumulative count (mirrors the advance route's finally).
             # The driver persists this funnel after run_stage returns AND on a mid-stage error
             # (drive_recon's except), so the fold reaches SQLite on both paths.
             if governor is not None:
-                funnel.total_requests += governor.sent
-                funnel.total_blocks += governor.blocks
+                funnel.total_requests += governor.sent - base_sent
+                funnel.total_blocks += governor.blocks - base_blocks
+                if tracker is not None:
+                    tracker.fold(governor.sent - base_sent)
             _schedule_reindex(funnel.engagement_id)
 
     async def run_select(funnel: Funnel, top_n: int) -> None:

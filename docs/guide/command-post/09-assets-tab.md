@@ -4,6 +4,8 @@
 
 **What it is.** The triage surface. Where the [Overview tab](06-overview-tab.md) counts findings, the Assets tab collapses them into **one row per asset**, carrying the worst severity on it, how many findings it has, its technology tags and CVEs, whether any CVE is known-exploited, a priority score, and which operators are already on it. You filter, multi-select, and bulk-assign from the grid, and open any asset for a full detail view.
 
+[![The Assets tab for the Cannae demo engagement: every host ranked worst-first with priority, detected stack, CVEs, severity and the operator on it](../../../docs/guide/assets/cp-assets-crop.webp)](../../../docs/guide/assets/cp-assets.webp)
+
 ## The triage grid
 
 Each row is one named asset, most-urgent first:

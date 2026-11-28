@@ -58,7 +58,7 @@ An autonomous recon run is the one place Hannibal acts without you approving eac
 - An active run is also refused if its target is not inside the engagement's scope.
 - Only one run can be in flight per engagement.
 
-After that, the **autonomy dial** decides how often the run pauses: before each active stage, or only at Select. Whichever level you pick, the scope gate still checks every active step.
+After that, the **autonomy dial** decides how often the run pauses: before each host's probe, before each active stage, or only at Select. Whichever level you pick, the scope gate still checks every active step, and five **run caps** (time, hosts, requests, passive API calls, consecutive failures) stop the run on their own if it goes too long or too wide. See [Surus](09-surus.md#run-caps).
 
 ## The Stealth Governor
 

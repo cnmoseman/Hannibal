@@ -6,9 +6,10 @@ perform SELECT (scored auto-select or operator hand-pick), or finish. It compose
 autonomy predicates (src.recon.autonomy) with the funnel's canonical stage order
 (src.osint.active_funnel.model) and does NO I/O — the driver (P2.2) executes the decision.
 
-Stage granularity: this planner decides at the cohort stage boundary. Under approve-each the
-driver additionally pauses before each individual probe WITHIN a stage; that finer seam is a
-driver concern, so here approve-each and approve-per-phase both pause at the boundary.
+Stage granularity: this planner decides at the cohort stage boundary, so here approve-each and
+approve-per-phase both return PAUSE_STAGE. The finer approve-each seam is the driver's: it turns
+that boundary pause into one pause per host (`pause_kind: "probe"`, src.recon.driver), and the
+run manager's advance() then probes only the approved host.
 """
 from __future__ import annotations
 

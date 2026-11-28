@@ -70,10 +70,16 @@ Defaults for a [Surus](09-surus.md) recon run. The section is optional; leave it
 recon:
   autonomy: approve-per-phase     # approve-each | approve-per-phase | auto-within-scope
   select_top_n: 10                # hosts auto-promoted at Select under auto-within-scope (1-500)
+  time_cap_secs: 3600             # time a run may spend working; paused time is not counted (60-86400)
+  max_hosts: 500                  # hosts a run may carry into the active funnel (1-10000)
+  max_requests: 5000              # footprint: paced requests plus one per host per batched pass (1-1000000)
+  max_api_calls: 500              # external calls the passive phase may make (1-100000)
+  max_consecutive_failures: 5     # failures in a row before the run stops (1-100)
 ```
 
 - **`autonomy`** sets how often an active run pauses for you. Passive OSINT never pauses, because it never contacts the target.
 - **`select_top_n`** only matters under `auto-within-scope`: it is the number of top-scoring hosts promoted at the Select stage without asking.
+- **`time_cap_secs`**, **`max_hosts`**, **`max_requests`**, **`max_api_calls`**, and **`max_consecutive_failures`** are the run caps. A run that reaches one stops itself. Out-of-range values are clamped, and there is no "0 means unlimited". See [Surus](09-surus.md#run-caps).
 
 The stealth profile is not set here. It is chosen per funnel, from the **Stealth** dropdown on the Active tab.
 

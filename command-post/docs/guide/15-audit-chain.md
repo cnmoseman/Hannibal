@@ -4,6 +4,8 @@
 
 **What it is.** The Command Post's tamper-evident activity log. Every consequential action (a push, an enrollment, a grant, a revoke, an assignment) is appended to a **hash-chained** log where each entry commits to the previous entry's hash. Any in-place edit, reorder, splice, or drop breaks the chain, and a verification pass returns False. The dashboard surfaces that result as the **Audit Integrity** badge on the [Overview tab](06-overview-tab.md).
 
+[![The Audit tab for the Cannae demo engagement: one operator log verified, with each synced command, its time, agent, egress address and result](../../../docs/guide/assets/cp-audit-crop.webp)](../../../docs/guide/assets/cp-audit.webp)
+
 ## How the chain works
 
 Each entry carries a `seq`, a timestamp, the `operator_id` (or lead) who acted, the `action`, a `payload_hash` (the SHA-256 of the action's canonical JSON; the log stores the *hash*, not the payload), a `prev_hash`, and an `entry_hash`.

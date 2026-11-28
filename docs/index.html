@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:ital,wght@0,600;0,700;1,600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="assets/site.css?v=15">
+<link rel="stylesheet" href="assets/site.css?v=22">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -75,9 +75,9 @@
   <div class="wrap">
     <h2 class="sec-title">Passive first, then active, then the report</h2>
     <p class="sec-sub">Recon in the order an engagement needs it: learn everything you can without touching the target, then touch it carefully.</p>
-    <figure class="shot ui" style="margin:0 0 40px">
-      <img src="guide/assets/hc-active-funnel.webp" width="1377" height="739" loading="lazy" alt="Hannibal's Active tab on the Cannae demo engagement: 41 hosts seeded, 32 alive, the Seed, Resolve, Liveness, Visual, Fingerprint and Select stages with counts, the stealth profile set to Polite, and a host table with priority scores, findings and CVEs">
-      <figcaption>The active funnel on the Cannae demo engagement: 41 hosts seeded, 32 still standing after liveness, stealth set to Polite.</figcaption>
+    <figure class="shot ui" style="margin:0 0 40px" tabindex="0">
+      <a href="guide/assets/hc-active-funnel.webp" target="_blank" rel="noopener" title="Open the full screenshot"><img src="guide/assets/hc-active-funnel-crop.webp" width="1341" height="400" loading="lazy" alt="Hannibal's Active tab on the Cannae demo engagement: 41 hosts seeded, 32 alive, the Seed, Resolve, Liveness, Visual, Fingerprint and Select stages with counts, the stealth profile set to Polite, and a host table with priority scores, findings and CVEs"></a>
+      <figcaption>The active funnel on the Cannae demo engagement: 41 hosts seeded, 32 still standing after liveness, stealth set to Polite. <a class="full" href="guide/assets/hc-active-funnel.webp" target="_blank" rel="noopener">Full size</a></figcaption>
     </figure>
     <div class="entry">
       <div class="num">I</div>
@@ -92,13 +92,13 @@
       <div><h3>Recon report</h3><p>When a run finishes, one click opens its report: the runs, active recon, owner attribution, and passive OSINT, with secrets redacted by default. The audit trail has already recorded each command, target, operator, and timestamp.</p><span class="tag">Recon report · audit trail</span></div>
     </div>
 
-    <figure class="shot ui" style="margin:40px 0 0">
-      <img src="guide/assets/hc-surus.webp" width="1377" height="739" loading="lazy" alt="The Surus recon engine set-up screen: Autonomous Passive and Autonomous Active mode cards, the target barca-logistics.example, the autonomy dial set to Approve Per Phase, the SELECT auto-promotion cap at 10, and the field for typing the oath Hannibal ad portas">
-      <figcaption>Surus before a run: pick passive or active, set the autonomy dial, then type the oath.</figcaption>
+    <figure class="shot ui" style="margin:40px 0 0" tabindex="0">
+      <a href="guide/assets/hc-surus.webp" target="_blank" rel="noopener" title="Open the full screenshot"><img src="guide/assets/hc-surus-crop.webp" width="1419" height="472" loading="lazy" alt="The Surus recon engine before a run: the autonomy dial set to Approve Per Phase, the SELECT auto-promotion cap, and the scope and footprint preview showing the target in scope, the polite stealth profile, the run caps and the stages that will send traffic"></a>
+      <figcaption>Surus before a run: pick passive or active, set the autonomy dial, preview the footprint, then type the oath. <a class="full" href="guide/assets/hc-surus.webp" target="_blank" rel="noopener">Full size</a></figcaption>
     </figure>
 
     <dl class="kit">
-      <div><dt>Recon runs</dt><dd>Surus, the recon engine, drives the whole sequence as one run. An autonomy dial sets whether it pauses for approval at each active stage or runs straight through and promotes the top-scoring hosts.</dd></div>
+      <div><dt>Recon runs</dt><dd>Surus, the recon engine, drives the whole sequence as one run. An autonomy dial sets whether it asks before every host, before every stage, or runs straight through. Time, host, request, API-call and failure caps stop it on their own.</dd></div>
       <div><dt>Owner attribution</dt><dd>From an organization's name, Hannibal generates candidate domains and verifies each against RDAP and WHOIS before it counts as theirs.</dd></div>
       <div><dt>Bring your own model</dt><dd>OpenAI, Anthropic, or any OpenAI-compatible endpoint. Point it at Ollama and nothing leaves the box.</dd></div>
       <div><dt>Encrypted vault</dt><dd>API keys are encrypted at rest and unlocked once per session. The passphrase stays in memory and is never written to disk.</dd></div>
@@ -114,9 +114,9 @@
   <div class="wrap">
     <h2 class="sec-title">Running a team? Add a Command Post</h2>
     <p class="sec-sub">Hannibal works alone by default. When an engagement has several operators, each one enrolls into an optional Command Post server and pushes findings up, so the lead sees one deduplicated picture of who is on what.</p>
-    <figure class="shot ui" style="margin:0 0 40px">
-      <img src="guide/assets/cp-overview.webp" width="1500" height="806" loading="lazy" alt="The Command Post overview for the Cannae demo engagement: 85 findings across 26 assets, a severity breakdown, CVEs, top assets by finding count and findings by tool">
-      <figcaption>The lead's view of the Cannae demo engagement: every operator's findings merged into one board.</figcaption>
+    <figure class="shot ui" style="margin:0 0 40px" tabindex="0">
+      <a href="guide/assets/cp-overview.webp" target="_blank" rel="noopener" title="Open the full screenshot"><img src="guide/assets/cp-overview-crop.webp" width="1150" height="300" loading="lazy" alt="The Command Post overview for the Cannae demo engagement: 85 findings across 26 assets, a severity breakdown, CVEs, top assets by finding count and findings by tool"></a>
+      <figcaption>The lead's view of the Cannae demo engagement: every operator's findings merged into one board. <a class="full" href="guide/assets/cp-overview.webp" target="_blank" rel="noopener">Full size</a></figcaption>
     </figure>
     <dl class="kit" style="margin-top:0">
       <div><dt>Data only, one way</dt><dd>Operators push append-only facts up. The server runs no tools, so a compromised Command Post leaks aggregated data and can never run commands on the fleet.</dd></div>
@@ -124,9 +124,9 @@
       <div><dt>Engagement-scoped access</dt><dd>An operator can push only to the engagements they are enrolled in. The lead assigns targets and deconflicts work from the dashboard.</dd></div>
       <div><dt>Tamper-evident audit</dt><dd>Each operator's command log joins a hash-chained record mirrored off the box, so an edit after the fact breaks verification.</dd></div>
     </dl>
-    <figure class="shot ui" style="margin:40px 0 0">
-      <img src="guide/assets/cp-coverage.webp" width="1443" height="827" loading="lazy" alt="The Command Post Coverage tab for the Cannae demo engagement: 2 of 25 assets covered, one operator's progress, a list of critical and high assets with no operator, and a table of assets with their coverage status">
-      <figcaption>Coverage: who is on what, and which critical hosts nobody has picked up yet.</figcaption>
+    <figure class="shot ui" style="margin:40px 0 0" tabindex="0">
+      <a href="guide/assets/cp-coverage.webp" target="_blank" rel="noopener" title="Open the full screenshot"><img src="guide/assets/cp-coverage-crop.webp" width="1105" height="375" loading="lazy" alt="The Command Post Coverage tab for the Cannae demo engagement: 2 of 25 assets covered, one operator's progress, a list of critical and high assets with no operator, and a table of assets with their coverage status"></a>
+      <figcaption>Coverage: who is on what, and which critical hosts nobody has picked up yet. <a class="full" href="guide/assets/cp-coverage.webp" target="_blank" rel="noopener">Full size</a></figcaption>
     </figure>
     <div class="act" style="margin:34px 0 0">
       <a class="btn btn-secondary" href="guide.html?p=cp/README">Command Post guide</a>
@@ -285,6 +285,6 @@ llm:
     <p>For authorized security testing only. By using Hannibal you confirm you have explicit written authorization for every target you test and will comply with all applicable laws. Unauthorized access to computer systems is a criminal offense in most jurisdictions.</p>
   </div>
 </footer>
-<script src="assets/site.js?v=15"></script>
+<script src="assets/site.js?v=22"></script>
 </body>
 </html>

@@ -231,21 +231,21 @@ export function ReportPanel({ engagement }: Props) {
           <TabIcon name="mars" size={15} />Surus Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
-          A focused report scoped to the <strong style={{ color:'var(--text-primary)' }}>Surus</strong> pass only:
-          web vulnerabilities (Nuclei), correlated CVEs, and exposed paths. Surus findings also appear as their
-          own section in the Findings and Technical reports above.
+          For engagements that hold findings from the earlier, louder <strong style={{ color:'var(--text-primary)' }}>Surus</strong> scan:
+          web vulnerabilities (Nuclei), correlated CVEs, and exposed paths. Those findings also appear as their
+          own section in the Findings and Technical reports above. A Surus recon run reports through the Recon Report below.
         </div>
       </div>
 
       <Card>
         <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }}
           disabled={!surusRun}
-          title={surusRun ? "Open a standalone report of just this engagement's Surus findings"
-                          : 'Run Surus first: no Surus pass has been run for this engagement yet'}
+          title={surusRun ? "Open a standalone report of just this engagement's earlier Surus scan findings"
+                          : 'Only for engagements with findings from the earlier Surus scan. For a recon run, use the Recon Report'}
           onClick={() => openSurusReport(engagement.id, techRedact)}>↓ Generate Surus Report</Button>
         <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
           {surusRun ? 'opens in a new tab · Save as PDF'
-                    : 'Run Surus first: this report unlocks once a Surus pass has run'}
+                    : 'no earlier Surus scan findings here · for a recon run, use the Recon Report'}
         </span>
       </Card>
 
