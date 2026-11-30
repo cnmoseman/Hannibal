@@ -689,7 +689,7 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
     # ── Title page ──
     h.append(
         "<section id='titlepage' class='frontmatter'>"
-        f"<div class='tp-kicker'>{_BRAND} — Offensive Security Assistant</div>"
+        f"<div class='tp-kicker'>{_BRAND} — Offensive-Security Reconnaissance</div>"
         f"<h1 class='tp-title'>{_esc(report_title)}</h1>"
         "<div class='tp-sub'>Executive briefing · Observed data · External attack-surface reconnaissance</div>"
         "<div class='tp-rule'></div>"
