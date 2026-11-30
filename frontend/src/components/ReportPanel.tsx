@@ -225,27 +225,27 @@ export function ReportPanel({ engagement }: Props) {
           onClick={() => downloadOsintReportBundle(engagement.id, techRedact)}>↓ Download Offline Bundle (.zip)</Button>
       </Card>
 
-      {/* ── Surus Report — standalone deliverable, only the loud offensive-scan findings. ── */}
+      {/* ── Surus Report — standalone deliverable for a Surus web-application scan's findings. ── */}
       <div>
         <div style={{ fontFamily:'var(--font-sans)', fontSize:'var(--text-md)', color:'var(--accent-text)', marginBottom:'var(--space-1)', display:'flex', alignItems:'center', gap:6 }}>
           <TabIcon name="mars" size={15} />Surus Report
         </div>
         <div style={{ fontSize:'var(--text-sm)', color:'var(--text-secondary)', lineHeight:1.7 }}>
-          For engagements that hold findings from the earlier, louder <strong style={{ color:'var(--text-primary)' }}>Surus</strong> scan:
+          For engagements that hold findings from a <strong style={{ color:'var(--text-primary)' }}>Surus</strong> web-application scan:
           web vulnerabilities (Nuclei), correlated CVEs, and exposed paths. Those findings also appear as their
-          own section in the Findings and Technical reports above. A Surus recon run reports through the Recon Report below.
+          own section in the Findings and Technical reports above. An autonomous recon run reports through the Recon Report below.
         </div>
       </div>
 
       <Card>
         <Button variant="primary" style={{ width:'100%', fontSize:'var(--text-base)' }}
           disabled={!surusRun}
-          title={surusRun ? "Open a standalone report of just this engagement's earlier Surus scan findings"
-                          : 'Only for engagements with findings from the earlier Surus scan. For a recon run, use the Recon Report'}
+          title={surusRun ? "Open a standalone report of just this engagement's Surus web-application scan findings"
+                          : 'Only for engagements with findings from a Surus web-application scan. For a recon run, use the Recon Report'}
           onClick={() => openSurusReport(engagement.id, techRedact)}>↓ Generate Surus Report</Button>
         <span style={{ display:'block', marginTop:8, fontSize:'var(--text-xs)', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
           {surusRun ? 'opens in a new tab · Save as PDF'
-                    : 'no earlier Surus scan findings here · for a recon run, use the Recon Report'}
+                    : 'no Surus web-application scan findings here · for a recon run, use the Recon Report'}
         </span>
       </Card>
 
