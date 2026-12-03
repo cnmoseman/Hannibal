@@ -91,6 +91,9 @@ CREATE TABLE IF NOT EXISTS command_log (
     agent_name     TEXT NOT NULL DEFAULT '',
     command        TEXT NOT NULL DEFAULT '',
     target         TEXT NOT NULL DEFAULT '',
+    target_host    TEXT NOT NULL DEFAULT '',   -- host the command named (bare, no scheme/port)
+    target_ip      TEXT NOT NULL DEFAULT '',   -- IP it resolved to on the operator's box
+    target_url     TEXT NOT NULL DEFAULT '',   -- website URL when the target carried a scheme
     exit_code      INTEGER,
     blocked        BOOLEAN NOT NULL DEFAULT false,
     reported_by    TEXT[] NOT NULL DEFAULT '{}',

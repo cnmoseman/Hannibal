@@ -996,23 +996,27 @@ class PgStore:
             self._run(
                 "INSERT INTO command_log "
                 "(engagement_id, fingerprint, ts, agent_name, command, target, "
-                " exit_code, blocked, reported_by) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                " target_host, target_ip, target_url, exit_code, blocked, reported_by) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (engagement_id, fingerprint) DO UPDATE SET "
                 "  reported_by = ARRAY(SELECT DISTINCT unnest("
                 "     command_log.reported_by || EXCLUDED.reported_by))",
                 (r["engagement_id"], r["fingerprint"], r["ts"], r.get("agent_name", ""),
-                 r.get("command", ""), r.get("target", ""), r.get("exit_code"),
+                 r.get("command", ""), r.get("target", ""), r.get("target_host", ""),
+                 r.get("target_ip", ""), r.get("target_url", ""), r.get("exit_code"),
                  bool(r.get("blocked")), sorted(r.get("reported_by") or [])))
         return len(rows)
 
     def commands_for(self, engagement_id: str) -> list[dict]:
         rows = self._all(
-            "SELECT ts, agent_name, command, target, exit_code, blocked, reported_by "
+            "SELECT ts, agent_name, command, target, target_host, target_ip, target_url, "
+            "exit_code, blocked, reported_by "
             "FROM command_log WHERE engagement_id = %s ORDER BY ts ASC", (engagement_id,))
         return [{
             "ts": _iso(r["ts"]), "agent_name": r["agent_name"], "command": r["command"],
-            "target": r["target"], "exit_code": r["exit_code"], "blocked": bool(r["blocked"]),
+            "target": r["target"], "target_host": r["target_host"] or "",
+            "target_ip": r["target_ip"] or "", "target_url": r["target_url"] or "",
+            "exit_code": r["exit_code"], "blocked": bool(r["blocked"]),
             "reported_by": list(r["reported_by"] or []),
         } for r in rows]
 

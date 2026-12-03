@@ -15,7 +15,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import AsyncIterator, Optional
 
-from src.safeguards import audit_trail, scope_gate, sudo_session
+from src.safeguards import audit_trail, scope_gate, sudo_session, target_resolve
 from src.config import get_config
 from src.tools import registry as tool_registry
 
@@ -481,7 +481,13 @@ async def stream_command(
     # matching 'executed' row (with output + exit code) is written by _exec_stream when it
     # returns, so a hung or killed process still leaves an audit trail.
     audit_trail.record_proposed(engagement_id, agent_name, command, rationale=rationale)
-    async for chunk in _exec_stream(command, engagement_id, agent_name, scope_json, timeout, src_ip, sudo_password):
+    # Resolve the command's target (host it names -> IP on THIS box, + the URL if it carried a
+    # scheme) off the event loop, so the CP can attribute this run to the matching asset. The
+    # executed audit row (written during teardown in _exec_stream) carries the resolution.
+    resolution = await asyncio.to_thread(
+        target_resolve.resolve_primary, scope_gate.extract_targets(command))
+    async for chunk in _exec_stream(command, engagement_id, agent_name, scope_json, timeout,
+                                    src_ip, sudo_password, resolution):
         yield chunk
 
 
@@ -579,6 +585,7 @@ async def _exec_stream(
     timeout: int,
     src_ip: Optional[str] = None,
     sudo_password: Optional[str] = None,
+    resolution: Optional[dict] = None,
 ) -> AsyncIterator[str]:
     """Stream command output line-by-line as it arrives; write final result to audit trail."""
     output_parts: list[str] = []
@@ -676,9 +683,13 @@ async def _exec_stream(
         # result in the output folder). extract_targets is pure/sync, safe during teardown.
         full = "".join(output_parts)[:262144]
         targets = scope_gate.extract_targets(command)
+        res = resolution or {}
         audit_trail.record_executed(
             engagement_id, agent_name, command, full, exit_code,
             ", ".join(targets) if targets else None, source_ip=src_ip,
+            target_host=res.get("host") or None,
+            target_ip=res.get("ip") or None,
+            target_url=res.get("url") or None,
         )
 
     try:

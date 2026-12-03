@@ -695,6 +695,9 @@ __FONTFACE__
   .am-scan-cmd{font-family:var(--font-mono);font-size:11px;color:var(--text-primary);
     word-break:break-all;margin:3px 0;line-height:1.4;}
   .am-scan-cmd .k{color:var(--bronze);margin-right:5px;}
+  .am-scan-tgt{font-size:11px;margin:2px 0 0;}
+  .am-scan-sub{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-secondary);
+    margin:12px 0 7px;padding-top:9px;border-top:1px solid var(--border);}
   /* Tags matched to the Hannibal client Chip: neutral by default (bg-surface + border), color
      only for meaning (CVEs red, severity red/yellow). Colored = tinted border+text, no fill. */
   .tag{display:inline-block;font-family:var(--font-mono);font-size:11px;line-height:1.5;
@@ -1709,6 +1712,20 @@ function _amScans(scans){
     return `<div class="am-scan"><div class="am-scan-h">${tag(String(s.tool||k))}<span class="muted">${meta}</span></div>${cmd}${out}</div>`;
   }).filter(Boolean).join('');
 }
+// Operator-run commands (the pushed command log) attributed to this asset by the host/IP/URL they
+// resolved to. Rendered in the Scan Output box next to the funnel scans. The command OUTPUT lives
+// in the (capped) audit log, not the command feed, so entries show the command line + result only.
+function _amCommands(cmds){
+  if(!Array.isArray(cmds)||!cmds.length) return '';
+  return cmds.map(c=>{
+    const who=c.agent_name?esc(String(c.agent_name)):'operator';
+    const meta=[who, c.exit_code!=null?('exit '+esc(String(c.exit_code))):'', c.ts?esc(String(c.ts)):''].filter(Boolean).join(' &middot; ');
+    const tgt=c.target_url||c.target||c.target_host||c.target_ip||'';
+    const tgtLine=tgt?`<div class="am-scan-tgt muted">&rarr; ${esc(String(tgt))}</div>`:'';
+    const cmd=c.command?`<div class="am-scan-cmd"><span class="k">$</span>${esc(String(c.command))}</div>`:'';
+    return `<div class="am-scan"><div class="am-scan-h">${tag(c.blocked?'blocked':'command')}<span class="muted">${meta}</span></div>${cmd}${tgtLine}</div>`;
+  }).join('');
+}
 // score + score_breakdown[{points,desc,key,bucket}] → EASM score line + points table (desc order).
 function _amScoring(score, bd){
   const head=score!=null?`<div class="am-row"><b>EASM score</b> <b style="color:var(--text-primary)">${esc(String(score))}</b> / 100</div>`:'';
@@ -1908,6 +1925,7 @@ function renderAssetDetail(d){
   const hostScriptsInner=_amHostScripts(ex.host_scripts);
   if(hostScriptsInner) handled.add('host_scripts');
   const scansInner=_amScans(ex.scans);
+  const cmdInner=_amCommands(d.commands);   // operator-run commands attributed to this asset
   if(scansInner) handled.add('scans');
   // Every extra key not surfaced above (unrendered like scalar `port`, empty/malformed, or unknown).
   const otherInner=_amOther(ex, handled);
@@ -1917,7 +1935,7 @@ function renderAssetDetail(d){
     contentInner?_amBox('Content Discovery', `<div class="bento-scroll">${contentInner}</div>`):'',
     hostScriptsInner?_amBox('Host Scripts', `<div class="bento-scroll">${hostScriptsInner}</div>`):'',
     otherInner?_amBox('Other Signals', `<div class="bento-scroll">${otherInner}</div>`):'',
-    scansInner?_amBox('Scan Output', `<div class="bento-scroll">${scansInner}</div>`, true):'',
+    (scansInner||cmdInner)?_amBox('Scan Output', `<div class="bento-scroll">${scansInner}${cmdInner?('<div class="am-scan-sub">Operator Commands</div>'+cmdInner):''}</div>`, true):'',
   ].filter(Boolean).join('');
   return `<h2 id="am_title">${esc(d.asset)}</h2>
     <div class="am-meta">Priority <b style="color:var(--text-primary)">${esc(d.priority)}</b> &middot; Worst ${_sevTag(d.worst)} &middot; ${esc(d.count)} Finding(s)</div>

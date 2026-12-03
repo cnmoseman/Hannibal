@@ -183,6 +183,9 @@ def _command_to_wire(row: dict) -> dict:
         "agent_name": row.get("agent_name") or "",
         "command": row.get("command") or "",
         "target": row.get("target") or "",
+        "target_host": row.get("target_host") or "",
+        "target_ip": row.get("target_ip") or "",
+        "target_url": row.get("target_url") or "",
         "exit_code": row.get("exit_code"),
         "blocked": row.get("event_type") == "blocked",
     }

@@ -173,19 +173,25 @@ def record_executed(
     exit_code: int,
     target: Optional[str] = None,
     source_ip: Optional[str] = None,
+    target_host: Optional[str] = None,
+    target_ip: Optional[str] = None,
+    target_url: Optional[str] = None,
 ) -> None:
     ts = _now()
     red = redact_command(command)
     with get_conn() as conn:
         conn.execute(
             """INSERT INTO audit_log
-               (engagement_id, event_type, agent_name, command, target, output, exit_code, source_ip, timestamp)
-               VALUES (?, 'executed', ?, ?, ?, ?, ?, ?, ?)""",
-            (engagement_id, agent_name, red, target, output, exit_code, source_ip, ts),
+               (engagement_id, event_type, agent_name, command, target, target_host, target_ip,
+                target_url, output, exit_code, source_ip, timestamp)
+               VALUES (?, 'executed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (engagement_id, agent_name, red, target, target_host, target_ip, target_url,
+             output, exit_code, source_ip, ts),
         )
     _append_log({
         "event": "executed", "engagement_id": engagement_id,
         "agent": agent_name, "command": red, "target": target,
+        "target_host": target_host, "target_ip": target_ip, "target_url": target_url,
         "exit_code": exit_code, "output_bytes": len(output),
         "source_ip": source_ip, "timestamp": ts,
     })

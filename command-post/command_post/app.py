@@ -2557,7 +2557,10 @@ def create_app() -> FastAPI:
         findings = [_agg_to_dict(a)
                     for a in store.list_findings(engagement_id=engagement_id)]
         assignments = store.list_assignments(engagement_id=engagement_id)
-        return JSONResponse({"assets": assets_mod.asset_grid(findings, assignments)})
+        # Command log is per-engagement, so attribute (and synthesize command-only cards) only when
+        # an engagement is selected; the all-engagements grid stays finding-only.
+        commands = store.commands_for(engagement_id) if engagement_id else None
+        return JSONResponse({"assets": assets_mod.asset_grid(findings, assignments, commands)})
 
     @app.get("/admin/assets/detail")
     async def asset_detail_view(asset: str, engagement_id: str | None = None,
@@ -2568,9 +2571,10 @@ def create_app() -> FastAPI:
         findings = [_agg_to_dict(a)
                     for a in store.list_findings(engagement_id=engagement_id)]
         assignments = store.list_assignments(engagement_id=engagement_id)
-        detail = assets_mod.asset_detail(findings, asset, assignments)
+        commands = store.commands_for(engagement_id) if engagement_id else None
+        detail = assets_mod.asset_detail(findings, asset, assignments, commands)
         if detail is None:
-            return JSONResponse({"error": "no findings for that asset"}, 404)
+            return JSONResponse({"error": "no findings or commands for that asset"}, 404)
         return JSONResponse(detail)
 
     # -- operator assignments (mTLS, scoped to the calling operator) --------
@@ -2814,11 +2818,19 @@ def create_app() -> FastAPI:
             cmd = c.get("command") or ""
             tgt = c.get("target") or ""
             ec = c.get("exit_code")
+            # Resolution the operator's box captured at run time: the host the command named, the IP
+            # it resolved to, and the website URL (when the target carried a scheme). Metadata only —
+            # NOT part of the fingerprint, so re-resolution never de-dups differently or de-syncs a
+            # full-log resync. Optional on the wire (an older client omits them).
+            tgt_host = c.get("target_host") or ""
+            tgt_ip = c.get("target_ip") or ""
+            tgt_url = c.get("target_url") or ""
             # Deduped per command so two operators syncing the same audit log collapse.
             fp = compute_fingerprint(engagement_id, "command", ts, agent, cmd, tgt)
             rows.append({
                 "engagement_id": engagement_id, "fingerprint": fp, "ts": ts,
-                "agent_name": agent, "command": cmd, "target": tgt, "exit_code": ec,
+                "agent_name": agent, "command": cmd, "target": tgt,
+                "target_host": tgt_host, "target_ip": tgt_ip, "target_url": tgt_url, "exit_code": ec,
                 "blocked": bool(c.get("blocked")) or (ec is not None and ec != 0),
                 "reported_by": [operator_id],
             })

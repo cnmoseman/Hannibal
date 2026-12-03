@@ -145,3 +145,119 @@ def test_admin_assets_endpoint_is_lead_gated_and_reflects_pushed_tech(monkeypatc
     assert row["asset"] == "web-01"
     assert "wordpress" in row["tech"] and row["kev"] is True
     assert row["cves"] == ["CVE-2021-26855"]
+
+
+# ── command attribution + command-only cards (core.assets) ───────────────────
+
+def _c(command, *, target="", host="", ip="", url="", agent="operator", exit_code=0,
+       reported_by=("alice",)):
+    return {"command": command, "target": target, "target_host": host, "target_ip": ip,
+            "target_url": url, "agent_name": agent, "exit_code": exit_code,
+            "reported_by": list(reported_by), "ts": "2026-08-10T09:00:00Z", "blocked": False}
+
+
+def test_commands_none_is_byte_for_byte_the_finding_only_grid():
+    # The backward-compat gate: omitting commands must not add keys or synthetic rows.
+    rows = A.asset_grid([_f("web-01", "high")])
+    assert rows == [{"asset": "web-01", "tech": [], "cves": [], "kev": False, "worst": "high",
+                     "count": 1, "priority": A._priority("high", 1, False), "operators": []}]
+    assert "commands" not in rows[0] and "command_only" not in rows[0]
+
+
+def test_command_attributed_to_asset_by_resolved_ip():
+    # Asset keyed by hostname, enriched with its IP; a command run against that IP matches it.
+    findings = [{"asset": "jenkins.example", "severity": "high",
+                 "data": {"host": {"ip": "192.0.2.31"}}}]
+    cmds = [_c("nmap -sV 192.0.2.31", target="192.0.2.31", host="192.0.2.31", ip="192.0.2.31")]
+    detail = A.asset_detail(findings, "jenkins.example", commands=cmds)
+    assert [c["command"] for c in detail["commands"]] == ["nmap -sV 192.0.2.31"]
+    # and the grid row carries the count, no synthetic card is created
+    grid = A.asset_grid(findings, None, cmds)
+    assert len(grid) == 1 and grid[0]["command_count"] == 1 and grid[0]["command_only"] is False
+
+
+def test_command_against_url_matches_asset_by_resolved_ip():
+    # `curl https://dns.google` resolved to 8.8.8.8 on the operator box -> matches the 8.8.8.8 asset.
+    findings = [{"asset": "8.8.8.8", "severity": "medium", "data": {}}]
+    cmds = [_c("curl https://dns.google", target="https://dns.google",
+               host="dns.google", ip="8.8.8.8", url="https://dns.google")]
+    detail = A.asset_detail(findings, "8.8.8.8", commands=cmds)
+    assert detail["commands"][0]["command"] == "curl https://dns.google"
+
+
+def test_command_only_target_gets_a_synthetic_card_keyed_by_ip():
+    # No finding names 8.8.8.8; a hostname-command and an IP-command sharing that IP collapse to one.
+    cmds = [_c("curl https://dns.google", host="dns.google", ip="8.8.8.8", url="https://dns.google"),
+            _c("nmap 8.8.8.8", target="8.8.8.8", host="8.8.8.8", ip="8.8.8.8")]
+    grid = A.asset_grid([_f("web-01", "high")], None, cmds)
+    by = {r["asset"]: r for r in grid}
+    assert "8.8.8.8" in by                                   # synthesized card exists
+    assert by["8.8.8.8"]["command_only"] is True and by["8.8.8.8"]["command_count"] == 2
+    assert by["8.8.8.8"]["count"] == 0 and by["8.8.8.8"]["worst"] == "unknown"
+    assert by["web-01"]["command_only"] is False             # the real asset is untouched
+
+
+def test_command_only_asset_detail_returns_card_not_none():
+    cmds = [_c("nmap 8.8.8.8", target="8.8.8.8", host="8.8.8.8", ip="8.8.8.8")]
+    # No findings for 8.8.8.8, but a command hit it -> a minimal card, not a 404/None.
+    detail = A.asset_detail([], "8.8.8.8", commands=cmds)
+    assert detail is not None and detail["command_only"] is True
+    assert detail["commands"][0]["command"] == "nmap 8.8.8.8"
+    # Without commands supplied, the same lookup is still None (unchanged behavior).
+    assert A.asset_detail([], "8.8.8.8") is None
+
+
+def test_unrelated_command_is_not_attributed():
+    findings = [{"asset": "8.8.8.8", "severity": "low", "data": {}}]
+    cmds = [_c("nmap 1.1.1.1", target="1.1.1.1", host="1.1.1.1", ip="1.1.1.1")]
+    detail = A.asset_detail(findings, "8.8.8.8", commands=cmds)
+    assert detail["commands"] == []                          # different IP -> no match
+
+
+def test_activity_push_surfaces_command_on_matching_asset_and_card(monkeypatch):
+    """End to end: a command pushed to /v1/activity with its resolution is attributed to the
+    matching asset's detail, and a command-only target gets its own card in the grid."""
+    import importlib
+
+    import pytest
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("COMMAND_POST_TRUSTED_FPS", "aabb")
+    monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1")
+    monkeypatch.setenv("COMMAND_POST_LEAD_USER", "lead-user")
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "lead-pw")
+    c = TestClient(importlib.import_module("command_post.app").create_app())
+    alice = {"x-ssl-client-fingerprint": "aabb", "x-ssl-client-s-dn": "CN=operator:alice"}
+
+    # A finding keyed by hostname, enriched with its IP, so a command against the IP matches it.
+    push = {"engagement_id": "eng-1", "findings": [{
+        "fingerprint": "f1", "source": "nuclei", "severity": "high", "title": "x",
+        "asset": "jenkins.example", "data": {"host": {"ip": "192.0.2.31"}}}]}
+    assert c.post("/v1/push", json=push, headers=alice).status_code == 200
+
+    activity = {"engagement_id": "eng-1", "commands": [
+        {"ts": "2026-08-10T09:00:00Z", "agent_name": "operator", "command": "nmap -sV 192.0.2.31",
+         "target": "192.0.2.31", "target_host": "192.0.2.31", "target_ip": "192.0.2.31",
+         "exit_code": 0},
+        {"ts": "2026-08-10T09:05:00Z", "agent_name": "operator", "command": "curl https://dns.google",
+         "target": "https://dns.google", "target_host": "dns.google", "target_ip": "8.8.8.8",
+         "target_url": "https://dns.google", "exit_code": 0}]}
+    assert c.post("/v1/activity", json=activity, headers=alice).status_code == 200
+
+    lead = ("lead-user", "lead-pw")
+    # The IP-targeted command shows on the hostname asset's detail.
+    d = c.get("/admin/assets/detail", params={"asset": "jenkins.example", "engagement_id": "eng-1"},
+              auth=lead).json()
+    assert [x["command"] for x in d["commands"]] == ["nmap -sV 192.0.2.31"]
+
+    # The command-only target (dns.google -> 8.8.8.8) is reachable as its own card...
+    grid = c.get("/admin/assets", params={"engagement_id": "eng-1"}, auth=lead).json()["assets"]
+    by = {r["asset"]: r for r in grid}
+    assert by["8.8.8.8"]["command_only"] is True
+    # ...and its detail carries the command even though no finding names it.
+    d2 = c.get("/admin/assets/detail", params={"asset": "8.8.8.8", "engagement_id": "eng-1"},
+               auth=lead).json()
+    assert d2["commands"][0]["command"] == "curl https://dns.google"

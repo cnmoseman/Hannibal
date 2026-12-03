@@ -55,6 +55,87 @@ def _cves_of(data: Any) -> list[str]:
     return [str(c).strip().upper() for c in ids if c]
 
 
+def _host_of(tok: str) -> str:
+    """Bare host from a raw target token: scheme / userinfo / port / path stripped, lower-cased.
+    An IPv6 literal (bracketed or bare) is preserved whole. '' for a blank token."""
+    t = (str(tok or "")).strip().lower()
+    if not t:
+        return ""
+    if "://" in t:
+        t = t.split("://", 1)[1]
+    t = t.split("/", 1)[0]              # drop any /path
+    t = t.rsplit("@", 1)[-1]            # drop any userinfo@
+    if t.startswith("["):              # [ipv6]:port
+        return t[1:].split("]", 1)[0]
+    if t.count(":") >= 2:              # bare IPv6 literal — colons are not a port separator
+        return t
+    return t.split(":", 1)[0]          # hostname[:port] or ipv4[:port]
+
+
+def _cmd_identities(c: dict) -> set[str]:
+    """Every token a command can be matched to an asset by: the host it named, the IP it resolved
+    to, and the host parsed from its raw `target` (covers older rows that predate resolution, and
+    multi-target commands). All lower-cased, blanks dropped."""
+    ids: set[str] = set()
+    for k in ("target_host", "target_ip"):
+        v = (str(c.get(k) or "")).strip().lower()
+        if v:
+            ids.add(v)
+    for piece in (str(c.get("target") or "")).split(","):
+        h = _host_of(piece)
+        if h:
+            ids.add(h)
+    ids.discard("")
+    return ids
+
+
+def _cmd_canonical(c: dict) -> str:
+    """The identity a command-only asset card is keyed by: prefer the resolved IP (so a hostname-
+    and an IP-targeted command collapse onto one card), else the named host, else the raw target's
+    host. '' when the command named no target."""
+    ip = (str(c.get("target_ip") or "")).strip().lower()
+    if ip:
+        return ip
+    host = (str(c.get("target_host") or "")).strip().lower()
+    if host:
+        return host
+    for piece in (str(c.get("target") or "")).split(","):
+        h = _host_of(piece)
+        if h:
+            return h
+    return ""
+
+
+def _asset_identities(asset: str, host: dict | None) -> set[str]:
+    """The tokens that identify one asset: its key plus the IP / PTR / hostname the funnel enriched
+    it with — so a command run against the IP matches an asset keyed by hostname, and vice-versa."""
+    ids = {(asset or "").strip().lower()}
+    if isinstance(host, dict):
+        for k in ("ip", "ptr", "hostname"):
+            v = (str(host.get(k) or "")).strip().lower()
+            if v:
+                ids.add(v)
+    ids.discard("")
+    return ids
+
+
+def _shape_commands(cmds: Iterable[dict]) -> list[dict]:
+    """Command-log rows shaped for the asset modal's Scan Output, oldest first."""
+    out = [{
+        "ts": c.get("ts") or "",
+        "agent_name": c.get("agent_name") or "",
+        "command": c.get("command") or "",
+        "target": c.get("target") or "",
+        "target_host": c.get("target_host") or "",
+        "target_ip": c.get("target_ip") or "",
+        "target_url": c.get("target_url") or "",
+        "exit_code": c.get("exit_code"),
+        "blocked": bool(c.get("blocked")),
+    } for c in cmds]
+    out.sort(key=lambda c: c["ts"])
+    return out
+
+
 def _priority(worst: str, count: int, kev: bool) -> int:
     """Composite priority: severity base + a capped volume bonus + a KEV surcharge.
     Deterministic and explainable — a lead can see why a row ranks where it does."""
@@ -63,7 +144,8 @@ def _priority(worst: str, count: int, kev: bool) -> int:
     return base + volume + (25 if kev else 0)    # KEV = actively exploited -> top
 
 
-def asset_grid(findings: Iterable[dict], assignments: Iterable[dict] | None = None) -> list[dict]:
+def asset_grid(findings: Iterable[dict], assignments: Iterable[dict] | None = None,
+               commands: Iterable[dict] | None = None) -> list[dict]:
     """One triage row per named asset, most-urgent first.
 
     Each row: {asset, tech[], cves[], kev, worst, count, priority, operators[]}.
@@ -72,16 +154,24 @@ def asset_grid(findings: Iterable[dict], assignments: Iterable[dict] | None = No
     `target_value`; used to badge who is already on each asset (name match for
     host/ip/asset, CVE match for cve). Assignments never gate — annotation only.
     The unattributed bucket is dropped: it is not a real, assignable target.
-    """
+
+    `commands`: the engagement's pushed command log (operator-run commands). When given, every
+    row also carries a `command_count` (how many logged commands hit that asset, matched by the
+    host/IP/URL the command resolved to), and a synthetic `command_only: True` row is added for any
+    command target that no finding-asset covers — so a host you only ever ran an ad-hoc command
+    against still gets a card. When omitted, the output is exactly the finding-only grid (no extra
+    keys, no synthetic rows), so existing callers are unaffected."""
     sevs: dict[str, list[str]] = {}
     tech: dict[str, set[str]] = {}
     cves: dict[str, set[str]] = {}
     kev: dict[str, bool] = {}
+    by_asset: dict[str, list[dict]] = {}
     for f in findings:
         asset = (f.get("asset") or "").strip()
         if not asset:
             continue
         sevs.setdefault(asset, []).append(_sev(f.get("severity")))
+        by_asset.setdefault(asset, []).append(f)
         data = f.get("data")
         for t in _tech_of(data):
             tech.setdefault(asset, set()).add(t)
@@ -124,6 +214,41 @@ def asset_grid(findings: Iterable[dict], assignments: Iterable[dict] | None = No
             "priority": _priority(worst, len(sv), is_kev),
             "operators": sorted(ops.get(asset, set())),
         })
+
+    # Command attribution + command-only cards (only when a command log is supplied, so the
+    # finding-only grid is byte-for-byte unchanged for callers that don't pass commands).
+    if commands is not None:
+        cmd_list = list(commands)
+        asset_ids = {r["asset"]: _asset_identities(r["asset"], _merge_host(by_asset.get(r["asset"], [])))
+                     for r in rows}
+        _cmd_counts: dict[str, int] = {}
+        unmatched: list[dict] = []
+        for c in cmd_list:
+            cids = _cmd_identities(c)
+            hit = [a for a, ids in asset_ids.items() if cids & ids]
+            if hit:
+                for a in hit:
+                    _cmd_counts[a] = _cmd_counts.get(a, 0) + 1
+            else:
+                unmatched.append(c)
+        for r in rows:
+            r["command_count"] = _cmd_counts.get(r["asset"], 0)
+            r["command_only"] = False
+        # Group each unmatched command by its canonical identity (resolved IP preferred) into a
+        # synthetic command-only card so the target is still reachable in the grid.
+        groups: dict[str, list[dict]] = {}
+        for c in unmatched:
+            canon = _cmd_canonical(c)
+            if canon:
+                groups.setdefault(canon, []).append(c)
+        for canon, cs in groups.items():
+            ops_c = sorted({o for c in cs for o in (c.get("reported_by") or [])})
+            rows.append({
+                "asset": canon, "tech": [], "cves": [], "kev": False, "worst": "unknown",
+                "count": 0, "priority": _priority("unknown", 0, False),
+                "operators": ops_c, "command_count": len(cs), "command_only": True,
+            })
+
     # Highest priority first; ties broken by worst severity then name for a stable order.
     rows.sort(key=lambda r: (-r["priority"], _SEV_RANK.get(r["worst"], 5), r["asset"].lower()))
     return rows
@@ -165,10 +290,18 @@ def _merge_host(findings: Iterable[dict]) -> dict:
 
 
 def asset_detail(findings: Iterable[dict], asset: str,
-                 assignments: Iterable[dict] | None = None) -> dict | None:
+                 assignments: Iterable[dict] | None = None,
+                 commands: Iterable[dict] | None = None) -> dict | None:
     """Everything the CP holds about ONE asset: its grid summary row plus every finding
     on it (most-severe first) with the enrichment folded into `data`. Case-insensitive
-    asset match. Returns None when the asset has no findings (a 404 for the caller).
+    asset match.
+
+    `commands`: the engagement's pushed command log. When given, every operator-run command whose
+    resolved host/IP/URL matches this asset is attached under `commands` (oldest first) so the
+    modal's Scan Output can show what was run against it — including ad-hoc command-tab runs the
+    recon funnel never produced. A command-only target (commands but no findings) still returns a
+    minimal card instead of None, so it is reachable. When omitted, behaviour is unchanged: the
+    asset needs a finding or the result is None (a 404 for the caller).
 
     Each finding: title, severity, source, cve_ids, reported_by, last_seen, plus any
     non-empty _DETAIL_FIELDS (endpoint, description, remediation, evidence, cvss, ...)."""
@@ -176,10 +309,26 @@ def asset_detail(findings: Iterable[dict], asset: str,
     if not key:
         return None
     mine = [f for f in findings if (f.get("asset") or "").strip().lower() == key]
-    if not mine:
+    host = _merge_host(mine) if mine else {}
+
+    matched_cmds: list[dict] = []
+    if commands is not None:
+        ids = _asset_identities(asset, host)
+        matched_cmds = [c for c in commands if _cmd_identities(c) & ids]
+
+    if not mine and not matched_cmds:
         return None
-    grid = asset_grid(mine, assignments)     # exactly one summary row for this asset
-    summary = grid[0] if grid else {"asset": asset}
+
+    if mine:
+        grid = asset_grid(mine, assignments)     # exactly one summary row for this asset
+        summary = grid[0] if grid else {"asset": asset}
+    else:
+        # Command-only asset: no finding carries it, so synthesize the minimal card the grid would.
+        ops = sorted({o for c in matched_cmds for o in (c.get("reported_by") or [])})
+        summary = {"asset": asset, "tech": [], "cves": [], "kev": False, "worst": "unknown",
+                   "count": 0, "priority": _priority("unknown", 0, False),
+                   "operators": ops, "command_only": True}
+
     items: list[dict] = []
     for f in mine:
         data = f.get("data") if isinstance(f.get("data"), dict) else {}
@@ -199,7 +348,8 @@ def asset_detail(findings: Iterable[dict], asset: str,
         items.append(item)
     items.sort(key=lambda r: _SEV_RANK.get(r["severity"], 5))
     summary["findings"] = items
-    host = _merge_host(mine)
     if host:
         summary["host"] = host
+    if commands is not None:
+        summary["commands"] = _shape_commands(matched_cmds)
     return summary

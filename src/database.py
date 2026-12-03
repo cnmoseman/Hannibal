@@ -110,6 +110,9 @@ CREATE TABLE IF NOT EXISTS audit_log (
     agent_name      TEXT,
     command         TEXT,
     target          TEXT,
+    target_host     TEXT,
+    target_ip       TEXT,
+    target_url      TEXT,
     output          TEXT,
     exit_code       INTEGER,
     source_ip       TEXT,
@@ -468,6 +471,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
     if "source_ip" not in cols:
         conn.execute("ALTER TABLE audit_log ADD COLUMN source_ip TEXT")
+    # Per-command target resolution captured at run time (host it named, the IP that host resolved
+    # to on the operator's box, and the website URL when the target carried a scheme). Lets the CP
+    # attribute an operator-run command to the matching asset even across hostname<->IP.
+    if "target_host" not in cols:
+        conn.execute("ALTER TABLE audit_log ADD COLUMN target_host TEXT")
+    if "target_ip" not in cols:
+        conn.execute("ALTER TABLE audit_log ADD COLUMN target_ip TEXT")
+    if "target_url" not in cols:
+        conn.execute("ALTER TABLE audit_log ADD COLUMN target_url TEXT")
 
     # findings: autopilot tagging + receipts (ADR 0005). source distinguishes
     # autopilot findings so curated reports can exclude them; evidence is the cite-or-omit

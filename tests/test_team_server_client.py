@@ -339,12 +339,19 @@ def test_finding_to_wire_genuine_change_still_gets_new_key():
 
 def test_command_to_wire_shapes_activity():
     row = {"timestamp": "2026-08-10T09:00:00Z", "agent_name": "operator",
-           "command": "nmap -sV web01", "target": "web01", "exit_code": 0,
+           "command": "nmap -sV web01", "target": "web01", "target_host": "web01",
+           "target_ip": "192.0.2.5", "target_url": "", "exit_code": 0,
            "event_type": "executed"}
     c = sync._command_to_wire(row)
     assert c == {"ts": "2026-08-10T09:00:00Z", "agent_name": "operator",
-                 "command": "nmap -sV web01", "target": "web01", "exit_code": 0,
+                 "command": "nmap -sV web01", "target": "web01", "target_host": "web01",
+                 "target_ip": "192.0.2.5", "target_url": "", "exit_code": 0,
                  "blocked": False}
+    # Resolution fields are optional on the wire: a row missing them (an older client, or a
+    # command with no extractable target) shapes to empty strings, never a KeyError.
+    legacy = sync._command_to_wire({"timestamp": "2026-08-10T09:00:00Z", "agent_name": "operator",
+                                    "command": "whoami", "event_type": "executed"})
+    assert legacy["target_host"] == "" and legacy["target_ip"] == "" and legacy["target_url"] == ""
     blocked = sync._command_to_wire({**row, "event_type": "blocked"})
     assert blocked["blocked"] is True
 
