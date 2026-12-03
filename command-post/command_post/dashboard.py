@@ -698,6 +698,8 @@ __FONTFACE__
   .am-scan-tgt{font-size:11px;margin:2px 0 0;}
   .am-scan-sub{font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-secondary);
     margin:12px 0 7px;padding-top:9px;border-top:1px solid var(--border);}
+  /* command-only asset: no scan blobs above, so drop the separator (it read as an empty box) */
+  .am-scan-sub:first-child{margin-top:0;padding-top:0;border-top:0;}
   /* Tags matched to the Hannibal client Chip: neutral by default (bg-surface + border), color
      only for meaning (CVEs red, severity red/yellow). Colored = tinted border+text, no fill. */
   .tag{display:inline-block;font-family:var(--font-mono);font-size:11px;line-height:1.5;
