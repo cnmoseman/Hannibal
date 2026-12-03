@@ -249,7 +249,7 @@ __FONTFACE__
 
   /* thin controls strip below the header */
   .subbar{border-bottom:1px solid var(--border);background:var(--bg-black);}
-  .subbar-in{max-width:1240px;margin:0 auto;padding:9px 24px;display:flex;align-items:center;justify-content:flex-end;gap:14px;}
+  .subbar-in{margin:0;padding:9px 24px;display:flex;align-items:center;justify-content:flex-end;gap:14px;}
   select{background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border);
     border-radius:var(--radius-sm);padding:6px 10px;font-family:var(--font-sans);font-size:12px;}
 
