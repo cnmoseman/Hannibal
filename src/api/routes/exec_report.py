@@ -1057,7 +1057,7 @@ def _build_exec_report_html(eng: dict, runs: list[dict], findings: list[dict],
 
     # 9. Publicly-Archived Sensitive Paths
     if a["wayback"]["sensitive"]:
-        wrows = "".join(f"<tr><td><a href='{_esc(u.get('url', ''))}'>{_esc(u.get('url', ''))}</a></td></tr>"
+        wrows = "".join(f"<tr><td><a href='{_safe_href(u.get('url', ''))}'>{_esc(u.get('url', ''))}</a></td></tr>"
                         for u in sorted(a["wayback"]["sensitive"][:200], key=lambda u: (u.get("url") or "").lower()))
         sections.append(("Publicly-Archived Sensitive Paths",
                          xtbl("Sensitive URLs in the Web Archive (Wayback)", ["URL"], wrows)))
