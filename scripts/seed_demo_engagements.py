@@ -13,6 +13,7 @@ Idempotent: deletes any prior demo rows (by the fixed ids below) before re-inser
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -781,9 +782,9 @@ def _audit_rows(eid: str, d: str) -> list[tuple]:
         (f"httpx-toolkit -l hosts.txt -sc -title -td -json", d, "35 live web hosts", 0),
         (f"gowitness scan file -f live.txt --screenshot-path shots/", d, "29 screenshots captured", 0),
         (f"nmap -sT -Pn -T3 --top-ports 100 -iL live.txt", d, "open: 80,443,3306,3389,8080", 0),
-        (f"nmap -sS -sV -O -Pn -p- --script default,vuln vpn.{d}", d, "FortiOS 6.0.4; CVE-2018-13379 flagged", 0),
-        (f"wafw00f https://www.{d}", d, "No WAF detected on edge", 0),
-        (f"ffuf -u https://legacy-erp.{d}/FUZZ -w common.txt -mc 200,301", d, ".git/ [200] · config.bak [200] · phpinfo.php [200]", 0),
+        (f"nmap -sS -sV -O -Pn -p- --script default,vuln vpn.{d}", f"vpn.{d}", "FortiOS 6.0.4; CVE-2018-13379 flagged", 0),
+        (f"wafw00f https://www.{d}", f"www.{d}", "No WAF detected on edge", 0),
+        (f"ffuf -u https://legacy-erp.{d}/FUZZ -w common.txt -mc 200,301", f"legacy-erp.{d}", ".git/ [200] · config.bak [200] · phpinfo.php [200]", 0),
         (f"nuclei -l selected.txt -tags cve,exposure -rate-limit 60", d, "13 findings across 6 hosts", 0),
     ]
     out = []
@@ -1778,10 +1779,18 @@ def _trebia_surus_rows() -> list[tuple]:
 # the demo shows the autonomous surface with no live LLM pass required. All targets are
 # .example / documentation ranges.
 
+def _cmd_host(cmd: str, default: str) -> str:
+    """The host a demo command's URL names, else `default`. Each row's target must be the host
+    the command actually hit, or the CP files it under the wrong asset's Scan Output."""
+    m = re.search(r"https?://([^/'\"\s:]+)", cmd)
+    return m.group(1) if m else default
+
+
 def _surus_audit_rows(eid: str, host: str, cmds: list[tuple]) -> list[tuple]:
     """agent_name='surus' executed audit rows → the Surus report's Commands-Run section, in
-    run order (source_ip is the egress the funnel already reports for the demo)."""
-    return [(eid, "executed", "surus", cmd, host, out, ec, "81.27.86.137", _ts(i))
+    run order (source_ip is the egress the funnel already reports for the demo). `host` is
+    only the fallback for a command that names no URL."""
+    return [(eid, "executed", "surus", cmd, _cmd_host(cmd, host), out, ec, "81.27.86.137", _ts(i))
             for i, (cmd, out, ec) in enumerate(cmds)]
 
 
