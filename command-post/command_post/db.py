@@ -996,29 +996,56 @@ class PgStore:
             self._run(
                 "INSERT INTO command_log "
                 "(engagement_id, fingerprint, ts, agent_name, command, target, "
-                " target_host, target_ip, target_url, exit_code, blocked, reported_by) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                " target_host, target_ip, target_url, exit_code, blocked, reported_by, "
+                " output, output_full_len) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (engagement_id, fingerprint) DO UPDATE SET "
                 "  reported_by = ARRAY(SELECT DISTINCT unnest("
-                "     command_log.reported_by || EXCLUDED.reported_by))",
+                "     command_log.reported_by || EXCLUDED.reported_by)), "
+                # Backfill output once (a row first pushed by an older client); never overwrite.
+                "  output_full_len = CASE WHEN command_log.output IS NULL "
+                "     THEN EXCLUDED.output_full_len ELSE command_log.output_full_len END, "
+                "  output = COALESCE(command_log.output, EXCLUDED.output)",
                 (r["engagement_id"], r["fingerprint"], r["ts"], r.get("agent_name", ""),
                  r.get("command", ""), r.get("target", ""), r.get("target_host", ""),
                  r.get("target_ip", ""), r.get("target_url", ""), r.get("exit_code"),
-                 bool(r.get("blocked")), sorted(r.get("reported_by") or [])))
+                 bool(r.get("blocked")), sorted(r.get("reported_by") or []),
+                 # Sealed with the data key like operator_audit.output; empty -> NULL so a
+                 # later push can still backfill it.
+                 crypto.wrap_text(r.get("output") or None, self._dek),
+                 int(r.get("output_full_len") or 0)))
         return len(rows)
 
-    def commands_for(self, engagement_id: str) -> list[dict]:
+    def commands_for(self, engagement_id: str, with_output: bool = False) -> list[dict]:
+        """The engagement's command log, oldest first. Output is only read (and decrypted) when
+        asked for: one asset's detail needs it; the grid and the 8s metrics poll never do."""
+        cols = ("ts, agent_name, command, target, target_host, target_ip, target_url, "
+                "exit_code, blocked, reported_by")
+        if with_output:
+            cols += ", output, output_full_len"
         rows = self._all(
-            "SELECT ts, agent_name, command, target, target_host, target_ip, target_url, "
-            "exit_code, blocked, reported_by "
-            "FROM command_log WHERE engagement_id = %s ORDER BY ts ASC", (engagement_id,))
-        return [{
-            "ts": _iso(r["ts"]), "agent_name": r["agent_name"], "command": r["command"],
-            "target": r["target"], "target_host": r["target_host"] or "",
-            "target_ip": r["target_ip"] or "", "target_url": r["target_url"] or "",
-            "exit_code": r["exit_code"], "blocked": bool(r["blocked"]),
-            "reported_by": list(r["reported_by"] or []),
-        } for r in rows]
+            f"SELECT {cols} FROM command_log WHERE engagement_id = %s ORDER BY ts ASC",
+            (engagement_id,))
+        out = []
+        for r in rows:
+            c = {
+                "ts": _iso(r["ts"]), "agent_name": r["agent_name"], "command": r["command"],
+                "target": r["target"], "target_host": r["target_host"] or "",
+                "target_ip": r["target_ip"] or "", "target_url": r["target_url"] or "",
+                "exit_code": r["exit_code"], "blocked": bool(r["blocked"]),
+                "reported_by": list(r["reported_by"] or []),
+            }
+            if with_output:
+                # Per-row isolation, as in _oa_row: an undecryptable output degrades to a marker
+                # instead of 500ing the asset detail.
+                try:
+                    c["output"] = crypto.unwrap_text(r["output"], self._dek) or ""
+                except crypto.BlobDecryptError:
+                    _log.warning("command_log.output undecryptable for %s", engagement_id)
+                    c["output"] = "[output unavailable: decryption failed]"
+                c["output_full_len"] = int(r["output_full_len"] or 0)
+            out.append(c)
+        return out
 
     # -- per-operator audit log (P3): append-only, hash-chained per operator --
     _OA_COLS = ("engagement_id, operator_id, seq, fingerprint, ts, event_type, "

@@ -16,7 +16,7 @@
 | `lead_accounts` | Named lead logins: `username`, `password_hash` (`pbkdf2_sha256$…`). | `username` |
 | `findings_agg` | The reconciled cross-operator aggregate: identity + `reported_by[]`, `first_seen`, `last_seen`, `data`, `data_operator`, `promoted`. | `(engagement_id, fingerprint)` |
 | `event_log` | The append-only feed `/v1/pull` pages: `seq`, `ts`, `operator_id`, `engagement_id`, `kind`, `payload`. | `seq` |
-| `command_log` | Deduplicated operator command activity: `agent_name`, `command`, `target`, `exit_code`, `blocked`, `reported_by[]`. | `(engagement_id, fingerprint)` |
+| `command_log` | Deduplicated operator command activity: `agent_name`, `command`, `target`, `exit_code`, `blocked`, `reported_by[]`, the target as resolved on the operator's box (`target_host`, `target_ip`, `target_url`), and the capped, encrypted `output` with its `output_full_len`. | `(engagement_id, fingerprint)` |
 | `audit_chain` | The hash-chained audit log: `seq`, `ts`, `operator_id`, `action`, `payload_hash`, `prev_hash`, `entry_hash`. | `seq` |
 | `operator_audit` | Each operator's local Hannibal audit log, synced up: `seq`, `event_type`, `command`, `target`, `output`, `source_ip`, `exit_code`, plus the chain hashes. One hash chain per engagement and operator. | `(engagement_id, operator_id, seq)` |
 | `operator_tip_sig` | Phase-2 per-batch tip signatures: `seq`, `entry_hash`, `sig_b64`, `signer_spki_b64` — an operator's signature over its audit-chain tip, re-verified for the Audit-tab origin badge. | `(engagement_id, operator_id, seq)` |
@@ -25,7 +25,7 @@
 | `idempotency` | The push replay ledger: `key`, `result`, `created_at`. | `key` |
 | `schema_migrations` | Migration bookkeeping: which SQL files have been applied. | `filename` |
 
-## The migrations, 001 to 011
+## The migrations, 001 to 017
 
 Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`) and self-contained in one transaction:
 
@@ -40,6 +40,12 @@ Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT E
 - **009: operator tip signatures.** The `operator_tip_sig` table (Phase 2): an operator's signature over its audit-chain batch **tip**, keyed `(engagement_id, operator_id, seq)` with `entry_hash`, `sig_b64`, and the signer leaf `signer_spki_b64` for post-request re-verify. Proves **origin** on the Audit tab: only the operator key can produce a tip signature that verifies against the enrolled leaf.
 - **010: operator key anchors.** The `operator_cert_keys` table (Phase 2): the enrolled leaf's SPKI keyed by cert fingerprint, so the badge re-verifies a stored tip signature against an *enrolled* key rather than the (tamperable) SPKI carried in the signature row. A fast-path cache; the off-box mirror stays authoritative.
 - **011: engagement metadata.** The `engagements` table: each engagement's friendly `name`, `engagement_type`, and `phase`, pushed by the Hannibal client at `POST /v1/meta` so the picker renders a name with type and phase badges. HC-owned and upserted every sync; no other table has a foreign key to it.
+- **012: finding withdrawal.** Adds `findings_agg.withdrawn_by`, the derived `withdrawn` flag and the sticky lead-owned `lead_withdrawn`, plus `engagements.archived`. Withdraw-never-delete: a retraction is an appended fact, and active views hide the row while its history persists.
+- **013: presence and assignment depth.** The `operator_presence` table (a per-operator, per-engagement `last_seen` stamped by the server at the mTLS chokepoints, behind the online/idle/stale dots), and `assignments.priority`, `decline_reason` and `reassigned_from`.
+- **014: engagement sync policy.** The `engagement_sync_policy` table: the lead's one authoritative `auto`/`manual` sync mode per engagement. An operator's local auto-sync flag is only the default when no policy is set.
+- **015: Command Post settings.** The `cp_settings` key/value table for lead-set runtime config that survives a restart without a redeploy (today, the notifier).
+- **016: command target resolution.** Adds `command_log.target_host`, `target_ip` and `target_url`: the command's target as resolved on the operator's box at run time, which the Assets tab uses to attribute the command to the right asset. Metadata only, not part of the fingerprint.
+- **017: command output.** Adds `command_log.output` (capped at 8,000 characters, sealed with the data key) and `output_full_len`, shown collapsed under the command in an asset's Scan Output. Not part of the fingerprint; a row first synced without output is backfilled once by the next sync and never overwritten.
 
 ## The migration runner
 

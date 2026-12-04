@@ -594,12 +594,25 @@ class MemoryStore:
             if existing:
                 existing["reported_by"] = sorted(
                     set(existing.get("reported_by") or []) | set(r.get("reported_by") or []))
+                # Backfill output once (a row first pushed by an older client); never overwrite.
+                if not existing.get("output") and r.get("output"):
+                    existing["output"] = r["output"]
+                    existing["output_full_len"] = r.get("output_full_len") or len(r["output"])
             else:
                 self.commands[key] = dict(r)
         return len(rows)
 
-    def commands_for(self, engagement_id: str) -> list[dict]:
+    def commands_for(self, engagement_id: str, with_output: bool = False) -> list[dict]:
+        """The engagement's command log, oldest first. Output is left out unless asked for: the
+        grid and the metrics poll never need it, only one asset's detail does (PgStore twin)."""
         out = [dict(v) for k, v in self.commands.items() if k[0] == engagement_id]
+        for c in out:
+            if with_output:
+                c["output"] = c.get("output") or ""
+                c["output_full_len"] = c.get("output_full_len") or 0
+            else:
+                c.pop("output", None)
+                c.pop("output_full_len", None)
         out.sort(key=lambda c: c.get("ts") or "")
         return out
 
@@ -2571,7 +2584,8 @@ def create_app() -> FastAPI:
         findings = [_agg_to_dict(a)
                     for a in store.list_findings(engagement_id=engagement_id)]
         assignments = store.list_assignments(engagement_id=engagement_id)
-        commands = store.commands_for(engagement_id) if engagement_id else None
+        # Output only here (one asset, on open), never in the grid or the 8s metrics poll.
+        commands = store.commands_for(engagement_id, with_output=True) if engagement_id else None
         detail = assets_mod.asset_detail(findings, asset, assignments, commands)
         if detail is None:
             return JSONResponse({"error": "no findings or commands for that asset"}, 404)
@@ -2825,12 +2839,24 @@ def create_app() -> FastAPI:
             tgt_host = c.get("target_host") or ""
             tgt_ip = c.get("target_ip") or ""
             tgt_url = c.get("target_url") or ""
+            # Command OUTPUT for the asset card: str()-coerced and re-capped here whatever the
+            # client sent (the wire cap is the client's; this one is ours). output_full_len is the
+            # untruncated length the client saw; a missing/bogus value falls back to what arrived.
+            # Metadata only, like the resolution fields — NOT part of the fingerprint.
+            raw_out = c.get("output")
+            out = "" if raw_out is None else str(raw_out)
+            full_len = c.get("output_full_len")
+            if isinstance(full_len, bool) or not isinstance(full_len, int) or full_len < len(out):
+                full_len = len(out)
+            full_len = min(full_len, 2**31 - 1)   # fits the INTEGER column; a bogus huge value
+            #                                       must not fail (and wedge) the whole push
             # Deduped per command so two operators syncing the same audit log collapse.
             fp = compute_fingerprint(engagement_id, "command", ts, agent, cmd, tgt)
             rows.append({
                 "engagement_id": engagement_id, "fingerprint": fp, "ts": ts,
                 "agent_name": agent, "command": cmd, "target": tgt,
                 "target_host": tgt_host, "target_ip": tgt_ip, "target_url": tgt_url, "exit_code": ec,
+                "output": out[:_AUDIT_OUTPUT_DISPLAY_CAP], "output_full_len": full_len,
                 "blocked": bool(c.get("blocked")) or (ec is not None and ec != 0),
                 "reported_by": [operator_id],
             })

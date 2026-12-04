@@ -119,9 +119,12 @@ def read_findings(db_path: str, engagement_id: str, operator_id: str, *, conn=No
 
 
 _CMD_SELECT = (
-    "SELECT event_type, agent_name, command, target, exit_code, timestamp "
+    "SELECT event_type, agent_name, command, target, exit_code, output, timestamp "
     "FROM audit_log WHERE engagement_id = ? ORDER BY timestamp ASC"
 )
+# Per-command OUTPUT cap on the command-log wire (mirrors HC's src/team_server/sync.py and the
+# CP's audit display cap). The full output still travels in the /v1/audit push.
+CMD_OUTPUT_WIRE_CAP = 8000
 
 
 def read_commands(db_path: str, engagement_id: str, *, conn=None) -> list[dict]:
@@ -149,6 +152,8 @@ def read_commands(db_path: str, engagement_id: str, *, conn=None) -> list[dict]:
         "target": r["target"] or "",
         "exit_code": r["exit_code"],
         "blocked": (r["event_type"] or "") == "blocked",
+        "output": str(r["output"] or "")[:CMD_OUTPUT_WIRE_CAP],
+        "output_full_len": len(str(r["output"] or "")),
     } for r in rows]
 
 

@@ -177,7 +177,14 @@ def _read_all_engagement_meta() -> list[tuple[str, dict]]:
         return []
 
 
+# Per-command OUTPUT cap on the command-log wire. Matches the CP's audit display cap: the asset
+# card shows the same bounded copy the Audit tab does, and the untruncated output still reaches
+# the CP inside the full audit push (encrypted, under the hash chain).
+CMD_OUTPUT_WIRE_CAP = 8000
+
+
 def _command_to_wire(row: dict) -> dict:
+    output = str(row.get("output") or "")
     return {
         "ts": row.get("timestamp") or "",
         "agent_name": row.get("agent_name") or "",
@@ -188,6 +195,8 @@ def _command_to_wire(row: dict) -> dict:
         "target_url": row.get("target_url") or "",
         "exit_code": row.get("exit_code"),
         "blocked": row.get("event_type") == "blocked",
+        "output": output[:CMD_OUTPUT_WIRE_CAP],
+        "output_full_len": len(output),
     }
 
 

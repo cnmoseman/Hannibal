@@ -261,3 +261,118 @@ def test_activity_push_surfaces_command_on_matching_asset_and_card(monkeypatch):
     d2 = c.get("/admin/assets/detail", params={"asset": "8.8.8.8", "engagement_id": "eng-1"},
                auth=lead).json()
     assert d2["commands"][0]["command"] == "curl https://dns.google"
+
+
+# ── command OUTPUT on the asset card (detail only) ───────────────────────────
+
+def _cp_client(monkeypatch):
+    import importlib
+
+    import pytest
+
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("COMMAND_POST_TRUSTED_FPS", "aabb")
+    monkeypatch.setenv("COMMAND_POST_RBAC", "alice:eng-1")
+    monkeypatch.setenv("COMMAND_POST_LEAD_USER", "lead-user")
+    monkeypatch.setenv("COMMAND_POST_LEAD_PASS", "lead-pw")
+    app_mod = importlib.import_module("command_post.app")
+    c = TestClient(app_mod.create_app())
+    alice = {"x-ssl-client-fingerprint": "aabb", "x-ssl-client-s-dn": "CN=operator:alice"}
+    return c, alice, ("lead-user", "lead-pw"), app_mod
+
+
+def _cmd(output=None, full_len=None, **kw):
+    c = {"ts": "2026-08-10T09:00:00Z", "agent_name": "operator", "command": "nmap -sV 192.0.2.31",
+         "target": "192.0.2.31", "target_host": "192.0.2.31", "target_ip": "192.0.2.31",
+         "exit_code": 0}
+    if output is not None:
+        c["output"] = output
+    if full_len is not None:
+        c["output_full_len"] = full_len
+    c.update(kw)
+    return c
+
+
+def _detail_cmds(c, lead):
+    return c.get("/admin/assets/detail", params={"asset": "192.0.2.31", "engagement_id": "eng-1"},
+                 auth=lead).json()["commands"]
+
+
+def test_command_output_shows_on_asset_detail_only(monkeypatch):
+    c, alice, lead, _ = _cp_client(monkeypatch)
+    body = {"engagement_id": "eng-1", "commands": [_cmd("22/tcp open ssh", 15)]}
+    assert c.post("/v1/activity", json=body, headers=alice).status_code == 200
+
+    cmds = _detail_cmds(c, lead)
+    assert cmds[0]["output"] == "22/tcp open ssh"
+    assert cmds[0]["output_full_len"] == 15
+
+    # The grid (and the 8s metrics poll) never carry output: it is loaded per asset on open.
+    grid = c.get("/admin/assets", params={"engagement_id": "eng-1"}, auth=lead).json()["assets"]
+    assert "output" not in str(grid)
+
+
+def test_command_output_is_capped_on_ingest(monkeypatch):
+    c, alice, lead, app_mod = _cp_client(monkeypatch)
+    cap = app_mod._AUDIT_OUTPUT_DISPLAY_CAP
+    body = {"engagement_id": "eng-1", "commands": [_cmd("y" * (cap + 50))]}
+    assert c.post("/v1/activity", json=body, headers=alice).status_code == 200
+    cmd = _detail_cmds(c, lead)[0]
+    assert len(cmd["output"]) == cap
+    # No output_full_len on the wire -> the CP falls back to the length it received.
+    assert cmd["output_full_len"] == cap + 50
+
+
+def test_output_backfills_an_existing_row_and_never_overwrites(monkeypatch):
+    c, alice, lead, _ = _cp_client(monkeypatch)
+    # An older client pushed the command with no output...
+    assert c.post("/v1/activity", json={"engagement_id": "eng-1", "commands": [_cmd()]},
+                  headers=alice).status_code == 200
+    assert _detail_cmds(c, lead)[0]["output"] == ""
+    # ...the upgraded client's resync fills it in (same fingerprint: output is not part of it)...
+    c.post("/v1/activity", json={"engagement_id": "eng-1", "commands": [_cmd("first", 5)]},
+           headers=alice)
+    cmds = _detail_cmds(c, lead)
+    assert len(cmds) == 1 and cmds[0]["output"] == "first"
+    # ...and a later push never replaces output already held.
+    c.post("/v1/activity", json={"engagement_id": "eng-1", "commands": [_cmd("second", 6)]},
+           headers=alice)
+    assert _detail_cmds(c, lead)[0]["output"] == "first"
+
+
+def test_bad_output_types_degrade_not_500(monkeypatch):
+    c, alice, lead, _ = _cp_client(monkeypatch)
+    body = {"engagement_id": "eng-1", "commands": [_cmd(12345, "lots")]}
+    assert c.post("/v1/activity", json=body, headers=alice).status_code == 200
+    cmd = _detail_cmds(c, lead)[0]
+    assert cmd["output"] == "12345" and cmd["output_full_len"] == 5
+
+
+def test_operator_agent_read_commands_carries_capped_output(tmp_path):
+    import sqlite3
+
+    from operator_agent import sync as agent_sync
+
+    db = tmp_path / "h.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE audit_log (engagement_id TEXT, event_type TEXT, agent_name TEXT, "
+                 "command TEXT, target TEXT, exit_code INTEGER, output TEXT, timestamp TEXT)")
+    big = "z" * (agent_sync.CMD_OUTPUT_WIRE_CAP + 10)
+    conn.execute("INSERT INTO audit_log VALUES ('e','executed','op','ls','h',0,?, 't1')", (big,))
+    conn.execute("INSERT INTO audit_log VALUES ('e','executed','op','id','h',0,NULL,'t2')")
+    conn.commit()
+    conn.close()
+    rows = agent_sync.read_commands(str(db), "e")
+    assert len(rows[0]["output"]) == agent_sync.CMD_OUTPUT_WIRE_CAP
+    assert rows[0]["output_full_len"] == agent_sync.CMD_OUTPUT_WIRE_CAP + 10
+    assert rows[1]["output"] == "" and rows[1]["output_full_len"] == 0
+
+
+def test_huge_output_full_len_is_clamped(monkeypatch):
+    c, alice, lead, _ = _cp_client(monkeypatch)
+    body = {"engagement_id": "eng-1", "commands": [_cmd("ok", 10**12)]}
+    assert c.post("/v1/activity", json=body, headers=alice).status_code == 200
+    assert _detail_cmds(c, lead)[0]["output_full_len"] == 2**31 - 1

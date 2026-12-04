@@ -31,7 +31,7 @@ The engagement picker drives everything: switch it and the whole board reloads f
 | **Overview** | live scorecard | The command board plus a grid of panels: severity, exploitability & CVEs, top assets, tool mix, coverage, command tempo, timeline, operators, audit integrity. | [06](06-overview-tab.md) |
 | **Operators** | management | Invite an operator (issue a join token), the roster with grant/revoke, assign work, and the deconfliction map. | [07](07-operators-tab.md) |
 | **Coverage** | who's-on-what | A coverage ring, per-operator progress bars, priority gaps, and an all-assets grid with a filter. | [08](08-coverage-tab.md) |
-| **Assets** | triage grid | Every asset as a triage row (priority, tech, CVEs, KEV, assigned operators), multi-select bulk-assign, and a per-asset detail modal. | [09](09-assets-tab.md) |
+| **Assets** | triage grid | Every asset as a triage row (priority, tech, CVEs, KEV, assigned operators), multi-select bulk-assign, and a per-asset detail modal with scan output and the operator commands run against the asset. | [09](09-assets-tab.md) |
 | **Audit** | operator command log | Every command each operator ran, synced from their local Hannibal audit log and grouped per operator, each with a verified or tampered badge; blocked and failed commands are flagged. | [15](15-audit-chain.md) |
 
 Switching tabs lazy-loads that tab's data: Operators loads the roster and assignments, Coverage builds its who's-on-what map, Assets fetches the grid, Audit pulls the per-operator command log. Only Overview is loaded on first paint.

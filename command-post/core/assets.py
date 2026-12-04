@@ -131,6 +131,10 @@ def _shape_commands(cmds: Iterable[dict]) -> list[dict]:
         "target_url": c.get("target_url") or "",
         "exit_code": c.get("exit_code"),
         "blocked": bool(c.get("blocked")),
+        # Output only when the store was asked for it (the asset detail); the grid's rows never
+        # carry the key, so they stay as before.
+        **({"output": c.get("output") or "", "output_full_len": c.get("output_full_len") or 0}
+           if "output" in c else {}),
     } for c in cmds]
     out.sort(key=lambda c: c["ts"])
     return out

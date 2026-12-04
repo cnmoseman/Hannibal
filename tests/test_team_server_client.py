@@ -346,7 +346,7 @@ def test_command_to_wire_shapes_activity():
     assert c == {"ts": "2026-08-10T09:00:00Z", "agent_name": "operator",
                  "command": "nmap -sV web01", "target": "web01", "target_host": "web01",
                  "target_ip": "192.0.2.5", "target_url": "", "exit_code": 0,
-                 "blocked": False}
+                 "blocked": False, "output": "", "output_full_len": 0}
     # Resolution fields are optional on the wire: a row missing them (an older client, or a
     # command with no extractable target) shapes to empty strings, never a KeyError.
     legacy = sync._command_to_wire({"timestamp": "2026-08-10T09:00:00Z", "agent_name": "operator",
@@ -354,6 +354,20 @@ def test_command_to_wire_shapes_activity():
     assert legacy["target_host"] == "" and legacy["target_ip"] == "" and legacy["target_url"] == ""
     blocked = sync._command_to_wire({**row, "event_type": "blocked"})
     assert blocked["blocked"] is True
+
+
+def test_command_to_wire_carries_capped_output():
+    row = {"timestamp": "2026-08-10T09:00:00Z", "agent_name": "operator",
+           "command": "nmap -sV web01", "target": "web01", "exit_code": 0,
+           "event_type": "executed", "output": "22/tcp open ssh"}
+    assert sync._command_to_wire(row)["output"] == "22/tcp open ssh"
+    assert sync._command_to_wire(row)["output_full_len"] == len("22/tcp open ssh")
+    # A huge stdout (nmap -p-) is capped on the wire; the full length travels so the CP can say so.
+    big = sync._command_to_wire({**row, "output": "x" * (sync.CMD_OUTPUT_WIRE_CAP + 500)})
+    assert len(big["output"]) == sync.CMD_OUTPUT_WIRE_CAP
+    assert big["output_full_len"] == sync.CMD_OUTPUT_WIRE_CAP + 500
+    # NULL output (a spawn-time row) is an empty string, not None.
+    assert sync._command_to_wire({**row, "output": None})["output"] == ""
 
 
 # ── config-problem / TLS guard ───────────────────────────────────────────────

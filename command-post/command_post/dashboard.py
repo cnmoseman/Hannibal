@@ -1715,8 +1715,8 @@ function _amScans(scans){
   }).filter(Boolean).join('');
 }
 // Operator-run commands (the pushed command log) attributed to this asset by the host/IP/URL they
-// resolved to. Rendered in the Scan Output box next to the funnel scans. The command OUTPUT lives
-// in the (capped) audit log, not the command feed, so entries show the command line + result only.
+// resolved to. Rendered in the Scan Output box next to the funnel scans. Each entry carries its
+// output (capped at ingest, collapsed like the Audit tab's); the full output stays in the audit log.
 function _amCommands(cmds){
   if(!Array.isArray(cmds)||!cmds.length) return '';
   return cmds.map(c=>{
@@ -1725,7 +1725,12 @@ function _amCommands(cmds){
     const tgt=c.target_url||c.target||c.target_host||c.target_ip||'';
     const tgtLine=tgt?`<div class="am-scan-tgt muted">&rarr; ${esc(String(tgt))}</div>`:'';
     const cmd=c.command?`<div class="am-scan-cmd"><span class="k">$</span>${esc(String(c.command))}</div>`:'';
-    return `<div class="am-scan"><div class="am-scan-h">${tag(c.blocked?'blocked':'command')}<span class="muted">${meta}</span></div>${cmd}${tgtLine}</div>`;
+    const out=c.output?String(c.output):'';
+    const trunc=(c.output_full_len!=null && Number(c.output_full_len)>out.length);
+    const outBlock=out
+      ? `<details class="audit-out"><summary>Output${trunc?` <span class="audit-out-trunc">(truncated &middot; ${n(c.output_full_len)} chars)</span>`:''}</summary><pre>${esc(out)}</pre></details>`
+      : '';
+    return `<div class="am-scan"><div class="am-scan-h">${tag(c.blocked?'blocked':'command')}<span class="muted">${meta}</span></div>${cmd}${tgtLine}${outBlock}</div>`;
   }).join('');
 }
 // score + score_breakdown[{points,desc,key,bucket}] → EASM score line + points table (desc order).
