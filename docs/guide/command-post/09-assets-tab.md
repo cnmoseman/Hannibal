@@ -61,7 +61,7 @@ Attribution works on the resolved target, not just the string the operator typed
 - **Matched by hostname, IP or URL.** The CP matches each command against the asset's hostname, its IP and any URL it knows, so a command aimed at an IP lands on the asset named for that IP's hostname. Older commands synced before resolution was recorded still match by their raw target.
 - **Ad-hoc targets get a card.** A target you only ran an ad-hoc command against, with no funnel data or findings, still gets its own asset card. A hostname-targeted and an IP-targeted command against the same host share one card.
 
-Output is capped at **8,000 characters per command**; longer output is cut there and marked *(truncated · N chars)*. The full, untruncated output stays in the operator's tamper-evident audit log (see the [Audit tab](15-audit-chain.md)). The CP stores command output encrypted and loads it only when you open an asset, never in the dashboard's periodic refresh.
+Output is capped at **8,000 characters per command**; longer output is cut there and marked *(truncated · N chars)*. The full, untruncated output stays in the operator's tamper-evident audit log (see the [Audit tab](15-audit-chain.md)). Command output is stored like the audit log's output: encrypted at rest when the CP's [at-rest encryption](../deploy-aws.md#11-hardening-follow-ups-not-blocking) (`COMMAND_POST_BLOB_ENCRYPTION`) is on, plain otherwise. It is loaded only when you open an asset, never in the dashboard's periodic refresh.
 
 ## Tips & gotchas
 

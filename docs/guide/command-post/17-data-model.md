@@ -16,7 +16,7 @@
 | `lead_accounts` | Named lead logins: `username`, `password_hash` (`pbkdf2_sha256$…`). | `username` |
 | `findings_agg` | The reconciled cross-operator aggregate: identity + `reported_by[]`, `first_seen`, `last_seen`, `data`, `data_operator`, `promoted`. | `(engagement_id, fingerprint)` |
 | `event_log` | The append-only feed `/v1/pull` pages: `seq`, `ts`, `operator_id`, `engagement_id`, `kind`, `payload`. | `seq` |
-| `command_log` | Deduplicated operator command activity: `agent_name`, `command`, `target`, `exit_code`, `blocked`, `reported_by[]`, the target as resolved on the operator's box (`target_host`, `target_ip`, `target_url`), and the capped, encrypted `output` with its `output_full_len`. | `(engagement_id, fingerprint)` |
+| `command_log` | Deduplicated operator command activity: `agent_name`, `command`, `target`, `exit_code`, `blocked`, `reported_by[]`, the target as resolved on the operator's box (`target_host`, `target_ip`, `target_url`), and the capped `output` (encrypted when at-rest encryption is on) with its `output_full_len`. | `(engagement_id, fingerprint)` |
 | `audit_chain` | The hash-chained audit log: `seq`, `ts`, `operator_id`, `action`, `payload_hash`, `prev_hash`, `entry_hash`. | `seq` |
 | `operator_audit` | Each operator's local Hannibal audit log, synced up: `seq`, `event_type`, `command`, `target`, `output`, `source_ip`, `exit_code`, plus the chain hashes. One hash chain per engagement and operator. | `(engagement_id, operator_id, seq)` |
 | `operator_tip_sig` | Phase-2 per-batch tip signatures: `seq`, `entry_hash`, `sig_b64`, `signer_spki_b64` — an operator's signature over its audit-chain tip, re-verified for the Audit-tab origin badge. | `(engagement_id, operator_id, seq)` |
@@ -45,7 +45,7 @@ Each migration is idempotent (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT E
 - **014: engagement sync policy.** The `engagement_sync_policy` table: the lead's one authoritative `auto`/`manual` sync mode per engagement. An operator's local auto-sync flag is only the default when no policy is set.
 - **015: Command Post settings.** The `cp_settings` key/value table for lead-set runtime config that survives a restart without a redeploy (today, the notifier).
 - **016: command target resolution.** Adds `command_log.target_host`, `target_ip` and `target_url`: the command's target as resolved on the operator's box at run time, which the Assets tab uses to attribute the command to the right asset. Metadata only, not part of the fingerprint.
-- **017: command output.** Adds `command_log.output` (capped at 8,000 characters, sealed with the data key) and `output_full_len`, shown collapsed under the command in an asset's Scan Output. Not part of the fingerprint; a row first synced without output is backfilled once by the next sync and never overwritten.
+- **017: command output.** Adds `command_log.output` (capped at 8,000 characters, sealed with the data key when at-rest encryption is on) and `output_full_len`, shown collapsed under the command in an asset's Scan Output. Not part of the fingerprint; a row first synced without output is backfilled once by the next sync and never overwritten.
 
 ## The migration runner
 
