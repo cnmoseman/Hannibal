@@ -53,9 +53,11 @@ def _line(cid: str, g: dict) -> str:
         parts.append(f"EPSS {round(float(epss) * 100)}%")
     if g.get("kev"):
         parts.append("KEV")
-    # Live exploit-activity signals (CVE Crowd overlay): shown only when the signal is present.
+    # Live exploit-activity signals (CVE Crowd / CIRCL overlays): shown only when present. CIRCL
+    # names the catalogues, so the model can weigh a honeypot report below CISA KEV.
     if g.get("exploited"):
-        parts.append("exploited")
+        by = [str(x) for x in (g.get("exploited_by") or []) if x]
+        parts.append(f"exploited ({', '.join(by)})" if by else "exploited")
     if g.get("trending"):
         parts.append("trending")
     if g.get("category"):

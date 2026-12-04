@@ -219,6 +219,12 @@ SERVICES: list[dict] = [
     {"id": "cvecrowd", "label": "CVE Crowd", "category": "Vulnerability Intel",
      "note": "Point-in-time trending / in-the-wild CVE signal (live-only). Honor your key's ToS.",
      "signup": "https://cvecrowd.com/", "fields": [_k("cvecrowd_api_key")], "th_source": None},
+    {"id": "circl", "label": "CIRCL Vulnerability-Lookup", "category": "Vulnerability Intel",
+     "note": "Known-exploited catalogues (CISA KEV, ENISA, Shadowserver, ...) for found CVEs. "
+             "Off unless osint.circl_signals is on; works keyless, a key raises the rate limit.",
+     "signup": "https://vulnerability.circl.lu/",
+     "fields": [{"key": "circl_api_key", "label": "API key (optional)", "secret": True}],
+     "th_source": None},
 ]
 
 

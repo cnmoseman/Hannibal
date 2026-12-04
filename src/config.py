@@ -120,6 +120,11 @@ class OSINTConfig(BaseModel):
     nvd_api_key_env: str = "NVD_API_KEY"
     vulncheck_api_key_env: str = "VULNCHECK_API_KEY"
     cvecrowd_api_key_env: str = "CVECROWD_API_KEY"
+    circl_api_key_env: str = "CIRCL_API_KEY"
+    # Opt-in CIRCL Vulnerability-Lookup overlay: marks already-found CVEs exploited when a
+    # known-exploited catalogue it aggregates lists them (CISA KEV, ENISA, Shadowserver, ...),
+    # and names those catalogues. Off by default: a third-party call per lookup, tight rate limit.
+    circl_signals: bool = False
     # Enabled discovery providers + order for source="auto" (best-provenance first). Empty = the
     # built-in default order. Names: vulncheck, nvd, osv, euvd, ghsa, cvedb. Keyed providers still
     # only run when their credential is present. searchsploit is always the offline fallback.

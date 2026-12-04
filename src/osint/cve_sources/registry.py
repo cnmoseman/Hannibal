@@ -30,7 +30,7 @@ import httpx
 
 from src.osint import cve_lookup, http_client
 from src.osint.api_services import field_value
-from src.osint.cve_sources import base, cvecrowd, epss, euvd, ghsa, osv, vulncheck
+from src.osint.cve_sources import base, circl, cvecrowd, epss, euvd, ghsa, osv, vulncheck
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +48,15 @@ def _load_creds() -> dict:
         return breach._load_creds()
     except Exception:
         return {}
+
+
+def _circl_enabled() -> bool:
+    """CIRCL's known-exploited overlay is opt-in (``config.osint.circl_signals``). Never raises."""
+    try:
+        from src.config import get_config
+        return bool(getattr(get_config().osint, "circl_signals", False))
+    except Exception:
+        return False
 
 
 def _configured_order() -> list[str]:
@@ -78,6 +87,7 @@ async def discover_all(product: str, version: Optional[str] = None, *, source: s
     gh_key = field_value("github_api_key", creds) or None
     vc_key = field_value("vulncheck_api_key", creds) or None
     cc_key = field_value("cvecrowd_api_key", creds) or None
+    circl_key = field_value("circl_api_key", creds) or None
 
     own_client = client is None
     if own_client:
@@ -144,7 +154,8 @@ async def discover_all(product: str, version: Optional[str] = None, *, source: s
         if source not in ("nvd", "cvedb", "exploitdb") and records:
             cids = [r["cve_id"] for r in records if r.get("cve_id")]
             if cids:
-                await _apply_signals(records, cids, client=client, cc_key=cc_key)
+                await _apply_signals(records, cids, client=client, cc_key=cc_key,
+                                     circl_key=circl_key)
 
         return records, available
     finally:
@@ -152,9 +163,11 @@ async def discover_all(product: str, version: Optional[str] = None, *, source: s
             await client.aclose()
 
 
-async def _apply_signals(records: list[dict], cids: list[str], *, client, cc_key) -> None:
-    """Overlay EPSS + CVE Crowd onto ``records`` in place. Each overlay is independent and
-    never raises; a persisted EPSS is best-effort so the report/next run can read it offline."""
+async def _apply_signals(records: list[dict], cids: list[str], *, client, cc_key,
+                         circl_key=None) -> None:
+    """Overlay EPSS + CVE Crowd (+ CIRCL when enabled) onto ``records`` in place. Each overlay is
+    independent and never raises; a persisted EPSS is best-effort so the report/next run can read
+    it offline."""
     by_id = {r["cve_id"]: r for r in records if r.get("cve_id")}
     # EPSS (FIRST.org, via the single cve_db client).
     try:
@@ -183,3 +196,22 @@ async def _apply_signals(records: list[dict], cids: list[str], *, client, cc_key
             rec["trending"] = True
         if frag.get("exploited"):
             rec["exploited"] = True
+    # CIRCL known-exploited catalogues (opt-in, live-only, never persisted). OR-in exploited/kev
+    # and union the catalogue names, so a CVE Crowd hit and a CIRCL hit combine.
+    if not _circl_enabled():
+        return
+    try:
+        kmap = await circl.enrich(cids, client=client, api_key=circl_key)
+    except Exception:
+        kmap = {}
+    for cid, frag in (kmap or {}).items():
+        rec = by_id.get(cid)
+        if rec is None:
+            continue
+        if frag.get("exploited"):
+            rec["exploited"] = True
+        if frag.get("kev"):
+            rec["kev"] = True
+        names = frag.get("exploited_by") or []
+        if names:
+            rec["exploited_by"] = sorted(set(rec.get("exploited_by") or []) | set(names))
