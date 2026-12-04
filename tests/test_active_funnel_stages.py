@@ -1372,3 +1372,23 @@ def test_fallback_capture_feeds_governor_on_pushback(monkeypatch):
 
     assert ("block", "web.acme.com") in notes                # pushback fed the governor
     assert n.data.get("_hdr_capture_done") is True           # marked, so a rerun won't re-fetch
+
+
+def test_enrich_cve_severity_keeps_prior_exploited_by():
+    """A re-grade must not drop the CIRCL catalogue names a version-CVE run folded in."""
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    f = Funnel("e")
+    f.seed(["a.com"], [])
+    a = f.nodes["a.com"]
+    a.advance_to(Stage.FINGERPRINT)
+    a.data["shodan"] = {"vulns": ["CVE-2021-1"], "cve_meta": {"CVE-2021-1": {
+        "cvss": 7.0, "exploited": True, "exploited_by": ["cisa-kev", "shadowserver"]}}}
+
+    def fake_grader(cid):
+        return {"cvss": 9.8, "severity": "critical", "category": "rce", "kev": True}
+
+    _run(enrich_cve_severity(f, grader=fake_grader))
+    meta = a.data["shodan"]["cve_meta"]["CVE-2021-1"]
+    assert meta["cvss"] == 9.8                              # the fresh grade wins
+    assert meta["exploited"] is True
+    assert meta["exploited_by"] == ["cisa-kev", "shadowserver"]   # prior names kept

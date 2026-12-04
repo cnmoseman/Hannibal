@@ -236,3 +236,32 @@ def test_enrich_folds_signal_fields_into_cve_meta_and_event():
     assert meta["epss"] == 0.97 and meta["trending"] is True and meta["exploited"] is True
     ev = next(e for e in evs if e.get("host") == "h.example" and e.get("found"))
     assert ev["trending"] == 1 and ev["exploited"] == 1
+
+
+# ── exploited_by (CIRCL catalogue names) survives into cve_meta ─────────────
+def test_enrich_keeps_exploited_by_in_cve_meta():
+    sig = {**_SIG, "exploited_by": ["cisa-kev", "previdian"]}
+    node = Node("h.example", NodeType.HOST, data={"server": "nginx/1.18.0"})
+    f = Funnel("e1"); f.nodes["h.example"] = node
+    _run(enrich_version_cves(f, lookup=_fake_lookup({"nginx": [sig]})))
+    meta = node.data["shodan"]["cve_meta"]["CVE-2021-44228"]
+    assert meta["exploited_by"] == ["cisa-kev", "previdian"]
+
+
+def test_enrich_unions_exploited_by_with_a_prior_entry():
+    sig = {**_SIG, "exploited_by": ["shadowserver"]}
+    node = Node("h.example", NodeType.HOST, data={
+        "server": "nginx/1.18.0",
+        "shodan": {"vulns": ["CVE-2021-44228"], "cve_meta": {"CVE-2021-44228": {
+            "cvss": 10.0, "exploited": True, "exploited_by": ["cisa-kev"]}}}})
+    f = Funnel("e1"); f.nodes["h.example"] = node
+    _run(enrich_version_cves(f, lookup=_fake_lookup({"nginx": [sig]})))
+    meta = node.data["shodan"]["cve_meta"]["CVE-2021-44228"]
+    assert meta["exploited_by"] == ["cisa-kev", "shadowserver"]
+
+
+def test_enrich_without_exploited_by_adds_no_key():
+    node = Node("h.example", NodeType.HOST, data={"server": "nginx/1.18.0"})
+    f = Funnel("e1"); f.nodes["h.example"] = node
+    _run(enrich_version_cves(f, lookup=_fake_lookup({"nginx": [_SIG]})))
+    assert "exploited_by" not in node.data["shodan"]["cve_meta"]["CVE-2021-44228"]

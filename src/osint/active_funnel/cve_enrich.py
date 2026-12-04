@@ -182,6 +182,8 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
                 for k in ("trending", "exploited"):
                     if mm.get(k) is None and prev.get(k) is not None:
                         mm[k] = prev.get(k)
+                if prev.get("exploited_by"):               # CIRCL catalogue names (grader has none)
+                    mm["exploited_by"] = list(prev["exploited_by"])
                 node_meta[cu] = mm
             elif prev:                                     # not freshly graded — keep the prior entry
                 node_meta[cu] = prev
@@ -370,6 +372,12 @@ async def enrich_version_cves(funnel: Funnel, *, lookup=None, only: Optional[Ite
                 "trending": trending,
                 "exploited": exploited,
             }
+            # CIRCL catalogue names (who says it's exploited): union, never dropped; the key is
+            # only present when some source named a catalogue, so other rows keep their shape.
+            names = sorted({str(x) for x in (prev.get("exploited_by") or []) if x}
+                           | {str(x) for x in (c.get("exploited_by") or []) if x})
+            if names:
+                meta[cid]["exploited_by"] = names
             if trending:
                 trending_n += 1
             if exploited:
