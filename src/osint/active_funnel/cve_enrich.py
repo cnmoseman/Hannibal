@@ -50,7 +50,9 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
     (`cve_sources.by_id.resolve_ids`: NVD-by-id, VulnCheck, Shodan CVEDB, OSV, + FIRST.org EPSS)
     so a CVE still grades and VulnCheck's fresher KEV can upgrade a lagging mirror row; the mirror
     always wins on any field it already has. Also falls back to any CVSS the keyed-Shodan tier
-    carried. Build/refresh the mirror once (cve_db.build_or_update, exposed as the CVE-DB
+    carried. With the same online switch, every CVE also gets the live signal overlays (EPSS,
+    CVE Crowd, CIRCL when enabled), so Shodan-reported CVEs are flagged exploited/trending like
+    version-correlated ones. Build/refresh the mirror once (cve_db.build_or_update, exposed as the CVE-DB
     route/button). Enrich-only: never advances or eliminates. `grader` is injectable for tests
     (an injected grader keeps the stage offline — the online fallback runs only with the default
     grader). Each event carries `unique` + `db_built`/`db_count` so the UI can say 'graded N of M'
@@ -125,6 +127,18 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
             log.info("CVE multi-source fallback failed: %s", exc)
             resolved = {}
 
+    # Signal overlays (EPSS, CVE Crowd, CIRCL when enabled) for EVERY id on the cohort, so a CVE
+    # Shodan reported gets the same exploited/trending flags as one the version-CVE pass found.
+    # Same gate as the online fallback; a failure just leaves the signals absent.
+    signals: dict[str, dict] = {}
+    if use_registry:
+        from src.osint.cve_sources import registry
+        try:
+            signals = await registry.signals_for(ids)
+        except Exception as exc:
+            log.info("CVE signal overlay failed: %s", exc)
+            signals = {}
+
     meta: dict[str, dict] = {}
     graded_n = missing_n = 0
     for cid in ids:
@@ -149,6 +163,17 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
                 m["severity"] = r.get("severity")
         if resolved.get(cid):
             m["kev"] = bool(m["kev"] or resolved[cid].get("kev"))
+        if s := signals.get(cid):                          # live signals: fill/OR in, never clear
+            if m["epss"] is None and s.get("epss") is not None:
+                m["epss"] = s["epss"]
+            if s.get("trending"):
+                m["trending"] = True
+            if s.get("exploited"):
+                m["exploited"] = True
+            if s.get("kev"):                               # CIRCL lists it in CISA KEV
+                m["kev"] = True
+            if s.get("exploited_by"):
+                m["exploited_by"] = sorted({str(x) for x in s["exploited_by"] if x})
         if m["cvss"] is None and cid in seed:              # fall back to keyed-Shodan's score
             m["cvss"] = seed[cid]
         if not m["severity"]:
@@ -161,7 +186,8 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
         meta[cid] = m
         yield {"stage": "cve", "cve": cid, "cvss": m["cvss"], "severity": m["severity"],
                "category": m["category"], "kev": m["kev"], "epss": m["epss"],
-               "trending": m["trending"], "exploited": m["exploited"], "outcome": outcome,
+               "trending": m["trending"], "exploited": m["exploited"],
+               "exploited_by": m.get("exploited_by"), "outcome": outcome,
                "unique": unique, "db_built": db["built"], "db_count": db["count"]}
 
     # Write each node the slice of meta for the CVEs it actually carries. Merge over any existing
@@ -182,8 +208,10 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
                 for k in ("trending", "exploited"):
                     if mm.get(k) is None and prev.get(k) is not None:
                         mm[k] = prev.get(k)
-                if prev.get("exploited_by"):               # CIRCL catalogue names (grader has none)
-                    mm["exploited_by"] = list(prev["exploited_by"])
+                names = ({str(x) for x in (mm.get("exploited_by") or []) if x}   # CIRCL names:
+                         | {str(x) for x in (prev.get("exploited_by") or []) if x})  # union, kept
+                if names:
+                    mm["exploited_by"] = sorted(names)
                 node_meta[cu] = mm
             elif prev:                                     # not freshly graded — keep the prior entry
                 node_meta[cu] = prev

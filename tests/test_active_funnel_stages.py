@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from src.osint.active_funnel import Funnel, NodeType, Stage
 from src.osint.active_funnel.seed import surface_from_events
 from src.osint.active_funnel.stages import (
@@ -89,6 +91,14 @@ def test_surface_from_events_diverts_private_ips_to_tally():
 
 
 # ── resolve stage ─────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _no_live_signals(monkeypatch):
+    """The online grading path also asks the live signal sources; keep tests offline."""
+    async def none(*a, **k):
+        return {}
+    monkeypatch.setattr("src.osint.cve_sources.registry.signals_for", none)
+
 
 def _run(gen):
     async def drive():
@@ -1392,3 +1402,63 @@ def test_enrich_cve_severity_keeps_prior_exploited_by():
     assert meta["cvss"] == 9.8                              # the fresh grade wins
     assert meta["exploited"] is True
     assert meta["exploited_by"] == ["cisa-kev", "shadowserver"]   # prior names kept
+
+
+def test_enrich_cve_severity_flags_shodan_cves_from_live_signals(monkeypatch):
+    """A CVE Shodan reported (never seen by the version-CVE pass) gets the signal overlays."""
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import registry
+    f, a = _cve_host(["CVE-2023-4966", "CVE-2014-0160"])
+    a.data["shodan"]["cve_meta"] = {"CVE-2023-4966": {"cvss": 9.4, "exploited_by": ["enisa"]}}
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+    monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: {
+        "cvss": 9.4, "severity": "critical", "category": "rce", "kev": False, "epss": None})
+    asked = []
+
+    async def fake_signals(ids, **kw):
+        asked.append(list(ids))
+        return {"CVE-2023-4966": {"epss": 0.97, "trending": True, "exploited": True, "kev": True,
+                                  "exploited_by": ["shadowserver", "cisa-kev"]}}
+    monkeypatch.setattr(registry, "signals_for", fake_signals)
+
+    events = _run(enrich_cve_severity(f, lazy=True))
+    assert asked == [["CVE-2023-4966", "CVE-2014-0160"]]   # one call for the whole cohort
+    meta = a.data["shodan"]["cve_meta"]
+    hit = meta["CVE-2023-4966"]
+    assert hit["exploited"] is True and hit["trending"] is True and hit["kev"] is True
+    assert hit["epss"] == 0.97
+    assert hit["exploited_by"] == ["cisa-kev", "enisa", "shadowserver"]   # unioned with prior
+    miss = meta["CVE-2014-0160"]
+    assert miss["exploited"] is None and "exploited_by" not in miss
+    assert events[0]["exploited_by"] == ["cisa-kev", "shadowserver"]
+
+
+def test_enrich_cve_severity_signal_failure_still_grades(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import registry
+    f, a = _cve_host(["CVE-2023-4966"])
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+    monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: {
+        "cvss": 9.4, "severity": "critical", "category": None, "kev": False, "epss": None})
+
+    async def boom(ids, **kw):
+        raise RuntimeError("down")
+    monkeypatch.setattr(registry, "signals_for", boom)
+    _run(enrich_cve_severity(f, lazy=True))
+    meta = a.data["shodan"]["cve_meta"]["CVE-2023-4966"]
+    assert meta["cvss"] == 9.4 and meta["exploited"] is None
+
+
+def test_enrich_cve_severity_offline_grader_skips_signals(monkeypatch):
+    """An injected grader keeps the stage offline: no signal call."""
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint.cve_sources import registry
+    f, a = _cve_host(["CVE-2023-4966"])
+
+    async def boom(ids, **kw):
+        raise AssertionError("must not be called")
+    monkeypatch.setattr(registry, "signals_for", boom)
+    _run(enrich_cve_severity(f, grader=lambda cid: {"cvss": 5.0}, lazy=True))
+    assert a.data["shodan"]["cve_meta"]["CVE-2023-4966"]["cvss"] == 5.0

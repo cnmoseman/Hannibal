@@ -182,3 +182,35 @@ async def test_truncated_page_does_not_cache_misses():
     await circl.enrich(["CVE-2021-44228", "CVE-2014-0160"], client=c)
     # The hit is cached; the miss is asked for again because page 1 was not the whole answer.
     assert c.calls[1][1]["params"]["vuln_ids"] == "CVE-2014-0160"
+
+
+# ── signals_for: the overlays for CVE ids already in hand (e.g. Shodan's) ─────
+async def test_signals_for_returns_only_set_fields(monkeypatch):
+    monkeypatch.setattr(registry, "_circl_enabled", lambda: True)
+
+    async def fake_epss(ids, *, client):
+        return {"CVE-2023-4966": {"epss": 0.97}}
+    async def fake_crowd(ids, *, client, api_key=None):
+        return {"CVE-2023-4966": {"trending": True}}
+    async def fake_circl(ids, *, client, api_key=None):
+        assert api_key == "k"                        # the saved key is passed through
+        return {"CVE-2023-4966": {"exploited": True, "kev": True, "exploited_by": ["cisa-kev"]}}
+    monkeypatch.setattr(registry.epss, "enrich", fake_epss)
+    monkeypatch.setattr(registry.cvecrowd, "enrich", fake_crowd)
+    monkeypatch.setattr(registry.circl, "enrich", fake_circl)
+    monkeypatch.setattr("src.osint.cve_db.set_epss", lambda *a, **k: None)
+    out = await registry.signals_for(["cve-2023-4966", "CVE-2014-0160"],
+                                     client=_Client(_Resp(200, {})),
+                                     creds={"circl_api_key": "k"})
+    assert out == {"CVE-2023-4966": {"epss": 0.97, "trending": True, "exploited": True,
+                                     "kev": True, "exploited_by": ["cisa-kev"]}}
+
+
+async def test_signals_for_empty_and_failure_return_empty(monkeypatch):
+    assert await registry.signals_for([], client=_Client(_Resp(200, {})), creds={}) == {}
+
+    async def boom(*a, **k):
+        raise RuntimeError("down")
+    monkeypatch.setattr(registry, "_apply_signals", boom)
+    assert await registry.signals_for(["CVE-2023-4966"], client=_Client(_Resp(200, {})),
+                                      creds={}) == {}

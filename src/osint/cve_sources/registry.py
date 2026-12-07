@@ -163,6 +163,43 @@ async def discover_all(product: str, version: Optional[str] = None, *, source: s
             await client.aclose()
 
 
+_SIGNAL_FIELDS = ("epss", "trending", "exploited", "kev", "exploited_by")
+
+
+async def signals_for(cve_ids, *, client: Optional[httpx.AsyncClient] = None,
+                      creds: Optional[dict] = None) -> dict[str, dict]:
+    """The signal overlays (EPSS, CVE Crowd, CIRCL when enabled) for CVE ids already in hand,
+    e.g. ones Shodan reported for a host, which never went through ``discover_all``. Returns
+    ``{cve_id: {field: value}}`` holding only the fields some overlay set; never raises."""
+    cids = sorted({str(c).strip().upper() for c in (cve_ids or []) if str(c).strip()})
+    if not cids:
+        return {}
+    creds = creds if creds is not None else _load_creds()
+    own_client = client is None
+    try:
+        if own_client:
+            client = http_client.async_client(headers={"Accept": "application/json"})
+        records = [{"cve_id": c} for c in cids]
+        await _apply_signals(records, cids, client=client,
+                             cc_key=field_value("cvecrowd_api_key", creds) or None,
+                             circl_key=field_value("circl_api_key", creds) or None)
+    except Exception as exc:
+        log.info("CVE signal overlay failed: %s", exc)
+        return {}
+    finally:
+        if own_client and client is not None:
+            try:
+                await client.aclose()
+            except Exception:
+                pass
+    out: dict[str, dict] = {}
+    for r in records:
+        frag = {k: r[k] for k in _SIGNAL_FIELDS if r.get(k) not in (None, False, [])}
+        if frag:
+            out[r["cve_id"]] = frag
+    return out
+
+
 async def _apply_signals(records: list[dict], cids: list[str], *, client, cc_key,
                          circl_key=None) -> None:
     """Overlay EPSS + CVE Crowd (+ CIRCL when enabled) onto ``records`` in place. Each overlay is
