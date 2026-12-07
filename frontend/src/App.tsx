@@ -356,7 +356,7 @@ export default function App() {
           <div className="app-title-row">
             <span className={`logo ${glitch ? 'glitching' : ''}`} data-text="ĦΔΠΠΙΒΔŁ" role="img" aria-label="Hannibal">ĦΔΠΠΙΒΔŁ</span>
           </div>
-          <span className="status-text">OFFEΠSΙVE SECURΙTY ΔSSΙSTΔΠT · v1.25.9</span>
+          <span className="status-text">OFFEΠSΙVE SECURΙTY ΔSSΙSTΔΠT · v1.26.0</span>
         </div>
       </header>
       {/* Left: Engagement Panel (collapsible + resizable) */}

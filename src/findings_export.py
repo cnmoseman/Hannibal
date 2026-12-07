@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 # The tool version stamped into SARIF/JSON. No central Python version constant exists
 # (the UI carries it in App.tsx / package.json), so it is pinned here and bumped alongside.
-_TOOL_VERSION = "1.25.9"
+_TOOL_VERSION = "1.26.0"
 _INFO_URI = "https://github.com/hannibal"
 
 # Free-text fields scrubbed for secrets before anything leaves the box.

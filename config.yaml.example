@@ -112,6 +112,14 @@ osint:
   # Opt-in TLS impersonation (JA3/JA4 = real Chrome). No effect unless curl_cffi is installed.
   tls_impersonate: false
 
+  # Opt-in CIRCL known-exploited overlay. For CVEs the other sources already found, asks
+  # CIRCL's Vulnerability-Lookup (vulnerability.circl.lu) which exploited-vulnerability
+  # catalogues list them (CISA KEV, ENISA, Shadowserver, ...) and shows those names next to
+  # the CVE. It can't find new CVEs. Free and keyless at 20 requests/min; an optional free
+  # key (Settings, or the CIRCL_API_KEY env var) raises that to 40. One request covers up to
+  # 100 CVEs and results are cached for 6 hours. Check CIRCL's terms before commercial use.
+  circl_signals: false
+
   # Distributed egress for ACTIVE target recon. Spread the funnel's target-facing requests
   # across a pool of proxies so no single source IP shows the whole-cohort fan-out — the
   # biggest scan tell. Per-host affinity (default) means each target consistently sees ONE
