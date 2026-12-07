@@ -123,6 +123,7 @@ def _cve_grouped_body(cves: list[dict], sev_color: dict) -> tuple[str, int]:
             occurrences += 1
             g = groups.setdefault(cid, {"cvss": None, "kev": False, "severity": None,
                                         "epss": None, "trending": False, "exploited": False,
+                                        "exploited_by": set(),
                                         "summary": "", "products": [], "seen": set()})
             if g["cvss"] is None and c.get("cvss") is not None:
                 g["cvss"] = c.get("cvss")
@@ -131,6 +132,7 @@ def _cve_grouped_body(cves: list[dict], sev_color: dict) -> tuple[str, int]:
             g["kev"] = g["kev"] or bool(c.get("kev"))
             g["trending"] = g["trending"] or bool(c.get("trending"))
             g["exploited"] = g["exploited"] or bool(c.get("exploited"))
+            g["exploited_by"].update(str(x) for x in (c.get("exploited_by") or []) if x)
             if not g["severity"] and c.get("severity"):
                 g["severity"] = c.get("severity")
             if not g["summary"] and c.get("summary"):
@@ -178,6 +180,12 @@ def _cve_grouped_body(cves: list[dict], sev_color: dict) -> tuple[str, int]:
             meta.append(f"EPSS {round(float(g['epss']) * 100)}%")
         if g["kev"]:
             meta.append("KEV")
+        if g["exploited_by"]:                           # which catalogues say so (CIRCL)
+            meta.append(f"exploited ({', '.join(sorted(g['exploited_by']))})")
+        elif g["exploited"] and not g["kev"]:
+            meta.append("exploited")
+        if g["trending"]:
+            meta.append("trending")
         meta_html = (f"<span class='dim' style='margin-left:8px;font-size:11px'>"
                      f"{_esc(' · '.join(meta))}</span>" if meta else "")
         prod_html = "".join(f"<div class='ndhost'>{_esc(pp)}</div>" for pp in g["products"])

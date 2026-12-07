@@ -90,3 +90,30 @@ def test_line_renders_trending_and_exploited_chips():
     assert "· exploited" in line and "· trending" in line
     # absent signals add no chip (back-compat with the existing formatting tests)
     assert "trending" not in cve_grounding._line("CVE-2000-0001", {"cvss": 5.0})
+
+
+def test_ground_adds_live_signals_and_catalogues(monkeypatch):
+    """Chat grounding asks the live signals too, so an exploited CVE names its catalogues."""
+    from src.osint.cve_sources import registry
+    _patch(monkeypatch, {"CVE-2014-0160": {"cvss": 7.5, "severity": "high", "kev": False,
+                                           "category": None, "epss": None}})
+
+    async def fake_signals(ids, *, client=None):
+        assert ids == ["CVE-2014-0160"]
+        return {"CVE-2014-0160": {"epss": 0.94, "exploited": True, "kev": True,
+                                  "exploited_by": ["cisa-kev", "previdian"]}}
+    monkeypatch.setattr(registry, "signals_for", fake_signals)
+    out = asyncio.run(cve_grounding.ground("Heartbleed is CVE-2014-0160."))
+    assert "CVE-2014-0160  CVSS 7.5 high · EPSS 94% · KEV · exploited (cisa-kev, previdian)" in out
+
+
+def test_ground_survives_signal_failure(monkeypatch):
+    from src.osint.cve_sources import registry
+    _patch(monkeypatch, {"CVE-2021-44228": {"cvss": 10.0, "severity": "critical",
+                                            "kev": True, "category": "rce"}})
+
+    async def boom(ids, *, client=None):
+        raise RuntimeError("down")
+    monkeypatch.setattr(registry, "signals_for", boom)
+    out = asyncio.run(cve_grounding.ground("CVE-2021-44228"))
+    assert "CVE-2021-44228  CVSS 10 critical · KEV · RCE" in out

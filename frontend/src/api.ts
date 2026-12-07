@@ -709,6 +709,8 @@ export interface ShodanData {
   cve_meta?: Record<string, {
     cvss?: number | null; severity?: string | null; category?: string | null; kev?: boolean;
     epss?: number | null; trending?: boolean | null; exploited?: boolean | null;
+    // Known-exploited catalogues that list the CVE (CIRCL overlay), e.g. ['cisa-kev', 'shadowserver'].
+    exploited_by?: string[];
   }>;
   error?: string;
 }

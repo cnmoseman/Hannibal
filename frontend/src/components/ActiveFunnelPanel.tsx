@@ -206,6 +206,7 @@ interface HostCve {
   id: string; cvss: number | null; band: CveBand; kev: boolean;
   category: string | null; cpe: string | null;
   epss: number | null; exploited: boolean | null; trending: boolean | null;
+  exploitedBy: string[];
 }
 // A host's CVEs, folded from the real shodan store. Prefers the graded cve_meta (severity band,
 // KEV, category), falling back to whatever CVSS the keyed-Shodan tier carried; ungraded → 'none'.
@@ -229,6 +230,7 @@ function hostCves(n: FunnelNode): HostCve[] {
       epss: (m.epss as number | null) ?? null,
       exploited: (m.exploited as boolean | null) ?? null,
       trending: (m.trending as boolean | null) ?? null,
+      exploitedBy: Array.isArray(m.exploited_by) ? m.exploited_by.map(String) : [],
     };
   });
 }
@@ -263,6 +265,7 @@ function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
   const worst = cveWorst(cves);
   const col = bandColor(worst);
   const kev = cves.some(v => v.kev);
+  const exploited = cves.filter(v => v.kev || v.exploited).length;
   if (n === 0) {
     return (
       <button data-norow onClick={onOpen} title="No CVEs correlated yet. Open the dossier"
@@ -284,7 +287,8 @@ function CveBadge({ cves, onOpen }: { cves: HostCve[]; onOpen: () => void }) {
   const title = `${n} CVE${n === 1 ? '' : 's'}`
     + ([['critical', c.critical], ['high', c.high], ['medium', c.medium], ['low', c.low], ['info', c.info], ['ungraded', c.none]]
       .filter(([, v]) => (v as number) > 0).map(([k, v]) => `\n  ${v} ${k}`).join(''))
-    + (kev ? '\n  KEV, CISA known-exploited' : '') + '\nClick to open the CVE explorer';
+    + (kev ? '\n  KEV, CISA known-exploited' : '')
+    + (exploited ? `\n  ${exploited} known exploited` : '') + '\nClick to open the CVE explorer';
   return (
     <button data-norow onClick={onOpen} title={title}
       style={{ display: 'inline-flex', flexDirection: 'column', gap: 3, minWidth: 56, cursor: 'pointer',
@@ -728,7 +732,19 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
                   <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>CVSS base</dt>
                   <dd style={{ margin: 0, fontFamily: MONO }}>{v.cvss == null ? 'not graded' : `${v.cvss.toFixed(1)} · ${v.band}`}</dd>
                   <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Exploited</dt>
-                  <dd style={{ margin: 0 }}>{v.kev ? <span style={{ color: 'var(--red)' }}>Yes, CISA KEV</span> : (v.exploited ? 'Yes, exploited' : 'No known campaign')}</dd>
+                  <dd style={{ margin: 0 }}>
+                    {v.kev ? <span style={{ color: 'var(--red)' }}>Yes, CISA KEV</span> : (v.exploited ? 'Yes, exploited' : 'No known campaign')}
+                    {v.exploitedBy.length > 0 && (
+                      <div data-nogreek style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}
+                        title="Known-exploited catalogues that list this CVE (CIRCL)">
+                        Listed by {v.exploitedBy.join(', ')}
+                      </div>
+                    )}
+                  </dd>
+                  {v.trending && (<>
+                    <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Trending</dt>
+                    <dd style={{ margin: 0 }}>Discussed now (CVE Crowd)</dd>
+                  </>)}
                   {v.category && (<>
                     <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Category</dt>
                     <dd style={{ margin: 0 }}>{v.category}</dd>

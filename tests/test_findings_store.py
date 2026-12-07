@@ -202,3 +202,23 @@ def test_collect_withdraws_fixed_takeover(db):
     assert delta["resolved"] == 1
     assert next(r for r in findings_store.list_findings(db, active_only=False)
                 if r["source"] == "funnel-takeover")["active"] is False
+
+
+def test_funnel_cve_finding_names_the_exploited_catalogues(db):
+    f = _funnel_with_findings()
+    f.nodes["app.acme.com"].data["shodan"]["cve_meta"]["CVE-2021-26855"].update(
+        {"exploited": True, "exploited_by": ["cisa-kev", "shadowserver"], "epss": 0.97})
+    cve = next(c for c in findings_store.derive_from_funnel(db, f) if c["source"] == "funnel-cve")
+    assert "Listed by: cisa-kev, shadowserver." in cve["description"]
+    assert "0.97" not in cve["description"]          # EPSS moves daily: kept out of the text
+    import json
+    data = json.loads(cve["data_json"])
+    assert data.get("exploited") is True and data.get("exploited_by") == ["cisa-kev", "shadowserver"]
+
+
+def test_funnel_cve_finding_unchanged_without_signals(db):
+    cve = next(c for c in findings_store.derive_from_funnel(db, _funnel_with_findings())
+               if c["source"] == "funnel-cve")
+    assert "Listed by" not in cve["description"]
+    import json
+    assert set(json.loads(cve["data_json"]).keys()) == {"kev", "category"}

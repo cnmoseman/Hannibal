@@ -98,7 +98,12 @@ def _cve_meta(d) -> dict:
     for cid, m in (shodan.get("cve_meta") or {}).items():      # NVD enrichment wins where present
         if isinstance(m, dict):
             out[str(cid).upper()] = {"cvss": m.get("cvss"), "severity": m.get("severity"),
-                                     "category": m.get("category"), "kev": bool(m.get("kev"))}
+                                     "category": m.get("category"), "kev": bool(m.get("kev")),
+                                     # live signals (EPSS / CVE Crowd / CIRCL), shown on hover
+                                     "epss": m.get("epss"), "exploited": bool(m.get("exploited")),
+                                     "trending": bool(m.get("trending")),
+                                     "exploited_by": [str(x) for x in (m.get("exploited_by") or [])
+                                                      if x]}
     return out
 
 
@@ -481,6 +486,10 @@ function cveChips(arr, meta){
     if(m.cvss!=null) bits.push('CVSS '+(Math.round(m.cvss*10)/10)+(sev?' '+sev:''));
     if(m.category && CAT_LABEL[m.category]) bits.push(CAT_LABEL[m.category]);
     if(m.kev) bits.push('CISA KEV \\u2014 known exploited');
+    else if(m.exploited) bits.push('known exploited');
+    if(m.exploited_by && m.exploited_by.length) bits.push('listed by '+m.exploited_by.join(', '));
+    if(m.epss!=null) bits.push('EPSS '+Math.round(m.epss*100)+'%');
+    if(m.trending) bits.push('trending');
     const title = ' title="'+esc(x+' \\u2014 '+(bits.length?bits.join(' \\u00b7 '):'not graded yet \\u2014 run CVE severity'))+'"';
     const kev = m.kev ? '<b class="kev" title="CISA Known Exploited Vulnerability">KEV</b>' : '';
     const body = esc(x)+kev;

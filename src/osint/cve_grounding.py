@@ -77,28 +77,35 @@ async def ground(text: str, *, limit: int = _MAX) -> str:
         client = http_client.async_client(headers={"Accept": "application/json"},
                                           follow_redirects=True, ipv4=True)
         resolved: list[tuple[str, dict]] = []
-        epss_map: dict = {}
+        signals: dict = {}
         try:
             grades = await asyncio.wait_for(
                 asyncio.gather(*(cve_db.fetch_grade(cid, client=client) for cid in ids),
                                return_exceptions=True),
                 timeout=_BUDGET_S)
             resolved = [(cid, g) for cid, g in zip(ids, grades) if isinstance(g, dict)]
-            # Enrich with EPSS while the client is open (additive; own bounded budget).
-            missing = [cid for cid, g in resolved if g.get("epss") is None]
-            if missing:
+            # Live signals while the client is open (EPSS, CVE Crowd, CIRCL when enabled):
+            # additive, own bounded budget. signals_for persists EPSS to the mirror itself.
+            if resolved:
                 try:
-                    epss_map = await asyncio.wait_for(
-                        cve_db.fetch_epss(missing, client=client), timeout=_BUDGET_S)
+                    from src.osint.cve_sources import registry
+                    signals = await asyncio.wait_for(
+                        registry.signals_for([cid for cid, _ in resolved], client=client),
+                        timeout=_BUDGET_S)
                 except Exception:
-                    epss_map = {}
+                    signals = {}
         finally:
             await client.aclose()
         lines = []
         for cid, g in resolved:
-            if g.get("epss") is None and cid in epss_map:
-                g["epss"] = epss_map[cid]
-                cve_db.set_epss(cid, epss_map[cid])   # persist for the report + next time
+            s = signals.get(cid.upper()) or {}
+            if g.get("epss") is None and s.get("epss") is not None:
+                g["epss"] = s["epss"]
+            for k in ("exploited", "trending", "kev"):  # OR in, never clear the mirror's KEV
+                if s.get(k):
+                    g[k] = True
+            if s.get("exploited_by"):
+                g["exploited_by"] = list(s["exploited_by"])
             lines.append(_line(cid, g))
         return f"{text}\n\n{_HEADER}\n" + "\n".join(lines) if lines else text
     except Exception as exc:            # additive feature — never break the reply

@@ -117,6 +117,9 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
 
         meta = (n.data.get("shodan") or {}).get("cve_meta") or {}
         for cve, m in meta.items():
+            # Which known-exploited catalogues list it (CIRCL). EPSS is left out on purpose: it
+            # moves daily, and a changing description would re-push the finding every run.
+            by = [str(x) for x in (m.get("exploited_by") or []) if x]
             out.append(_finding(
                 "funnel-cve", _fp(engagement_id, "funnel-cve", host, cve),
                 f"{cve}" + (" (CISA-KEV)" if m.get("kev") else ""),
@@ -125,8 +128,12 @@ def derive_from_funnel(engagement_id: str, funnel) -> list[dict]:
                 unique_id_from_tool=cve,
                 description=f"{cve} affects a service on {host}"
                             + (f" (CVSS {m.get('cvss')})" if m.get("cvss") is not None else "")
-                            + (" — known exploited (CISA KEV)." if m.get("kev") else "."),
-                data={"kev": bool(m.get("kev")), "category": m.get("category")},
+                            + (" — known exploited (CISA KEV)." if m.get("kev")
+                               else " — known exploited." if m.get("exploited") else ".")
+                            + (f" Listed by: {', '.join(by)}." if by else ""),
+                data={"kev": bool(m.get("kev")), "category": m.get("category"),
+                      **({"exploited": True} if m.get("exploited") else {}),
+                      **({"exploited_by": by} if by else {})},
                 port=node_port, tech=node_tech))
 
         # Dangling-CNAME subdomain takeover → a first-class finding (the takeover sweep writes

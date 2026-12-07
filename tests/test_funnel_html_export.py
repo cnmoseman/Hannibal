@@ -149,7 +149,9 @@ def test_cves_are_colour_coded_by_severity(funnel):
     a = next(r for r in rows if r["host"] == "a.example.com")
     # NVD-graded CVE keeps its full metadata; the Shodan-only CVE still carries its CVSS
     assert a["cve_meta"]["CVE-2021-1"] == {"cvss": 9.8, "severity": "critical",
-                                           "category": "rce", "kev": True}
+                                           "category": "rce", "kev": True, "epss": None,
+                                           "exploited": False, "trending": False,
+                                           "exploited_by": []}
     assert a["cve_meta"]["CVE-2000-9"]["cvss"] == 5.5
 
 
@@ -200,3 +202,23 @@ def test_script_close_tag_is_neutralized_in_payload(funnel):
     funnel.nodes["b.example.com"].data.update({"title": "</script><b>x"})
     doc = he.build_html(funnel, "e1", scope="all")
     assert doc.count("</script>") == 1               # only the real closing tag survives
+
+
+def test_cve_signals_reach_the_export_and_chip_hover():
+    """EPSS, exploited, trending and the CIRCL catalogue names ride along to the chip tooltip."""
+    import json, re
+    f = Funnel("e1")
+    f.seed(["s.example.com"], [])
+    n = f.nodes["s.example.com"]
+    for st in (Stage.RESOLVE, Stage.LIVENESS):
+        n.advance_to(st)
+    n.data.update({"scheme": "https", "shodan": {"vulns": ["CVE-2014-0160"], "cve_meta": {
+        "CVE-2014-0160": {"cvss": 7.5, "severity": "high", "kev": True, "epss": 0.94,
+                          "exploited": True, "trending": True,
+                          "exploited_by": ["cisa-kev", "previdian"]}}}})
+    doc = he.build_html(f, "e1", scope="all")
+    rows = json.loads(re.search(r"const DATA = (\[.*?\]);", doc, re.S).group(1))
+    m = rows[0]["cve_meta"]["CVE-2014-0160"]
+    assert m["epss"] == 0.94 and m["exploited"] is True and m["trending"] is True
+    assert m["exploited_by"] == ["cisa-kev", "previdian"]
+    assert "'listed by '+m.exploited_by.join(', ')" in doc and "'EPSS '+" in doc
