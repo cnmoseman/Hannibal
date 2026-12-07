@@ -4,7 +4,7 @@ const NAV = [
   ['Getting started', [['01-overview', 'Overview'], ['02-installation', 'Installation'], ['03-configuration', 'Configuration'], ['04-core-concepts', 'Core concepts']]],
   ['Working in Hannibal', [['05-engagements', 'Engagements'], ['06-hannibal-chat', 'Hannibal Chat'], ['07-commands', 'Commands'], ['08-osint', 'OSINT & recon funnel'], ['09-surus', 'Surus recon engine'], ['10-parser', 'Parser'], ['11-tools', 'Tools'], ['12-report', 'Report'], ['13-settings', 'Settings']]],
   ['Safety', [['15-authorization-and-safety', 'Authorization & safety'], ['14-audit-log', 'Audit log']]],
-  ['Reference', [['17-keyboard-and-palette', 'Keyboard & palette'], ['18-llm-providers', 'LLM providers'], ['19-adding-a-tool', 'Adding a tool'], ['20-architecture', 'Architecture'], ['21-troubleshooting', 'Troubleshooting']]],
+  ['Reference', [['17-keyboard-and-palette', 'Keyboard & palette'], ['18-llm-providers', 'LLM providers'], ['22-cve-sources', 'CVE sources'], ['19-adding-a-tool', 'Adding a tool'], ['20-architecture', 'Architecture'], ['21-troubleshooting', 'Troubleshooting']]],
 ];
 // Autonomous mode (16) documents the legacy Autopilot tab, hidden in the app and outside recon scope.
 // It stays reachable by direct link but is left out of the contents and search.

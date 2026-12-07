@@ -116,7 +116,7 @@ osint:
   # CIRCL's Vulnerability-Lookup (vulnerability.circl.lu) which exploited-vulnerability
   # catalogues list them (CISA KEV, ENISA, Shadowserver, ...) and shows those names next to
   # the CVE. It can't find new CVEs. Free and keyless at 20 requests/min; an optional free
-  # key (Settings, or the CIRCL_API_KEY env var) raises that to 40. One request covers up to
+  # key (Tools → APIs, or the CIRCL_API_KEY env var) raises that to 40. One request covers up to
   # 100 CVEs and results are cached for 6 hours. Check CIRCL's terms before commercial use.
   circl_signals: false
 

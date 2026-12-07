@@ -40,6 +40,7 @@ Everything Hannibal does, one page per tab and subsystem. New here? Read **[Over
 |---|---|
 | [17. Keyboard & command palette](17-keyboard-and-palette.md) | Power-user navigation. |
 | [18. LLM providers](18-llm-providers.md) | Every LLM backend and offline operation. |
+| [22. CVE sources](22-cve-sources.md) | Where CVEs, scores and exploited flags come from; keys and CIRCL. |
 | [19. Adding a tool](19-adding-a-tool.md) | Extend the tool registry. |
 | [20. Architecture](20-architecture.md) | How the pieces fit together. |
 | [21. Troubleshooting](21-troubleshooting.md) | When things break. |

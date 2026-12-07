@@ -127,7 +127,7 @@ The funnel enriches the current-stage cohort with Shodan in **two tiers**, passi
 - **Tier 1 (InternetDB)**: the free, keyless companion API (open ports, CVEs, CPEs, tags). No credit or rate cost, so the whole cohort is enriched concurrently.
 - **Tier 2 (the keyed `/shodan/host` lookup)**: real-time depth (services, versions, HTTP data), for hosts where you have a Shodan key configured.
 
-Results fold into each node as port/CVE/tag chips. A button triggers enrichment on demand.
+Results fold into each node as port/CVE/tag chips. A button triggers enrichment on demand. [CVE sources](22-cve-sources.md) covers how those CVEs, and ones matched from fingerprinted versions, get graded and flagged.
 
 ### EASM scoring & priority
 
