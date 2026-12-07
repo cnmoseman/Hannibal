@@ -733,7 +733,7 @@ function CveExplorer({ cves }: { cves: HostCve[] }) {
                   <dd style={{ margin: 0, fontFamily: MONO }}>{v.cvss == null ? 'not graded' : `${v.cvss.toFixed(1)} · ${v.band}`}</dd>
                   <dt style={{ fontFamily: MONO, fontSize: 11, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>Exploited</dt>
                   <dd style={{ margin: 0 }}>
-                    {v.kev ? <span style={{ color: 'var(--red)' }}>Yes, CISA KEV</span> : (v.exploited ? 'Yes, exploited' : 'No known campaign')}
+                    {v.kev ? <span style={{ color: 'var(--red)' }}>Yes, <span data-nogreek>CISA</span> KEV</span> : (v.exploited ? 'Yes, exploited' : 'No known campaign')}
                     {v.exploitedBy.length > 0 && (
                       <div data-nogreek style={{ fontFamily: MONO, fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}
                         title="Known-exploited catalogues that list this CVE (CIRCL)">
@@ -2520,7 +2520,7 @@ function CodexModal({ onClose, initialProfile }: { onClose: () => void; initialP
         </div>
         <p style={{ margin: '8px 0 4px', ...lead }}>
           The shodan row's CVE badge is coloured by the worst CVSS (red ≥7, amber ≥4). Run <b>▲ CVE severity</b> to grade every
-          CVE. The full per-CVE severity, exploit class and CISA-KEV flag appear in the exported HTML report.
+          CVE. The full per-CVE severity, exploit class and <span data-nogreek>CISA</span>-KEV flag appear in the exported HTML report.
         </p>
         <dl style={{ ...dl, marginTop: 10 }}>
           <Row term={<Chip label="On-Prem" color="var(--green)" />}>The org routes its own space, often a better target.</Row>
@@ -2863,7 +2863,7 @@ function NodeInfoModal({ engId, node, initialKind, onClose, onSaved }: {
                 </select>
               </div>
             </div>
-            <Toggle checked={kev} onChange={setKev} label="CISA Known-Exploited (KEV)" style={{ marginTop: 10 }} />
+            <Toggle checked={kev} onChange={setKev} label={<><span data-nogreek>CISA</span> Known-Exploited (KEV)</>} style={{ marginTop: 10 }} />
           </>
         )}
         {kind === 'note' && (
