@@ -92,3 +92,13 @@ def test_safe_dist_file_handles_malformed_path(tmp_path):
 def test_safe_dist_file_missing_file_is_none(tmp_path):
     # Allowlisted suffix but no such file → None (falls through to the SPA index).
     assert _safe_dist_file(tmp_path.resolve(), "nope.svg") is None
+
+
+def test_index_is_served_no_cache(tmp_path, monkeypatch):
+    """The page must revalidate so a rebuilt frontend shows up without a hard reload."""
+    client = _client(tmp_path, monkeypatch)
+    for path in ("/", "/some/spa/route"):
+        r = client.get(path)
+        assert "hannibal-app" in r.text and r.headers.get("cache-control") == "no-cache"
+    # icons keep their own headers (not forced to no-cache)
+    assert client.get("/favicon.svg").headers.get("cache-control") != "no-cache"

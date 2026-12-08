@@ -374,7 +374,9 @@ def create_app() -> FastAPI:
                 })
             index = static_dir / "index.html"
             if index.exists():
-                return FileResponse(str(index))
+                # no-cache: the browser revalidates the page on every load, so a rebuilt
+                # frontend (new hashed /assets bundle) shows up without a hard reload.
+                return FileResponse(str(index), headers={"Cache-Control": "no-cache"})
             return {"message": "Frontend not built. Run: make build-frontend"}
     else:
         @app.get("/", include_in_schema=False)

@@ -167,11 +167,14 @@ _SIGNAL_FIELDS = ("epss", "trending", "exploited", "kev", "exploited_by")
 
 
 async def signals_for(cve_ids, *, client: Optional[httpx.AsyncClient] = None,
-                      creds: Optional[dict] = None) -> dict[str, dict]:
+                      creds: Optional[dict] = None, skip_epss=()) -> dict[str, dict]:
     """The signal overlays (EPSS, CVE Crowd, CIRCL when enabled) for CVE ids already in hand,
     e.g. ones Shodan reported for a host, which never went through ``discover_all``. Returns
-    ``{cve_id: {field: value}}`` holding only the fields some overlay set; never raises."""
+    ``{cve_id: {field: value}}`` holding only the fields some overlay set; never raises.
+    ``skip_epss``: ids the caller already holds an EPSS score for, so EPSS isn't asked again
+    (an empty remainder makes no EPSS call at all)."""
     cids = sorted({str(c).strip().upper() for c in (cve_ids or []) if str(c).strip()})
+    skip = {str(c).strip().upper() for c in (skip_epss or ())}
     if not cids:
         return {}
     creds = creds if creds is not None else _load_creds()
@@ -182,7 +185,8 @@ async def signals_for(cve_ids, *, client: Optional[httpx.AsyncClient] = None,
         records = [{"cve_id": c} for c in cids]
         await _apply_signals(records, cids, client=client,
                              cc_key=field_value("cvecrowd_api_key", creds) or None,
-                             circl_key=field_value("circl_api_key", creds) or None)
+                             circl_key=field_value("circl_api_key", creds) or None,
+                             epss_ids=[c for c in cids if c not in skip])
     except Exception as exc:
         log.info("CVE signal overlay failed: %s", exc)
         return {}
@@ -201,14 +205,15 @@ async def signals_for(cve_ids, *, client: Optional[httpx.AsyncClient] = None,
 
 
 async def _apply_signals(records: list[dict], cids: list[str], *, client, cc_key,
-                         circl_key=None) -> None:
+                         circl_key=None, epss_ids: Optional[list[str]] = None) -> None:
     """Overlay EPSS + CVE Crowd (+ CIRCL when enabled) onto ``records`` in place. Each overlay is
     independent and never raises; a persisted EPSS is best-effort so the report/next run can read
     it offline."""
     by_id = {r["cve_id"]: r for r in records if r.get("cve_id")}
     # EPSS (FIRST.org, via the single cve_db client).
+    want_epss = cids if epss_ids is None else epss_ids
     try:
-        emap = await epss.enrich(cids, client=client)
+        emap = await epss.enrich(want_epss, client=client) if want_epss else {}
     except Exception:
         emap = {}
     for cid, frag in (emap or {}).items():

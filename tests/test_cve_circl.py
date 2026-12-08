@@ -214,3 +214,22 @@ async def test_signals_for_empty_and_failure_return_empty(monkeypatch):
     monkeypatch.setattr(registry, "_apply_signals", boom)
     assert await registry.signals_for(["CVE-2023-4966"], client=_Client(_Resp(200, {})),
                                       creds={}) == {}
+
+
+async def test_signals_for_skips_epss_for_ids_already_scored(monkeypatch):
+    monkeypatch.setattr(registry, "_circl_enabled", lambda: False)
+    asked = []
+
+    async def fake_epss(ids, *, client):
+        asked.append(sorted(ids))
+        return {}
+    async def none(*a, **k):
+        return {}
+    monkeypatch.setattr(registry.epss, "enrich", fake_epss)
+    monkeypatch.setattr(registry.cvecrowd, "enrich", none)
+    c = _Client(_Resp(200, {}))
+    await registry.signals_for(["CVE-2023-4966", "CVE-2014-0160"], client=c, creds={},
+                               skip_epss=["cve-2023-4966"])
+    assert asked == [["CVE-2014-0160"]]
+    await registry.signals_for(["CVE-2023-4966"], client=c, creds={}, skip_epss=["CVE-2023-4966"])
+    assert asked == [["CVE-2014-0160"]]             # nothing left to score: no EPSS call

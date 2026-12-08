@@ -98,8 +98,8 @@ def test_ground_adds_live_signals_and_catalogues(monkeypatch):
     _patch(monkeypatch, {"CVE-2014-0160": {"cvss": 7.5, "severity": "high", "kev": False,
                                            "category": None, "epss": None}})
 
-    async def fake_signals(ids, *, client=None):
-        assert ids == ["CVE-2014-0160"]
+    async def fake_signals(ids, *, client=None, skip_epss=()):
+        assert ids == ["CVE-2014-0160"] and list(skip_epss) == []   # no stored EPSS yet
         return {"CVE-2014-0160": {"epss": 0.94, "exploited": True, "kev": True,
                                   "exploited_by": ["cisa-kev", "previdian"]}}
     monkeypatch.setattr(registry, "signals_for", fake_signals)
@@ -112,8 +112,22 @@ def test_ground_survives_signal_failure(monkeypatch):
     _patch(monkeypatch, {"CVE-2021-44228": {"cvss": 10.0, "severity": "critical",
                                             "kev": True, "category": "rce"}})
 
-    async def boom(ids, *, client=None):
+    async def boom(ids, **kw):
         raise RuntimeError("down")
     monkeypatch.setattr(registry, "signals_for", boom)
     out = asyncio.run(cve_grounding.ground("CVE-2021-44228"))
     assert "CVE-2021-44228  CVSS 10 critical · KEV · RCE" in out
+
+
+def test_ground_skips_epss_already_on_record(monkeypatch):
+    from src.osint.cve_sources import registry
+    _patch(monkeypatch, {"CVE-2019-0708": {"cvss": 9.8, "severity": "critical", "kev": True,
+                                           "category": "rce", "epss": 0.97}})
+    seen = {}
+
+    async def fake_signals(ids, *, client=None, skip_epss=()):
+        seen["skip"] = list(skip_epss)
+        return {}
+    monkeypatch.setattr(registry, "signals_for", fake_signals)
+    out = asyncio.run(cve_grounding.ground("BlueKeep is CVE-2019-0708."))
+    assert seen["skip"] == ["CVE-2019-0708"] and "EPSS 97%" in out

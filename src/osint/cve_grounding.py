@@ -90,7 +90,9 @@ async def ground(text: str, *, limit: int = _MAX) -> str:
                 try:
                     from src.osint.cve_sources import registry
                     signals = await asyncio.wait_for(
-                        registry.signals_for([cid for cid, _ in resolved], client=client),
+                        registry.signals_for([cid for cid, _ in resolved], client=client,
+                                             skip_epss=[cid for cid, g in resolved
+                                                        if g.get("epss") is not None]),
                         timeout=_BUDGET_S)
                 except Exception:
                     signals = {}

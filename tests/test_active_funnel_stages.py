@@ -1414,16 +1414,18 @@ def test_enrich_cve_severity_flags_shodan_cves_from_live_signals(monkeypatch):
     monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
     monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: {
         "cvss": 9.4, "severity": "critical", "category": "rce", "kev": False, "epss": None})
-    asked = []
+    asked, skipped = [], []
 
     async def fake_signals(ids, **kw):
         asked.append(list(ids))
+        skipped.append(list(kw.get("skip_epss") or []))
         return {"CVE-2023-4966": {"epss": 0.97, "trending": True, "exploited": True, "kev": True,
                                   "exploited_by": ["shadowserver", "cisa-kev"]}}
     monkeypatch.setattr(registry, "signals_for", fake_signals)
 
     events = _run(enrich_cve_severity(f, lazy=True))
     assert asked == [["CVE-2023-4966", "CVE-2014-0160"]]   # one call for the whole cohort
+    assert skipped == [[]]                                 # mirror rows carry no EPSS yet
     meta = a.data["shodan"]["cve_meta"]
     hit = meta["CVE-2023-4966"]
     assert hit["exploited"] is True and hit["trending"] is True and hit["kev"] is True
@@ -1462,3 +1464,23 @@ def test_enrich_cve_severity_offline_grader_skips_signals(monkeypatch):
     monkeypatch.setattr(registry, "signals_for", boom)
     _run(enrich_cve_severity(f, grader=lambda cid: {"cvss": 5.0}, lazy=True))
     assert a.data["shodan"]["cve_meta"]["CVE-2023-4966"]["cvss"] == 5.0
+
+
+def test_enrich_cve_severity_skips_epss_the_mirror_already_has(monkeypatch):
+    from src.osint.active_funnel.stages import enrich_cve_severity
+    from src.osint import cve_db
+    from src.osint.cve_sources import registry
+    f, a = _cve_host(["CVE-2023-4966", "CVE-2014-0160"])
+    monkeypatch.setattr(cve_db, "status", lambda *a, **k: {"built": True, "count": 100})
+    monkeypatch.setattr(cve_db, "grade", lambda cid, *a, **k: {
+        "cvss": 9.4, "severity": "critical", "category": None, "kev": False,
+        "epss": 0.5 if cid == "CVE-2023-4966" else None})
+    seen = {}
+
+    async def fake_signals(ids, **kw):
+        seen["skip"] = sorted(kw.get("skip_epss") or [])
+        return {}
+    monkeypatch.setattr(registry, "signals_for", fake_signals)
+    _run(enrich_cve_severity(f, lazy=True))
+    assert seen["skip"] == ["CVE-2023-4966"]
+    assert a.data["shodan"]["cve_meta"]["CVE-2023-4966"]["epss"] == 0.5   # stored score kept

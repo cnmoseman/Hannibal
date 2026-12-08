@@ -134,7 +134,9 @@ async def enrich_cve_severity(funnel: Funnel, *, grader: Optional[Grader] = None
     if use_registry:
         from src.osint.cve_sources import registry
         try:
-            signals = await registry.signals_for(ids)
+            # EPSS only for ids the mirror hasn't scored yet; the rest would be a wasted call.
+            have = [c for c in ids if (rows.get(c) or {}).get("epss") is not None]
+            signals = await registry.signals_for(ids, skip_epss=have)
         except Exception as exc:
             log.info("CVE signal overlay failed: %s", exc)
             signals = {}
