@@ -153,7 +153,7 @@ pre code{all:unset;font:inherit}
 
 /* closing band + footer */
 .closing{text-align:center;padding-inline:max(16px,env(safe-area-inset-left,0px))}
-.closing .wrap{border:1px solid var(--border);border-top-color:var(--bronze-dim);border-radius:var(--r-lg);padding:46px 28px;background:var(--panel)}
+.closing .wrap{border:1px solid var(--border);border-radius:var(--r-lg);padding:46px 28px;background:var(--panel)}
 .closing h2{font-size:clamp(1.6rem,3.6vw,2.1rem);font-weight:600;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
 .closing p{color:var(--text-2);margin:0 auto 24px;max-width:48ch}
 footer{border-top:1px solid var(--border);margin-top:14px;padding-top:16px}
@@ -163,7 +163,7 @@ footer nav{display:flex;gap:18px;flex-wrap:wrap}
 footer nav a{font:11px var(--mono);color:var(--text-2)}
 footer nav a:hover{color:var(--bronze-bright)}
 footer .fine{margin-left:auto;font:11px var(--mono);color:var(--text-3)}
-footer .legal{display:block;padding-block:0 34px;color:var(--text-3);font-size:12.5px;max-width:none}
+footer .wrap.wide.legal{display:block;padding-block:0 34px;color:var(--text-3);font-size:12.5px;max-width:none}
 footer .legal p{max-width:86ch;margin:0}
 
 /* docs viewer */
