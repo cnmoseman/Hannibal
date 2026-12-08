@@ -18,8 +18,8 @@ the bar for a change is that it keeps the platform **safe, honest, and operator-
 Hannibal targets a Kali Linux box, but the app itself runs anywhere with `uv` + Node 18+.
 
 ```bash
-git clone https://github.com/cnmoseman/Hannibal.git
-cd Hannibal
+git clone https://github.com/cnmoseman/hannibal.git
+cd hannibal
 uv sync                       # Python deps
 ( cd frontend && npm install && npm run build )
 uv run hannibal               # → http://localhost:8000

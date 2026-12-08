@@ -33,7 +33,7 @@ const PROVIDERS: Array<{ value: string; label: string; defaultEnv: string; defau
 ];
 
 // The user guide on GitHub Pages (built from docs/ on the dev branch).
-const DOCS_URL = 'https://cnmoseman.github.io/Hannibal/guide.html';
+const DOCS_URL = 'https://cnmoseman.github.io/hannibal/guide.html';
 
 const TEMPERATURE_HELP =
   'Temperature controls how random the model’s replies are. 0 = focused and deterministic ' +

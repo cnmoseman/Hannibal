@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for the report. Please **do not** include real engagement data,
         credentials, or client information — redact targets and hostnames.
-        Security vulnerabilities go through [private reporting](https://github.com/cnmoseman/Hannibal/security/advisories/new), not here.
+        Security vulnerabilities go through [private reporting](https://github.com/cnmoseman/hannibal/security/advisories/new), not here.
   - type: textarea
     id: what-happened
     attributes:

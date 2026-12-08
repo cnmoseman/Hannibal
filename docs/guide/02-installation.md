@@ -19,8 +19,8 @@ Everything else (the `uv` Python runtime, Node.js 18+, and the CLI tools the app
 Clone the repo and run the installer as your **normal user**, not with `sudo`:
 
 ```bash
-git clone https://github.com/cnmoseman/Hannibal.git
-cd Hannibal
+git clone https://github.com/cnmoseman/hannibal.git
+cd hannibal
 
 # Installs runtime + tools, builds the app, seeds config, sets HANNIBAL_SECRET.
 ./scripts/setup.sh

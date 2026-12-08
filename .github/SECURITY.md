@@ -8,7 +8,7 @@ affect the operators who run it. We take both seriously.
 
 **Please do not open a public issue for security vulnerabilities.**
 
-Report privately through GitHub's **[Private vulnerability reporting](https://github.com/cnmoseman/Hannibal/security/advisories/new)**
+Report privately through GitHub's **[Private vulnerability reporting](https://github.com/cnmoseman/hannibal/security/advisories/new)**
 (the *Security* tab → *Report a vulnerability*). Include:
 
 - what the issue is and where (file, endpoint, or feature),

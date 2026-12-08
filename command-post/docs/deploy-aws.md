@@ -123,7 +123,7 @@ The Command Post lives in `command-post/` inside the Hannibal repo. Put it on th
 
 - **git clone** the repo — the box then tracks a branch, and later updates are `git fetch && git
   reset --hard <branch>` followed by `docker compose up -d --build` (rebuilds only what changed).
-  This is how the live box is maintained; it gives a full checkout at `~/Hannibal/command-post`.
+  This is how the live box is maintained; it gives a full checkout at `~/hannibal/command-post`.
 - **tar-over-ssh** from a machine that already has the repo (no repo credentials needed on the
   box), which gives `~/command-post`:
 
@@ -136,7 +136,7 @@ tar czf - --exclude='command-post/.venv' --exclude='__pycache__' \
 ## 5. Configure `.env`
 
 ```bash
-cd ~/Hannibal/command-post      # or ~/command-post if you used the tar copy
+cd ~/hannibal/command-post      # or ~/command-post if you used the tar copy
 cp .env.example .env
 ```
 
@@ -386,7 +386,7 @@ it (cert and password).
 Deploy (the operator door is untouched, so never run `up -d nginx`):
 
 ```bash
-cd ~/Hannibal/command-post
+cd ~/hannibal/command-post
 git reset --hard origin/dev
 docker compose run --rm cert-init      # generates the lead CA + lead.p12 (idempotent)
 docker compose up -d nginx-lead        # start ONLY the new door

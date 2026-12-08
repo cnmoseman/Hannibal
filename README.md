@@ -9,8 +9,8 @@ Scope-gated reconnaissance, passive and active.
 ![Kali](https://img.shields.io/badge/Kali_Linux-ready-9b1c1c?style=for-the-badge&labelColor=170505&logo=kalilinux&logoColor=e0b063)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE_ATT%26CK-mapped-c0352f?style=for-the-badge&labelColor=170505)
 ![Tools](https://img.shields.io/badge/Kali_tools-100+-c08a3e?style=for-the-badge&labelColor=170505)
-[![CI](https://img.shields.io/github/actions/workflow/status/cnmoseman/Hannibal/tests.yml?style=for-the-badge&labelColor=170505&logo=githubactions&logoColor=e0b063&label=CI)](https://github.com/cnmoseman/Hannibal/actions/workflows/tests.yml)
-[![Docs](https://img.shields.io/badge/docs-website-c08a3e?style=for-the-badge&labelColor=170505&logo=readthedocs&logoColor=e0b063)](https://cnmoseman.github.io/Hannibal/)
+[![CI](https://img.shields.io/github/actions/workflow/status/cnmoseman/hannibal/tests.yml?style=for-the-badge&labelColor=170505&logo=githubactions&logoColor=e0b063&label=CI)](https://github.com/cnmoseman/hannibal/actions/workflows/tests.yml)
+[![Docs](https://img.shields.io/badge/docs-website-c08a3e?style=for-the-badge&labelColor=170505&logo=readthedocs&logoColor=e0b063)](https://cnmoseman.github.io/hannibal/)
 
 <img src="docs/assets/hannibal-ui.png" alt="Hannibal workspace: engagement scope on the left, the chat proposing scope-checked recon commands" width="860">
 
@@ -204,8 +204,8 @@ in [`command-post/`](command-post/), with its own
 > Ollama optional (for offline LLM).
 
 ```bash
-git clone https://github.com/cnmoseman/Hannibal.git
-cd Hannibal
+git clone https://github.com/cnmoseman/hannibal.git
+cd hannibal
 
 # One command: installs runtime + tools, builds the app, seeds config, sets
 # HANNIBAL_SECRET. Run as your NORMAL user — it calls sudo only where needed.
@@ -336,7 +336,7 @@ notes: Operator notes.
 ## Documentation
 
 A full user guide, one page per tab and subsystem, is on the
-**[documentation website](https://cnmoseman.github.io/Hannibal/guide.html)** and in
+**[documentation website](https://cnmoseman.github.io/hannibal/guide.html)** and in
 **[`docs/guide/`](docs/guide/README.md)**. Start with the
 [Overview](docs/guide/01-overview.md), then
 [Installation](docs/guide/02-installation.md) and

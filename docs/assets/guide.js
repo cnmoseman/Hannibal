@@ -38,7 +38,7 @@ function href(u) {
   if (m) return 'guide.html' + (m[1] === 'README' ? '' : '?p=' + m[1]) + (m[2] || '');
   if (!CP && /command-post\/docs\/guide\/README\.md$/.test(u)) return 'guide.html?p=cp/README';
   if (CP && /^\.\.\/deploy-aws\.md/.test(u)) return 'guide.html?p=cp/deploy-aws' + (u.split('#')[1] ? '#' + u.split('#')[1] : '');
-  if (CP && u.startsWith('../')) return 'https://github.com/cnmoseman/Hannibal/blob/main/command-post/docs/' + u.slice(3);
+  if (CP && u.startsWith('../')) return 'https://github.com/cnmoseman/hannibal/blob/main/command-post/docs/' + u.slice(3);
   return (CP ? 'guide/command-post/' : 'guide/') + u;
 }
 
