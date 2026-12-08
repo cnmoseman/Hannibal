@@ -2,7 +2,7 @@
 # instead of the synthetic sample, to exercise the actual product integration.
 #
 # Usage (set the DB path + the engagement id that has findings):
-#   HANNIBAL_DB=/home/testone/Hannibal-dev/hannibal.db ENGAGEMENT_ID=Cannae \
+#   HANNIBAL_DB=/path/to/Hannibal/hannibal.db ENGAGEMENT_ID=Cannae \
 #     docker compose -f docker-compose.yml -f docker-compose.livedata.yml up -d --build
 #
 # ENGAGEMENT_ID flows to cert-init (which enrolls alice+bob in it via trust.json)
