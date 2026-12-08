@@ -1,6 +1,6 @@
 [project]
 name = "hannibal"
-version = "1.7.3"
+version = "1.26.0"
 description = "Offensive Security Assistant"
 authors = [{ name = "cnmoseman" }]
 license = "Apache-2.0"

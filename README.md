@@ -9,9 +9,8 @@ Scope-gated reconnaissance, passive and active.
 ![Kali](https://img.shields.io/badge/Kali_Linux-ready-9b1c1c?style=for-the-badge&labelColor=170505&logo=kalilinux&logoColor=e0b063)
 ![MITRE ATT&CK](https://img.shields.io/badge/MITRE_ATT%26CK-mapped-c0352f?style=for-the-badge&labelColor=170505)
 ![Tools](https://img.shields.io/badge/Kali_tools-100+-c08a3e?style=for-the-badge&labelColor=170505)
-<!-- CI badge: re-enable once the repo is PUBLIC — shields.io reads it anonymously and 404s ("repo or workflow not found") on a private repo. Markup is correct as-is:
 [![CI](https://img.shields.io/github/actions/workflow/status/cnmoseman/Hannibal/tests.yml?style=for-the-badge&labelColor=170505&logo=githubactions&logoColor=e0b063&label=CI)](https://github.com/cnmoseman/Hannibal/actions/workflows/tests.yml)
--->
+[![Docs](https://img.shields.io/badge/docs-website-c08a3e?style=for-the-badge&labelColor=170505&logo=readthedocs&logoColor=e0b063)](https://cnmoseman.github.io/Hannibal/)
 
 <img src="docs/assets/hannibal-ui.png" alt="Hannibal workspace: engagement scope on the left, the chat proposing scope-checked recon commands" width="860">
 
@@ -336,7 +335,8 @@ notes: Operator notes.
 
 ## Documentation
 
-A full user guide, one page per tab and subsystem, lives in
+A full user guide, one page per tab and subsystem, is on the
+**[documentation website](https://cnmoseman.github.io/Hannibal/guide.html)** and in
 **[`docs/guide/`](docs/guide/README.md)**. Start with the
 [Overview](docs/guide/01-overview.md), then
 [Installation](docs/guide/02-installation.md) and
