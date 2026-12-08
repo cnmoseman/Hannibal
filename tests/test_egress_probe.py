@@ -114,3 +114,13 @@ def test_route_rejects_empty_bad_scheme_and_too_many(tmp_path, monkeypatch):
     many = [f"http://p{i}:80" for i in range(egress_probe.MAX_PROXIES + 1)]
     assert c.post("/api/settings/egress/test", json={"proxies": many}).status_code == 400
     assert seen == []
+
+
+def test_probe_explains_unsupported_scheme(monkeypatch):
+    monkeypatch.setattr(egress_probe, "_echo_ip", _fake_echo({
+        None: None,
+        "socks4://127.0.0.1:1080": ValueError(
+            "Unknown scheme for proxy URL URL('socks4://127.0.0.1:1080')"),
+    }))
+    out = asyncio.run(egress_probe.probe(["socks4://127.0.0.1:1080"]))
+    assert "socks4 isn't supported" in out["results"][0]["error"]

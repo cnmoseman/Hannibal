@@ -57,6 +57,8 @@ def _explain(exc: BaseException) -> str:
     text = str(exc) or type(exc).__name__
     if "socksio" in text or ("SOCKS" in text and "install" in text):
         return "SOCKS support isn't installed in this environment (needs httpx[socks])."
+    if "Unknown scheme for proxy URL" in text:
+        return "The built-in HTTP client can't use this proxy scheme (socks4 isn't supported); use socks5."
     if isinstance(exc, asyncio.TimeoutError) or "timed out" in text.lower() or "Timeout" in type(exc).__name__:
         return "Timed out."
     return text[:200]

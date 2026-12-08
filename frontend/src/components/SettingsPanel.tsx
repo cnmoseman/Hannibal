@@ -635,14 +635,11 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             The full user guide: setup, every tab, the CVE sources, reports, and the Command Post.
             Opens in a new browser tab.
           </div>
-          <a
-            className="btn-secondary"
-            href={DOCS_URL}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Button
+            variant="secondary"
             title={DOCS_URL}
-            style={{ display: 'inline-block', textDecoration: 'none' }}
-          >Open the docs ↗</a>
+            onClick={() => window.open(DOCS_URL, '_blank', 'noopener,noreferrer')}
+          >Open the docs ↗</Button>
         </section>
           </>)}
 
