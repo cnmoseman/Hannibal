@@ -163,6 +163,8 @@ footer nav{display:flex;gap:18px;flex-wrap:wrap}
 footer nav a{font:11px var(--mono);color:var(--text-2)}
 footer nav a:hover{color:var(--bronze-bright)}
 footer .fine{margin-left:auto;font:11px var(--mono);color:var(--text-3)}
+footer .cm{display:inline-flex;line-height:0;border-radius:6px;opacity:.85;transition:opacity .15s}
+footer .cm:hover,footer .cm:focus-visible{opacity:1}
 footer .wrap.wide.legal{display:block;padding-block:0 34px;color:var(--text-3);font-size:12.5px;max-width:none}
 footer .legal p{max-width:86ch;margin:0}
 
