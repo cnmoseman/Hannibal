@@ -358,6 +358,27 @@ async def update_egress_settings(payload: EgressSettingsUpdate) -> EgressSetting
     return await get_egress_settings()
 
 
+class EgressTestRequest(BaseModel):
+    proxies: Optional[list[str]] = None   # None = test the saved pool
+
+
+@router.post("/egress/test")
+async def test_egress_proxies(payload: EgressTestRequest) -> dict:
+    """Ask each proxy (the draft list when given, else the saved pool) which IP it exits
+    from. Contacts only an IP-echo service, never a target."""
+    from src.osint import egress_probe
+    if payload.proxies is None:
+        proxies = list(get_config().osint.egress.proxies or [])
+    else:
+        proxies = _clean_proxies(payload.proxies)
+    if not proxies:
+        raise HTTPException(status_code=400, detail="No proxies to test.")
+    if len(proxies) > egress_probe.MAX_PROXIES:
+        raise HTTPException(status_code=400,
+                            detail=f"Test up to {egress_probe.MAX_PROXIES} proxies at a time.")
+    return await egress_probe.probe(proxies)
+
+
 # ── DefectDojo integration (defectdojo) ──────────────────────────────────────
 # Read/write the DefectDojo push connection. The API token itself is never written to
 # config.yaml — only api_key_env (the var name) is persisted; the token value goes to

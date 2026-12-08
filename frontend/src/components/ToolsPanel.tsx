@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { fetchTools, fetchToolsHealth, fetchOsintApiServices, saveOsintCredentials, mitreUrl,
-         fetchEgressSettings, updateEgressSettings } from '../api';
+         fetchEgressSettings, updateEgressSettings, testEgressProxies } from '../api';
+import type { EgressProbe } from '../api';
 import { emitAppEvent, useAppEvent } from '../appEvents';
 import { Button, Toggle, IconButton, Chevron, Disclosure, Input, Select, Textarea } from './ui';
 import SubtabIcon, { catIconName } from './SubtabIcon';
@@ -49,6 +50,8 @@ export function ToolsPanel({ engagement }: Props) {
   const [proxyLoaded, setProxyLoaded] = useState(false);
   const [proxySaving, setProxySaving] = useState(false);
   const [proxyResult, setProxyResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [proxyTesting, setProxyTesting] = useState(false);
+  const [proxyProbe, setProxyProbe] = useState<EgressProbe | null>(null);
 
   // Load global tool list once
   useEffect(() => {
@@ -132,6 +135,17 @@ export function ToolsPanel({ engagement }: Props) {
     } catch (err) {
       setProxyResult({ ok: false, msg: String(err instanceof Error ? err.message : err) });
     } finally { setProxySaving(false); }
+  }
+
+  // Test what's in the box (saved or not): each proxy reports the IP it exits from.
+  async function handleTestProxies() {
+    const proxies = proxyText.split('\n').map(s => s.trim()).filter(Boolean);
+    setProxyTesting(true); setProxyResult(null); setProxyProbe(null);
+    try {
+      setProxyProbe(await testEgressProxies(proxies));
+    } catch (err) {
+      setProxyResult({ ok: false, msg: String(err instanceof Error ? err.message : err) });
+    } finally { setProxyTesting(false); }
   }
 
   // Credentials saved anywhere (here or Settings) → refresh the configured indicators.
@@ -541,6 +555,12 @@ export function ToolsPanel({ engagement }: Props) {
                 onClick={handleSaveProxies}>
                 {proxySaving ? 'Saving…' : 'Save'}
               </Button>
+              <Button variant="secondary" style={{ fontSize: 'var(--text-sm)', padding: '8px 14px' }}
+                disabled={proxyTesting || !proxyLoaded || !proxyText.trim()}
+                title="Ask each proxy in the box which IP it exits from (contacts an IP-echo service, never a target)"
+                onClick={handleTestProxies}>
+                {proxyTesting ? 'Testing…' : 'Test'}
+              </Button>
             </div>
 
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.55, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -565,6 +585,39 @@ export function ToolsPanel({ engagement }: Props) {
                 {proxyResult.msg}
               </div>
             )}
+
+            {proxyProbe && (() => {
+              const good = proxyProbe.results.filter(r => r.ok && !r.same_as_direct).length;
+              const total = proxyProbe.results.length;
+              return (
+                <div style={{ marginTop: 12, fontSize: 'var(--text-sm)' }} aria-live="polite">
+                  <div style={{ color: good === total ? 'var(--green)' : 'var(--text-primary)', fontWeight: 600, marginBottom: 6 }}>
+                    {good} of {total} working
+                    <span data-nogreek style={{ fontWeight: 400, color: 'var(--text-muted)', marginLeft: 8, fontFamily: 'var(--font-mono)' }}>
+                      direct exit: {proxyProbe.direct_ip ?? 'unknown'}
+                    </span>
+                  </div>
+                  <ul data-nogreek style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4,
+                    fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>
+                    {proxyProbe.results.map((r, i) => {
+                      const leak = r.same_as_direct;
+                      const color = !r.ok ? 'var(--red)' : leak ? 'var(--orange)' : 'var(--green)';
+                      return (
+                        <li key={i} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'baseline' }}>
+                          <span style={{ color, minWidth: 14 }}>{!r.ok ? '✕' : leak ? '!' : '✓'}</span>
+                          <span style={{ color: 'var(--text-primary)', wordBreak: 'break-all' }}>{r.proxy}</span>
+                          <span style={{ color }}>
+                            {!r.ok ? r.error
+                              : leak ? `exits as ${r.ip}, your own IP (not hiding you)`
+                              : `exits as ${r.ip} · ${r.ms} ms`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              );
+            })()}
           </div>
         )}
 

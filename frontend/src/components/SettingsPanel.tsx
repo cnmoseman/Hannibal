@@ -32,6 +32,9 @@ const PROVIDERS: Array<{ value: string; label: string; defaultEnv: string; defau
   { value: 'openrouter',        label: 'OpenRouter',                               defaultEnv: 'OPENROUTER_API_KEY', defaultModel: 'meta-llama/llama-3.3-70b-instruct:free', needsBaseUrl: false },
 ];
 
+// The user guide on GitHub Pages (built from docs/ on the dev branch).
+const DOCS_URL = 'https://cnmoseman.github.io/Hannibal/guide.html';
+
 const TEMPERATURE_HELP =
   'Temperature controls how random the model’s replies are. 0 = focused and deterministic ' +
   '(the same prompt gives the same answer, best for precise, repeatable commands). Higher, ' +
@@ -615,6 +618,31 @@ export function SettingsPanel({ currentThemeId, onThemeChange, mode, onModeChang
             title="Walk through the app on the demo engagements"
             onClick={() => emitAppEvent('start-tour')}
           >Start guided tour</Button>
+        </section>
+
+        {/* Documentation — the user guide on the project's GitHub Pages site. */}
+        <section style={{
+          background: 'var(--bg-surface)', border: '1px solid var(--border)',
+          borderRadius: 8, padding: 20, marginBottom: 16,
+        }}>
+          <div style={{
+            fontFamily: 'var(--font-mono)', fontSize: 'var(--text-lg)', color: 'var(--text-primary)',
+            fontWeight: 600, marginBottom: 8, letterSpacing: '0.02em',
+          }}>
+            Documentation
+          </div>
+          <div style={{ fontSize: 'var(--text-base)', color: 'var(--text-secondary)', marginBottom: 18, lineHeight: 1.65 }}>
+            The full user guide: setup, every tab, the CVE sources, reports, and the Command Post.
+            Opens in a new browser tab.
+          </div>
+          <a
+            className="btn-secondary"
+            href={DOCS_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={DOCS_URL}
+            style={{ display: 'inline-block', textDecoration: 'none' }}
+          >Open the docs ↗</a>
         </section>
           </>)}
 

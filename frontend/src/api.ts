@@ -2032,6 +2032,34 @@ export async function fetchEgressSettings(): Promise<EgressSettings> {
   return r.json();
 }
 
+export interface EgressProbeResult {
+  proxy: string;           // credentials masked by the server
+  ok: boolean;
+  ip: string | null;       // the exit IP the echo service saw
+  ms: number;
+  error: string | null;
+  same_as_direct: boolean; // answered, but exits from this machine's own IP
+}
+
+export interface EgressProbe {
+  direct_ip: string | null;
+  results: EgressProbeResult[];
+}
+
+/** Ask each proxy which IP it exits from. Pass the draft list, or omit it to test the saved pool. */
+export async function testEgressProxies(proxies?: string[]): Promise<EgressProbe> {
+  const r = await fetch(`${BASE}/settings/egress/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(proxies === undefined ? {} : { proxies }),
+  });
+  if (!r.ok) {
+    const e = await r.json().catch(() => ({}));
+    throw new Error(e.detail ?? `Proxy test failed: ${r.status}`);
+  }
+  return r.json();
+}
+
 export async function updateEgressSettings(payload: Partial<EgressSettings>): Promise<EgressSettings> {
   const r = await fetch(`${BASE}/settings/egress`, {
     method: 'PATCH',
