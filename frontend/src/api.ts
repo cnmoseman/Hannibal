@@ -173,13 +173,6 @@ export async function openParserReport(result: ParseResult, title: string): Prom
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export async function analyzeFiles(files: File[], checkBreaches = false): Promise<ParseResult> {
-  const form = new FormData();
-  for (const f of files) form.append('files', f);
-  form.append('check_breaches', String(checkBreaches));
-  return request<ParseResult>('/parser/analyze', { method: 'POST', body: form, errorPrefix: 'Analyze failed' });
-}
-
 export interface PentestToolsImportResult {
   parsed: number;
   stored: number;
@@ -207,14 +200,6 @@ export async function parseAuto(files: File[], engagementId: string, checkBreach
   if (engagementId) form.append('engagement_id', engagementId);
   form.append('check_breaches', String(checkBreaches));
   return request<AutoParseResult>('/parser/auto', { method: 'POST', body: form, errorPrefix: 'Parse failed' });
-}
-
-// Import a Pentest-Tools.com export (JSON/CSV) into the engagement's OSINT findings.
-export async function importPentestTools(engagementId: string, file: File): Promise<PentestToolsImportResult> {
-  const form = new FormData();
-  form.append('file', file);
-  form.append('engagement_id', engagementId);
-  return request<PentestToolsImportResult>('/parser/import/pentest-tools', { method: 'POST', body: form, errorPrefix: 'Import failed' });
 }
 
 export async function linkParserToEngagement(engagementId: string, result: ParseResult): Promise<void> {
@@ -317,10 +302,6 @@ export interface SurfaceAsset {
 }
 export interface AttackSurface { report_score: number; assets: SurfaceAsset[] }
 
-export async function getAttackSurface(engagementId: string): Promise<AttackSurface> {
-  return request<AttackSurface>(`/osint/score/${encodeURIComponent(engagementId)}`, { errorPrefix: 'Score fetch failed' });
-}
-
 // ─── L3 autopilot ─────────────────────────────────────────────────────────
 export interface AutopilotPreview {
   target: string;
@@ -362,18 +343,6 @@ export function autopilotReportUrl(runId: string, engagementId: string): string 
   // engagementId scopes the lookup server-side so a run can only be opened from its
   // owning engagement (mirrors openOsintRunReport).
   return `${BASE}/autopilot/report/${runId}?engagement_id=${encodeURIComponent(engagementId)}`;
-}
-
-// Start an AI-driven Surus run — the loud pass is driven by the L3 engine with a methodology
-// skill. Returns a run_id; the caller drives + confirms it over the same /ws/autopilot socket.
-export async function surusRunStart(
-  engagementId: string, target: string, mode: 'webapp' | 'vuln', authorizationPhrase: string,
-): Promise<{ run_id: string; status: string; target: string; mode: string }> {
-  return request<{ run_id: string; status: string; target: string; mode: string }>('/surus/run/start', {
-    method: 'POST',
-    json: { engagement_id: engagementId, target, mode, authorization_phrase: authorizationPhrase },
-    errorPrefix: 'Surus start failed',
-  });
 }
 
 export async function fetchEngagements(): Promise<Engagement[]> {
@@ -484,17 +453,6 @@ export async function runCommandStream(
   });
 }
 
-export async function sudoStatus(): Promise<{ active: boolean; remaining: number }> {
-  const r = await fetch(`${BASE}/commands/sudo-status`);
-  if (!r.ok) return { active: false, remaining: 0 };
-  return r.json();
-}
-
-export async function sudoClear(): Promise<void> {
-  await fetch(`${BASE}/commands/sudo-clear`, { method: 'POST' });
-}
-
-
 export async function checkBinaries(
   binaries: string[]
 ): Promise<Record<string, boolean>> {
@@ -542,16 +500,6 @@ export interface ToolHealth {
 export async function fetchToolsHealth(): Promise<ToolHealth[]> {
   const r = await fetch(`${BASE}/tools/health`);
   if (!r.ok) throw new Error(`Tools health fetch failed: ${r.status}`);
-  return r.json();
-}
-
-export async function setToolEnabled(name: string, enabled: boolean): Promise<ToolStatus> {
-  const r = await fetch(`${BASE}/tools/${encodeURIComponent(name)}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
-  if (!r.ok) throw new Error(`Tool update failed: ${r.status}`);
   return r.json();
 }
 
@@ -816,11 +764,6 @@ export async function pushToDefectDojo(eid: string, opts: { promotedOnly?: boole
 }
 export async function getDefectDojoSettings(): Promise<DefectDojoSettings> {
   return request<DefectDojoSettings>('/settings/defectdojo', { errorPrefix: 'defectdojo settings fetch failed' });
-}
-export async function updateDefectDojoSettings(p: Partial<DefectDojoSettings> & { api_key?: string }): Promise<DefectDojoSettings> {
-  return request<DefectDojoSettings>('/settings/defectdojo', {
-    method: 'PATCH', json: p, errorPrefix: 'defectdojo settings update failed',
-  });
 }
 
 export interface FunnelStageCommand { stage: string; label: string; passive: boolean; lines: string[] }
@@ -1265,18 +1208,6 @@ export function verifyManyOwnership(
   return () => controller.abort();
 }
 
-/** Standalone 'is this one domain theirs?' verification. */
-export async function verifyDomainOwnership(
-  payload: { domain: string; owner?: string; owned_domains?: string[]; engagement_id?: string; ai?: boolean },
-): Promise<AttrCandidate> {
-  const r = await fetch(`${BASE}/attribution/verify`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!r.ok) throw new Error(`Verify failed: ${r.status}`);
-  return r.json();
-}
-
 /** Opt-in Shodan enrichment over the alive cohort: streams a per-node event (ports/vulns
  *  counts) then a final 'done' with fresh state. PASSIVE — queries Shodan by IP, never the
  *  target. Returns a cancel fn. A 400 (no API key) arrives as a single 'error' event. */
@@ -1569,11 +1500,6 @@ export interface InitialAccessResult {
   analysis_mode: 'vision' | 'metadata_only' | null; warning: string | null;
   targets: InitialAccessTarget[]; count: number; ranked_at?: string;
 }
-export async function getInitialAccess(engagementId: string): Promise<InitialAccessResult> {
-  const r = await fetch(`${BASE}/osint/initial-access/${encodeURIComponent(engagementId)}`);
-  if (!r.ok) throw new Error(`Initial-access load failed: ${r.status}`);
-  return r.json();
-}
 // Streams SSE progress: {type:'phase',...} | {type:'progress',done,total,entry} |
 // {type:'done',result} | {type:'error',error}. Returns an abort function.
 export function rankInitialAccess(
@@ -1633,12 +1559,6 @@ export interface OsintFinding {
   created_at: string;
 }
 
-export async function fetchOsintFindings(engagementId: string): Promise<OsintFinding[]> {
-  const r = await fetch(`${BASE}/osint/findings/${engagementId}`);
-  if (!r.ok) throw new Error(`Findings fetch failed: ${r.status}`);
-  return r.json();
-}
-
 export async function saveOsintFinding(engagementId: string, payload: {
   source: string; finding_type: string; title: string; data: Record<string, unknown>;
 }): Promise<void> {
@@ -1648,10 +1568,6 @@ export async function saveOsintFinding(engagementId: string, payload: {
     body: JSON.stringify(payload),
   });
   if (!r.ok) throw new Error(`Save finding failed: ${r.status}`);
-}
-
-export async function deleteOsintFinding(engagementId: string, findingId: number): Promise<void> {
-  await requestVoid(`/osint/findings/${engagementId}/${findingId}`, { method: 'DELETE', errorPrefix: 'Delete finding failed' });
 }
 
 // Read the current live theme colors so the generated report matches the
@@ -1708,11 +1624,6 @@ function reportTimeParams(): Record<string, string> {
 // include — omit (or pass undefined) for the full report.
 export interface ReportSection { id: string; label: string; }
 export interface ReportSectionGroup { group: string; sections: ReportSection[]; }
-export async function getReportSections(): Promise<ReportSectionGroup[]> {
-  const r = await fetch(`${BASE}/osint/report/sections`);
-  if (!r.ok) throw new Error(`report sections fetch failed: ${r.status}`);
-  return (await r.json()).groups as ReportSectionGroup[];
-}
 
 // The Findings Report (client) section list — drives the picker on that report.
 export async function getFindingsSections(): Promise<ReportSection[]> {
@@ -1765,7 +1676,6 @@ export function openOsintExecReport(
 // ── AI report editor (Findings Report) ───────────────────────────────────────
 export interface ExecChatMsg { role: 'user' | 'assistant'; content: string; }
 export type ExecOverrides = Record<string, unknown>;
-export interface ExecChatResult { reply: string; overrides: ExecOverrides; need: boolean; }
 
 // One editing turn: the backend asks the LLM to update the report-scoped overrides and
 // returns its reply + the (validated, persisted) overrides. `need` = it asked a question.
@@ -2349,12 +2259,6 @@ export async function resetVault(): Promise<VaultStatus> {
     const e = await r.json().catch(() => ({}));
     throw new Error(e.detail ?? `Reset failed: ${r.status}`);
   }
-  return r.json();
-}
-
-export async function lockVault(): Promise<VaultStatus> {
-  const r = await fetch(`${BASE}/settings/vault/lock`, { method: 'POST' });
-  if (!r.ok) throw new Error('Could not lock vault');
   return r.json();
 }
 

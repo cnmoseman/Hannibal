@@ -51,10 +51,8 @@ data/wordlists/
 templates/*
 !templates/index.json
 
-# Operator engagements land here; ship ONLY the synthetic sample.
-engagements/*
-!engagements/sample/
-!engagements/sample/**
+# Legacy per-engagement folder; never commit operator data.
+engagements/
 
 # Engagement-generated workspaces
 workspaces/
