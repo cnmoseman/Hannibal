@@ -2,7 +2,7 @@
 name = "hannibal"
 version = "1.7.3"
 description = "Offensive Security Assistant"
-authors = [{ name = "Carter Moseman" }]
+authors = [{ name = "cnmoseman" }]
 license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
