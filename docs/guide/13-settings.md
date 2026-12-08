@@ -64,6 +64,11 @@ The **Recon Autonomy** section, in the same Execution & Security group, sets the
 
 All of these are stored in `config.yaml` under `recon` (see [Configuration](03-configuration.md#recon)). You can still override them for a single run on the Surus tab.
 
+## Help
+
+- **Guided tour**: replays the walkthrough of the workspace tabs on the demo engagements. It also opens on its own the first time you launch Hannibal.
+- **Documentation**: opens this user guide in a new browser tab.
+
 ## Tips & gotchas
 
 - **Appearance is browser-local; LLM settings are server-side.** Switching browsers or machines carries your model config but not your theme.

@@ -69,6 +69,14 @@ The second inner tab, **APIs**, is where you store credentials for the OSINT pro
 > [!IMPORTANT]
 > Provider keys are stored **server-side** in `data/credentials.json` and never sent back to the browser. Leave a field blank to keep the currently-saved value. Saving a key here refreshes the "configured" indicators everywhere (OSINT, Parser, Settings) without a reload.
 
+## The Proxy tab: distributed egress
+
+The third inner tab, **Proxy**, holds the proxy pool the active-recon funnel spreads its target-facing requests across, one proxy URL per line, plus the rotation policy. An empty pool means every request leaves direct. See [OSINT → Distributed egress](08-osint.md#distributed-egress-proxy-pool) for how the pool is used.
+
+- **Schemes**: `http://`, `https://`, `socks5://` and `socks5h://` (the proxy resolves hostnames). `socks4://` is accepted but Hannibal's own HTTP client can't use it, so use socks5.
+- Click **Test** to check the proxies in the box, saved or not. Each one reports the public IP it exits from and how long it took, or why it failed. A proxy that answers but exits from your own IP is flagged, because it isn't hiding you. The test only contacts an IP-echo service (api.ipify.org), never a target, and masks any username and password in the results.
+- Click **Save** to write the pool to `config.yaml` under `osint.egress`. It applies to the next scan.
+
 ## Tips & gotchas
 
 - **Hot-reload is real**: edit a YAML in `tools/` and the tool updates in place; you don't need to restart Hannibal.

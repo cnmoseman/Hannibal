@@ -120,6 +120,8 @@ The governor also **backs off adaptively**: a 403/429/WAF challenge grows the de
 
 Per-request stealth can't hide the biggest tell of all: one source IP touching many of a target's hosts. If you supply a **proxy pool** (in **Tools → Proxy**), the funnel spreads its target-facing requests across it so no single IP shows the whole-cohort fan-out. Two policies: **per-host** affinity (the default — a consistent hash pins each host to one proxy, so a given target always sees the same source IP while different hosts spread) and **round-robin** (one proxy per batched-tool run). An empty pool leaves every request direct, exactly as before. Only active target recon is routed; passive keyed-API calls (Shodan, Censys, and the like) never pass through the pool, so their auth is untouched.
 
+Use **Test** on the Proxy tab before a scan: it shows the IP each proxy exits from, and flags one that fails or exits from your own address. Use `http`, `https`, `socks5` or `socks5h` proxies; `socks4` isn't supported by Hannibal's HTTP client. See [Tools → The Proxy tab](11-tools.md#the-proxy-tab-distributed-egress).
+
 ### Shodan enrichment
 
 The funnel enriches the current-stage cohort with Shodan in **two tiers**, passively (it queries Shodan's database by IP; it never contacts the target):
